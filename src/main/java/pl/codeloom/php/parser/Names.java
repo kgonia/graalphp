@@ -43,7 +43,7 @@ public final class Names {
     }
 
     /** `namespace Name;` or `namespace Name { }` (null or "" for the global namespace): imports start over. */
-    static Names namespace(String name) {
+    public static Names namespace(String name) {
         return new Names(name == null ? "" : name, Map.of(), Map.of(), Map.of());
     }
 
@@ -52,7 +52,7 @@ public final class Names {
     }
 
     /** With `use [function|const] target as alias` (alias null: the target's last segment). */
-    Names use(int kind, String target, String alias) {
+    public Names use(int kind, String target, String alias) {
         String name = stripSlash(target);
         String as = alias != null ? alias : name.substring(name.lastIndexOf('\\') + 1);
         if (kind == USE_FUNCTION) {

@@ -226,6 +226,14 @@ public final class B1RequestContext {
         functions.put(name,new Builtin(name,required,params));
     }
 
+    /** The builtin functions this request links (folded names, sorted): those the constructor registers.
+     * A PHP declaration cannot replace one, so the function table's builtins are exactly these. */
+    public Set<String> registeredBuiltins() {
+        Set<String> names = new TreeSet<>();
+        for (B1Callable fn : functions.values()) if (fn instanceof Builtin builtin) names.add(builtin.name);
+        return Collections.unmodifiableSet(names);
+    }
+
     private static final class Builtin extends B1Callable {
         final String name;
         final int required;
@@ -675,9 +683,13 @@ public final class B1RequestContext {
         }
         return target.callSlice(this,self,args,start,count);
     }
+    /** The runtime declines a construct it does not model; neither a PHP error nor an internal fault. */
+    public static final class Unsupported extends UnsupportedOperationException {
+        Unsupported(String message) { super(message); }
+    }
     /** The B1 runtime stops a request which reaches PHP behaviour it does not implement, instead of deviating. */
     public UnsupportedOperationException unsupported(String what) {
-        return new UnsupportedOperationException("B1 runtime does not implement " + what);
+        return new Unsupported("B1 runtime does not implement " + what);
     }
 
     boolean isCallable(Object value) {
