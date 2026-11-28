@@ -47,7 +47,7 @@ public final class B1RequestContext {
     private B1Frame current;
 
     // ------------------------------------------------------------------ leaf calls
-    // A leaf function (B1ClassFileEmitter leaf mode: no PHP calls, no references to its CVs, exact positional
+    // A leaf function (B1BytecodeEmit.Leaf: no PHP calls, no references to its CVs, exact positional
     // arguments) starts without a frame. It records only itself, its current line and its parameters' values here.
     // Whatever needs the frame chain (a diagnostic, an error and its trace, a destructor or any other PHP call)
     // reads it through frame(), which first builds the leaf's frame exactly as an ordinary fast entry would have.

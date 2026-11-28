@@ -21,36 +21,39 @@ final class B1GeneratorLowerer {
 
     int lower() {
         for (Block block : List.copyOf(blocks)) {
-            if (block.op() instanceof Execute exec && hasYield(exec.action())) {
-                begin(block,exec.at());
-                finish(block,new Execute(at,action(exec.action())));
-            } else if (block.op() instanceof TestBranch branch && hasYield(branch.test().value())) {
-                begin(block,branch.test().at());
-                Expr value = expression(branch.test().value());
-                int no = cleanup(branch.otherwise(),false);
-                finish(block,new TestBranch(new Test(at,value,branch.test().cleanup()),no));
-            } else if (block.op() instanceof StartEach start && hasYield(start.each().source().value())) {
-                Each each = start.each();
-                begin(block,each.source().at());
-                finish(block,new StartEach(new Each(new Test(at,expression(each.source().value()),each.source().cleanup()),
-                        each.iterator(),each.key(),each.value(),each.body())));
+            switch (block.op()) {
+                case Execute exec when hasYield(exec.action()) -> {
+                    begin(block,exec.at());
+                    finish(block,new Execute(at,action(exec.action())));
+                }
+                case TestBranch branch when hasYield(branch.test().value()) -> {
+                    begin(block,branch.test().at());
+                    Expr value = expression(branch.test().value());
+                    int no = cleanup(branch.otherwise(),false);
+                    finish(block,new TestBranch(new Test(at,value,branch.test().cleanup()),no));
+                }
+                case StartEach start when hasYield(start.each().source().value()) -> {
+                    Each each = start.each();
+                    begin(block,each.source().at());
+                    finish(block,new StartEach(new Each(new Test(at,expression(each.source().value()),each.source().cleanup()),
+                            each.iterator(),each.key(),each.value(),each.body())));
+                }
+                // Without a yield nothing is split. The other operations evaluate no expression (a foreach body
+                // has blocks of its own) or are the steps of a split expression, which this lowering adds.
+                case Execute _, TestBranch _, StartEach _, YieldPoint _, Receive _, ResolveCall _, SendCall _,
+                     InvokeCall _, Enter _, Declare _, Cleanup _, Catch _, NextEach _, Pass _, Suspend _, Resume _,
+                     Cancel _, Leave _ -> {}
             }
         }
         return slots;
     }
 
-    // The IR consists of immutable records and lists. Inspect only during compilation and
-    // only for generator bodies. Calls, branches and addressable operands are lowered below.
-    private static boolean hasYield(Object tree) {
-        if (tree instanceof Yield) return true;
-        if (tree instanceof List<?> list) return list.stream().anyMatch(B1GeneratorLowerer::hasYield);
-        if (!(tree instanceof Record record) || tree instanceof IrSourceSpan || tree instanceof Literal) return false;
-        try {
-            for (var field : record.getClass().getRecordComponents())
-                if (hasYield(field.getAccessor().invoke(record))) return true;
-            return false;
-        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
-    }
+    // Only generator bodies are inspected. Calls, branches and addressable operands are lowered below.
+    private static final B1Analysis.Visitor NO_YIELD = new B1Analysis.Visitor() {
+        @Override public boolean expr(Expr e) { return !(e instanceof Yield); }
+    };
+    private static boolean hasYield(Action action) { return !B1Analysis.walk(action, NO_YIELD); }
+    private static boolean hasYield(Expr e) { return !B1Analysis.walk(e, NO_YIELD); }
 
     private int label() { int id = blocks.size(); blocks.add(new Block(id,new Pass(),-1,-1)); return id; }
     private void set(int id,Op op,int next,int fail) { blocks.set(id,new Block(id,op,next,fail)); }
@@ -123,15 +126,23 @@ final class B1GeneratorLowerer {
         };
     }
 
+    /** A place whose operands are spilled; the fetch itself runs when the statement uses the place. */
     private Expr address(Expr e) {
-        if (e instanceof Prepared p) {
-            for (var operand : p.operands()) spill(expression(operand));
-            return address(p.result());
-        }
-        if (e instanceof StoreTemp t) return address(t.value());
-        if (e instanceof Dim d) return new Dim(address(d.base()),spill(expression(d.key())),d.quiet());
-        if (e instanceof Property p) return new Property(spill(expression(p.receiver())),p.name());
-        return e;
+        return switch (e) {
+            case Prepared p -> {
+                for (StoreTemp operand : p.operands()) spill(expression(operand));
+                yield address(p.result());
+            }
+            case StoreTemp t -> address(t.value());
+            case Dim d -> new Dim(address(d.base()),spill(expression(d.key())),d.quiet());
+            case Property p -> new Property(spill(expression(p.receiver())),p.name());
+            // Places without operands (a CV, a static property), and the values that are no place: a by-reference
+            // argument sends those by value.
+            case Read _, QuietRead _, StaticProperty _, This _, Literal _, LoadTemp _, Yield _, ArrayValue _, IsSet _,
+                 Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
+                 Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, QuietProperty _ -> e;
+        };
     }
 
     private Expr expression(Expr e) {
@@ -181,7 +192,11 @@ final class B1GeneratorLowerer {
                 Expr v = spill(expression(u.value()));
                 yield new UpdatePlace(hasYield(u.root()) ? address(u.root()) : u.root(),List.copyOf(keys),u.op(),v);
             }
-            default -> throw new IllegalStateException("Unhandled suspension in " + e);
+            // PhpIrLowerer gives a generator no checked return type (only Generator, Iterator, Traversable, iterable).
+            case CheckedReturn _ -> throw new IllegalStateException("Checked return in a generator: " + e);
+            // No operand expressions: nothing below them can suspend (hasYield already returned).
+            case Literal _, Read _, This _, LoadTemp _, QuietRead _, PassedArguments _, Increment _, Closure _,
+                 Allocate _, Constant _, StaticProperty _ -> e;
         };
     }
 
@@ -215,7 +230,9 @@ final class B1GeneratorLowerer {
             return switch (b.op()) {
                 case AND -> choose(cond,new Not(new Not(b.right())),new Literal(false),condClean,dest);
                 case OR -> choose(cond,new Literal(true),new Not(new Not(b.right())),condClean,dest);
-                default -> choose(cond,left,b.right(),EMPTY,dest);
+                case COALESCE, ELVIS -> choose(cond,left,b.right(),EMPTY,dest);
+                case ADD, MOD, CONCAT, IDENTICAL, NOT_IDENTICAL, LT, LE, GT, GE, EQ, NE, MUL, SUB, DIV, SL, SR, BW_AND,
+                     BW_OR, BW_XOR -> throw new IllegalStateException("not a short-circuit operator: " + b.op());
             };
         }
         boolean leftOwned = b.left() instanceof StoreTemp;

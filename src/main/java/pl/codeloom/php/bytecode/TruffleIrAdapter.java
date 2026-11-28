@@ -127,9 +127,12 @@ public final class TruffleIrAdapter {
         // Use them only for large acyclic bodies, whose sites execute at most once per call.
         private static boolean straightLine(List<Statement> code) {
             for (var statement : code) {
-                if (statement instanceof Branch branch) {
-                    if (!straightLine(branch.yes()) || !straightLine(branch.no())) return false;
-                } else if (!(statement instanceof Region)) return false;
+                boolean acyclic = switch (statement) {
+                    case Branch branch -> straightLine(branch.yes()) && straightLine(branch.no());
+                    case Region _ -> true;
+                    case Loop _, Each _, Jump _, Mark _, LoopExit _, Finally _, ClassDeclaration _, TryCatch _ -> false;
+                };
+                if (!acyclic) return false;
             }
             return true;
         }
@@ -295,50 +298,56 @@ public final class TruffleIrAdapter {
 
             void sequence(List<Statement> statements) {
                 for (Statement statement : statements) {
-                    if (statement instanceof Branch branch) {
-                        b.beginIfThenElse(); test(branch.test());
-                        block(branch.yes()); block(branch.no()); b.endIfThenElse(); continue;
-                    }
-                    if (statement instanceof Loop loop) {
-                        loops = true;
-                        b.beginBlock();
-                        var stop = b.createLabel();
-                        statements(loop.init()); b.beginWhile(); test(loop.test());
-                        loopBody(loop.body(),stop,loop.step());
-                        b.endWhile(); b.emitLabel(stop); b.endBlock(); continue;
-                    }
-                    if (statement instanceof Each each) { each(each); continue; }
-                    if (statement instanceof LoopExit jump) {
-                        var targets = activeLoops.get(activeLoops.size() - jump.depth());
-                        b.emitBranch(jump.again() ? targets.again() : targets.stop()); continue;
-                    }
-                    if (statement instanceof Jump jump) { gotos.get(jump.name()).run(); continue; }
-                    if (statement instanceof Finally cleanup) { finallyBody(cleanup); continue; }
-                    if (statement instanceof ClassDeclaration decl) {
-                        if (!linkedClasses.contains(classes.get(decl.id()))) {
-                            beginLine(decl.at());
-                            b.emitDeclareClass(classes.get(decl.id()));
-                            endLine();
+                    switch (statement) {
+                        case Branch branch -> {
+                            b.beginIfThenElse(); test(branch.test());
+                            block(branch.yes()); block(branch.no()); b.endIfThenElse();
                         }
-                        continue;
+                        case Loop loop -> {
+                            loops = true;
+                            b.beginBlock();
+                            BytecodeLabel stop = b.createLabel();
+                            statements(loop.init()); b.beginWhile(); test(loop.test());
+                            loopBody(loop.body(),stop,loop.step());
+                            b.endWhile(); b.emitLabel(stop); b.endBlock();
+                        }
+                        case Each each -> each(each);
+                        case LoopExit jump -> {
+                            Targets targets = activeLoops.get(activeLoops.size() - jump.depth());
+                            b.emitBranch(jump.again() ? targets.again() : targets.stop());
+                        }
+                        case Jump jump -> gotos.get(jump.name()).run();
+                        case Finally cleanup -> finallyBody(cleanup);
+                        case ClassDeclaration decl -> {
+                            if (!linkedClasses.contains(classes.get(decl.id()))) {
+                                beginLine(decl.at());
+                                b.emitDeclareClass(classes.get(decl.id()));
+                                endLine();
+                            }
+                        }
+                        case TryCatch tc -> tryCatch(tc);
+                        case Region region -> region(region);
+                        // statements() binds every label in its goto loop and passes the others here one by one.
+                        case Mark mark -> throw new IllegalStateException("Label outside its goto loop: " + mark.name());
                     }
-                    if (statement instanceof TryCatch tc) { tryCatch(tc); continue; }
-                    Region region = (Region) statement;
-                    beginLine(region.at());
-                    if (activeCleanup != null) setCleanup(region.exceptional());
-                    boolean guarded = activeCleanup == null && !region.exceptional().slots().isEmpty();
-                    if (guarded) { b.beginTryCatch(); b.beginBlock(); }
-                    action(region.action(), region.normal());
-                    if (!(region.action() instanceof Return)) release(region.normal());
-                    if (guarded) {
-                        b.endBlock();
-                        b.beginUnwindTemps(indices(region.exceptional()));
-                        b.emitLoadException();
-                        b.endUnwindTemps();
-                        b.endTryCatch();
-                    }
-                    endLine();
                 }
+            }
+
+            void region(Region region) {
+                beginLine(region.at());
+                if (activeCleanup != null) setCleanup(region.exceptional());
+                boolean guarded = activeCleanup == null && !region.exceptional().slots().isEmpty();
+                if (guarded) { b.beginTryCatch(); b.beginBlock(); }
+                action(region.action(), region.normal());
+                if (!(region.action() instanceof Return)) release(region.normal());
+                if (guarded) {
+                    b.endBlock();
+                    b.beginUnwindTemps(indices(region.exceptional()));
+                    b.emitLoadException();
+                    b.endUnwindTemps();
+                    b.endTryCatch();
+                }
+                endLine();
             }
 
             void block(List<Statement> code) { b.beginBlock(); statements(code); b.endBlock(); }
@@ -725,6 +734,7 @@ public final class TruffleIrAdapter {
                             b.beginStoreLocal(right); expr(binary.right()); b.endStoreLocal();
                         }
                         switch (binary.op()) {
+                            case null -> throw new IllegalStateException("Binary without an operator"); // javac then checks every operator
                             case ADD -> b.beginAdd();
                             case MOD -> b.beginMod();
                             case MUL -> b.beginMul();
@@ -742,11 +752,13 @@ public final class TruffleIrAdapter {
                             case COALESCE -> b.beginCoalesce();
                             case ELVIS -> b.beginElvis();
                             // SUB and later exist only at the B1 language level (PhpIrLowerer.lowerB1*).
-                            default -> throw new IllegalStateException("B1-only IR operator: " + binary.op());
+                            case SUB, DIV, SL, SR, BW_AND, BW_OR, BW_XOR ->
+                                    throw new IllegalStateException("B1-only IR operator: " + binary.op());
                         }
                         expr(binary.left());
                         if (right == null) expr(binary.right()); else b.emitLoadLocal(right);
                         switch (binary.op()) {
+                            case null -> throw new IllegalStateException("Binary without an operator"); // javac then checks every operator
                             case ADD -> b.endAdd();
                             case MOD -> b.endMod();
                             case MUL -> b.endMul();
@@ -763,7 +775,8 @@ public final class TruffleIrAdapter {
                             case OR -> b.endOr();
                             case COALESCE -> b.endCoalesce();
                             case ELVIS -> b.endElvis();
-                            default -> throw new IllegalStateException("B1-only IR operator: " + binary.op());
+                            case SUB, DIV, SL, SR, BW_AND, BW_OR, BW_XOR ->
+                                    throw new IllegalStateException("B1-only IR operator: " + binary.op());
                         }
                         b.endBlock();
                         if (!consumed.slots().isEmpty()) b.endReleaseAfter(indices(consumed), binary.preservesValue() ? PhpBytecodeRootNode.ReleaseAfter.PASSES : PhpBytecodeRootNode.ReleaseAfter.CONSUMES);
@@ -906,16 +919,20 @@ public final class TruffleIrAdapter {
             }
 
             void place(Expr p) {
-                if (p instanceof StaticProperty prop) { staticProperty(prop,true); return; }
-                if (p instanceof Prepared setup) { prepared(setup.operands(),setup.result(),true); return; }
-                if (p instanceof StoreTemp t) { place(t.value()); return; }
-                if (p instanceof Property prop) {
-                    b.beginRefProp(prop(prop.receiver(),prop.name())); expr(prop.receiver()); b.endRefProp();
-                } else if (p instanceof Read r) {
-                    if (f.fileBody()) fileVariable(r.local(),true); else b.emitRefVar(locals[r.local()]);
-                } else {
-                    Dim d = (Dim)p;
-                    b.beginRefRefNested(false); place(d.base()); expr(d.key()); b.endRefRefNested();
+                switch (p) {
+                    case StaticProperty prop -> staticProperty(prop,true);
+                    case Prepared setup -> prepared(setup.operands(),setup.result(),true);
+                    case StoreTemp t -> place(t.value());
+                    case Property prop -> { b.beginRefProp(prop(prop.receiver(),prop.name())); expr(prop.receiver()); b.endRefProp(); }
+                    case Read r -> { if (f.fileBody()) fileVariable(r.local(),true); else b.emitRefVar(locals[r.local()]); }
+                    case Dim d -> { b.beginRefRefNested(false); place(d.base()); expr(d.key()); b.endRefRefNested(); }
+                    // The Truffle entry points never lower at the B1 language level (PhpIrLowerer.lowerB1*).
+                    case Assign _, InstanceOf _, UpdatePlace _, ByReference _, Include _, Constant _, IrUnit.Convert _ ->
+                            throw new IllegalStateException("B1-only IR: " + p);
+                    case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _,
+                         Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
+                         Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, QuietProperty _ ->
+                            throw new IllegalStateException("Not a place: " + p);
                 }
             }
 

@@ -1,0 +1,233 @@
+-- g_concat
+  yield string(1) "b"
+  yield string(1) "c"
+  return string(3) "abc"
+-- g_deferred_left
+  yield int(3)
+  return int(7)
+-- g_compare
+  yield int(1)
+  yield int(2)
+  return bool(true)
+-- g_identical
+  yield string(1) "x"
+  return bool(true)
+-- g_and
+  yield int(1)
+  yield int(0)
+  return bool(false)
+-- g_or
+  yield int(0)
+  yield string(1) "r"
+  return bool(true)
+-- g_coalesce
+  yield string(1) "c"
+  return string(1) "c"
+-- g_elvis
+  yield string(0) ""
+  yield string(8) "fallback"
+  return string(8) "fallback"
+-- g_choose
+  yield int(1)
+  yield string(3) "yes"
+  return string(3) "yes"
+-- g_builtin
+  yield string(1) "r"
+  yield int(2)
+  return string(2) "rr"
+-- g_call
+  yield int(1)
+  yield int(2)
+  return string(3) "1/2"
+-- g_byref_call
+  yield int(0)
+  return string(3) "2:2"
+-- g_method
+  yield int(1)
+~Box5
+  return int(6)
+-- g_receiver
+  yield array(2) {
+  ["v"]=>
+  int(6)
+  ["list"]=>
+  array(0) {
+  }
+}
+  return int(7)
+~Box6
+-- g_new
+  yield int(7)
+~Box7
+  return int(7)
+-- g_property
+  yield array(2) {
+  ["v"]=>
+  int(8)
+  ["list"]=>
+  array(0) {
+  }
+}
+  return int(8)
+~Box8
+-- g_quiet_property
+  yield array(2) {
+  ["v"]=>
+  int(9)
+  ["list"]=>
+  array(0) {
+  }
+}
+  return bool(true)
+~Box9
+-- g_dim
+  yield string(1) "y"
+  return int(2)
+-- g_nested_dim
+  yield string(1) "x"
+  yield string(1) "y"
+  return string(2) "xy"
+-- g_array
+  yield string(2) "k1"
+  yield string(2) "v1"
+  yield string(2) "v2"
+  yield string(2) "v3"
+  return array(3) {
+  ["k1"]=>
+  string(2) "v1"
+  ["k2"]=>
+  string(2) "v2"
+  [0]=>
+  string(2) "v3"
+}
+-- g_array_ref
+  yield int(2)
+  return string(3) "9:2"
+-- g_cast
+  yield string(2) "42"
+  return int(42)
+-- g_string_cast
+  yield float(3.5)
+  return string(3) "3.5"
+-- g_not
+  yield int(0)
+  return bool(true)
+-- g_isset
+  yield string(1) "p"
+  return bool(true)
+-- g_increment_place
+  yield string(1) "n"
+  return int(2)
+-- g_update
+  yield int(5)
+  return int(6)
+-- g_update_place
+  yield string(1) "n"
+  yield string(1) "b"
+  return string(2) "ab"
+-- g_update_property
+  yield int(21)
+~Box42
+  return int(42)
+-- g_assign
+  yield string(2) "as"
+  return string(5) "as/as"
+-- g_instanceof
+  yield array(2) {
+  ["v"]=>
+  int(3)
+  ["list"]=>
+  array(0) {
+  }
+}
+  return bool(true)
+~Box3
+-- g_convert
+  yield string(4) "conv"
+  return string(4) "conv"
+-- g_float_convert
+  yield string(3) "2.5"
+  return float(2.5)
+-- g_eval
+  yield string(13) "return 6 * 7;"
+  return int(42)
+-- g_static_property
+  yield string(1) "!"
+  return string(7) "static!"
+-- g_closure_call
+  yield int(21)
+  return int(42)
+-- g_dynamic_call
+  yield string(4) "pair"
+  return string(3) "d/c"
+-- g_forward
+  yield array(2) {
+  [0]=>
+  string(1) "f"
+  [1]=>
+  string(1) "w"
+}
+  return string(3) "f/w"
+-- g_write
+  yield string(1) "w"
+  return string(1) "w"
+-- g_echo
+  yield string(6) "echoed"
+echoed
+  return NULL
+-- g_evaluate
+  yield string(9) "discarded"
+  return string(9) "evaluated"
+-- g_raise
+  yield string(6) "raised"
+  threw raised
+-- g_return
+  yield string(8) "returned"
+  return string(8) "returned"
+-- g_write_property
+  yield int(11)
+~Box11
+  return int(11)
+-- g_write_named_property
+  yield string(1) "v"
+  yield int(13)
+~Box13
+  return int(13)
+-- g_write_static
+  yield string(2) "ws"
+  return string(2) "ws"
+-- g_write_dim
+  yield string(1) "k"
+  yield string(1) "j"
+  yield string(1) "v"
+  return string(1) "v"
+-- g_write_dim_append
+  yield int(2)
+  return string(3) "1,2"
+-- g_bind
+  yield string(1) "k"
+  return int(5)
+-- g_unset
+  yield string(1) "k"
+  return string(1) "j"
+-- g_coalesce_dim
+  yield string(1) "k"
+  yield string(1) "d"
+  return string(1) "d"
+-- g_if
+  yield int(1)
+  return string(4) "then"
+-- g_while
+  yield int(0)
+  yield int(1)
+  yield int(2)
+  return int(2)
+-- g_foreach
+  yield array(2) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+}
+  return string(2) "ab"
+done

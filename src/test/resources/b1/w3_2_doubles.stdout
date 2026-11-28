@@ -1,0 +1,22 @@
+1.5x
+
+Deprecated: Implicit conversion from float 7.5 to int loses precision in /fixtures/w3_2_doubles.php on line 5
+1
+
+Deprecated: Implicit conversion from float 3.5 to int loses precision in /fixtures/w3_2_doubles.php on line 6
+6
+2.75
+4 8
+F 0.5
+5 10
+5
+
+Warning: Undefined variable $x in /fixtures/w3_2_doubles.php on line 12
+float(1.5)
+NULL
+5
+2.5
+4
+Division by zero @16
+FFT
+2 2
