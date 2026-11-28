@@ -13,17 +13,29 @@ public final class B1Snapshot {
     /** Function statics by {@link #staticKey}: a request that links the same file again finds them. */
     private final Map<String,Map<String,Object>> staticVariables;
     private final Set<String> included;
+    private final Settings settings;
+
+    /**
+     * What the seed set beyond its data: the builtins' per-request state (error_reporting(), http_response_code(),
+     * json_last_error(), preg_last_error(), the timezone, mbstring's settings), its ini_set() values and its
+     * exception handler (a function name, or null). A restored request starts from them.
+     */
+    record Settings(B1BuiltinState.Baseline builtins, Map<String,String> ini, String exceptionHandler) {
+    }
+
     private B1Snapshot(Map<String,Object> globals,Map<String,Object> statics,Map<String,Map<String,Object>> staticVariables,
-                       Map<String,Object> constants,Set<String> included) {
+                       Map<String,Object> constants,Set<String> included,Settings settings) {
         this.globals = globals;
         this.statics = statics;
         this.staticVariables = staticVariables;
         this.constants = constants;
         this.included = included;
+        this.settings = settings;
     }
     static B1Snapshot capture(Map<String,B1Ref> globals, Map<String,B1Ref> statics,
                               Map<B1Callable,? extends Map<String,B1Ref>> staticVariables,
-                              Map<String,Map<String,Object>> unboundStatics, Map<String,Object> constants, Set<String> included) {
+                              Map<String,Map<String,Object>> unboundStatics, Map<String,Object> constants, Set<String> included,
+                              Settings settings) {
         var copies = new IdentityHashMap<B1Array,B1Array>();
         var functionStatics = new LinkedHashMap<String,Map<String,Object>>(unboundStatics);
         staticVariables.forEach((fn,slots) -> {
@@ -38,7 +50,7 @@ public final class B1Snapshot {
         var constantData = new LinkedHashMap<String,Object>();
         constants.forEach((name,value) -> constantData.put(name,pureValue(value,copies)));
         return new B1Snapshot(captureSlots(globals,copies),captureSlots(statics,copies),Collections.unmodifiableMap(functionStatics),
-                Collections.unmodifiableMap(constantData),Collections.unmodifiableSet(new LinkedHashSet<>(included)));
+                Collections.unmodifiableMap(constantData),Collections.unmodifiableSet(new LinkedHashSet<>(included)),settings);
     }
     /** The request-independent name of a function for its static variables. */
     static String staticKey(B1Callable fn) { return fn.declaredFile + '\0' + fn.declaredLine + '\0' + fn.display; }
@@ -74,4 +86,5 @@ public final class B1Snapshot {
     Map<String,Map<String,Object>> staticVariables() { return staticVariables; }
     Map<String,Object> constants() { return constants; }
     Set<String> included() { return included; }
+    Settings settings() { return settings; }
 }

@@ -2,6 +2,7 @@ package pl.codeloom.php.builtins;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.CurlNative;
 import pl.codeloom.php.bytecode.NamedExtras;
 import pl.codeloom.php.bytecode.SpreadArguments;
 import pl.codeloom.php.runtime.ByteBuilder;

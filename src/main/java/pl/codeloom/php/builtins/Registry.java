@@ -2,16 +2,14 @@ package pl.codeloom.php.builtins;
 
 import pl.codeloom.php.PhpContext;
 import pl.codeloom.php.PhpLanguage;
+import pl.codeloom.php.core.BuiltinMetadata;
 import pl.codeloom.php.nodes.call.BuiltinDefaultsRootNode;
 import pl.codeloom.php.nodes.call.BuiltinRootNode;
 import pl.codeloom.php.runtime.PhpFunction;
 import pl.codeloom.php.runtime.Str;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Builds the language-level built-in functions and methods, once per language: every context declares the same
@@ -19,36 +17,17 @@ import java.util.Map;
  */
 public final class Registry {
     /**
-     * The argument counts php-src checks each internal function and method against (its arginfo), lower-case
-     * "name" or "class::name" to {required, maximum}: arity.txt, made by tools/builtin-arity.php. An inherited
-     * method's entry names the class declaring it, as php-src's messages do.
-     */
-    private static final Map<String, int[]> ARITY = new HashMap<>();
-    private static final Map<String, String> DECLARED = new HashMap<>();
-
-    static {
-        String table = new String(StringFunctions.resource("arity.txt"), StandardCharsets.US_ASCII);
-        for (String line : table.split("\n")) {
-            String[] parts = line.split(" ");
-            int max = Integer.parseInt(parts[2]);
-            ARITY.put(Str.lower(parts[0]), new int[] {Integer.parseInt(parts[1]), max < 0 ? Integer.MAX_VALUE : max});
-            if (parts.length > 3) {
-                DECLARED.put(Str.lower(parts[0]), parts[3]);
-            }
-        }
-    }
-
-    /**
      * php-src's {required, maximum} argument counts of an internal function ("name") or method ("Class::name"),
-     * or null for one the reference PHP doesn't have: its calls aren't checked.
+     * or null for one the reference PHP doesn't have: its calls aren't checked. The shared table
+     * ({@link BuiltinMetadata}, arity.txt made by tools/builtin-arity.php) that B1's registry reads too.
      */
     public static int[] arity(String name) {
-        return ARITY.get(Str.lower(name));
+        return BuiltinMetadata.arity(name);
     }
 
     /** The name php-src's messages give a function or method: "Class::name" of the class declaring it. */
     public static String declaredName(String name) {
-        return DECLARED.getOrDefault(Str.lower(name), name);
+        return BuiltinMetadata.declaredName(name);
     }
 
     private final PhpLanguage language;

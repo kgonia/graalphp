@@ -1,0 +1,395 @@
+03.14|ab    |+5|ff|FF|10|101|A|1.234500e+3|1.200000E-4|1.234e-5|1.0E+20|%|18446744073709551615
+*******pad|left######|    3.1416|-42       |1
+hello world hello
+2026-11-28
+1.235e-4|   1.23e+5|1.0e+100|1.0E-10|0.1|2| -0.0
+[] [  abc] [abc  ] [ab]
+printf ok 12
+printf-len: 0
+a-b
+vprintf: 4
+ArgumentCountError: '3 arguments are required, 2 given'
+ValueError: 'The arguments array must contain 2 items, 1 given'
+ValueError: 'Unknown format specifier "z"'
+hsc: '&lt;a href=&#039;x&#039;&gt;T&amp;amp;C &quot;q&quot;&lt;/a&gt;'
+hsc-noquotes: '&lt;\'"&gt;'
+hsc-nodouble: '&amp; &lt; &amp;bogus; &#38; &amp;'
+hsc-invalid: 'a�b'
+hsc-invalid-strict: ''
+hsc-html5: '&apos;'
+hsc-clean: 'plain text'
+entities: 'caf&eacute; &ntilde; &copy; &euro; &lt;b&gt;'
+entities-latin1: '636166266561637574653b'
+decode: '<p> &amp; "q" \'s\' &eacute;'
+entity-decode: 'é ©€A…&apos;&bogus;'
+entity-decode-html5: '\'≂̸ '
+table: array (
+  '"' => '&quot;',
+  '&' => '&amp;',
+  '\'' => '&#039;',
+  '<' => '&lt;',
+  '>' => '&gt;',
+)
+table-count: 253
+mb_strlen: 12
+mb_substr: 'żółć'
+mb_substr-neg: 'gęślą'
+mb_substr-neglen: 'ażółć gę'
+mb_strtoupper: 'ZAŻÓŁĆ STRASSE'
+mb_strtolower: 'zażółć ça'
+mb_check: array (
+  0 => true,
+  1 => false,
+  2 => true,
+  3 => false,
+  4 => true,
+)
+mb_scrub: 'a?b?'
+mb_ord: array (
+  0 => 8364,
+  1 => 65,
+  2 => false,
+)
+mb_chr: array (
+  0 => '€',
+  1 => 'A',
+  2 => false,
+)
+mb_internal: 'UTF-8'
+mb_subst: 63
+mb_scrub-none: 'ab'
+mb_scrub-star: 'a*b'
+mb_ascii: 'bcd'
+case: array (
+  0 => 'Àbc déf',
+  1 => 'àBC DéF',
+  2 => 'élan',
+  3 => 'aBC',
+  4 => 'Hello Big-World',
+)
+trim: array (
+  0 => 'x',
+  1 => 'xxay',
+  2 => '12',
+  3 => 'abc',
+  4 => 'c',
+)
+replace: array (
+  0 => 'cc',
+  1 => 3,
+  2 => 'bye bye',
+  3 => 'Hello world',
+  4 => 'xyc',
+)
+pos: array (
+  0 => 2,
+  1 => 3,
+  2 => 2,
+  3 => 3,
+  4 => false,
+  5 => true,
+  6 => true,
+  7 => true,
+)
+sub: array (
+  0 => 'll',
+  1 => 2,
+  2 => 'Jello',
+  3 => 0,
+  4 => 'user',
+  5 => '/c',
+  6 => 'Stack',
+)
+explode: array (
+  0 => 
+  array (
+    0 => 'a',
+    1 => 'b',
+    2 => '',
+    3 => 'c',
+  ),
+  1 => 
+  array (
+    0 => 'a',
+    1 => 'b',
+  ),
+  2 => 
+  array (
+    0 => 'a',
+    1 => 'b,c',
+  ),
+  3 => '1-2.5-1--x',
+)
+split: array (
+  0 => 
+  array (
+    0 => 'abcd',
+    1 => 'ef',
+  ),
+  1 => '005',
+  2 => '-=ab-=-',
+  3 => 'ababab',
+  4 => 'cba',
+  5 => 'The quick
+brown fox',
+  6 => 'ab|cd|',
+)
+cmp: array (
+  0 => -1,
+  1 => 0,
+  2 => 0,
+  3 => 0,
+  4 => 1,
+  5 => -1,
+)
+slashes: array (
+  0 => 'O\\\'Re\\"il\\\\ly',
+  1 => 'O\'Re',
+  2 => 'foo[bar]
+',
+  3 => 'a	bA',
+  4 => '1\\+1=2\\?',
+)
+url: array (
+  0 => 'a+b%26c%3Dd%2F%C3%A9',
+  1 => 'a%20b%2B',
+  2 => 'a b c',
+  3 => 'a+b+',
+)
+enc: array (
+  0 => 'aGVsbG8=',
+  1 => 'hello',
+  2 => '616263',
+  3 => 'abc',
+  4 => '0cc175b9c0f1b6a831c399e269772661',
+  5 => '86f7e437faa5a7fce15d1ddcb9eaeaea377667b8',
+  6 => 907060870,
+  7 => 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  8 => '9d5c73ef85594d34ec4438b7c97e51d8',
+)
+number: array (
+  0 => '1,234,568',
+  1 => '1,234,567.89',
+  2 => '1.234,50',
+  3 => '0',
+  4 => '1',
+)
+misc: array (
+  0 => 'a<br />
+b<br />
+c',
+  1 => 2,
+  2 => 2,
+  3 => 's is',
+  4 => 4,
+  5 => 3,
+  6 => 'O\'neil Mc-d',
+)
+path: array (
+  0 => '/a/b',
+  1 => '/a',
+  2 => 'c',
+  3 => 
+  array (
+    'dirname' => '/a/b',
+    'basename' => 'c.tar.gz',
+    'extension' => 'gz',
+    'filename' => 'c.tar',
+  ),
+)
+ctype: array (
+  0 => true,
+  1 => true,
+  2 => true,
+  3 => true,
+  4 => true,
+  5 => false,
+)
+version: array (
+  0 => -1,
+  1 => true,
+  2 => true,
+)
+asort: array (
+  1 => 'a',
+  'x' => 'a',
+  2 => 'b',
+  3 => 'c',
+)
+ksort: array (
+  'apple' => 1,
+  'banana' => 3,
+  'cherry' => 2,
+)
+arsort: array (
+  'banana' => 3,
+  'cherry' => 2,
+  'apple' => 1,
+)
+sort-mixed: array (
+  0 => NULL,
+  1 => 1.5,
+  2 => 9,
+  3 => '10',
+  4 => '9a',
+  5 => true,
+  6 => 'abc',
+)
+natcasesort: array (
+  3 => 'img1.png',
+  2 => 'IMG2.png',
+  1 => 'img10.png',
+  0 => 'img12.png',
+)
+usort: array (
+  0 => 8,
+  1 => 5,
+  2 => 3,
+  3 => 1,
+)
+uksort: array (
+  'a' => 2,
+  'b' => 1,
+  'c' => 0,
+)
+sort-flag-case: array (
+  0 => 'img1.png',
+  1 => 'img10.png',
+  2 => 'img12.png',
+  3 => 'IMG2.png',
+)
+rsort-string: array (
+  0 => 8,
+  1 => 5,
+  2 => 3,
+  3 => 1,
+)
+array-fns: array (
+  0 => 
+  array (
+    0 => 1,
+    2 => 2,
+    4 => 'a',
+    5 => 'A',
+  ),
+  1 => 
+  array (
+    'a' => 2,
+    'b' => 1,
+    1 => 2,
+  ),
+  2 => 
+  array (
+    'a' => 0,
+    'b' => 1,
+  ),
+  3 => 
+  array (
+    0 => 2,
+    1 => 3,
+  ),
+  4 => 
+  array (
+    5 => 2,
+    6 => 3,
+  ),
+  5 => 1,
+  6 => false,
+  7 => 6.5,
+  8 => 6,
+  9 => 
+  array (
+    0 => 0,
+    1 => 0,
+    2 => 1,
+  ),
+  10 => 
+  array (
+    0 => 
+    array (
+      0 => 1,
+      1 => 2,
+    ),
+    1 => 
+    array (
+      2 => 3,
+    ),
+  ),
+  11 => 
+  array (
+    5 => 'x',
+    6 => 'x',
+  ),
+  12 => 
+  array (
+    'a' => 1,
+    'b' => 2,
+  ),
+  13 => 
+  array (
+    0 => 1,
+    2 => 3,
+  ),
+  14 => 
+  array (
+    'a' => 1,
+  ),
+  15 => 
+  array (
+    1 => 'a',
+    2 => 'b',
+  ),
+  16 => 
+  array (
+    0 => 1,
+    1 => 5,
+    2 => 9,
+  ),
+  17 => 
+  array (
+    0 => 10,
+    1 => 5,
+    2 => 0,
+  ),
+)
+array-merge: array (
+  0 => 
+  array (
+    0 => 1,
+    1 => 2,
+    'a' => 1,
+    2 => 3,
+  ),
+  1 => 
+  array (
+    0 => 1,
+    1 => 'b',
+  ),
+)
+math: array (
+  0 => 3.0,
+  1 => -3.0,
+  2 => 1.96,
+  3 => 1200.0,
+  4 => -2.0,
+  5 => -1.0,
+  6 => 3,
+  7 => 1.5,
+  8 => 5,
+  9 => '5',
+  10 => 2,
+  11 => 0.5,
+  12 => 9.223372036854776E+18,
+  13 => '11111111',
+  14 => 15,
+  15 => 255,
+  16 => 511,
+  17 => 'ff',
+  18 => 1.0,
+  19 => 1.4142135623730951,
+)
+ob: array (
+  0 => 'innerNESTED',
+  1 => 0,
+)
+ob-false: false

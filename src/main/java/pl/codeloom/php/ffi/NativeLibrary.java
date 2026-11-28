@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import org.graalvm.nativeimage.ImageInfo;
 
 /**
  * A native library called through the FFM API: the one way this project binds native code (wiki/native-calls.md).
@@ -48,10 +47,18 @@ public final class NativeLibrary {
     public static final NativeLibrary LIBC = new NativeLibrary(null, null, null);
 
     private static final MethodHandle ADDRESS;
-    /** The descriptors and upcall targets declared so far, which a native image registers (NativeCallsFeature). */
-    private static final List<Declared> DECLARED = new ArrayList<>();
-    /** Set once a native image has registered its stubs: a downcall declared later would have none. */
-    private static volatile boolean registered;
+    /**
+     * What a native image build declares and registers (NativeCallsFeature). Process-wide build-time bookkeeping,
+     * only written while an image is built (never on the JVM, so never request state).
+     */
+    private static final Registrations REGISTRATIONS = new Registrations();
+
+    /** The descriptors and upcall targets declared so far, and whether the image has registered them. */
+    private static final class Registrations {
+        final List<Declared> declared = new ArrayList<>();
+        /** Set once a native image has registered its stubs: a downcall declared later would have none. */
+        boolean registered;
+    }
 
     static {
         try {
@@ -88,17 +95,17 @@ public final class NativeLibrary {
      * calls ({@link #has} tells first).
      */
     public MethodHandle downcall(String symbol, FunctionDescriptor descriptor, Linker.Option... options) {
-        if (ImageInfo.inImageRuntimeCode()) {
+        if (ImageCode.runtime()) {
             throw new IllegalStateException("downcall " + symbol + " made at run time in a native image, where it "
                     + "isn't a constant: declare it in a class the image initializes at build time");
         }
-        if (ImageInfo.inImageBuildtimeCode()) {
-            if (registered) {
-                throw new IllegalStateException("downcall " + symbol + " declared after the native image "
-                        + "registered its stubs: list its class in NativeCallsFeature.BINDINGS");
-            }
-            synchronized (DECLARED) {
-                DECLARED.add(new Declared(descriptor, options, null));
+        if (ImageCode.buildtime()) {
+            synchronized (REGISTRATIONS) {
+                if (REGISTRATIONS.registered) {
+                    throw new IllegalStateException("downcall " + symbol + " declared after the native image "
+                            + "registered its stubs: list its class in NativeCallsFeature.BINDINGS");
+                }
+                REGISTRATIONS.declared.add(new Declared(descriptor, options, null));
             }
             return MethodHandles.foldArguments(LINKER.downcallHandle(descriptor, options),
                     ADDRESS.bindTo(new Symbol(this, symbol)));
@@ -119,7 +126,7 @@ public final class NativeLibrary {
     public SymbolLookup lookup() {
         SymbolLookup opened = lookup;
         if (opened == null) {
-            if (ImageInfo.inImageBuildtimeCode()) {
+            if (ImageCode.buildtime()) {
                 throw new IllegalStateException("native library opened while the image is built: its addresses "
                         + "would be the build's");
             }
@@ -158,22 +165,22 @@ public final class NativeLibrary {
 
     /** An upcall declared by {@link Upcall#of}, to register. */
     static void declareUpcall(MethodHandle target, FunctionDescriptor descriptor, Linker.Option... options) {
-        if (ImageInfo.inImageBuildtimeCode()) {
-            if (registered) {
-                throw new IllegalStateException("upcall " + target + " declared after the native image registered "
-                        + "its stubs: list its class in NativeCallsFeature.BINDINGS");
-            }
-            synchronized (DECLARED) {
-                DECLARED.add(new Declared(descriptor, options, target));
+        if (ImageCode.buildtime()) {
+            synchronized (REGISTRATIONS) {
+                if (REGISTRATIONS.registered) {
+                    throw new IllegalStateException("upcall " + target + " declared after the native image "
+                            + "registered its stubs: list its class in NativeCallsFeature.BINDINGS");
+                }
+                REGISTRATIONS.declared.add(new Declared(descriptor, options, target));
             }
         }
     }
 
     /** What the bindings declared, for the image's registration; afterwards nothing more may be declared. */
     static List<Declared> declaredForRegistration() {
-        synchronized (DECLARED) {
-            registered = true;
-            return List.copyOf(DECLARED);
+        synchronized (REGISTRATIONS) {
+            REGISTRATIONS.registered = true;
+            return List.copyOf(REGISTRATIONS.declared);
         }
     }
 

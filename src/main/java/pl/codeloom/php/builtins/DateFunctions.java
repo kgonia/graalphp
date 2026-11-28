@@ -51,14 +51,8 @@ final class DateFunctions {
             Long result = strtotime(Str.java(Args.str(a, 0)), base == null ? now() : base, zone(context));
             return result == null ? (Object) Boolean.FALSE : result;
         });
-        r.fn("date_default_timezone_set", (context, a) -> {
-            try {
-                context.setTimezone(ZoneId.of(Str.java(Args.str(a, 0))));
-                return Boolean.TRUE;
-            } catch (DateTimeException e) {
-                return Boolean.FALSE;
-            }
-        });
+        r.fn("date_default_timezone_set", (context, a) -> pl.codeloom.php.core.DateCore.setDefaultZone(
+                TruffleCoreHost.of(context), context.builtinState().core(), Str.readBytes(Args.str(a, 0))));
         r.fn("date_default_timezone_get", (context, a) -> Str.of(zone(context).getId()));
         r.fn("timezone_identifiers_list", a -> identifiers());
 

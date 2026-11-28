@@ -1,5 +1,7 @@
 package pl.codeloom.php.b1.runtime;
 
+import pl.codeloom.php.core.ErrorLevels;
+
 import java.io.OutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -72,7 +74,8 @@ public final class B1RequestContext {
      * Otherwise flags: 1 the caller moved its arguments, 2 the caller discards the result. */
     public int enterLeaf(B1Callable fn) {
         B1Frame caller = current;
-        if (leaf != null || currentFiber != null || caller != null && caller.hasOutgoing()) return -1;
+        // a caller-less call binding a closure (orphanClosure) takes the frame path, which binds it
+        if (leaf != null || currentFiber != null || (caller != null ? caller.hasOutgoing() : orphanClosure != null)) return -1;
         int flags = 0;
         if (moved == fn) { moved = null; flags = 1; }
         if (caller != null) {
@@ -175,7 +178,7 @@ public final class B1RequestContext {
         for (String method : List.of("__construct", "getMessage", "getLine", "getPrevious", "getFile", "getCode", "getTrace", "getTraceAsString", "__toString")) {
             methods.put(pl.codeloom.php.ir.AsciiCase.lower(method), new ExceptionMethod(method));
         }
-        for (String type : List.of("Exception", "Error", "TypeError", "ArgumentCountError", "ArithmeticError", "DivisionByZeroError", "ValueError", "ParseError", "CompileError", "FiberError", "ClosedGeneratorException")) {
+        for (String type : List.of("Exception", "Error", "TypeError", "ArgumentCountError", "ArithmeticError", "DivisionByZeroError", "ValueError", "ParseError", "CompileError", "FiberError", "ClosedGeneratorException", "JsonException")) {
             classes.put(pl.codeloom.php.ir.AsciiCase.lower(type), new ClassDef(type,
                     List.of("message", "file", "line", "code", "trace", "previous"), methods));
         }
@@ -184,463 +187,132 @@ public final class B1RequestContext {
         classes.put("generator",generatorClass);
         classes.put("fiber",B1CoroutineMethod.definition("Fiber","__construct","start","resume","throw","getreturn","isstarted",
                 "issuspended","isrunning","isterminated","suspend","getcurrent"));
-        builtin("gc_collect_cycles",0);
-        builtin("var_dump",1,"value","values");
-        builtin("array_map",2,"callback","array","arrays");
-        builtin("implode",1,"separator","array");
-        builtin("strtolower",1,"string");
-        builtin("intval",1,"value","base");
-        for (String fn : List.of("is_callable","is_numeric")) builtin(fn,1,"value");
-        builtin("count",1,"value","mode");
-        builtin("strlen",1,"string");
-        builtin("array_slice",2,"array","offset","length","preserve_keys");
-        builtin("array_key_exists",2,"key","array");
-        for (String name : List.of("is_int","is_string","is_array","is_object")) builtin(name,1,"value");
-        builtin("set_exception_handler",1,"callback");
-        builtin("get_object_vars",1,"object");
-        builtin("str_repeat",2,"string","times");
-        builtin("array_keys",1,"array","filter_value","strict");
-        builtin("spl_object_id",1,"object");
-        builtin("trim",1,"string","characters");
-        builtin("ucfirst",1,"string");
-        builtin("str_replace",3,"search","replace","subject","count");
-        builtin("ksort",1,"array","flags");
-        builtin("array_pop",1,"array");
-        builtin("array_unshift",1,"array","values");
-        builtin("next",1,"array");
-        builtin("current",1,"array");
-        builtin("key",1,"array");
-        builtin("reset",1,"array");
-        builtin("is_null",1,"value");
-        builtin("array_fill",3,"start_index","count","value");
-        builtin("sqrt",1,"num");
-        builtin("max",1,"value","values");
-        builtin("min",1,"value","values");
-        builtin("sizeof",1,"value","mode");
-        builtin("sprintf",1,"format","values");
-        builtin("define",2,"constant_name","value","case_insensitive");
-        builtin("defined",1,"constant_name");
+        // PHP forbids redeclaring a builtin: the request's function table starts as the registry's
+        functions.putAll(B1BuiltinRegistry.table());
     }
 
-    private void builtin(String name,int required,String... params) {
-        functions.put(name,new Builtin(name,required,params));
-    }
-
-    /** The builtin functions this request links (folded names, sorted): those the constructor registers.
-     * A PHP declaration cannot replace one, so the function table's builtins are exactly these. */
+    /** The builtin functions this request links (folded names, sorted): {@link B1BuiltinRegistry}'s table, which the
+     * constructor installs. A PHP declaration cannot replace one, so the function table's builtins are exactly these. */
     public Set<String> registeredBuiltins() {
-        Set<String> names = new TreeSet<>();
-        for (B1Callable fn : functions.values()) if (fn instanceof Builtin builtin) names.add(builtin.name);
-        return Collections.unmodifiableSet(names);
+        return B1BuiltinRegistry.names();
     }
 
-    private static final class Builtin extends B1Callable {
-        final String name;
-        final int required;
-        Builtin(String name,int required,String[] params) {
-            super(references(name,params.length),params);
-            this.name = name;
-            this.required = required;
-        }
-        private static boolean[] references(String name,int count) {
-            boolean[] refs = new boolean[count];
-            if (count == 0) return refs;
-            refs[0] = name.equals("ksort") || name.equals("array_pop") || name.equals("array_unshift") || name.equals("next") || name.equals("reset");
-            if (name.equals("str_replace")) refs[3] = true;
-            return refs;
-        }
-        private void required(B1RequestContext ctx,Object arg,int index) {
-            if (arg == OMITTED) throw ctx.error("ArgumentCountError",name + "(): Argument #" + index + " ($" + locals[index-1] + ") not passed");
-        }
-        @Override Object sparse(B1RequestContext ctx,B1Object self,ShortNamed args) {
-            for (int i = 0; i < required; i++) required(ctx,args.at(i),i+1);
-            if (name.equals("array_slice")) return slice(ctx,args.at(0),args.at(1),args.at(2),args.at(3));
-            throw arityError(ctx,args.count());
-        }
-        private B1Thrown arityError(B1RequestContext ctx,int count) {
-            int expected = count < required ? required : arity();
-            String limit = required == arity() ? "exactly" : count < required ? "at least" : "at most";
-            return ctx.error("ArgumentCountError",name + "() expects " + limit + " " + expected + " argument"
-                    + (expected == 1 ? "" : "s") + ", " + count + " given");
-        }
-        @Override public Object invoke0(B1RequestContext ctx,B1Object self) {
-            if (name.equals("gc_collect_cycles")) return ctx.collectCycles();
-            throw arityError(ctx,0);
-        }
-        @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) {
-            return switch (name) {
-                case "is_callable" -> ctx.isCallable(a);
-                case "is_numeric" -> a instanceof Number || (a instanceof B1Bytes || a instanceof String) && ctx.number(a,false) != null;
-                case "var_dump" -> { new B1Dump(ctx).value(a,0); yield null; }
-                case "intval" -> ctx.castLong(a);
-                case "implode" -> implode(ctx,a,null);
-                case "strtolower" -> {
-                    byte[] bytes = stringParam(ctx,a).clone();
-                    for (int i = 0; i < bytes.length; i++) if (bytes[i] >= 'A' && bytes[i] <= 'Z') bytes[i] += 32;
-                    yield B1Bytes.of(bytes);
-                }
-                case "is_array" -> a instanceof B1Array;
-                case "is_string" -> a instanceof String || a instanceof B1Bytes;
-                case "is_int" -> a instanceof Long;
-                case "count" -> (long)array(ctx,a,1,"value","Countable|array").size();
-                case "strlen" -> (long)stringParam(ctx,a).length;
-                case "get_object_vars" -> {
-                    if (!(a instanceof B1Object obj)) throw badType(ctx,a,1,"object");
-                    yield obj.publicProperties(ctx);
-                }
-                case "is_object" -> a instanceof B1Object || a instanceof B1Closure;
-                case "spl_object_id" -> {
-                    if (a instanceof B1Object obj) yield obj.id;
-                    if (a instanceof B1Closure closure) yield closure.id;
-                    throw badType(ctx,a,1,"object");
-                }
-                case "ucfirst" -> stringValue(ctx,a).ucfirst();
-                case "trim" -> stringValue(ctx,a).trim();
-                case "current" -> B1Object.retain(array(ctx,a,1,"array","array").current());
-                case "key" -> array(ctx,a,1,"array","array").currentKey();
-                case "reset" -> B1Object.retain(((B1Ref)a).writable(ctx).rewind());
-                case "is_null" -> a == null;
-                case "defined" -> ctx.defined(B1Bytes.of(stringParam(ctx,a)).toString());
-                case "sqrt" -> Math.sqrt(floatParam(ctx,a,1,"num"));
-                case "max", "min" -> extreme(ctx,a,OMITTED,null);
-                case "sizeof" -> (long)array(ctx,a,1,"value","Countable|array").size();
-                case "sprintf" -> sprintf(ctx,a,null,0);
-                case "next" -> B1Object.retain(((B1Ref)a).writable(ctx).advance());
-                case "array_pop" -> ((B1Ref)a).writable(ctx).pop(ctx);
-                case "array_keys" -> {
-                    B1Array array = array(ctx,a,1,"array","array"), keys = new B1Array(array.size());
-                    for (int i = 0; i < array.size(); i++) keys.append(ctx,array.keyAt(i));
-                    yield keys;
-                }
-                case "set_exception_handler" -> {
-                    Object previous = ctx.exceptionHandler;
-                    ctx.exceptionHandler = a == null ? null : a.toString();
-                    yield previous;
-                }
-                default -> throw arityError(ctx,1);
-            };
-        }
-        private B1Bytes stringValue(B1RequestContext ctx,Object a) {
-            if (a instanceof B1Bytes b) return b;
-            return B1Bytes.wrap(stringParam(ctx,a).clone());
-        }
-        private B1Thrown badType(B1RequestContext ctx,Object value,int index,String type) {
-            return ctx.error("TypeError",name + "(): Argument #" + index + " ($" + locals[index-1] + ") must be of type "
-                    + type + ", " + ctx.argumentType(value) + " given");
-        }
-        private byte[] stringParam(B1RequestContext ctx,Object a) {
-            return stringParam(ctx,a,"string","string");
-        }
-        private byte[] stringParam(B1RequestContext ctx,Object a,String declaredType,String errorType) {
-            if (ctx.strict() && !(a instanceof B1Bytes || a instanceof String)) throw badType(ctx,a,1,errorType);
-            if (a instanceof B1Array || a instanceof B1Closure || a instanceof B1Object obj && obj.method(ctx,"__tostring") == null)
-                throw badType(ctx,a,1,errorType);
-            if (a == null) ctx.diagnostic("Deprecated",name + "(): Passing null to parameter #1 ($" + locals[0] + ") of type " + declaredType + " is deprecated");
-            return ctx.stringBytes(a);
-        }
-        private static B1Bytes join(B1RequestContext ctx,byte[] sep,B1Array array) {
-            var out = new java.io.ByteArrayOutputStream();
-            for (int i = 0; i < array.size(); i++) {
-                if (i > 0) out.writeBytes(sep);
-                out.writeBytes(ctx.stringBytes(array.valueAt(i)));
-            }
-            return B1Bytes.of(out.toByteArray());
-        }
-        // Zend's frameless handlers have their own validation order for direct calls.
-        @Override public Object invokeFrameless1(B1RequestContext ctx,B1Object self,Object a) {
-            return implodeArray(ctx,null,a,null);
-        }
-        @Override public Object invokeFrameless2(B1RequestContext ctx,B1Object self,Object a,Object b) {
-            if (a instanceof B1Array) throw badType(ctx,a,1,"string");
-            return implodeArray(ctx,stringParam(ctx,a,"array|string","string"),a,b);
-        }
+    // ------------------------------------------------------------------ builtin state
 
-        private Object implode(B1RequestContext ctx,Object first,Object second) {
-            byte[] separator = first instanceof B1Array ? null : stringParam(ctx,first,"array|string","array|string");
-            return implodeArray(ctx,separator,first,second);
-        }
+    /** This request's builtin state (the shared core's, the output buffers, error_reporting()). */
+    private final B1BuiltinState builtins = new B1BuiltinState(this);
+    B1BuiltinState builtins() { return builtins; }
+    /** The request's builtin state (the shared core's and B1's own). */
+    public B1BuiltinState builtinState() { return builtins; }
+    /** The shared builtin core's view of this request. */
+    public pl.codeloom.php.core.PhpHost coreHost() { return builtins.host; }
 
-        private Object implodeArray(B1RequestContext ctx,byte[] separator,Object first,Object second) {
-            if (second == null) {
-                if (first instanceof B1Array pieces) return join(ctx,new byte[0],pieces);
-                throw ctx.error("TypeError","implode(): If argument #1 ($separator) is of type string, argument #2 ($array) must be of type array, null given");
-            }
-            B1Array pieces = array(ctx,second,2,"array","?array");
-            if (separator == null) throw badType(ctx,first,1,"string");
-            return join(ctx,separator,pieces);
-        }
+    String exceptionHandler() { return exceptionHandler; }
+    void exceptionHandler(String handler) { exceptionHandler = handler; }
 
-        private B1Thrown invalidCallback(B1RequestContext ctx,String reason) {
-            return ctx.error("TypeError","array_map(): Argument #1 ($callback) must be a valid callback or null, " + reason);
-        }
-        private B1Callable mapCallback(B1RequestContext ctx,Object callback) {
-            if (callback == null) return null;
-            if (ctx.isCallable(callback)) return ctx.callable(callback);
-            Object target, method;
-            if (callback instanceof String || callback instanceof B1Bytes) {
-                String fn = callback.toString();
-                int separator = fn.indexOf("::");
-                if (separator < 0) throw invalidCallback(ctx,"function \"" + fn + "\" not found or invalid function name");
-                target = fn.substring(0,separator);
-                method = fn.substring(separator+2);
-            } else if (callback instanceof B1Array pair) {
-                if (pair.size() != 2) throw invalidCallback(ctx,"array callback must have exactly two members");
-                if (!pair.contains(0L) || !pair.contains(1L)) throw invalidCallback(ctx,"array callback has to contain indices 0 and 1");
-                target = pair.get(0L);
-                method = pair.get(1L);
-            } else throw invalidCallback(ctx,"no array or string given");
-            if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
-                throw invalidCallback(ctx,"first array member is not a valid class name or object");
-            if (!(method instanceof B1Bytes || method instanceof String))
-                throw invalidCallback(ctx,"second array member is not a valid method");
-            String owner = target instanceof B1Object obj ? ctx.typeName(obj) : target.toString();
-            ClassDef cls = findClass(ctx,ctx.folded(owner));
-            if (cls == null) throw invalidCallback(ctx,"class \"" + owner + "\" not found");
-            var fn = cls.method(ctx,ctx.folded(method.toString()));
-            if (fn == null) throw invalidCallback(ctx,"class " + cls.name() + " does not have a method \"" + method + "\"");
-            if (!ctx.callableFromScope(fn))
-                throw invalidCallback(ctx,"cannot access " + (fn.visibility == 2 ? "protected" : "private") + " method " + fn.display + "()");
-            if (!fn.isStatic && !(target instanceof B1Object)) throw invalidCallback(ctx,"non-static method " + fn.display + "() cannot be called statically");
-            return fn;
-        }
+    /** The interfaces PHP declares that B1 models (instanceof, interface_exists). */
+    static final Set<String> BUILTIN_INTERFACES = Set.of("traversable", "iterator", "iteratoraggregate", "arrayaccess",
+            "countable", "stringable", "throwable", "jsonserializable", "unitenum", "backedenum");
 
-        private B1Array map(B1RequestContext ctx,Object callback,Object first,Object[] args) {
-            var fn = mapCallback(ctx,callback);
-            var input = new B1Array[args == null ? 1 : args.length-1];
-            input[0] = array(ctx,first,2,"array","array");
-            int length = input[0].size();
-            for (int i = 1; i < input.length; i++) {
-                if (!(args[i+1] instanceof B1Array extra)) throw ctx.error("TypeError","array_map(): Argument #"
-                        + (i+2) + " must be of type array, " + ctx.argumentType(args[i+1]) + " given");
-                input[i] = extra;
-                length = Math.max(length,extra.size());
-            }
-            if (fn == null && input.length == 1) return (B1Array)B1Object.retain(input[0]);
-            for (var array : input) array.retain();
-            B1Object.retain(callback);
-            var out = new B1Array(length);
-            Throwable pending = null;
-            try {
-                for (int i = 0; i < length; i++) {
-                    Object value = mapRow(ctx,callback,fn,input,i);
-                    try {
-                        if (input.length == 1) out.put(ctx,input[0].keyAt(i),value);
-                        else out.append(ctx,value);
-                    } finally { B1Object.release(ctx,value); }
-                }
-            } catch (Throwable ex) { pending = ex; }
-            for (var array : input) {
-                try { array.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
-            }
-            try { B1Object.release(ctx,callback); } catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
-            if (pending != null) {
-                try { out.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
-                B1Thrown.propagate(pending);
-            }
-            return out;
+    /** Calls a PHP callable as an internal function does (array_map's callback, usort's comparison): the caller's
+     * frame is marked internal for the call. Arguments are borrowed; the result is owned. */
+    Object callInternal(Object callable, Object[] args) {
+        B1Callable fn = callable(callable);
+        B1Object self = receiver(callable);
+        return callInternal(fn, self, args, callable instanceof B1Closure closure ? closure : null);
+    }
+    Object callInternal(B1Callable fn, B1Object self, Object[] args) { return callInternal(fn, self, args, null); }
+    /** The closure a call made with no PHP frame (an output handler at the request's shutdown) binds. */
+    private B1Closure orphanClosure;
+    private Object callInternal(B1Callable fn, B1Object self, Object[] args, B1Closure closure) {
+        B1Frame caller = frame();
+        if (caller == null) {
+            orphanClosure = closure;
+            try { return callableResult(fn, self, args); }
+            finally { orphanClosure = null; }
         }
+        boolean previous = caller.internalCall;
+        caller.internalCall = true;
+        try {
+            if (closure != null) caller.nextClosure = closure;
+            return callableResult(fn, self, args);
+        } finally { caller.internalCall = previous; }
+    }
+    private Object callableResult(B1Callable fn, B1Object self, Object[] args) {
+        return switch (args.length) {
+            case 0 -> fn.invoke0(this, self);
+            case 1 -> fn.invoke1(this, self, args[0]);
+            case 2 -> fn.invoke2(this, self, args[0], args[1]);
+            default -> fn.invoke(this, self, args.clone());
+        };
+    }
 
-        private Object mapRow(B1RequestContext ctx,Object callback,B1Callable fn,B1Array[] input,int row) {
-            if (fn == null) {
-                var tuple = new B1Array(input.length);
-                for (var array : input) tuple.append(ctx,row < array.size() ? array.rawAt(row) : null);
-                return tuple;
-            }
-            B1Object receiver = ctx.receiver(callback);
-            B1Frame caller = ctx.frame();
-            boolean previous = caller.internalCall;
-            caller.internalCall = true;
-            try {
-                if (callback instanceof B1Closure closure) caller.nextClosure = closure;
-                if (input.length == 1) return fn.invoke1(ctx,receiver,fn.forwarded(ctx,input[0],row,0));
-                if (input.length == 2) return fn.invoke2(ctx,receiver,
-                        row < input[0].size() ? fn.forwarded(ctx,input[0],row,0) : null,
-                        row < input[1].size() ? fn.forwarded(ctx,input[1],row,1) : null);
-                Object[] values = new Object[input.length];
-                for (int i = 0; i < input.length; i++) {
-                    if (row < input[i].size()) values[i] = fn.forwarded(ctx,input[i],row,i);
-                }
-                return fn.invoke(ctx,receiver,values);
-            } finally { caller.internalCall = previous; }
+    /** $a == $b. */
+    boolean looseEquals(Object a, Object b) { return truth(compare(a, b, OP_EQ)); }
+    /**
+     * Calls a callback a builtin checked as from an internal function: its method and the object that binds
+     * (self), both resolved once when it was checked (zend_fcall_info_cache), whatever the calls do to the
+     * variables they came from.
+     */
+    Object callChecked(B1Callable fn, B1Object self, Object callback, Object[] args) {
+        return callInternal(fn, self, args, callback instanceof B1Closure closure ? closure : null);
+    }
+    /** Whether the calling scope may call the method (zend_is_callable's visibility check). */
+    boolean callableFromScopeOf(B1Callable fn) { return callableFromScope(fn); }
+
+    /** A class definition by folded name, or null. */
+    ClassDef classDefinition(String lower) { return findClass(this, lower); }
+    /** Whether the class (folded) implements the interface or is the class (B1 has no inheritance yet). */
+    boolean classImplements(String lowerClass, String lowerTarget) {
+        if (lowerClass.equals(lowerTarget)) return true;
+        if (B1Thrown.throwable(lowerClass)) return B1Thrown.subtype(lowerClass, lowerTarget);
+        ClassDef def = findClass(this, lowerClass);
+        return def != null && def.interfaces().contains(lowerTarget);
+    }
+    /** The php-cli defaults (main.c's INI entries, php_cli.c's overrides) of the settings B1 answers ini_get for. */
+    private static final Map<String, String> INI_DEFAULTS = Map.ofEntries(
+            Map.entry("display_errors", "1"), Map.entry("memory_limit", "128M"), Map.entry("max_execution_time", "0"),
+            Map.entry("default_charset", "UTF-8"), Map.entry("precision", "14"), Map.entry("serialize_precision", "-1"),
+            Map.entry("html_errors", "0"), Map.entry("implicit_flush", "1"), Map.entry("output_buffering", "0"),
+            Map.entry("date.timezone", ""), Map.entry("max_input_time", "-1"), Map.entry("upload_max_filesize", "2M"),
+            Map.entry("post_max_size", "8M"), Map.entry("file_uploads", "1"), Map.entry("allow_url_fopen", "1"),
+            Map.entry("pcre.backtrack_limit", "1000000"), Map.entry("pcre.recursion_limit", "100000"),
+            Map.entry("pcre.jit", "1"));
+    private Map<String, String> ini;
+    /** ini_get(): the request's value, false for a setting PHP doesn't have; B1 stops on one it doesn't model. */
+    Object iniGet(String name) {
+        String value = ini != null && ini.containsKey(name) ? ini.get(name) : INI_DEFAULTS.get(name);
+        if (value == null) throw unsupported("ini_get(\"" + name + "\")");
+        return B1Bytes.ofUtf8(value);
+    }
+    /** ini_set(): the old value; B1 stops on a setting it doesn't model or whose change it would not apply. */
+    Object iniSet(String name, String value) {
+        Object old = iniGet(name);
+        // the settings whose change B1 does not need to apply (it enforces no limits and sends no headers)
+        if (!Set.of("memory_limit", "max_execution_time", "html_errors", "default_charset", "implicit_flush",
+                "max_input_time", "upload_max_filesize", "post_max_size").contains(name))
+            throw unsupported("ini_set(\"" + name + "\")");
+        // B1 enforces no memory limit: a raised one (wp_raise_memory_limit) changes nothing, a lowered one would
+        // end the script where PHP does
+        if (name.equals("memory_limit") && iniBytes(value) != -1
+                && (iniBytes(old.toString()) == -1 || iniBytes(value) < iniBytes(old.toString())))
+            throw unsupported("ini_set(\"memory_limit\") below the current limit");
+        if (ini == null) ini = new HashMap<>();
+        ini.put(name, value);
+        return old;
+    }
+    /** zend_atol of a size setting ("128M", "2G", "512K", bytes); -1 is unlimited. */
+    private static long iniBytes(String value) {
+        String v = value.trim();
+        if (v.equals("-1")) return -1;
+        long factor = 1;
+        char unit = v.isEmpty() ? ' ' : Character.toUpperCase(v.charAt(v.length() - 1));
+        if (unit == 'K' || unit == 'M' || unit == 'G') {
+            factor = unit == 'K' ? 1L << 10 : unit == 'M' ? 1L << 20 : 1L << 30;
+            v = v.substring(0, v.length() - 1).trim();
         }
-        @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) {
-            required(ctx,a,1);
-            if (name.equals("var_dump")) {
-                var dump = new B1Dump(ctx);
-                dump.value(a,0);
-                dump.value(b,0);
-                return null;
-            }
-            if (name.equals("array_map")) return map(ctx,a,b,null);
-            if (name.equals("implode")) return implode(ctx,a,b);
-            if (name.equals("intval")) {
-                long base = ctx.integral(b,"intval()",2,"base");
-                if (base != 10 && (a instanceof String || a instanceof B1Bytes))
-                    return pl.codeloom.php.ir.PhpNumericString.parseBase(B1Bytes.bytes(a),(int)base);
-                return ctx.castLong(a);
-            }
-            if (name.equals("ksort")) { long flags = ctx.integral(b,"ksort()",2,"flags"); ((B1Ref)a).writable(ctx).sortKeys(ctx,flags); return true; }
-            if (name.equals("array_unshift")) {
-                B1Ref ref = (B1Ref)a;
-                array(ctx,ref.get(),1,"array","array");
-                return ref.writable(ctx).unshift(ctx,b);
-            }
-            if (name.equals("str_repeat")) {
-                byte[] part = stringParam(ctx,a);
-                int times = Math.toIntExact(ctx.integral(b,"str_repeat()",2,"times"));
-                if (times < 0) throw ctx.error("ValueError","str_repeat(): Argument #2 ($times) must be greater than or equal to 0");
-                byte[] bytes = new byte[Math.multiplyExact(part.length,times)];
-                for (int i = 0; i < bytes.length; i += part.length) System.arraycopy(part,0,bytes,i,part.length);
-                return B1Bytes.of(bytes);
-            }
-            if (name.equals("array_key_exists")) {
-                B1Array array = array(ctx,b,2,"array","array");
-                if (a instanceof B1Array || a instanceof B1Object || a instanceof B1Closure)
-                    throw ctx.error("TypeError","Cannot access offset of type " + ctx.typeName(a) + " on array");
-                if (a == null) ctx.diagnostic("Deprecated","Using null as the key parameter for array_key_exists() is deprecated, use an empty string instead");
-                return array.contains(a);
-            }
-            if (name.equals("array_slice")) return slice(ctx,a,b,null,false);
-            if (name.equals("max") || name.equals("min")) return extreme(ctx,a,b,null);
-            if (name.equals("define")) return define(ctx,a,b,OMITTED);
-            if (name.equals("sprintf")) return sprintf(ctx,a,b,1);
-            if (name.equals("count") || name.equals("sizeof")) {
-                B1Array array = array(ctx,a,1,"value","Countable|array");
-                long mode = ctx.integral(b,name + "()",2,"mode");
-                if (mode == 0) return (long)array.size();
-                if (mode == 1) return recursiveSize(array);
-                throw ctx.error("ValueError","count(): Argument #2 ($mode) must be either COUNT_NORMAL or COUNT_RECURSIVE");
-            }
-            throw arityError(ctx,2);
-        }
-        private static long recursiveSize(B1Array array) {
-            long size = array.size();
-            for (int i = 0; i < array.size(); i++)
-                if (array.valueAt(i) instanceof B1Array nested) size += recursiveSize(nested);
-            return size;
-        }
-        private double floatParam(B1RequestContext ctx,Object value,int index,String param) {
-            if (value instanceof Double d) return d;
-            if (value instanceof Long n) return n;
-            Object coerced = ctx.strict() ? null : value instanceof Boolean flag ? (flag ? 1.0 : 0.0)
-                    : value instanceof B1Bytes || value instanceof String ? pl.codeloom.php.ir.PhpNumericString.parse(B1Bytes.bytes(value),false) : null;
-            if (value == null && !ctx.strict()) {
-                ctx.diagnostic("Deprecated",name + "(): Passing null to parameter #" + index + " ($" + param + ") of type float is deprecated");
-                return 0;
-            }
-            if (coerced instanceof Number n) return n.doubleValue();
-            throw badType(ctx,value,index,"float");
-        }
-        /** max()/min(): zend_compare keeps the first of equal candidates. A second argument (null included)
-         * compares the arguments; only a single argument is the array of candidates. */
-        private Object extreme(B1RequestContext ctx,Object first,Object second,Object[] all) {
-            boolean max = name.equals("max");
-            Object best;
-            if (all == null && second == OMITTED) {
-                if (!(first instanceof B1Array values)) throw badType(ctx,first,1,"array");
-                if (values.size() == 0) throw ctx.error("ValueError",name + "(): Argument #1 ($value) must contain at least one element");
-                best = values.valueAt(0);
-                for (int i = 1; i < values.size(); i++) {
-                    int cmp = ctx.order(values.valueAt(i),best);
-                    if (max ? cmp > 0 : cmp < 0) best = values.valueAt(i);
-                }
-            } else if (all == null) {
-                // PHP 8.5's two-argument path: min() returns the right operand of equal ones, max() the left.
-                best = max ? (ctx.order(second,first) > 0 ? second : first) : (ctx.order(first,second) < 0 ? first : second);
-            } else {
-                best = all[0];
-                for (int i = 1; i < all.length; i++) {
-                    int cmp = ctx.order(all[i],best);
-                    if (max ? cmp > 0 : cmp < 0) best = all[i];
-                }
-            }
-            return B1Object.retain(best);
-        }
-        private B1Array fill(B1RequestContext ctx,Object start,Object count,Object value) {
-            long first = ctx.integral(start,"array_fill()",1,"start_index");
-            long n = ctx.integral(count,"array_fill()",2,"count");
-            if (n < 0) throw ctx.error("ValueError","array_fill(): Argument #2 ($count) must be greater than or equal to 0");
-            if (n >= Integer.MAX_VALUE) throw ctx.error("ValueError","array_fill(): Argument #2 ($count) is too large");
-            // PHP 8 numbers the keys on from start_index, negative or not; past PHP_INT_MAX the next key is occupied.
-            if (n > 0 && first > Long.MAX_VALUE - (n - 1)) throw ctx.error("Error",B1Array.OCCUPIED);
-            B1Array result = new B1Array((int)n);
-            for (long i = 0; i < n; i++) {
-                if (first == 0) result.append(ctx,value);
-                else result.put(ctx,i == 0 ? first : first + i,value);
-            }
-            return result;
-        }
-        /** define(string $constant_name, mixed $value, bool $case_insensitive = false): parameters, then the body. */
-        private Object define(B1RequestContext ctx,Object name,Object value,Object caseInsensitive) {
-            String constant = B1Bytes.of(stringParam(ctx,name)).toString();
-            boolean ci = caseInsensitive != OMITTED && boolParam(ctx,caseInsensitive,3);
-            return ctx.define(constant,value,ci);
-        }
-        private boolean boolParam(B1RequestContext ctx,Object value,int index) {
-            if (value instanceof Boolean flag) return flag;
-            if (ctx.strict() || value instanceof B1Array || value instanceof B1Object || value instanceof B1Closure)
-                throw badType(ctx,value,index,"bool");
-            if (value == null) {
-                ctx.diagnostic("Deprecated",name + "(): Passing null to parameter #" + index + " ($" + locals[index-1] + ") of type bool is deprecated");
-                return false;
-            }
-            return truth(value);
-        }
-        /** sprintf with no or one value: the arity-specialized B1Sprintf entries allocate no argument array (B1-06). */
-        private B1Bytes sprintf(B1RequestContext ctx,Object format,Object value,int count) {
-            if (format == OMITTED) throw arityError(ctx,0);
-            byte[] pattern = stringParam(ctx,format);
-            return B1Bytes.of(count == 0 ? B1Sprintf.format(ctx,pattern) : B1Sprintf.format(ctx,pattern,value));
-        }
-        private B1Bytes format(B1RequestContext ctx,Object format,Object[] values) {
-            if (format == OMITTED) throw arityError(ctx,0);
-            return B1Bytes.of(B1Sprintf.format(ctx,stringParam(ctx,format),values));
-        }
-        private B1Array array(B1RequestContext ctx, Object value, int index, String param, String type) {
-            if (value instanceof B1Array array) return array;
-            throw ctx.error("TypeError",name + "(): Argument #" + index + " ($" + param + ") must be of type " +
-                    type + ", " + ctx.argumentType(value) + " given");
-        }
-        private B1Array slice(B1RequestContext ctx,Object value,Object offset,Object length,Object preserve) {
-            required(ctx,value,1); required(ctx,offset,2);
-            B1Array array = array(ctx,value,1,"array","array");
-            long start = ctx.integral(offset,"array_slice()",2,"offset");
-            long size = length == null || length == OMITTED ? Long.MAX_VALUE : ctx.integral(length,"array_slice()",3,"length","?int");
-            if (preserve instanceof B1Array || preserve instanceof B1Object || preserve instanceof B1Closure)
-                throw badType(ctx,preserve,4,"bool");
-            if (preserve == null) ctx.diagnostic("Deprecated","array_slice(): Passing null to parameter #4 ($preserve_keys) of type bool is deprecated");
-            return array.slice(ctx,start,size,preserve != OMITTED && truth(preserve));
-        }
-        @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
-            if (name.equals("var_dump") && args.length > 0) {
-                var dump = new B1Dump(ctx);
-                for (var value : args) dump.value(value,0);
-                return null;
-            }
-            if (name.equals("array_map") && args.length > 2) return map(ctx,args[0],args[1],args);
-            if (name.equals("array_fill") && args.length == 3) return fill(ctx,args[0],args[1],args[2]);
-            if (name.equals("define") && args.length == 3) { required(ctx,args[0],1); required(ctx,args[1],2); return define(ctx,args[0],args[1],args[2]); }
-            if ((name.equals("max") || name.equals("min")) && args.length > 2) return extreme(ctx,args[0],args[1],args);
-            if (name.equals("sprintf") && args.length > 2) return format(ctx,args[0],java.util.Arrays.copyOfRange(args,1,args.length));
-            if (name.equals("str_replace") && args.length == 3) {
-                byte[] search = ctx.stringBytes(args[0]), replacement = ctx.stringBytes(args[1]);
-                if (args[2] instanceof B1Bytes text && search.length > 0) return text.replace(search,replacement);
-                byte[] subject = ctx.stringBytes(args[2]);
-                var out = new java.io.ByteArrayOutputStream();
-                for (int i = 0; i < subject.length;) {
-                    if (search.length > 0 && i <= subject.length - search.length &&
-                            Arrays.equals(search,0,search.length,subject,i,i + search.length)) {
-                        out.writeBytes(replacement); i += search.length;
-                    } else out.write(subject[i++]);
-                }
-                return B1Bytes.of(out.toByteArray());
-            }
-            if (args.length == 1) return invoke1(ctx, self, args[0]);
-            if (args.length == 2) return invoke2(ctx, self, args[0], args[1]);
-            if (name.equals("array_slice") && (args.length == 3 || args.length == 4))
-                return slice(ctx,args[0],args[1],args[2],args.length == 4 ? args[3] : false);
-            throw arityError(ctx,args.length);
-        }
+        Number n = pl.codeloom.php.ir.PhpNumericString.parse(v.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), true);
+        return n == null ? 0 : n.longValue() * factor;
     }
 
     public Object forward(Object value, Object source, Object offsetValue, Object lengthValue,boolean sliced) {
@@ -660,13 +332,23 @@ public final class B1RequestContext {
                 return closure.body.callSlice(this, closure.self, args, start, count);
             }
             if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
-                Object receiver = pair.get(0L);
+                // as stored: an object reached through a reference ([&$obj, 'method']) takes forwardSlow
+                Object receiver = pair.rawGet(0L);
                 if (receiver instanceof B1Object obj)
                     return resolve(obj, name.symbolKey(), name.toString(), name.symbol(this)).callSlice(this, obj, args, start, count);
                 if (receiver instanceof B1Bytes) return callable(pair).callSlice(this, null, args, start, count);
             }
         }
         return forwardSlow(value, source, offsetValue, lengthValue, sliced);
+    }
+    /**
+     * The object of a [&$obj, 'method'] callable (its first element a reference), counted for the call as
+     * ZEND_INIT_USER_CALL holds $this (ZEND_CALL_RELEASE_THIS): clearing $obj meanwhile destroys nothing in use. Null
+     * for any other callable, whose object its callable value holds.
+     */
+    private B1Object referencedReceiver(Object value, B1Object self) {
+        return self != null && value instanceof B1Array pair && pair.rawGet(0L) instanceof B1Ref
+                ? (B1Object) B1Object.retain(self) : null;
     }
     private Object forwardSlow(Object value, Object source, Object offsetValue, Object lengthValue,boolean sliced) {
         if (!(source instanceof B1Array args)) throw error("TypeError",(sliced ? "array_slice(): Argument #1 ($array)" :
@@ -675,6 +357,17 @@ public final class B1RequestContext {
         int count = args.sliceLength(start,lengthValue == null ? Long.MAX_VALUE : integral(lengthValue,"array_slice()",3,"length","?int"));
         B1Callable target = callable(value);
         B1Object self = receiver(value);
+        B1Object held = referencedReceiver(value, self);
+        if (held == null) return forwardCall(target, self, value, args, start, count);
+        Object result = null;
+        Throwable pending = null;
+        try { result = forwardCall(target, self, value, args, start, count); }
+        catch (Throwable ex) { pending = ex; }
+        pending = B1Thrown.released(this, held, pending);
+        if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
+        return result;
+    }
+    private Object forwardCall(B1Callable target, B1Object self, Object value, B1Array args, int start, int count) {
         if (value instanceof B1Closure closure) frame().nextClosure = closure;
         if (!args.packed()) {
             for (int i = start; i < start + count; i++) {
@@ -1096,6 +789,20 @@ public final class B1RequestContext {
         }
         return pending;
     }
+    /**
+     * The shutdown's objects made after its destructor phase (by an output handler) and still alive: marked
+     * destructed without their destructors, which php-src never calls for them.
+     */
+    private Throwable abandonDestructors(Throwable pending) {
+        boolean aborted = abortDestructors;
+        abortDestructors = true;
+        try {
+            while (!destructibles.isEmpty()) {
+                try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
+            }
+        } finally { abortDestructors = aborted; }
+        return pending;
+    }
     /** Releases the defined constants, including any a destructor defines meanwhile. */
     private Throwable dropConstants(Map<String,Object> table,Throwable pending) {
         while (!table.isEmpty()) {
@@ -1113,7 +820,8 @@ public final class B1RequestContext {
         if (value instanceof B1Object || value instanceof B1Closure) throw unsupported("object constants");
         Object stored = value instanceof B1Array array
                 ? array.constantCopy(this,Collections.newSetFromMap(new IdentityHashMap<>())) : value;
-        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)) {
+        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
+                || pl.codeloom.php.core.CoreConstants.value(name) != null) {
             diagnostic("Warning","Constant " + name + " already defined, this will be an error in PHP 9");
             return false;
         }
@@ -1124,7 +832,8 @@ public final class B1RequestContext {
     /** defined(): a lookup strips one leading backslash, as zend_get_constant_ex does. */
     boolean defined(String name) {
         if (name.startsWith("\\")) name = name.substring(1);
-        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)) return true;
+        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
+                || pl.codeloom.php.core.CoreConstants.value(name) != null) return true;
         if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(name)) throw unsupported("defined() of the engine constant " + name);
         return false;
     }
@@ -1149,8 +858,34 @@ public final class B1RequestContext {
     /** A constant this request defined. PHP's own constants are resolved when lowering, or not at all. */
     public Object constant(String name) {
         Object value = constants.get(name);
-        if (value == null && !constants.containsKey(name)) throw unsupported("the undefined (or engine) constant " + name);
+        if (value == null && !constants.containsKey(name)) {
+            Object engine = engineConstant(name);
+            if (engine != null) return engine;
+            throw unsupported("the undefined (or engine) constant " + name);
+        }
         return value;
+    }
+    /** A predefined constant of the shared table (CoreConstants) as a B1 value, or null. */
+    static Object engineConstant(String name) {
+        Object value = pl.codeloom.php.core.CoreConstants.value(name);
+        return value instanceof String text ? B1Bytes.ofUtf8(text) : value;
+    }
+    /** constant(): a user constant, a predefined one, or the Error PHP throws for an undefined name. */
+    Object constantByName(String name) {
+        if (name.contains("::")) throw unsupported("constant() of a class constant");
+        String lookup = name.startsWith("\\") ? name.substring(1) : name;
+        Object value = constants.get(lookup);
+        if (value != null || constants.containsKey(lookup)) return B1Object.retain(value);
+        Object engine = engineConstant(lookup);
+        if (engine != null) return engine;
+        switch (pl.codeloom.php.ir.AsciiCase.lower(lookup)) {
+            case "true": return Boolean.TRUE;
+            case "false": return Boolean.FALSE;
+            case "null": return null;
+            default: break;
+        }
+        if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(lookup)) throw unsupported("constant() of the engine constant " + lookup);
+        throw error("Error", "Undefined constant \"" + name + "\"");
     }
 
     // Host embedding: a benchmark or test drives linked PHP code without the CLI script lifecycle.
@@ -1465,6 +1200,7 @@ public final class B1RequestContext {
             f.closure = caller.nextClosure;
             caller.nextClosure = null;
         } else if (currentFiber != null) f.closure = currentFiber.entryClosure();
+        else if (orphanClosure != null) { f.closure = orphanClosure; orphanClosure = null; }
         current = f;
         return f;
     }
@@ -1481,6 +1217,7 @@ public final class B1RequestContext {
             if (fn.evalBody) frame.attachEval(this, frame.caller);
         }
         if (frame.caller == null && currentFiber != null) frame.closure = currentFiber.entryClosure();
+        else if (frame.caller == null && orphanClosure != null) { frame.closure = orphanClosure; orphanClosure = null; }
         return frame;
     }
     void pop(B1Frame f) {
@@ -1539,38 +1276,43 @@ public final class B1RequestContext {
         return slot;
     }
 
-    /** Copy initialized data into an immutable image, rejecting objects and PHP aliases. */
+    /**
+     * Copy initialized data into an immutable image, rejecting objects and PHP aliases, with what the script set
+     * in the builtins (error_reporting(), the timezone, ini_set(), ...; no output buffer may be open).
+     */
     public B1Snapshot freezePureData() {
-        return B1Snapshot.capture(globals,staticProperties,staticVariables,unboundStatics,constants,included);
+        Map<String,String> iniValues = ini == null ? Map.of() : Map.copyOf(ini);
+        B1Snapshot.Settings settings = new B1Snapshot.Settings(builtins.baseline(), iniValues, exceptionHandler);
+        return B1Snapshot.capture(globals,staticProperties,staticVariables,unboundStatics,constants,included,settings);
     }
-    /** Replace this idle request's data. Class and function definitions are linked by the request. */
+    /**
+     * Replace this idle request's data. Class and function definitions are linked by the request. The request that
+     * ran ends first as {@link #shutdown} ends one, against its own data: its destructors and its output buffers'
+     * handlers (php_output_end_all) see its globals, statics and constants, which are freed after them. Only then is
+     * the snapshot's data published, and every per-request builtin setting starts from the snapshot's: nothing the
+     * previous request did or set (json_last_error(), ini_set(), headers_sent(), ...) reaches the next.
+     */
     public void restoreFrom(B1Snapshot snapshot) {
         if (current != null || leaf != null) throw new IllegalStateException("Cannot restore during PHP execution");
-        var nextGlobals = new LinkedHashMap<String,B1Ref>();
-        var nextStatics = new LinkedHashMap<String,B1Ref>();
+        Throwable pending = endRequest();
+        abortDestructors = false;
+        globalSitesOff = false;
+        LinkedHashMap<String,B1Ref> nextGlobals = new LinkedHashMap<>();
+        LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();
         classes.forEach((name,cls) -> initializeStatics(nextStatics,name,cls));
         snapshot.restore(this,nextGlobals,nextStatics);
-        var oldGlobals = globals;
-        var oldStatics = staticProperties;
-        var oldConstants = constants;
-        var oldStaticVariables = new ArrayList<>(staticVariables.values());
         globals = nextGlobals;
         globalVersion++;
         staticProperties = nextStatics;
-        staticVariables.clear();
         unboundStatics = new HashMap<>(snapshot.staticVariables());
         constants = new HashMap<>(snapshot.constants());
         included.clear();
         included.addAll(snapshot.included());
-        Throwable pending = null;
-        for (var slots : List.of(oldGlobals,oldStatics)) for (var old : slots.values()) {
-            if (old == null) continue;
-            try { old.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
-        }
-        for (var slots : oldStaticVariables) for (var old : slots.values()) {
-            try { old.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
-        }
-        pending = dropConstants(oldConstants,pending);
+        B1Snapshot.Settings settings = snapshot.settings();
+        builtins.restore(settings.builtins());
+        ini = settings.ini().isEmpty() ? null : new HashMap<>(settings.ini());
+        exceptionHandler = settings.exceptionHandler();
+        outputStarted = false;
         B1Thrown.propagate(pending);
     }
     boolean strict() {
@@ -1584,9 +1326,19 @@ public final class B1RequestContext {
     }
 
     public void echo(Object value) {
-        try { output.write(stringBytes(value)); }
+        byte[] bytes = stringBytes(value);
+        if (!builtins.buffers.isEmpty()) { B1OutputBuiltins.buffer(this, bytes); return; }
+        write(bytes);
+    }
+    /** Bytes for the SAPI (past every output buffer). */
+    void write(byte[] bytes) {
+        if (bytes.length != 0) outputStarted = true;
+        try { output.write(bytes); }
         catch (IOException ex) { throw new UncheckedIOException(ex); }
     }
+    private boolean outputStarted;
+    /** headers_sent() under php-cli: output has reached the SAPI. */
+    boolean outputStarted() { return outputStarted; }
     public B1Thrown compileError(String type,byte[] message,String file,int line) {
         B1Thrown result = error(type,"");
         result.exception.write(this,"message",B1Bytes.of(message));
@@ -1615,9 +1367,11 @@ public final class B1RequestContext {
     }
 
     void diagnostic(String level, String message) {
-        if (!displayErrors) return;
+        if (!displayErrors || (builtins.errorReporting & ErrorLevels.ofLabel(level)) == 0) return;
         B1Frame at = frame();
-        echo("\n" + level + ": " + message + " in " + at.file + " on line " + at.line + "\n");
+        // no PHP code runs (the request's shutdown, a restore): php_error_cb's "Unknown" and line 0
+        echo("\n" + level + ": " + message + " in " + (at == null ? "Unknown" : at.file) + " on line "
+                + (at == null ? 0 : at.line) + "\n");
     }
 
     /** isset/?? on $recv->name at a call site. */
@@ -1821,6 +1575,22 @@ public final class B1RequestContext {
     }
 
     public void shutdown() {
+        Throwable pending = endRequest();
+        builtins.close();
+        for (B1FiberThread worker : fiberThreads) worker.retire();
+        for (B1FiberThread worker : fiberThreads) worker.join();
+        idleFibers.clear();
+        fiberThreads.clear();
+        if (current != null || leaf != null || fastDepth != 0 || liveDestructibleCount() != 0) throw new IllegalStateException("incomplete PHP shutdown");
+        B1Thrown.propagate(pending);
+    }
+
+    /**
+     * php_request_shutdown of the request that ran, up to the executor's end: its destructors while its globals are
+     * there (zend_call_destructors), its output buffers (php_output_end_all), then its globals, statics, static
+     * variables and constants freed, its cycles collected and what is left destructed. Returns the throw to raise.
+     */
+    private Throwable endRequest() {
         globalSitesOff = true;
         globalVersion++;
         Throwable pending = null;
@@ -1829,12 +1599,17 @@ public final class B1RequestContext {
                     slot -> !slot.reference() && slot.get() instanceof B1Object obj && obj.uniquelyHeld(),
                     key -> shutdownStep(() -> globals.remove(key).unbind(this)), destructibles, obj -> shutdownStep(() -> obj.destruct(this)));
         } catch (Throwable ex) { abortDestructors = true; pending = ex; }
+        // php_request_shutdown: zend_call_destructors above, then php_output_end_all while the globals, statics and
+        // constants are still there. An object a handler makes and leaves in one of them is never destructed:
+        // zend_deactivate frees it with the executor off (EG(active)), so no PHP code runs for it.
+        try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
+        pending = abandonDestructors(pending);
         while (!globals.isEmpty()) {
-            var slot = globals.pollLastEntry().getValue();
+            B1Ref slot = globals.pollLastEntry().getValue();
             if (slot == null) continue;
             try { slot.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
         }
-        for (var slot : staticProperties.values()) {
+        for (B1Ref slot : staticProperties.values()) {
             try { slot.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
         }
         staticProperties.clear();
@@ -1845,11 +1620,6 @@ public final class B1RequestContext {
         while (!destructibles.isEmpty()) {
             try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
         }
-        for (var worker : fiberThreads) worker.retire();
-        for (var worker : fiberThreads) worker.join();
-        idleFibers.clear();
-        fiberThreads.clear();
-        if (current != null || leaf != null || fastDepth != 0 || liveDestructibleCount() != 0) throw new IllegalStateException("incomplete PHP shutdown");
-        B1Thrown.propagate(pending);
+        return pending;
     }
 }

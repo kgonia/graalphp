@@ -1,8 +1,14 @@
 package pl.codeloom.php.builtins;
 
+import pl.codeloom.php.core.CoreConstants;
+
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.Bcrypt;
+import pl.codeloom.php.core.CryptDes;
+import pl.codeloom.php.core.CryptSha;
+import pl.codeloom.php.core.CryptMd5;
 import pl.codeloom.php.runtime.ArrayKey;
 import pl.codeloom.php.runtime.Convert;
 import pl.codeloom.php.runtime.PhpArray;
@@ -27,7 +33,7 @@ final class PasswordFunctions {
     }
 
     /** PHP_PASSWORD_BCRYPT_COST. */
-    static final long BCRYPT_DEFAULT_COST = 12;
+    static final long BCRYPT_DEFAULT_COST = CoreConstants.BCRYPT_DEFAULT_COST;
 
     static void register(Registry r) {
         r.fn("password_hash", PasswordFunctions::hash);
@@ -176,7 +182,7 @@ final class PasswordFunctions {
     }
 
     /** PHP_MAX_SALT_LEN, CRYPT_SALT_LENGTH. */
-    static final long MAX_SALT_LEN = 123;
+    static final long MAX_SALT_LEN = CoreConstants.CRYPT_SALT_LENGTH;
 
     /** crypt(): the salt is at most PHP_MAX_SALT_LEN (123) bytes; a failure is "*0", or "*1" for a "*0" salt. */
     @TruffleBoundary

@@ -325,9 +325,13 @@ public final class PhpIrLowerer {
         arrayAccess.put("offsetGet",1);
         arrayAccess.put("offsetSet",2);
         arrayAccess.put("offsetUnset",1);
+        // json_encode's interface (the shared JsonCore calls jsonSerialize())
+        java.util.Map<String,Integer> jsonSerializable = new java.util.LinkedHashMap<>();
+        jsonSerializable.put("jsonSerialize",0);
         java.util.Map<String,java.util.Map<String,Integer>> all = new java.util.LinkedHashMap<>();
         all.put("iterator",java.util.Collections.unmodifiableMap(iterator));
         all.put("arrayaccess",java.util.Collections.unmodifiableMap(arrayAccess));
+        all.put("jsonserializable",java.util.Collections.unmodifiableMap(jsonSerializable));
         INTERFACE_METHODS = java.util.Collections.unmodifiableMap(all);
     }
 
@@ -705,9 +709,10 @@ public final class PhpIrLowerer {
                     check(types.size() == 1, handler, "several types");
                     check(handler.node("var") != null, handler, "no variable");
                     String type = className(node(types.child(0)));
-                    // ArithmeticError (B1 raises it for negative shifts) is caught at the B1 level only.
+                    // ArithmeticError (B1 raises it for negative shifts) and JsonException (the shared JsonCore's) are
+                    // caught at the B1 level only.
                     if (!(Set.of("exception", "throwable", "error", "typeerror", "argumentcounterror","divisionbyzeroerror","parseerror","compileerror","valueerror","fibererror","closedgeneratorexception").contains(AsciiCase.lower(type))
-                            || extended && AsciiCase.lower(type).equals("arithmeticerror"))) throw unsupported(handler, "class", type);
+                            || extended && Set.of("arithmeticerror", "jsonexception").contains(AsciiCase.lower(type)))) throw unsupported(handler, "class", type);
                     protectedBody = List.of(new TryCatch(labels++, at(n), protectedBody, type,
                             local(name(handler.node("var"))), statements(handler.node("stmts"))));
                 }
@@ -844,6 +849,10 @@ public final class PhpIrLowerer {
                         String constant = n.text("name");
                         if (constant.startsWith("\\")) constant = constant.substring(1);
                         check(!constant.contains("\\"), n, "namespaced");
+                        // B1 level only: PHP's predefined constants of the shared table fold as Truffle's translator
+                        // folds them (CoreConstants); the others PHP may define are still declined.
+                        Object engine = pl.codeloom.php.core.CoreConstants.value(constant);
+                        if (engine != null) yield new Literal(engine);
                         if (builtinConstant(constant)) throw unsupported(n, "engine constant", constant);
                         yield new Constant(constant);
                     }

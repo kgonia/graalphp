@@ -1,0 +1,257 @@
+match: 1
+m: array (
+  0 => '12-34',
+  1 => '12',
+  2 => '34',
+)
+offset: 1
+m: array (
+  0 => 
+  array (
+    0 => '12-34',
+    1 => 4,
+  ),
+  1 => 
+  array (
+    0 => '12',
+    1 => 4,
+  ),
+  2 => 
+  array (
+    0 => '34',
+    1 => 7,
+  ),
+)
+named: 1
+m: array (
+  0 => '2026-11',
+  'year' => '2026',
+  1 => '2026',
+  'month' => '11',
+  2 => '11',
+)
+unmatched: 1
+m: array (
+  0 => 'ac',
+  1 => 'a',
+  2 => '',
+  3 => 'c',
+)
+unmatched-null: 1
+m: array (
+  0 => 'ac',
+  1 => 'a',
+  2 => NULL,
+  3 => 'c',
+)
+nomatch: 0
+m: array (
+)
+neg-offset: 1
+m: array (
+  0 => 
+  array (
+    0 => 'b',
+    1 => 3,
+  ),
+)
+all: 3
+m: array (
+  0 => 
+  array (
+    0 => 'a1',
+    1 => 'b2',
+    2 => 'c3',
+  ),
+  1 => 
+  array (
+    0 => 'a',
+    1 => 'b',
+    2 => 'c',
+  ),
+  2 => 
+  array (
+    0 => '1',
+    1 => '2',
+    2 => '3',
+  ),
+)
+all-set: 3
+m: array (
+  0 => 
+  array (
+    0 => 'a1',
+    1 => 'a',
+    2 => '1',
+  ),
+  1 => 
+  array (
+    0 => 'b2',
+    1 => 'b',
+    2 => '2',
+  ),
+  2 => 
+  array (
+    0 => 'c3',
+    1 => 'c',
+    2 => '3',
+  ),
+)
+all-named: 2
+m: array (
+  0 => 
+  array (
+    0 => 'a1',
+    1 => 'b2',
+  ),
+  'l' => 
+  array (
+    0 => 'a',
+    1 => 'b',
+  ),
+  1 => 
+  array (
+    0 => 'a',
+    1 => 'b',
+  ),
+  'd' => 
+  array (
+    0 => '1',
+    1 => '2',
+  ),
+  2 => 
+  array (
+    0 => '1',
+    1 => '2',
+  ),
+)
+all-empty: 4
+m: array (
+  0 => 
+  array (
+    0 => '',
+    1 => 'x',
+    2 => '',
+    3 => '',
+  ),
+)
+utf8: 6
+m: array (
+  0 => 
+  array (
+    0 => 'z',
+    1 => 'a',
+    2 => 'ż',
+    3 => 'ó',
+    4 => 'ł',
+    5 => 'ć',
+  ),
+)
+mark: 1
+m: array (
+  0 => 'b',
+  'MARK' => 'second',
+)
+replace: 'world hello!hello world'
+replace-arr: 'cccc'
+replace-short: 'x'
+replace-subjects: array (
+  'k' => 'a#',
+  5 => 'b##',
+  6 => 'none',
+)
+replace-limit: 'f00 boo'
+count: 2
+replace-empty: '-a-b-c-'
+replace-escape: 'a\\b $0c'
+filter: array (
+  0 => 'a#',
+  2 => 'c#',
+)
+filter-str: NULL
+callback: 'a2 b40 c600'
+count: 3
+callback-named: 'A1-B2'
+callback-array: 'Abc <12> dEf <3>'
+count: 4
+callback-array-subjects: array (
+  'x' => 'aBc',
+  'y' => 'BBB',
+)
+TypeError: 'preg_replace_callback_array(): Argument #1 ($pattern) must contain only string patterns as keys'
+TypeError: 'preg_replace_callback_array(): Argument #1 ($pattern) must contain only valid callbacks'
+TypeError: 'preg_replace(): Argument #1 ($pattern) must be of type array when argument #2 ($replacement) is an array, string given'
+split: array (
+  0 => 'a',
+  1 => 'b',
+  2 => 'c',
+  3 => 'd',
+)
+split-limit: array (
+  0 => 'a',
+  1 => 'b,c,d',
+)
+split-noempty: array (
+  0 => 'a',
+  1 => 'b',
+  2 => 'c',
+)
+split-delim: array (
+  0 => 'a',
+  1 => '-',
+  2 => 'b',
+  3 => '-',
+  4 => 'c',
+)
+split-offset: array (
+  0 => 
+  array (
+    0 => 'ab',
+    1 => 0,
+  ),
+  1 => 
+  array (
+    0 => 'cd',
+    1 => 3,
+  ),
+)
+quote: 'Hello\\.World\\?\\(1\\+1\\=2\\) \\#\\/'
+quote-nul: '615c30303062'
+grep: array (
+  0 => '1',
+  'x' => '22',
+)
+grep-invert: array (
+  1 => 'a',
+  2 => '3b',
+)
+bad: false
+last: 1
+last-msg: 'Internal error'
+backtrack: false
+last: 2
+last-msg: 'Backtrack limit exhausted'
+bad-utf8: false
+last: 4
+last-msg: 'Malformed UTF-8 characters, possibly incorrectly encoded'
+ok: 1
+last: 0
+constants: array (
+  0 => 1,
+  1 => 2,
+  2 => 256,
+  3 => 512,
+  4 => 1,
+  5 => 2,
+  6 => 4,
+  7 => 1,
+  8 => 0,
+  9 => 1,
+  10 => 2,
+  11 => 3,
+  12 => 4,
+  13 => 5,
+  14 => 6,
+)
+1,234,567
+a|b|c

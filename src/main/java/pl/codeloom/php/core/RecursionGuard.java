@@ -1,9 +1,8 @@
-package pl.codeloom.php.builtins;
-
-import pl.codeloom.php.runtime.PhpArray;
+package pl.codeloom.php.core;
 
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.function.Predicate;
 
 /**
  * The recursion marks php-src keeps on the arrays and objects a walk is inside, per context, so that a walk user code
@@ -17,11 +16,19 @@ import java.util.IdentityHashMap;
  * Walks nest, so the marks set are a stack: {@link #leave} clears the innermost, {@link #unwind} what a walk an
  * exception ended left.
  */
-final class RecursionGuard {
-    static final int ARRAY = 1;
-    static final int DEBUG = 2;
-    static final int EXPORT = 4;
-    static final int JSON = 8;
+public final class RecursionGuard {
+    public static final int ARRAY = 1;
+    public static final int DEBUG = 2;
+    public static final int EXPORT = 4;
+    public static final int JSON = 8;
+
+    /** The host's immutable arrays (a frozen literal), which php-src never marks. */
+    private final Predicate<Object> frozen;
+
+    /** A guard for a host whose frozen arrays {@code frozen} tells. */
+    public RecursionGuard(Predicate<Object> frozen) {
+        this.frozen = frozen;
+    }
 
     /** Each marked value's marks. */
     private final IdentityHashMap<Object, Integer> marks = new IdentityHashMap<>();
@@ -31,14 +38,14 @@ final class RecursionGuard {
     private int depth;
 
     /** Whether value has mark (a walk of that kind is inside it). */
-    boolean isProtected(Object value, int mark) {
+    public boolean isProtected(Object value, int mark) {
         Integer set = marks.get(value);
         return set != null && (set & mark) != 0;
     }
 
     /** Enters value with mark; false, entering nothing, if it has the mark already (a recursion). */
-    boolean enter(Object value, int mark) {
-        int kind = value instanceof PhpArray array && array.isFrozen() ? 0 : mark;
+    public boolean enter(Object value, int mark) {
+        int kind = frozen.test(value) ? 0 : mark;
         if (kind != 0) {
             Integer set = marks.get(value);
             int bits = set == null ? 0 : set;
@@ -58,7 +65,7 @@ final class RecursionGuard {
     }
 
     /** Leaves the innermost value entered, clearing its mark. */
-    void leave() {
+    public void leave() {
         depth--;
         Object value = values[depth];
         values[depth] = null;
@@ -77,17 +84,17 @@ final class RecursionGuard {
      * Leaves the innermost value entered and keeps its mark: array_walk_recursive's walk of an array the element
      * no longer holds, whose apply count php-src leaves raised.
      */
-    void leaveMarked() {
+    public void leaveMarked() {
         depth--;
         values[depth] = null;
     }
 
-    int depth() {
+    public int depth() {
         return depth;
     }
 
     /** Leaves the values entered beyond depth: what a walk that ended by an exception left marked. */
-    void unwind(int depth) {
+    public void unwind(int depth) {
         while (this.depth > depth) {
             leave();
         }

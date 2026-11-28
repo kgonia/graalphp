@@ -527,12 +527,15 @@ public final class B1Frame {
     private boolean nextEachRef(B1RequestContext ctx, B1Array.RefCursor it, int key, int value) {
         if (!(it.source.get() instanceof B1Array)) return false;
         B1Array array = it.source.writable(ctx);
-        if (it.pos > 0 && (it.pos > array.size() || !it.lastKey.equals(array.keyAt(it.pos - 1))))
+        if (it.pos > 0 && (it.pos > array.size() || !it.lastKey.equals(array.keyAt(it.pos - 1))
+                || array.rawAt(it.pos - 1) != it.lastSlot))
             throw ctx.unsupported("structural changes behind a by-reference foreach");
         if (it.pos == array.size()) return false;
         Object k = array.keyAt(it.pos++);
         it.lastKey = k;
-        bind(ctx, value, array.reference(ctx, k));
+        B1Ref slot = array.reference(ctx, k);
+        it.lastSlot = slot;
+        bind(ctx, value, slot);
         if (key >= 0) write(ctx, key, k);
         return true;
     }
@@ -669,7 +672,7 @@ public final class B1Frame {
     public Object sendValue(B1RequestContext ctx, B1Callable target, int index, Object value, boolean callResult) {
         if (target != null && target.byRef(index)) {
             if (!callResult) throw ctx.error("Error", target.display + "(): Argument #" + (index + 1)
-                    + " ($" + target.locals[index] + ") could not be passed by reference");
+                    + " ($" + target.paramName(index) + ") could not be passed by reference");
             ctx.diagnostic("Notice", "Only variables should be passed by reference");
         }
         return value;

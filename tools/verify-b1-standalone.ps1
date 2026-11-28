@@ -37,9 +37,12 @@ if ($LASTEXITCODE -ne 0 -or $version -notmatch '^javac 25\.0\.4$') { throw "Unex
 $phpVersion = & docker run --rm $PhpImage php -v
 if ($LASTEXITCODE -ne 0 -or $phpVersion[0] -notmatch '^PHP 8\.5\.13 ') { throw "Unexpected PHP image: $phpVersion" }
 Write-Host "$version / $($phpVersion[0])"
+# The shared builtin core (pl.codeloom.php.core) and its FFM infrastructure are Truffle-free too; only the
+# native-image Feature (ffi/NativeCallsFeature) needs the GraalVM SDK.
 $sources = @(
-    foreach ($dir in 'parser/zend','ir','b1') {
-        Get-ChildItem (Join-Path $src $dir) -Recurse -Filter '*.java' | ForEach-Object FullName
+    foreach ($dir in 'parser/zend','ir','b1','core','ffi') {
+        Get-ChildItem (Join-Path $src $dir) -Recurse -Filter '*.java' | Where-Object Name -ne 'NativeCallsFeature.java' |
+            ForEach-Object FullName
     }
     foreach ($name in 'parser/Ast.java','parser/AstBody.java','parser/JumpChecks.java','parser/Names.java','runtime/Phases.java') {
         Join-Path $src $name
@@ -50,10 +53,19 @@ $argfile = Join-Path $work 'sources.txt'
     (New-Object Text.UTF8Encoding($false)))
 & $javac --release 25 -encoding UTF-8 -proc:none --class-path $classes --source-path $classes -d $classes "@$argfile"
 if ($LASTEXITCODE -ne 0) { throw 'Truffle-free compilation failed' }
-& $java -cp $classes pl.codeloom.php.b1.B1Lint (Join-Path $classes 'pl/codeloom/php/b1/runtime')
-if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+# The core's php-src tables (arity.txt, params.txt, ...) are resources next to its classes.
+$resources = Join-Path $root 'src/main/resources/pl/codeloom/php/core'
+$coreClasses = Join-Path $classes 'pl/codeloom/php/core'
+Get-ChildItem $resources -File | Copy-Item -Destination $coreClasses
+foreach ($dir in 'b1/runtime','core','ffi') {
+    & $java -cp $classes pl.codeloom.php.b1.B1Lint (Join-Path $classes "pl/codeloom/php/$dir")
+    if ($LASTEXITCODE -ne 0) { throw "Lint of $dir failed" }
+}
 
 $cases = @('contract_d17','w1d35_aget','w1d35_hooks','w1d35_post','w1d35_eval_mega','w1d35_sideblob','w1d35_outline','w2_bound_closure','w2_gc','w2b_generators','w2b_fibers','d17_fixture','large-function')
+# W3-3's shared builtins run at B1's language level (B1Main -Db1.extended=true, as B1BatchMain --extended).
+$extended = @('w3_3_pcre','w3_3_json','w3_3_strings','w3_3_fixes')
+$cases += $extended
 $cases += @(Get-ChildItem $fixtures -Filter 'w2_audit_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += @(Get-ChildItem (Join-Path $fixtures 'audit_d35') -Filter '*.php' | Sort-Object Name | ForEach-Object { 'audit_d35/' + $_.BaseName })
 # These D17 contracts target both backends; the other audit files exercise legacy Truffle translation.
@@ -80,7 +92,8 @@ foreach ($name in $cases) {
     foreach ($budget in $budgets) {
         $log = "$label-$budget.log"
         $report = Join-Path $work "$label-$budget.lint"
-        Capture $java "-XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -Xlog:class+load=info:file=$log -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/$relative.php $budget" $actual $report $expectedExit
+        $level = if ($name -in $extended) { '-Db1.extended=true ' } else { '' }
+        Capture $java "--enable-native-access=ALL-UNNAMED $level-XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -Xlog:class+load=info:file=$log -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/$relative.php $budget" $actual $report $expectedExit
         $log = Join-Path $work $log
         if (Select-String -Path $log -Pattern 'com[./]oracle[./]truffle[./]' -Quiet) { throw 'Truffle class loaded' }
         $hidden = @(Select-String -Path $log -Pattern ' pl\.codeloom\.php\.b1\.Compiled\d+/0x[0-9a-f]+ source: __JVM_LookupDefineClass__')
@@ -108,7 +121,7 @@ foreach ($name in $cases) {
 # Check request reinitialization with a statement-bound class and a static initializer.
 $repeat = Join-Path $fixtures 'w2_audit_repeat.php'
 $repeatOut = Join-Path $work 'repeat.stdout'
-Capture $java "-cp ""$classes"" pl.codeloom.php.b1.B1Main ""$repeat"" /fixtures/w2_audit_repeat.php 7500 3" $repeatOut (Join-Path $work 'repeat.methods')
+Capture $java "--enable-native-access=ALL-UNNAMED -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$repeat"" /fixtures/w2_audit_repeat.php 7500 3" $repeatOut (Join-Path $work 'repeat.methods')
 if ([IO.File]::ReadAllText($repeatOut) -cne ([IO.File]::ReadAllText((Join-Path $work 'w2_audit_repeat.php.stdout')) * 3)) { throw 'Repeated request output differs from PHP' }
 
 # Each request calls Query::sql 600 times. Keep compilation events separate from the PHP bytes.
@@ -116,7 +129,7 @@ $script = Join-Path $root 'src/test/resources/compile/large-function.php'
 $compilation = Join-Path $work 'large-function.c2.log'
 $methods = Join-Path $work 'large-function.methods'
 $warmOutput = Join-Path $work 'large-function.c2.stdout'
-Capture $java "-Xbatch -Xmx256m -XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -XX:CompileThresholdScaling=0.12 -Xlog:jit+compilation=debug:file=large-function.c2.log:uptimemillis -Xlog:class+load=info:file=c2-loads.log -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/large-function.php 7500 12" $warmOutput $methods
+Capture $java "--enable-native-access=ALL-UNNAMED -Xbatch -Xmx256m -XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -XX:CompileThresholdScaling=0.12 -Xlog:jit+compilation=debug:file=large-function.c2.log:uptimemillis -Xlog:class+load=info:file=c2-loads.log -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/large-function.php 7500 12" $warmOutput $methods
 $expectedWarm = [Text.Encoding]::ASCII.GetBytes(("1094741`n" * 12))
 if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($warmOutput)) -cne [Convert]::ToBase64String($expectedWarm)) { throw 'C2 output differs from PHP' }
 $steadyMarker = Select-String -Path $methods -Pattern '^STEADY (\d+)$'

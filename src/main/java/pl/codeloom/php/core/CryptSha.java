@@ -1,6 +1,5 @@
-package pl.codeloom.php.builtins;
+package pl.codeloom.php.core;
 
-import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -12,7 +11,7 @@ import java.security.NoSuchAlgorithmException;
  * php_crypt's output buffer of PHP_MAX_SALT_LEN (123) bytes: a result that doesn't fit in it fails. The key and the
  * setting are C strings there: each ends at its first NUL byte.
  */
-final class CryptSha {
+public final class CryptSha {
     private CryptSha() {
     }
 
@@ -45,14 +44,12 @@ final class CryptSha {
     };
 
     /** php_sha256_crypt_r: "$5$", an optional "rounds=N$", the salt, '$' and 43 characters; null where it fails. */
-    @TruffleBoundary
-    static byte[] sha256(byte[] key, byte[] salt) {
+    public static byte[] sha256(byte[] key, byte[] salt) {
         return crypt(key, salt, "SHA-256", (byte) '5', SHA256_ORDER);
     }
 
     /** php_sha512_crypt_r: "$6$", an optional "rounds=N$", the salt, '$' and 86 characters; null where it fails. */
-    @TruffleBoundary
-    static byte[] sha512(byte[] key, byte[] salt) {
+    public static byte[] sha512(byte[] key, byte[] salt) {
         return crypt(key, salt, "SHA-512", (byte) '6', SHA512_ORDER);
     }
 

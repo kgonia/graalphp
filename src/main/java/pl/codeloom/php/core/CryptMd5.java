@@ -1,6 +1,5 @@
-package pl.codeloom.php.builtins;
+package pl.codeloom.php.core;
 
-import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -11,7 +10,7 @@ import java.util.Arrays;
  * MD5-based crypt ("$1$", Poul-Henning Kamp's md5crypt) as php-src's php_crypt_r.c computes it. The key and the
  * setting are C strings there: each ends at its first NUL byte.
  */
-final class CryptMd5 {
+public final class CryptMd5 {
     private CryptMd5() {
     }
 
@@ -21,8 +20,7 @@ final class CryptMd5 {
             "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".getBytes(StandardCharsets.US_ASCII);
 
     /** php_md5_crypt_r: "$1$", the salt (up to 8 characters before a '$'), '$' and 22 characters of hash. */
-    @TruffleBoundary
-    static byte[] crypt(byte[] pw, byte[] salt) {
+    public static byte[] crypt(byte[] pw, byte[] salt) {
         int pwl = pw.length;
         // the salt: past the magic string if it starts with it, up to the first '$', at most 8 characters
         int sp = startsWith(salt, MAGIC) ? MAGIC.length : 0;

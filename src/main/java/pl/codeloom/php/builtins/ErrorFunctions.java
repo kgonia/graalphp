@@ -1,5 +1,7 @@
 package pl.codeloom.php.builtins;
 
+import pl.codeloom.php.core.ErrorLevels;
+
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleFile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -36,23 +38,23 @@ import java.util.Locale;
  * error_get_last.
  */
 public final class ErrorFunctions {
-    public static final int E_ERROR = 1;
-    public static final int E_WARNING = 2;
-    public static final int E_PARSE = 4;
-    public static final int E_NOTICE = 8;
-    public static final int E_CORE_ERROR = 16;
-    public static final int E_CORE_WARNING = 32;
-    public static final int E_COMPILE_ERROR = 64;
-    public static final int E_COMPILE_WARNING = 128;
-    public static final int E_USER_ERROR = 256;
-    public static final int E_USER_WARNING = 512;
-    public static final int E_USER_NOTICE = 1024;
-    /** No longer raised, still defined. */
-    public static final int E_STRICT = 2048;
-    public static final int E_RECOVERABLE_ERROR = 4096;
-    public static final int E_DEPRECATED = 8192;
-    public static final int E_USER_DEPRECATED = 16384;
-    public static final int E_ALL = 30719;
+    // The E_* levels: the shared core's (pl.codeloom.php.core.ErrorLevels).
+    public static final int E_ERROR = ErrorLevels.E_ERROR;
+    public static final int E_WARNING = ErrorLevels.E_WARNING;
+    public static final int E_PARSE = ErrorLevels.E_PARSE;
+    public static final int E_NOTICE = ErrorLevels.E_NOTICE;
+    public static final int E_CORE_ERROR = ErrorLevels.E_CORE_ERROR;
+    public static final int E_CORE_WARNING = ErrorLevels.E_CORE_WARNING;
+    public static final int E_COMPILE_ERROR = ErrorLevels.E_COMPILE_ERROR;
+    public static final int E_COMPILE_WARNING = ErrorLevels.E_COMPILE_WARNING;
+    public static final int E_USER_ERROR = ErrorLevels.E_USER_ERROR;
+    public static final int E_USER_WARNING = ErrorLevels.E_USER_WARNING;
+    public static final int E_USER_NOTICE = ErrorLevels.E_USER_NOTICE;
+    public static final int E_STRICT = ErrorLevels.E_STRICT;
+    public static final int E_RECOVERABLE_ERROR = ErrorLevels.E_RECOVERABLE_ERROR;
+    public static final int E_DEPRECATED = ErrorLevels.E_DEPRECATED;
+    public static final int E_USER_DEPRECATED = ErrorLevels.E_USER_DEPRECATED;
+    public static final int E_ALL = ErrorLevels.E_ALL;
     /** The exit status after a fatal error. */
     public static final int FATAL_EXIT_STATUS = 255;
     /** The errors that end the script, which `@` doesn't silence. */

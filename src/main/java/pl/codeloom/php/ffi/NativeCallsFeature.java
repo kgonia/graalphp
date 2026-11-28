@@ -15,17 +15,17 @@ import org.graalvm.nativeimage.hosted.RuntimeForeignAccess;
 public final class NativeCallsFeature implements Feature {
     /** The classes that declare native functions (NativeLibrary.downcall, Upcall.of): built with the image. */
     static final List<String> BINDINGS = List.of(
-            "pl.codeloom.php.builtins.PcreFunctions$Native",
-            "pl.codeloom.php.builtins.CurlNative$Library",
-            "pl.codeloom.php.builtins.CurlNative$Upcalls",
+            "pl.codeloom.php.core.PcreCore$Native",
+            "pl.codeloom.php.core.CurlNative$Library",
+            "pl.codeloom.php.builtins.CurlCallbacks$Upcalls",
             "pl.codeloom.php.builtins.CurlFunctions$StderrFile$Libc",
             "pl.codeloom.php.builtins.ExecFunctions$Libc",
             "pl.codeloom.php.builtins.DnsFunctions$Libc",
             "pl.codeloom.php.builtins.Syslog$Libc");
     /** The classes that hold native state (upcall stubs, native memory, a library's initialization): run time. */
     static final List<String> NATIVE_STATE = List.of(
-            "pl.codeloom.php.builtins.CurlNative$GlobalInit",
-            "pl.codeloom.php.builtins.CurlNative$Callbacks",
+            "pl.codeloom.php.core.CurlNative$GlobalInit",
+            "pl.codeloom.php.builtins.CurlCallbacks$Callbacks",
             "pl.codeloom.php.builtins.CurlFunctions$StderrFile$Cookie",
             "pl.codeloom.php.builtins.ExecFunctions$AddChdir",
             "pl.codeloom.php.builtins.ExecFunctions$CommandLimit",

@@ -3,6 +3,9 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.EncodingCore;
+import pl.codeloom.php.core.MathCore;
+import pl.codeloom.php.core.VersionCompare;
 import pl.codeloom.php.nodes.expr.UnaryNodes;
 import pl.codeloom.php.parser.zend.CompilerGlobals;
 import pl.codeloom.php.parser.zend.ZendScannerBase;
@@ -400,12 +403,12 @@ final class CoreFunctions {
 
         // ---- errors and configuration ----
         r.fn("extension_loaded", a -> RuntimeFunctions.EXTENSIONS.contains(Str.lower(Str.java(Args.str(a, 0)))));
-        r.fn("version_compare", a -> {
+        r.fn("version_compare", (context, a) -> {
             int c = VersionCompare.compare(Str.java(Args.str(a, 0)), Str.java(Args.str(a, 1)));
             if (!Args.has(a, 2)) {
                 return (long) c;
             }
-            return VersionCompare.test(c, Str.java(Args.str(a, 2)));
+            return VersionCompare.test(TruffleCoreHost.of(context), c, Str.java(Args.str(a, 2)));
         });
 
         // ---- time ----
@@ -561,23 +564,8 @@ final class CoreFunctions {
         r.fn("log", (context, a) -> {
             Args.arity(a, "log", 1, 2);
             double num = Args.dbl(context, a, 0, "log", "num");
-            if (!Args.has(a, 1)) {
-                return Math.log(num);
-            }
-            double base = Args.dbl(context, a, 1, "log", "base");
-            if (base == 2.0) {
-                return log2(num);
-            }
-            if (base == 10.0) {
-                return Math.log10(num);
-            }
-            if (base == 1.0) {
-                return Double.NaN;
-            }
-            if (base <= 0.0) {
-                throw new PhpError("ValueError", "log(): Argument #2 ($base) must be greater than 0");
-            }
-            return Math.log(num) / Math.log(base);
+            Double base = Args.has(a, 1) ? Args.dbl(context, a, 1, "log", "base") : null;
+            return MathCore.log(TruffleCoreHost.of(context), num, base);
         });
         r.fn("bindec", (context, a) -> baseToNumber(context, Args.string(context, a, 0, "bindec", "binary_string",
                 false), 2));
@@ -1072,128 +1060,19 @@ final class CoreFunctions {
         return best;
     }
 
-    /** php_intpow10. */
-    private static double intpow10(int power) {
-        return power < 0 || power > 22 ? Math.pow(10.0, power) : POWERS_OF_TEN[power];
-    }
-
-    private static final double[] POWERS_OF_TEN = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
-        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
-
-    /** _php_math_round: to places decimal places in one of the PHP_ROUND_* modes (1 to 8). */
-    @TruffleBoundary
+    /** _php_math_round: the shared core's (MathCore). */
     static double round(double value, int places, int mode) {
-        if (!Double.isFinite(value) || value == 0.0 || places == 0 && value == Math.rint(value)) {
-            return value;
-        }
-        places = Math.max(places, Integer.MIN_VALUE + 1);
-        double exponent = intpow10(Math.abs(places));
-        double tmp;
-        double tmp2;
-        if (value >= 0.0) {
-            tmp = Math.floor(places > 0 ? value * exponent : value / exponent);
-            tmp2 = tmp + 1.0;
-        } else {
-            tmp = Math.ceil(places > 0 ? value * exponent : value / exponent);
-            tmp2 = tmp - 1.0;
-        }
-        if ((places > 0 ? tmp2 / exponent : tmp2 * exponent) == value) {
-            tmp = tmp2;
-        }
-        if (Math.abs(tmp) >= 1e16) {
-            return value;
-        }
-        tmp = roundHelper(tmp, value, exponent, places, mode);
-        if (Math.abs(places) < 23) {
-            return places > 0 ? tmp / exponent : tmp * exponent;
-        }
-        // snprintf("%15fe%d") and zend_strtod: the nearest double to the decimal
-        double parsed = new BigDecimal(String.format(Locale.ROOT, "%.6f", tmp)).scaleByPowerOfTen(-places)
-                .doubleValue();
-        return Double.isFinite(parsed) ? parsed : value;
+        return MathCore.round(value, places, mode);
     }
 
-    /** php_round_helper: integral rounded in the mode, value its unscaled original. */
-    private static double roundHelper(double integral, double value, double exponent, int places, int mode) {
-        double abs = Math.abs(value);
-        double halfUp = integral + Math.copySign(0.5, integral);
-        double half = Math.abs(places > 0 ? halfUp / exponent : halfUp * exponent);
-        double zero = Math.abs(places > 0 ? integral / exponent : integral * exponent);
-        double away = integral + Math.copySign(1.0, integral);
-        return switch (mode) {
-            case 1 -> abs >= half ? away : integral;
-            case 2 -> abs > half ? away : integral;
-            case 3 -> abs > half || abs == half && integral % 2.0 != 0 ? away : integral;
-            case 4 -> abs > half || abs == half && integral % 2.0 == 0 ? away : integral;
-            case 5 -> value > 0.0 && abs > zero ? integral + 1.0 : integral;
-            case 6 -> value < 0.0 && abs > zero ? integral - 1.0 : integral;
-            case 7 -> integral;
-            default -> abs > zero ? away : integral;
-        };
-    }
-
-    /**
-     * _php_math_basetozval: the base's digits after whitespace and a 0x/0o/0b prefix, others ignored (deprecated),
-     * an int until it overflows into a float.
-     */
+    /** _php_math_basetozval: MathCore.baseToNumber. */
     @TruffleBoundary
     static Object baseToNumber(PhpContext context, TruffleString string, int base) {
-        byte[] s = Str.readBytes(string);
-        int i = 0;
-        int end = Str.length(string);
-        while (i < end && isCSpace(s[i])) {
-            i++;
-        }
-        while (i < end && isCSpace(s[end - 1])) {
-            end--;
-        }
-        if (end - i >= 2 && s[i] == '0') {
-            int prefix = s[i + 1] | 0x20;
-            if (base == 16 && prefix == 'x' || base == 8 && prefix == 'o' || base == 2 && prefix == 'b') {
-                i += 2;
-            }
-        }
-        long cutoff = Long.MAX_VALUE / base;
-        long cutlim = Long.MAX_VALUE % base;
-        long num = 0;
-        double fnum = 0;
-        boolean isFloat = false;
-        boolean invalid = false;
-        for (; i < end; i++) {
-            int c = s[i];
-            c = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'Z' ? c - 'A' + 10 : c >= 'a' && c <= 'z'
-                    ? c - 'a' + 10 : 36;
-            if (c >= base) {
-                invalid = true;
-                continue;
-            }
-            if (!isFloat) {
-                if (num < cutoff || num == cutoff && c <= cutlim) {
-                    num = num * base + c;
-                    continue;
-                }
-                fnum = num;
-                isFloat = true;
-            }
-            fnum = fnum * base + c;
-        }
-        if (invalid) {
-            ErrorFunctions.raise(context, ErrorFunctions.E_DEPRECATED, Str.of("Invalid characters passed for "
-                    + "attempted conversion, these have been ignored"), SourceLocation.current());
-        }
-        return isFloat ? (Object) fnum : (Object) num;
+        return MathCore.baseToNumber(TruffleCoreHost.of(context), Str.readBytes(string), base);
     }
 
-    /** C's isspace in the C locale. */
-    private static boolean isCSpace(byte b) {
-        return b == ' ' || b >= '\t' && b <= '\r';
-    }
-
-    @TruffleBoundary
     private static long crc32(TruffleString s) {
-        CRC32 crc = new CRC32();
-        crc.update(Str.readBytes(s));
-        return crc.getValue();
+        return EncodingCore.crc32(Str.readBytes(s));
     }
 
 
@@ -1236,21 +1115,9 @@ final class CoreFunctions {
         return x > 0 ? w : -w;
     }
 
-    /** log2: the exponent, plus the logarithm of the mantissa (scaled into [sqrt(2)/2, sqrt(2)]). */
+    /** log2 (MathCore.log2). */
     private static double log2(double x) {
-        if (!(x > 0) || Double.isInfinite(x)) {
-            return Math.log(x) / LN2;
-        }
-        int e = Math.getExponent(x);
-        if (e < Double.MIN_EXPONENT) {
-            return log2(x * 0x1p54) - 54;
-        }
-        double m = Math.scalb(x, -e);
-        if (m > 1.4142135623730951) {
-            m /= 2;
-            e++;
-        }
-        return e + Math.log(m) / LN2;
+        return MathCore.log2(x);
     }
 
     /** fdlibm's e_acosh.c. */

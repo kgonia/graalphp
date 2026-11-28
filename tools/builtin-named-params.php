@@ -3,7 +3,7 @@
 // resource Truffle PHP's built-ins take their names and defaults from for named arguments (wiki/named-arguments.md
 // 4.6), for the extensions tools/builtin-arity.php lists. Run on the reference PHP with mysqli:
 //   docker run --rm -v "$PWD:/w" -w /w bootshare-php:8.5 php -d auto_prepend_file= tools/builtin-named-params.php \
-//     > src/main/resources/pl/codeloom/php/builtins/named-params.txt
+//     > src/main/resources/pl/codeloom/php/core/named-params.txt
 // Output lines: <function or Class::method> then a tab-separated parameter each: [&|~][...]name[=default], & by
 // reference, ~ by reference if a variable is passed (ZEND_SEND_PREFER_REF), ... variadic; the default rawurlencode()d
 // serialize() of ReflectionParameter::getDefaultValue(), or ? when php-src doesn't know it (zend_handle_undef_args'

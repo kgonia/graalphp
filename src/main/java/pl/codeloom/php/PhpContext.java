@@ -837,15 +837,9 @@ public final class PhpContext {
         globalsVersion++;
     }
 
-    /** date_default_timezone_set(); UTC until set, as php.ini's date.timezone default. */
-    private java.time.ZoneId timezone = java.time.ZoneId.of("UTC");
-
+    /** date_default_timezone_set()'s zone: the shared core's request state (DateCore), UTC until set. */
     public java.time.ZoneId timezone() {
-        return timezone;
-    }
-
-    public void setTimezone(java.time.ZoneId zone) {
-        timezone = zone;
+        return builtinState().core().timezone;
     }
 
     // ---- lifecycle ----

@@ -20,7 +20,8 @@ public final class B1Bytes {
     static {
         for (int i = 0; i < 256; i++) {
             SMALL_INTS[i] = new B1Bytes(Integer.toString(i).getBytes(StandardCharsets.US_ASCII));
-            SINGLE[i] = i < 10 ? SMALL_INTS[i] : new B1Bytes(new byte[]{(byte)i});
+            // the digit characters '0'..'9' are the decimal spellings of 0..9 (one instance each)
+            SINGLE[i] = i >= '0' && i <= '9' ? SMALL_INTS[i - '0'] : new B1Bytes(new byte[]{(byte)i});
         }
     }
 

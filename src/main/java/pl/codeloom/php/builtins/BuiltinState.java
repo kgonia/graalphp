@@ -1,6 +1,8 @@
 package pl.codeloom.php.builtins;
 
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.CoreState;
+import pl.codeloom.php.core.RecursionGuard;
 import pl.codeloom.php.runtime.PhpArray;
 import pl.codeloom.php.runtime.PhpThrowable;
 import pl.codeloom.php.runtime.SourceLocation;
@@ -13,11 +15,12 @@ import pl.codeloom.php.runtime.Str;
 public final class BuiltinState {
     final Ini ini;
     final ErrorFunctions.State errors = new ErrorFunctions.State();
-    final PcreFunctions pcre = new PcreFunctions();
-    final JsonFunctions.State json = new JsonFunctions.State();
+    /** The shared builtin core's state of this context (pl.codeloom.php.core): json, pcre, the recursion marks. */
+    final CoreState core = new CoreState(value -> value instanceof PhpArray array && array.isFrozen());
     /** The recursion marks on the arrays and objects var_dump, print_r, var_export and json_encode are inside. */
-    final RecursionGuard recursion = new RecursionGuard();
-    final MbFunctions.State mb = new MbFunctions.State();
+    final RecursionGuard recursion = core.recursion;
+    /** The core's view of this context, made on first use. */
+    private TruffleCoreHost host;
     /** ext/curl's handles and the exception a callback left pending. */
     final CurlFunctions.State curl = new CurlFunctions.State();
     final WeakReferences.State weakReferences = new WeakReferences.State();
@@ -59,6 +62,26 @@ public final class BuiltinState {
     /** cgi: the SAPI, whose defaults php.ini starts from; ini: the php.Ini option's settings. */
     public BuiltinState(boolean cgi, java.util.Map<String, String> ini) {
         this.ini = new Ini(cgi, ini);
+    }
+
+    /** This context's PCRE2 engine (the shared core's, over the language's compiled patterns). */
+    pl.codeloom.php.core.PcreCore pcre(PhpContext context) {
+        return core.pcre(host(context), context.getLanguage().pcrePatterns(), PcreFunctions.PROBE);
+    }
+
+    /** The shared core's state of this context. */
+    public CoreState core() {
+        return core;
+    }
+
+    /** This context's shared-core host. */
+    TruffleCoreHost host(PhpContext context) {
+        TruffleCoreHost made = host;
+        if (made == null) {
+            made = new TruffleCoreHost(context, core);
+            host = made;
+        }
+        return made;
     }
 
     public Ini ini() {
@@ -103,7 +126,7 @@ public final class BuiltinState {
             FileFunctions.closeStream(stream);
         }
         openStreams.clear();
-        pcre.close();
+        core.close();
         for (java.sql.Connection connection : openConnections) {
             try {
                 connection.close();

@@ -143,8 +143,8 @@ public final class PhpLanguage extends TruffleLanguage<PhpContext> {
     /** Numbers the anonymous classes, as php-src's runtime-definition keys keep their names apart. */
     private final AtomicInteger anonymousClasses = new AtomicInteger();
     /** Compiled regular expressions, shared by the contexts (and threads) of the engine. */
-    private final pl.codeloom.php.builtins.PcreFunctions.Patterns pcrePatterns =
-            new pl.codeloom.php.builtins.PcreFunctions.Patterns();
+    private final pl.codeloom.php.core.PcreCore.Patterns pcrePatterns =
+            new pl.codeloom.php.core.PcreCore.Patterns();
 
     /** Built-in functions are language-level: built on first use, then declared by every context. */
     private volatile Builtins.Table builtins;
@@ -338,7 +338,7 @@ public final class PhpLanguage extends TruffleLanguage<PhpContext> {
         return new ScriptRootNode(this, request.getSource().getPath()).getCallTarget();
     }
 
-    public pl.codeloom.php.builtins.PcreFunctions.Patterns pcrePatterns() {
+    public pl.codeloom.php.core.PcreCore.Patterns pcrePatterns() {
         return pcrePatterns;
     }
 

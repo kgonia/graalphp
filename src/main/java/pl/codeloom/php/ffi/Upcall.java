@@ -6,7 +6,6 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
-import org.graalvm.nativeimage.ImageInfo;
 
 /**
  * A static method that native code calls back: a direct upcall, which a native image compiles into its own stub
@@ -40,7 +39,7 @@ public final class Upcall {
 
     /** A new stub, alive for the process: a C function pointer to the method. Run time only. */
     public MemorySegment stub() {
-        if (ImageInfo.inImageBuildtimeCode()) {
+        if (ImageCode.buildtime()) {
             throw new IllegalStateException("upcall stub made while the image is built: it is native memory");
         }
         return LINKER.upcallStub(target, descriptor, Arena.global());

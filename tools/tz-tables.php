@@ -2,7 +2,7 @@
 // Writes the parts of PHP's timezone data (timelib's) that java.time lacks, for Truffle PHP's
 // builtins/DateFunctions.java: the abbreviations DateTimeZone accepts and what the date formats print as a zone's
 // abbreviation and DST flag. Run in the reference container:
-//   php tools/tz-tables.php src/main/resources/pl/codeloom/php/builtins/tz-tables.txt
+//   php tools/tz-tables.php src/main/resources/pl/codeloom/php/core/tz-tables.txt
 // Output lines:
 //   abbr <lower-case abbreviation> <offset seconds> <dst 0|1>     timelib_timezone_lookup's first entry per name
 //   ids <identifier>...                                            DateTimeZone::listIdentifiers()

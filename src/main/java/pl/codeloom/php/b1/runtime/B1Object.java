@@ -18,6 +18,11 @@ public non-sealed class B1Object implements B1GcNode {
     private int dynCount;
     private java.util.HashMap<String,Integer> dynIndex;
     private int count = 1; // NEW owns its result
+    /**
+     * Running builtins whose callback resolved to this object (zend_fcall_info_cache's uncounted object): see
+     * {@link #pin}.
+     */
+    private int pins;
     boolean inGcRoots;
     int gcSlot = -1;
     private boolean destructed;
@@ -198,6 +203,29 @@ public non-sealed class B1Object implements B1GcNode {
             ctx.diagnostic("Deprecated","Creation of dynamic property " + definition.name() + "::$" + name + " is deprecated");
         addDynamic(name, key, count ? retain(value) : value);
     }
+    /**
+     * The properties as php-src's property table lists them (zend_get_properties_for): the declared ones in layout
+     * order, a protected one's name mangled "\0*\0name" and a private one's "\0Class\0name", then the dynamic
+     * ones; name (the key's bytes as ISO-8859-1 chars), raw slot value, ... An undefined declared one isn't there.
+     */
+    Object[] propertyTable() {
+        Object[] table = new Object[(slots.length + dynCount) * 2];
+        int n = 0;
+        for (int i = 0; i < slots.length; i++) {
+            if (!defined(slots[i])) continue;
+            String name = new String(layout.keys[i].raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            int visibility = layout.visibility[i];
+            table[n++] = visibility == 1 ? name : visibility == 2 ? "\0*\0" + name : "\0" + definition.name() + "\0" + name;
+            table[n++] = slots[i];
+        }
+        for (int i = 0; i < dynCount; i++) {
+            if (!defined(dynValues[i])) continue;
+            table[n++] = new String(dynamicKey(i).raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            table[n++] = dynValues[i];
+        }
+        return n == table.length ? table : java.util.Arrays.copyOf(table, n);
+    }
+
     B1Array publicProperties(B1RequestContext ctx) {
         // Declared names of one layout are distinct, and so are dynamic names; distinct names are distinct
         // array keys. A mix of both builds the indexed array, which merges like PHP's hash would.
@@ -405,12 +433,70 @@ public non-sealed class B1Object implements B1GcNode {
         if (count != 0) return;
         Throwable pending = null;
         try { destruct(ctx); } catch (Throwable ex) { pending = ex; }
-        if (count == 0) {
-            try { clear(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-            if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
-            ctx.releaseObjectId(id);
-        }
+        if (count == 0) pending = pins == 0 ? free(ctx, pending) : releaseCounted(ctx, pending, null);
         B1Thrown.propagate(pending);
+    }
+    /**
+     * php-src's free_obj of an object a builtin still uses (pinned, its count gone): the properties holding counted
+     * values are released now, their destructors running here as php-src's do; the ones holding scalars stay
+     * readable, as the freed object's memory does for php-src's later calls. Every property reference stops being
+     * typed, a kept one too (zend_object_std_dtor's ZEND_REF_DEL_TYPE_SOURCE): a variable still bound to it takes
+     * any value. {@link #unpinned} frees the rest. The references kept go into {@code kept} (when given).
+     */
+    private Throwable releaseCounted(B1RequestContext ctx, Throwable pending, java.util.Set<B1Ref> kept) {
+        java.util.ArrayList<Object> values = new java.util.ArrayList<>();
+        for (int i = 0; i < slots.length; i++) slots[i] = releasable(slots[i], values, kept);
+        for (int i = 0; i < dynCount; i++) dynValues[i] = releasable(dynValues[i], values, kept);
+        try { releaseElements(ctx, values); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        return pending;
+    }
+    /** A slot of a dying pinned object: what it keeps (a scalar), its counted value moved to values. */
+    private static Object releasable(Object slot, java.util.ArrayList<Object> values, java.util.Set<B1Ref> kept) {
+        if (slot instanceof B1Ref ref) ref.detachProperty();
+        if (scalar(slot)) {
+            if (kept != null && slot instanceof B1Ref ref) kept.add(ref);
+            return slot;
+        }
+        values.add(slot);
+        return null;
+    }
+    /**
+     * The collector's release of a garbage object's properties (zend_gc frees its members): one a builtin's callback
+     * still binds (pinned) keeps its scalars, as {@link #disposeIfUnheld} keeps them, for the builtin's later calls.
+     * The references it keeps (a typed or once referenced property's) go into {@code kept}: the collector must not
+     * clear them, they stay the object's until {@link #unpinned} frees it.
+     */
+    void clearGarbage(B1RequestContext ctx, java.util.Set<B1Ref> kept) {
+        if (pins == 0) clear(ctx);
+        else B1Thrown.propagate(releaseCounted(ctx, null, kept));
+    }
+    /** A property value that holds nothing counted (a typed or referenced one through its slot). */
+    private static boolean scalar(Object v) {
+        Object value = v instanceof B1Ref ref ? ref.get() : v;
+        return uncounted(value) || value instanceof String;
+    }
+    /** The destructed object's properties released and its id given back. */
+    private Throwable free(B1RequestContext ctx, Throwable pending) {
+        try { clear(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
+        ctx.releaseObjectId(id);
+        return pending;
+    }
+
+    /**
+     * Pins the object a builtin's callback resolved to (null: none) for the builtin's calls. As php-src's
+     * zend_fcall_info_cache it doesn't count: clearing the object's last variable (through a reference, as with
+     * {@code [&$obj, 'method']}) runs its destructor there, even mid-call. The builtin's later calls still reach the
+     * object, as php-src's do, so its properties stay until {@link #unpinned} gives the last pin up.
+     */
+    static B1Object pin(B1Object obj) {
+        if (obj != null) obj.pins++;
+        return obj;
+    }
+    /** Gives up a {@link #pin}: an object whose count went meanwhile is freed now. Returns the throw to raise. */
+    static Throwable unpinned(B1RequestContext ctx, B1Object obj, Throwable pending) {
+        if (obj == null || --obj.pins > 0 || obj.count > 0) return pending;
+        return obj.free(ctx, pending);
     }
 
     void destruct(B1RequestContext ctx) {

@@ -3,7 +3,9 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.CurlNative;
 import pl.codeloom.php.PhpLanguage;
+import pl.codeloom.php.core.CoreConstants;
 import pl.codeloom.php.runtime.Backtrace;
 import pl.codeloom.php.runtime.ByteBuilder;
 import pl.codeloom.php.runtime.Convert;
@@ -44,7 +46,7 @@ import java.util.Map;
  */
 public final class Builtins {
     /** The PHP release this one follows (PHP_VERSION). */
-    public static final String PHP_VERSION = "8.5.12";
+    public static final String PHP_VERSION = CoreConstants.PHP_VERSION;
 
     private Builtins() {
     }
@@ -155,96 +157,10 @@ public final class Builtins {
             "FILTER_SANITIZE_STRIPPED", "since 8.1, use htmlspecialchars() instead");
 
     private static Map<String, Object> constants(boolean curl) {
-        Object[][] table = {
-                {"PHP_EOL", Str.of("\n")}, {"PHP_INT_MAX", Long.MAX_VALUE}, {"PHP_INT_MIN", Long.MIN_VALUE},
-                {"PHP_INT_SIZE", 8L}, {"PHP_FLOAT_EPSILON", Math.ulp(1.0)}, {"PHP_FLOAT_MAX", Double.MAX_VALUE},
-                {"PHP_FLOAT_MIN", Double.MIN_NORMAL}, {"INF", Double.POSITIVE_INFINITY}, {"NAN", Double.NaN},
-                {"PHP_VERSION", Str.of(PHP_VERSION)}, {"PHP_MAJOR_VERSION", 8L}, {"PHP_MINOR_VERSION", 5L},
-                {"PHP_RELEASE_VERSION", 12L}, {"PHP_VERSION_ID", 80512L}, {"PHP_OS", Str.of("Linux")},
-                {"PHP_OS_FAMILY", Str.of("Linux")}, {"DIRECTORY_SEPARATOR", Str.of("/")},
-                {"PATH_SEPARATOR", Str.of(":")}, {"M_PI", Math.PI},
-                {"E_ERROR", (long) E_ERROR}, {"E_WARNING", (long) E_WARNING}, {"E_PARSE", (long) E_PARSE},
-                {"E_NOTICE", (long) E_NOTICE}, {"E_CORE_ERROR", (long) E_CORE_ERROR},
-                {"E_CORE_WARNING", (long) E_CORE_WARNING}, {"E_COMPILE_ERROR", (long) E_COMPILE_ERROR},
-                {"E_COMPILE_WARNING", (long) E_COMPILE_WARNING}, {"E_USER_ERROR", (long) E_USER_ERROR},
-                {"E_USER_WARNING", (long) E_USER_WARNING}, {"E_USER_NOTICE", (long) E_USER_NOTICE},
-                {"E_STRICT", (long) E_STRICT}, {"E_RECOVERABLE_ERROR", (long) E_RECOVERABLE_ERROR},
-                {"E_DEPRECATED", (long) E_DEPRECATED}, {"E_USER_DEPRECATED", (long) E_USER_DEPRECATED},
-                {"E_ALL", (long) E_ALL},
-                {"DEBUG_BACKTRACE_PROVIDE_OBJECT", (long) Backtrace.PROVIDE_OBJECT},
-                {"DEBUG_BACKTRACE_IGNORE_ARGS", (long) Backtrace.IGNORE_ARGS},
-                {"ENT_HTML_QUOTE_NONE", 0L}, {"ENT_HTML_QUOTE_SINGLE", 1L}, {"ENT_HTML_QUOTE_DOUBLE", 2L},
-                {"ENT_COMPAT", 2L}, {"ENT_QUOTES", 3L}, {"ENT_NOQUOTES", 0L}, {"ENT_IGNORE", 4L},
-                {"ENT_SUBSTITUTE", 8L}, {"ENT_DISALLOWED", 128L}, {"ENT_HTML401", 0L}, {"ENT_XML1", 16L},
-                {"ENT_XHTML", 32L}, {"ENT_HTML5", 48L},
-                {"HTML_SPECIALCHARS", 0L}, {"HTML_ENTITIES", 1L},
-                {"PREG_PATTERN_ORDER", 1L}, {"PREG_SET_ORDER", 2L}, {"PREG_OFFSET_CAPTURE", 256L},
-                {"PREG_UNMATCHED_AS_NULL", 512L}, {"PREG_SPLIT_NO_EMPTY", 1L}, {"PREG_SPLIT_DELIM_CAPTURE", 2L},
-                {"PREG_SPLIT_OFFSET_CAPTURE", 4L}, {"PREG_GREP_INVERT", 1L}, {"PREG_NO_ERROR", 0L},
-                {"PHP_URL_SCHEME", 0L}, {"PHP_URL_HOST", 1L}, {"PHP_URL_PORT", 2L}, {"PHP_URL_USER", 3L},
-                {"PHP_URL_PASS", 4L}, {"PHP_URL_PATH", 5L}, {"PHP_URL_QUERY", 6L}, {"PHP_URL_FRAGMENT", 7L},
-                {"PHP_QUERY_RFC1738", 1L}, {"PHP_QUERY_RFC3986", 2L},
-                {"JSON_HEX_TAG", 1L}, {"JSON_HEX_AMP", 2L}, {"JSON_HEX_APOS", 4L}, {"JSON_HEX_QUOT", 8L},
-                {"JSON_FORCE_OBJECT", 16L}, {"JSON_NUMERIC_CHECK", 32L}, {"JSON_UNESCAPED_SLASHES", 64L},
-                {"JSON_PRETTY_PRINT", 128L}, {"JSON_UNESCAPED_UNICODE", 256L},
-                {"JSON_PARTIAL_OUTPUT_ON_ERROR", 512L}, {"JSON_PRESERVE_ZERO_FRACTION", 1024L},
-                {"JSON_UNESCAPED_LINE_TERMINATORS", 2048L}, {"JSON_OBJECT_AS_ARRAY", 1L},
-                {"JSON_BIGINT_AS_STRING", 2L}, {"JSON_INVALID_UTF8_IGNORE", 1048576L},
-                {"JSON_INVALID_UTF8_SUBSTITUTE", 2097152L}, {"JSON_THROW_ON_ERROR", 4194304L},
-                {"JSON_ERROR_NONE", 0L}, {"JSON_ERROR_DEPTH", 1L}, {"JSON_ERROR_SYNTAX", 4L},
-                {"JSON_ERROR_UTF8", 5L},
-                {"SORT_REGULAR", 0L}, {"SORT_NUMERIC", 1L}, {"SORT_STRING", 2L}, {"SORT_LOCALE_STRING", 5L},
-                {"INI_SCANNER_NORMAL", 0L}, {"INI_SCANNER_RAW", 1L}, {"INI_SCANNER_TYPED", 2L},
-                {"SORT_NATURAL", 6L}, {"SORT_FLAG_CASE", 8L}, {"SORT_ASC", 4L}, {"SORT_DESC", 3L},
-                {"COUNT_NORMAL", 0L}, {"COUNT_RECURSIVE", 1L},
-                {"ARRAY_FILTER_USE_BOTH", 1L}, {"ARRAY_FILTER_USE_KEY", 2L},
-                {"STR_PAD_LEFT", 0L}, {"STR_PAD_RIGHT", 1L}, {"STR_PAD_BOTH", 2L},
-                {"PATHINFO_DIRNAME", 1L}, {"PATHINFO_BASENAME", 2L}, {"PATHINFO_EXTENSION", 4L},
-                {"PATHINFO_FILENAME", 8L}, {"PHP_ROUND_HALF_UP", 1L}, {"PHP_ROUND_HALF_DOWN", 2L},
-                {"PHP_ROUND_HALF_EVEN", 3L}, {"PHP_ROUND_HALF_ODD", 4L},
-                {"MB_CASE_UPPER", 0L}, {"MB_CASE_LOWER", 1L}, {"MB_CASE_TITLE", 2L},
-                {"CONNECTION_ABORTED", 1L}, {"CONNECTION_NORMAL", 0L}, {"CONNECTION_TIMEOUT", 2L},
-                {"LC_CTYPE", 0L}, {"LC_NUMERIC", 1L}, {"LC_TIME", 2L}, {"LC_COLLATE", 3L}, {"LC_MONETARY", 4L},
-                {"LC_MESSAGES", 5L}, {"LC_ALL", 6L},
-                {"PHP_SAPI", Str.of("cli")}, {"PHP_BINARY", Str.of("/usr/local/bin/php")},
-                {"PHP_MAXPATHLEN", 4096L}, {"PHP_DEBUG", 0L}, {"PHP_ZTS", 0L}, {"PHP_EXTRA_VERSION", Str.EMPTY},
-                {"PHP_FLOAT_DIG", 15L}, {"M_E", Math.E}, {"M_SQRT2", Math.sqrt(2)},
-                {"FILE_USE_INCLUDE_PATH", 1L}, {"FILE_IGNORE_NEW_LINES", 2L}, {"FILE_SKIP_EMPTY_LINES", 4L},
-                {"FILE_APPEND", 8L}, {"FILE_NO_DEFAULT_CONTEXT", 16L}, {"LOCK_SH", 1L}, {"LOCK_EX", 2L},
-                {"LOCK_UN", 3L}, {"LOCK_NB", 4L}, {"SEEK_SET", 0L}, {"SEEK_CUR", 1L}, {"SEEK_END", 2L},
-                {"GLOB_MARK", 2L}, {"GLOB_NOSORT", 4L}, {"GLOB_NOCHECK", 16L}, {"GLOB_NOESCAPE", 64L},
-                {"GLOB_ERR", 1L}, {"GLOB_BRACE", 1024L}, {"GLOB_ONLYDIR", 8192L}, {"GLOB_AVAILABLE_FLAGS", 9303L},
-                {"SCANDIR_SORT_ASCENDING", 0L}, {"SCANDIR_SORT_DESCENDING", 1L}, {"SCANDIR_SORT_NONE", 2L},
-                {"CASE_LOWER", 0L}, {"CASE_UPPER", 1L}, {"EXTR_OVERWRITE", 0L}, {"EXTR_SKIP", 1L},
-                {"EXTR_PREFIX_SAME", 2L}, {"EXTR_PREFIX_ALL", 3L}, {"EXTR_PREFIX_INVALID", 4L},
-                {"EXTR_PREFIX_IF_EXISTS", 5L}, {"EXTR_IF_EXISTS", 6L}, {"EXTR_REFS", 256L},
-                {"PHP_OUTPUT_HANDLER_STDFLAGS", 112L}, {"PHP_OUTPUT_HANDLER_CLEANABLE", 16L},
-                {"PHP_OUTPUT_HANDLER_FLUSHABLE", 32L}, {"PHP_OUTPUT_HANDLER_REMOVABLE", 64L},
-                {"CRYPT_SALT_LENGTH", PasswordFunctions.MAX_SALT_LEN}, {"CRYPT_STD_DES", 1L}, {"CRYPT_EXT_DES", 1L},
-                {"CRYPT_MD5", 1L}, {"CRYPT_BLOWFISH", 1L}, {"CRYPT_SHA256", 1L}, {"CRYPT_SHA512", 1L},
-                {"PASSWORD_DEFAULT", Str.of("2y")}, {"PASSWORD_BCRYPT", Str.of("2y")},
-                {"PASSWORD_BCRYPT_DEFAULT_COST", PasswordFunctions.BCRYPT_DEFAULT_COST},
-                {"INI_USER", 1L}, {"INI_PERDIR", 2L}, {"INI_SYSTEM", 4L}, {"INI_ALL", 7L},
-                {"DATE_ATOM", Str.of("Y-m-d\\TH:i:sP")}, {"DATE_RFC2822", Str.of("D, d M Y H:i:s O")},
-                {"DATE_RFC3339", Str.of("Y-m-d\\TH:i:sP")}, {"DATE_ISO8601", Str.of("Y-m-d\\TH:i:sO")},
-                {"DATE_COOKIE", Str.of("l, d-M-Y H:i:s T")}, {"DATE_RSS", Str.of("D, d M Y H:i:s O")},
-                {"DATE_W3C", Str.of("Y-m-d\\TH:i:sP")}, {"DATE_RFC7231", Str.of("D, d M Y H:i:s \\G\\M\\T")},
-                {"PREG_INTERNAL_ERROR", 1L}, {"PREG_BACKTRACK_LIMIT_ERROR", 2L}, {"PREG_RECURSION_LIMIT_ERROR", 3L},
-                {"PREG_BAD_UTF8_ERROR", 4L}, {"PREG_BAD_UTF8_OFFSET_ERROR", 5L}, {"PREG_JIT_STACKLIMIT_ERROR", 6L},
-                {"JSON_ERROR_CTRL_CHAR", 3L}, {"JSON_ERROR_STATE_MISMATCH", 2L}, {"JSON_ERROR_RECURSION", 6L},
-                {"JSON_ERROR_INF_OR_NAN", 7L}, {"JSON_ERROR_UNSUPPORTED_TYPE", 8L},
-                {"JSON_ERROR_INVALID_PROPERTY_NAME", 9L}, {"JSON_ERROR_UTF16", 10L}, {"JSON_ERROR_NON_BACKED_ENUM", 11L},
-                {"MB_CASE_FOLD", 3L}, {"MB_CASE_UPPER_SIMPLE", 4L}, {"MB_CASE_LOWER_SIMPLE", 5L},
-                {"MB_CASE_TITLE_SIMPLE", 6L}, {"MB_CASE_FOLD_SIMPLE", 7L},
-                {"LC_NUMERIC", 1L}, {"LC_COLLATE", 3L}, {"LC_MONETARY", 4L}, {"LC_TIME", 2L}, {"LC_MESSAGES", 5L},
-                {"MYSQLI_REPORT_OFF", 0L}, {"MYSQLI_REPORT_ERROR", 1L}, {"MYSQLI_REPORT_STRICT", 2L},
-                {"MYSQLI_REPORT_INDEX", 4L}, {"MYSQLI_REPORT_ALL", 255L}, {"MYSQLI_ASSOC", 1L}, {"MYSQLI_NUM", 2L},
-                {"MYSQLI_BOTH", 3L}, {"MYSQLI_STORE_RESULT", 0L}, {"MYSQLI_USE_RESULT", 1L},
-                {"MYSQLI_CLIENT_COMPRESS", 32L}, {"MYSQLI_CLIENT_SSL", 2048L}, {"MYSQLI_CLIENT_FOUND_ROWS", 2L},
-        };
         Map<String, Object> constants = new LinkedHashMap<>();
-        for (Object[] entry : table) {
-            constants.put((String) entry[0], entry[1]);
+        for (Map.Entry<String, Object> entry : CoreConstants.base().entrySet()) {
+            Object value = entry.getValue();
+            constants.put(entry.getKey(), value instanceof String text ? Str.of(text) : value);
         }
         if (curl) {
             CurlFunctions.constants(constants);

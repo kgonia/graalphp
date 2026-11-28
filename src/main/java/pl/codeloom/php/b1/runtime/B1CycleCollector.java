@@ -110,16 +110,26 @@ final class B1CycleCollector {
             }
         }
         // Remove the collector's protection from trial counts before testing for resurrection.
-        for (var node : garbage(white,1)) {
+        ArrayList<B1GcNode> garbage = garbage(white,1);
+        // A pinned object keeps its scalar properties, references among them (typed or once referenced): those stay
+        // bound until its unpinned() frees them. The references are cleared after every container, since one can
+        // come before its object (a root of its own).
+        java.util.Set<B1Ref> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (B1GcNode node : garbage) {
             try {
                 switch (node) {
                     case B1Array array -> array.clear(ctx);
                     case B1Closure closure -> closure.clear(ctx);
-                    case B1Object object -> object.clear(ctx);
-                    case B1Ref ref -> ref.clear(ctx);
+                    case B1Object object -> object.clearGarbage(ctx, kept);
+                    case B1Ref ref -> { }
                 }
             } catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
             if (!(node instanceof B1Ref)) collected++;
+        }
+        for (B1GcNode node : garbage) {
+            if (!(node instanceof B1Ref ref) || kept.contains(ref)) continue;
+            try { ref.clear(ctx); }
+            catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
         }
         for (var node : white) {
             try { B1Object.release(ctx,node); }

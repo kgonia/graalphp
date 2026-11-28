@@ -1,4 +1,10 @@
-# B1 coverage dashboard (W3-1 baseline, 2026-11-27)
+# B1 coverage dashboard (W3-3a update 2026-11-28; W3-1 baseline 2026-11-27)
+
+**W3-3a update** (shared builtins core, [b1-plan.md §5](b1-plan.md#5-progress--test-state-log)): B1 now registers
+**295** builtins (**40** at W3-1). Their string, encoding, math, sort, PCRE, JSON, mbstring, HTML, sprintf and timezone logic
+lives in `pl.codeloom.php.core`, which B1 shares with Truffle PHP behind the `PhpHost` seam. The numbers below are W3-3a with W3-1 in parentheses; the [scan report](#scan-report) is
+the W3-3a rerun (16 s, heap peak 309 MB, byte-identical across four runs, the last on the final build); [W3-3a findings](#w3-3a-findings)
+lists what moved and what did not. The W3-1 text below is kept as written for that baseline.
 
 Milestone B1 stage **W3-1** ([b1-plan.md §6.2](b1-plan.md#62-ordered-execution-plan-for-weeks-3-do-the-5-force-multipliers-first)):
 where B1 stands on real code, ranked so every later stage (W3-2..W4+) burns down the largest blocker first. Two tools,
@@ -35,13 +41,13 @@ runtime declines, `B1RequestContext.Unsupported`, as `unsupported`), `--jobs=N` 
 | | WordPress (`target/gate2/wordpress`) | `.phpt` (`target/phpt`) |
 |---|---:|---:|
 | units | 2,084 files | 7,341 runnable cases (7,458 in the manifest, 117 SKIPIF) |
-| `lowerFile` lowered (Truffle-level subset) | 109 (5.2%) | 634 (8.6%) |
-| **`lowerB1File` lowered (B1 level)** | **986 (47.3%)** | **2,582 (35.2%)** |
-| ... and `compileB1` clean | 985 | 2,580 |
-| ... and no call to a missing builtin | 696 (33.4%) | 992 (13.5%) |
-| `UnsupportedIr` / `PhpCompileFatal` / `ZendCompileError` / other | 1,098 / 0 / 0 / 0 | 4,579 / 37 / 143 / 0 |
-| distinct first-blocker categories | 53 | 188 |
-| distinct missing builtins (all units / lowered units) | 559 / 92 | 429 / 335 |
+| `lowerFile` lowered (Truffle-level subset) | 109 (5.2%) (W3-1: same) | 634 (8.6%) (same) |
+| **`lowerB1File` lowered (B1 level)** | **1,010 (48.5%)** (986, 47.3%) | **2,980 (40.6%)** (2,582, 35.2%) |
+| ... and `compileB1` clean | 1,009 (985) | 2,978 (2,580) |
+| ... and no call to a missing builtin | **932 (44.7%)** (696, 33.4%) | **2,209 (30.1%)** (992, 13.5%) |
+| `UnsupportedIr` / `PhpCompileFatal` / `ZendCompileError` / other | 1,074 / 0 / 0 / 0 (1,098 / 0 / 0 / 0) | 4,181 / 37 / 143 / 0 (4,579 / 37 / 143 / 0) |
+| distinct first-blocker categories | 54 (53) | 190 (188) |
+| distinct missing builtins (all units / lowered units) | 369 / 32 (559 / 92) | 217 / 159 (429 / 335) |
 
 ## `B1BatchMain` baselines (Linux Docker, stock Temurin 25.0.4, `--cpuset-cpus=14-21`)
 
@@ -54,6 +60,25 @@ runtime declines, `B1RequestContext.Unsupported`, as `unsupported`), `--jobs=N` 
 | **`--extended`** | **all 5 suites (7,341)** | 8 | **977** | 4,645 | 1,699 | 20 | 0 | 336 s |
 | `--extended --no-precheck` | all 5 suites | 8 | 977 | 4,645 | 1,699 | 20 | 0 | 596 s |
 | default | all 5 suites | 8 | 708 | 6,532 | 89 | 12 | 0 | 94 s |
+| **W3-3a** default | `Zend/tests/{gc,exceptions,generators,fibers}` | 8 | **142** | 261 | **0** | **0** | **0** | 18 s |
+| **W3-3a** `--extended` | same | 8 | 169 | 197 | 37 | 0 | 0 | 37 s |
+| **W3-3a `--extended`** | **all 5 suites (7,341)** | 8 | **2,071** | 4,329 | 921 | 20 | 0 | 388 s |
+| **W3-3a audit fixes** default | `Zend/tests/{gc,exceptions,generators,fibers}` | 8 | **142** | 261 | **0** | **0** | **0** | 24 s |
+| **W3-3a audit fixes** `--extended` | same | 8 | 169 | 197 | 37 | 0 | 0 | 32 s |
+| **W3-3a audit fixes `--extended`** | **all 5 suites (7,341)** | 8 | **2,073** | 4,330 | 918 | 20 | 0 | 542 s |
+
+The W3-3a rows ran on the final W3-3a standalone classes (`target/b1-standalone/b8b8bb4d58284399ab16c2d1e5f0dd18`),
+on CPUs 14-21; their peak cgroup memory was 403 MiB default, 417 MiB `--extended` four directories and 744 MiB
+`--extended --all`. The audit-fix rows ran on `target/b1-standalone/e3ad671da1bd4956b0a953099e120337` on CPUs 6-13,
+beside the Truffle smoke run, hence the longer walls; the two four-directory runs were repeated on the final classes
+(`5d317c2f09e341c2b3fa87c509c89da3`, which differ only by a renamed local), case by case identical. The audit-fix
+rows' peak cgroup memory was 499 MiB default, 439 MiB `--extended` four directories and 832 MiB `--extended --all`.
+Case by case against the W3-3a run: the four-directory runs changed no outcome; `--all` lost no pass and gained no
+error. 2 cases went diff → pass: `array/gh14775` (`range()` with a `PHP_INT_MIN` step) and `strings/bug71969`
+(`str_replace` over array subjects). 1 went diff → unsupported: `array_walk/bug61730`, whose callback unsets
+elements through a reference. The held array now separates, so B1 declines the case where it used to iterate wrongly.
+Default mode over all suites was not rerun at W3-3a. Per suite at W3-3a under `--extended` is in
+[W3-3a findings](#w3-3a-findings).
 
 `--extended` per suite:
 
@@ -76,7 +101,7 @@ How to read it:
   not model (`B1RequestContext.Unsupported`, `--extended` only; default mode keeps counting that as `error`).
 - **`diff`** at the B1 level includes calls to builtins B1 lacks: `lowerB1File` resolves unknown functions at run
   time, so PHP's `Call to undefined function` ends the case with exit 255 where PHP exits 0. The scan's
-  "no call to a missing builtin" row (992 cases) bounds what can pass before W3-3.
+  "no call to a missing builtin" row (992 cases) bounds what can pass before W3-3a.
 - **`error`**: the child JVM died of an internal B1 exception (below).
 - **Pre-check**: a case whose lowering throws `UnsupportedIr` in the batch process is `unsupported` without a child
   JVM (the child would lower the same bytes under the same name first and exit 77 before running PHP). Everything
@@ -121,6 +146,137 @@ How to read it:
    (frame-sensitive, declined as `AST_CALL(get_class)`), `spl_autoload_register` 89. PHP 8.5 parses `exit`/`die`
    and `clone` as function calls, so both show up here (`exit` 177 WordPress files, `clone` 60).
 
+## W3-3a findings
+
+W3-3a added 255 B1 builtins (40 → 295: string 88, array 67, math 35, core 34, type 22, output 17, PCRE 11, mb 10,
+HTML 5, JSON 4, date 2). It also lowered three new constructs, in extended lowering only: engine constants
+(`AST_CONST` → `CoreConstants`), `implements JsonSerializable` and `catch (JsonException)`. `lowerFile` is
+unchanged (109 / 634 above).
+
+1. **Scan.** Lowered units rose from 986 to 1,010 WordPress files and from 2,582 to 2,980 `.phpt` cases. Units with
+   no call to a missing builtin rose from 696 to 932 files and from 992 to 2,209 cases. `AST_CONST(engine constant)`
+   is no longer a first blocker; at W3-1 it was the top one in `.phpt` (552 cases) and blocked 65 WordPress files.
+   The top blockers left are OOP and namespaces, which are W3-4's work:
+   - WordPress: `AST_NAMESPACE` 301 files, `AST_CLASS(extends)` 228.
+   - `.phpt`: `extends` 280 cases, `trait` 259, `interface` 223, `AST_NAMESPACE` 221.
+2. **Missing builtins now.** The top missing builtins are the extensions W3-3a did not share (item 6):
+   - WordPress, all files: `exit` 177, `file_exists` 85, `time` 84, `clone` 60, `parse_url` 59, `compact` 51
+     (frame-sensitive), `strip_tags` 51, `serialize` 47.
+   - WordPress, lowered files: `exit` 36, `file_exists` 14, `strip_tags` 8, `spl_autoload_register` 4.
+   - `.phpt`, all cases: `set_error_handler` 182, `unserialize` 173, `fopen` 164, `serialize` 122, `fclose` 109.
+3. **`B1BatchMain --extended --all`**: 977 → **2,071** passing cases. Per suite:
+
+   | suite | pass | unsupported | diff | error | timeout |
+   |---|---:|---:|---:|---:|---:|
+   | `Zend/tests` | 859 (754) | 3,718 | 369 | 17 | 0 |
+   | `ext/standard/tests` | 902 (124) | 462 | 524 | 3 | 0 |
+   | `ext/pcre/tests` | 124 (3) | 14 | 7 | 0 | 0 |
+   | `ext/json/tests` | 46 (0) | 23 | 9 | 0 | 0 |
+   | `tests/lang` | 140 (96) | 112 | 12 | 0 | 0 |
+
+   Case by case against W3-1:
+   - **Gains**: 972 pass → pass, 819 diff → pass, 280 unsupported → pass.
+   - **Four-directory runs**: the default run is still **142/142** with 0 outcome changes. The `--extended` run
+     went from 161 to 169 passing cases with 0 passes lost. Its 4 diff → unsupported cases are ini settings B1
+     does not model: `zend.exception_string_param_max_len`, `fiber.stack_size` twice and `zend.enable_gc`.
+   - **5 passes lost.** Each W3-1 "pass" was an accident: the script died with `Call to undefined function` at the
+     point where PHP's expected output also stopped.
+     - `Zend/tests/bug79783.php` now runs and diffs. PHP compiles `strlen()` as a special function, so passing its
+       result by reference is "could not be passed by reference"; B1 still gives the generic notice.
+     - `closures/gh12073.php` and `tests/lang/bug45392.php` lower `memory_limit`, which B1 now declines.
+     - `exception_ignore_args.php` uses an ini setting B1 does not model.
+     - `array/prev_error3.php` calls `prev()` of a non-array, which B1 declines.
+   - **83 cases moved to unsupported** (77 diff, 4 pass, 2 error). All 83 are explicit runtime declines of corners
+     the W3-3a builtins do not model; none is a crash or a wrong answer. Rerun with the reason printed
+     (`target/w3-3/declined/why.txt`):
+
+     | count | declined corner |
+     |---:|---|
+     | 17 | `array_merge_recursive` |
+     | 15 | `ini_get` / `ini_set` of a setting B1 does not model, or lowering `memory_limit` |
+     | 9 | string `range()` |
+     | 8 | `substr_replace()` of arrays |
+     | 6 | structural changes behind a by-reference `foreach` |
+     | 6 | `next()` / `prev()` / `array_shift()` of a non-array |
+     | 4 | `print_r()` of objects |
+     | 4 | `array_walk()` of an object or value |
+     | 4 | `array_replace_recursive` |
+     | 4 | `array_column()` of objects |
+     | 3 | `is_callable()` with `$syntax_only` or `$callable_name` |
+     | 1 | `constant()` of a class constant |
+     | 1 | `asort()` of an array its callback changed |
+     | 1 | `array_sum()` of string elements |
+
+     The 2 error → unsupported cases are W3-1's `array_next_error{1,2}` crash (`B1Array` cast to `B1Ref`).
+   - **2 new internal errors.** Both are pre-existing bugs that W3-3a code now reaches:
+     - `Zend/tests/dereference/dereference_002.php`: NPE from a method call on a non-object.
+     - `ext/standard/tests/strings/str_pad_variation1.php`: `NegativeArraySizeException`, the same overflow Truffle
+       PHP hits on that case.
+
+     The other 18 errors are W3-1's (finding 1).
+4. **Fixed in W3-3a** (found by the batch on the W3-3a build):
+   - `B1Bytes`'s single-byte cache mapped bytes 0..9 to the strings `"0"`..`"9"`, so `sprintf("%c", 9)` gave `"9"`.
+     This was pre-existing; the new builtins exposed it.
+   - `range()` and `array_pad()` now enforce php-src's size limit (`HT_MAX_SIZE`, with the same messages).
+   - A by-reference `foreach` over an array changed behind it no longer loops forever; B1 now declines it.
+   - Lowering `memory_limit` is declined. B1 enforces no limit, so PHP would end the script where B1 would not.
+5. **Not fixed** (reported only): B1-09 on 3 large literal arrays (unchanged), the 18 W3-1 internal errors, the 2 new
+   ones above, and the `strlen()` special-function rule.
+6. **Not shared yet.** These parts of the W3-3 brief are not done; each runtime keeps its own code, or B1 lacks the
+   function:
+   - **Serialize.**
+   - **Date/time**: only the default timezone is shared (`DateCore`); `date`, `gmdate`, `mktime` and `strtotime`
+     are not.
+   - **Files and streams.**
+   - **MySQLi/PDO**: only `MysqlCharsets` moved to core.
+   - **cURL functions**: only `CurlNative` and `CurlConstants` moved to core.
+   - **One shared `ob_*` stack**: each runtime keeps its own; B1's flushes at shutdown and runs handlers there.
+   - **Other functions**: `strip_tags`, the URL functions, `pack`/`unpack`, `sscanf`, the random functions,
+     `array_multisort`, `array_walk_recursive`, `array_rand`, `shuffle`, `str_shuffle`, the `array_udiff` family,
+     `get_class_methods`, `ob_get_status` and `json_validate` (which Truffle PHP lacks too).
+7. **Neon audit round 1 fixes** (6 P0, 6 P1, the P2 cleanups; 2026-11-28). Each behaviour was checked on PHP
+   8.5.13; `src/test/resources/b1/w3_3_fixes.php` prints them and is byte-identical on B1 (the W3-3a classes
+   before the fixes fail it).
+   - **Output buffers.** A handler's callback is released when its level goes, whatever the handler did. As in
+     `php_output_handler_op`, a handler that throws or returns false is disabled: its bytes pass on, the exception
+     is raised once the level is popped, and later output goes to the level below. A result that is not a string
+     is converted while the handler still counts as running. `ob_start('Class::method')` calls the checked target
+     (it was "Call to undefined function"). Starting, flushing, cleaning or ending a buffer from a running handler
+     is PHP's fatal "Cannot use output buffering in output buffering display handlers"; B1 has no fatal errors
+     and declines it before anything changes.
+   - **Shutdown** follows `php_request_shutdown`: destructors first, then the output handlers, which still see
+     the globals, statics and constants (they were already freed). An object a handler leaves in one of them is
+     never destructed, as in PHP (`zend_deactivate` runs no PHP code); this no longer trips "incomplete PHP
+     shutdown". A diagnostic with no PHP frame says `in Unknown on line 0` (it was an NPE).
+   - **Ownership (D17).** Builtins that run PHP code now hold the arguments they borrowed, as php-src's call frame
+     does: `preg_replace*` (callback, patterns, subjects), `preg_grep`, `array_walk` (callback, array, `$arg`) and
+     `str_replace` over arrays. A callback that clears its own variable destroys nothing in use. A partly built
+     result is released when an element's conversion throws: `array_combine`, `array_fill_keys`, `array_column`,
+     the diff/intersect family, `array_unique`, `array_splice`, `array_shift`, `preg_grep`, `preg_replace*` and
+     `str_replace`. `usort`'s retried comparison result is released too. `PcreCore` frees its native match
+     context, JIT stack, code and match data, and its subject slot, on every failure path.
+   - **Semantics.** Named arguments reach builtins with no required parameter: `ob_start` with `chunk_size`
+     alone, through `call_user_func_array`'s string keys (B1 lowers no `name:` syntax yet).
+     `str_replace` converts every subject (an array is "Array" with its warning, a non-`Stringable` object
+     throws). It skips an empty subject and stops converting search entries once the result is empty, as
+     `php_str_replace_in_subject` does. `range()` checks its step as PHP 8.3+ does (`PHP_INT_MIN`, a negative step
+     going up, a step past the span). The `TypeError` messages of `strtr` and of strict `implode` now match PHP.
+     `extension_loaded()` and `phpversion()` answer true for `mbstring`; the reference's other extensions
+     (`random`, `curl`, `dom`, ...) are declined, since PHP's true would send the script into functions B1 lacks.
+     `mb_internal_encoding()` persists in `CoreState` and is the default for every omitted `$encoding` (Truffle PHP
+     too). `MbCore`'s case mapping, `mb_ord` and `mb_chr` now honour ASCII. `is_a('Closure', 'Closure', true)` is
+     true.
+   - **Requests.** `freezePureData` keeps the seed's builtin settings (error_reporting, response code, JSON and
+     PCRE last errors, timezone, mbstring, ini values, exception handler) and refuses open buffers. `restoreFrom`
+     flushes the old request's buffers, then starts from those settings; `headers_sent()` is false again.
+   - **Reported, not fixed** (found while verifying):
+     - `PHP_VERSION` and `phpversion()` say 8.5.12; the reference is 8.5.13 (pre-existing, on both runtimes).
+     - B1's `ob_list_handlers()` names a closure `Closure::__invoke`; PHP 8.5 says `{closure:FILE:LINE}`.
+     - B1's `http_response_code()` after output returns true; PHP warns "headers already sent" and returns false.
+     - Truffle PHP's `str_replace` still converts search entries for empty subjects and after the result is empty.
+     - A builtin that keeps looping after a conversion throws (php-src's `array_diff` and others) can chain a
+       second exception; B1 stops at the first.
+
 ## Category scheme
 
 `UnsupportedIr.category()` is the php-ast kind plus the declined form, with no identifiers, literals or lines, so
@@ -149,7 +305,7 @@ a builtin. Declarations count under their namespace (sodium_compat's `namespace 
 `Sodium\bin2hex`, so it no longer hides PHP's `bin2hex()`: 6 WordPress files, 12 call sites, and `hex2bin()` 1 file,
 5 sites, now listed; in `.phpt` 6 functions that `use function` imports or namespaces resolve to the case's own
 declarations are no longer listed, and `bar()` and `test2()` count fewer cases). The builtins excluded are those `B1RequestContext.registeredBuiltins()` reports
-(40, read from the function table the constructor fills), the calls `PhpIrLowerer.loweredCall` covers
+(295 at W3-3a, 40 at W3-1; read from the function table `B1BuiltinRegistry` fills), the calls `PhpIrLowerer.loweredCall` covers
 (`func_get_args`, `call_user_func`, `call_user_func_array`) and functions declared in the corpus (WordPress: any
 file; a case: itself or a file it includes by a literal path). Calls to namespaced functions the corpus does not
 declare, dynamic calls and string callbacks are not counted.
@@ -160,131 +316,131 @@ declare, dynamic calls and string callbacks are not counted.
 
 Generated by `pl.codeloom.php.b1.B1CoverageScanMain`. Each unit is lowered with `PhpIrLowerer.lowerB1File` (the B1 language level); a lowered unit is compiled with `B1Compiler.compileB1` into a throwaway context (hidden classes defined and verified, nothing executed). A PHP compile-time fatal error is `compile_fatal` whether `lowerB1File` raises it or `compileB1` does while declaring the unit's functions and classes (`Cannot redeclare function strlen()`). `lowerFile` (the Truffle-level subset) is counted for comparison.
 
-Missing builtins: direct calls by name in the parse tree of every parsed unit (declined units included), resolved as PHP resolves them (the namespace and `use function` imports in effect; an unqualified call in a namespace reaches that namespace's function if the corpus declares one, else the global one), excluding the 40 builtins `B1RequestContext` registers, the calls the lowerer lowers itself (`func_get_args`, `call_user_func`, `call_user_func_array`) and functions declared by the corpus (WordPress: any file; a `.phpt` case: the case or a file it includes by a literal path). Calls to namespaced functions the corpus does not declare, dynamic calls and string callbacks are not counted.
+Missing builtins: direct calls by name in the parse tree of every parsed unit (declined units included), resolved as PHP resolves them (the namespace and `use function` imports in effect; an unqualified call in a namespace reaches that namespace's function if the corpus declares one, else the global one), excluding the 295 builtins `B1RequestContext` registers, the calls the lowerer lowers itself (`func_get_args`, `call_user_func`, `call_user_func_array`) and functions declared by the corpus (WordPress: any file; a `.phpt` case: the case or a file it includes by a literal path). Calls to namespaced functions the corpus does not declare, dynamic calls and string callbacks are not counted.
 
 ### WordPress (`target/gate2/wordpress`)
 
 | files | count | share |
 |---|---:|---:|
 | files | 2084 | |
-| `lowerB1File` lowered | 986 | 47.3% |
-| `lowerB1File` unsupported | 1098 | 52.7% |
+| `lowerB1File` lowered | 1010 | 48.5% |
+| `lowerB1File` unsupported | 1074 | 51.5% |
 | `lowerB1File` compile_fatal | 0 | 0.0% |
 | `lowerB1File` parse_error | 0 | 0.0% |
 | `lowerB1File` other_error | 0 | 0.0% |
 | `lowerFile` lowered (Truffle-level subset) | 109 | 5.2% |
-| lowered and `compileB1` clean | 985 | 47.3% |
-| lowered, compiled, no missing builtin call | 696 | 33.4% |
+| lowered and `compileB1` clean | 1009 | 48.4% |
+| lowered, compiled, no missing builtin call | 932 | 44.7% |
 
 #### By directory
 
 | directory | files | lowered | unsupported | compile_fatal | parse_error | other_error |
 |---|---:|---:|---:|---:|---:|---:|
 | `(root)` | 17 | 3 | 14 | 0 | 0 | 0 |
-| `wp-admin/` | 243 | 63 | 180 | 0 | 0 | 0 |
+| `wp-admin/` | 243 | 71 | 172 | 0 | 0 | 0 |
 | `wp-content/` | 645 | 591 | 54 | 0 | 0 | 0 |
-| `wp-includes/` | 1179 | 329 | 850 | 0 | 0 | 0 |
+| `wp-includes/` | 1179 | 345 | 834 | 0 | 0 | 0 |
 
 #### Top 20 first-blocker `UnsupportedIr` categories
 
-53 categories over 1098 unsupported files; sorted by files descending, then category. A unit counts once, under the first construct the lowerer declines.
+54 categories over 1074 unsupported files; sorted by files descending, then category. A unit counts once, under the first construct the lowerer declines.
 
 | # | category | files | % of unsupported | sample | example |
 |---:|---|---:|---:|---|---|
-| 1 | `AST_NAMESPACE` | 301 | 27.4% | AST_NAMESPACE@22 | `wp-includes/PHPMailer/DSNConfigurator.php` |
-| 2 | `AST_CLASS(extends)` | 227 | 20.7% | AST_CLASS@21 (extends) | `wp-admin/includes/class-automatic-upgrader-skin.php` |
-| 3 | `AST_CONST(engine constant)` | 65 | 5.9% | AST_CONST@142 (engine constant): JSON_HEX_TAG | `wp-admin/admin-header.php` |
-| 4 | `special variable $_GET` | 56 | 5.1% | special variable $_GET | `wp-admin/admin.php` |
-| 5 | `AST_USE` | 43 | 3.9% | AST_USE@8 | `wp-includes/SimplePie/library/SimplePie.php` |
-| 6 | `special variable $_REQUEST` | 41 | 3.7% | special variable $_REQUEST | `wp-admin/admin-ajax.php` |
-| 7 | `AST_FUNC_DECL(nested)` | 36 | 3.3% | AST_FUNC_DECL@249 (nested) | `wp-admin/includes/export.php` |
-| 8 | `AST_NAME(type)` | 34 | 3.1% | AST_NAME@304 (type) | `wp-includes/abilities-api.php` |
-| 9 | `special variable $GLOBALS` | 32 | 2.9% | special variable $GLOBALS | `cat-probe.php` |
-| 10 | `AST_CLASS(abstract)` | 29 | 2.6% | AST_CLASS@10 (abstract) | `wp-admin/includes/class-wp-privacy-requests-table.php` |
-| 11 | `AST_CLASS_CONST_GROUP` | 28 | 2.6% | AST_CLASS_CONST_GROUP@29 | `wp-includes/abilities-api/class-wp-ability.php` |
-| 12 | `special variable $_SERVER` | 21 | 1.9% | special variable $_SERVER | `wp-admin/edit-form-advanced.php` |
-| 13 | `AST_CLASS(nested)` | 18 | 1.6% | AST_CLASS@339 (nested) | `wp-admin/includes/deprecated.php` |
-| 14 | `special variable $_POST` | 15 | 1.4% | special variable $_POST | `wp-admin/authorize-application.php` |
-| 15 | `AST_ASSIGN(destructuring)` | 14 | 1.3% | AST_ASSIGN@64 (destructuring) | `sockets-probe.php` |
-| 16 | `AST_CAST(object)` | 12 | 1.1% | AST_CAST@46 (object) | `wp-admin/includes/class-wp-site-health-auto-updates.php` |
-| 17 | `AST_PROP(dynamic name)` | 12 | 1.1% | AST_PROP@213 (dynamic name) | `wp-admin/includes/class-wp-list-table.php` |
+| 1 | `AST_NAMESPACE` | 301 | 28.0% | AST_NAMESPACE@22 | `wp-includes/PHPMailer/DSNConfigurator.php` |
+| 2 | `AST_CLASS(extends)` | 228 | 21.2% | AST_CLASS@21 (extends) | `wp-admin/includes/class-automatic-upgrader-skin.php` |
+| 3 | `special variable $_GET` | 59 | 5.5% | special variable $_GET | `wp-admin/admin.php` |
+| 4 | `AST_USE` | 43 | 4.0% | AST_USE@8 | `wp-includes/SimplePie/library/SimplePie.php` |
+| 5 | `special variable $_REQUEST` | 42 | 3.9% | special variable $_REQUEST | `wp-admin/admin-ajax.php` |
+| 6 | `AST_FUNC_DECL(nested)` | 37 | 3.4% | AST_FUNC_DECL@249 (nested) | `wp-admin/includes/export.php` |
+| 7 | `AST_NAME(type)` | 34 | 3.2% | AST_NAME@304 (type) | `wp-includes/abilities-api.php` |
+| 8 | `special variable $GLOBALS` | 34 | 3.2% | special variable $GLOBALS | `cat-probe.php` |
+| 9 | `AST_CLASS(abstract)` | 29 | 2.7% | AST_CLASS@10 (abstract) | `wp-admin/includes/class-wp-privacy-requests-table.php` |
+| 10 | `AST_CLASS_CONST_GROUP` | 28 | 2.6% | AST_CLASS_CONST_GROUP@29 | `wp-includes/abilities-api/class-wp-ability.php` |
+| 11 | `special variable $_SERVER` | 25 | 2.3% | special variable $_SERVER | `wp-admin/edit-form-advanced.php` |
+| 12 | `AST_ASSIGN(destructuring)` | 19 | 1.8% | AST_ASSIGN@64 (destructuring) | `sockets-probe.php` |
+| 13 | `AST_CLASS(nested)` | 18 | 1.7% | AST_CLASS@339 (nested) | `wp-admin/includes/deprecated.php` |
+| 14 | `special variable $_POST` | 17 | 1.6% | special variable $_POST | `wp-admin/authorize-application.php` |
+| 15 | `AST_CAST(object)` | 15 | 1.4% | AST_CAST@46 (object) | `wp-admin/includes/class-wp-site-health-auto-updates.php` |
+| 16 | `AST_PROP(dynamic name)` | 14 | 1.3% | AST_PROP@311 (dynamic name) | `wp-admin/includes/class-wp-automatic-updater.php` |
+| 17 | `AST_UNARY_OP(@)` | 12 | 1.1% | AST_UNARY_OP@189 (@) | `wp-admin/includes/class-ftp.php` |
 | 18 | `AST_ASSIGN_OP(??= on AST_STATIC_PROP)` | 9 | 0.8% | AST_ASSIGN_OP@83 (??= on AST_STATIC_PROP) | `wp-admin/includes/class-wp-site-health.php` |
-| 19 | `AST_UNARY_OP(@)` | 8 | 0.7% | AST_UNARY_OP@297 (@) | `wp-admin/includes/plugin.php` |
-| 20 | `AST_CLASS_CONST` | 7 | 0.6% | AST_CLASS_CONST@407 | `wp-admin/includes/schema.php` |
+| 19 | `AST_CLASS_CONST` | 8 | 0.7% | AST_CLASS_CONST@407 | `wp-admin/includes/schema.php` |
+| 20 | `AST_CONST(default value)` | 7 | 0.7% | AST_CONST@31 (default value) | `wp-includes/bookmark.php` |
 
 #### Top 30 missing builtins, all parsed files
 
-559 distinct missing functions; sorted by files calling it descending, then call sites descending, then name. "lowered files": of those, how many already pass `lowerB1File`.
+369 distinct missing functions; sorted by files calling it descending, then call sites descending, then name. "lowered files": of those, how many already pass `lowerB1File`.
 
 | # | function | files | call sites | lowered files |
 |---:|---|---:|---:|---:|
-| 1 | `in_array()` | 328 | 1196 | 43 |
-| 2 | `printf()` | 254 | 754 | 113 |
-| 3 | `substr()` | 202 | 2365 | 16 |
-| 4 | `array_merge()` | 200 | 565 | 20 |
-| 5 | `explode()` | 194 | 474 | 12 |
-| 6 | `preg_match()` | 187 | 620 | 9 |
-| 7 | `function_exists()` | 184 | 605 | 36 |
-| 8 | `exit()` | 177 | 414 | 31 |
-| 9 | `class_exists()` | 173 | 207 | 14 |
-| 10 | `preg_replace()` | 152 | 456 | 15 |
-| 11 | `strpos()` | 113 | 328 | 8 |
-| 12 | `array_filter()` | 109 | 184 | 7 |
-| 13 | `array_values()` | 107 | 228 | 7 |
-| 14 | `array_unique()` | 92 | 227 | 9 |
-| 15 | `file_exists()` | 85 | 241 | 9 |
-| 16 | `time()` | 84 | 262 | 2 |
-| 17 | `dirname()` | 77 | 176 | 4 |
-| 18 | `md5()` | 74 | 118 | 2 |
-| 19 | `basename()` | 74 | 116 | 24 |
-| 20 | `clone()` | 60 | 154 | 1 |
-| 21 | `parse_url()` | 59 | 115 | 1 |
-| 22 | `strtoupper()` | 58 | 124 | 1 |
-| 23 | `header()` | 57 | 131 | 8 |
-| 24 | `ob_start()` | 56 | 107 | 3 |
-| 25 | `compact()` (frame-sensitive: declined as `AST_CALL(compact)`) | 51 | 130 | 0 |
-| 26 | `rtrim()` | 51 | 87 | 5 |
-| 27 | `strip_tags()` | 51 | 76 | 6 |
-| 28 | `array_shift()` | 50 | 81 | 2 |
-| 29 | `urlencode()` | 48 | 117 | 2 |
-| 30 | `array_diff()` | 48 | 71 | 2 |
+| 1 | `exit()` | 177 | 414 | 36 |
+| 2 | `file_exists()` | 85 | 241 | 14 |
+| 3 | `time()` | 84 | 262 | 3 |
+| 4 | `clone()` | 60 | 154 | 1 |
+| 5 | `parse_url()` | 59 | 115 | 3 |
+| 6 | `compact()` (frame-sensitive: declined as `AST_CALL(compact)`) | 51 | 130 | 0 |
+| 7 | `strip_tags()` | 51 | 76 | 8 |
+| 8 | `serialize()` | 47 | 68 | 0 |
+| 9 | `fclose()` | 39 | 136 | 0 |
+| 10 | `gmdate()` | 39 | 81 | 3 |
+| 11 | `strtotime()` | 37 | 77 | 3 |
+| 12 | `fwrite()` | 36 | 126 | 0 |
+| 13 | `file_get_contents()` | 36 | 49 | 2 |
+| 14 | `class_alias()` | 36 | 37 | 0 |
+| 15 | `fopen()` | 35 | 91 | 0 |
+| 16 | `get_class()` (frame-sensitive: declined as `AST_CALL(get_class)`) | 35 | 58 | 0 |
+| 17 | `is_readable()` | 30 | 37 | 2 |
+| 18 | `is_dir()` | 28 | 61 | 1 |
+| 19 | `is_file()` | 27 | 44 | 1 |
+| 20 | `fread()` | 21 | 77 | 0 |
+| 21 | `trigger_error()` | 21 | 60 | 0 |
+| 22 | `unlink()` | 20 | 58 | 0 |
+| 23 | `realpath()` | 20 | 44 | 2 |
+| 24 | `unpack()` | 16 | 75 | 0 |
+| 25 | `filesize()` | 16 | 36 | 0 |
+| 26 | `feof()` | 16 | 24 | 0 |
+| 27 | `is_writable()` | 15 | 25 | 0 |
+| 28 | `parse_str()` (frame-sensitive: declined as `AST_CALL(parse_str)`) | 15 | 22 | 0 |
+| 29 | `microtime()` | 14 | 24 | 0 |
+| 30 | `fseek()` | 13 | 43 | 0 |
 
 #### Top 30 missing builtins in lowered files
 
-The calls that stop the 986 files that already pass `lowerB1File` at run time (`Call to undefined function`); 92 distinct functions, same sort.
+The calls that stop the 1010 files that already pass `lowerB1File` at run time (`Call to undefined function`); 32 distinct functions, same sort.
 
 | # | function | lowered files | call sites |
 |---:|---|---:|---:|
-| 1 | `printf()` | 113 | 176 |
-| 2 | `in_array()` | 43 | 72 |
-| 3 | `function_exists()` | 36 | 51 |
-| 4 | `exit()` | 31 | 34 |
-| 5 | `basename()` | 24 | 26 |
-| 6 | `array_merge()` | 20 | 30 |
-| 7 | `substr()` | 16 | 75 |
-| 8 | `preg_replace()` | 15 | 26 |
-| 9 | `class_exists()` | 14 | 15 |
-| 10 | `explode()` | 12 | 17 |
-| 11 | `file_exists()` | 9 | 13 |
-| 12 | `preg_match()` | 9 | 13 |
-| 13 | `array_unique()` | 9 | 9 |
-| 14 | `strpos()` | 8 | 14 |
-| 15 | `header()` | 8 | 9 |
-| 16 | `array_filter()` | 7 | 11 |
-| 17 | `array_values()` | 7 | 8 |
-| 18 | `strip_tags()` | 6 | 6 |
-| 19 | `rtrim()` | 5 | 10 |
-| 20 | `array_reverse()` | 5 | 6 |
-| 21 | `strcasecmp()` | 4 | 9 |
-| 22 | `dirname()` | 4 | 6 |
-| 23 | `end()` | 4 | 6 |
-| 24 | `preg_quote()` | 4 | 6 |
-| 25 | `array_column()` | 4 | 5 |
-| 26 | `array_intersect_key()` | 4 | 5 |
-| 27 | `ltrim()` | 4 | 5 |
-| 28 | `json_decode()` | 4 | 4 |
-| 29 | `gmdate()` | 3 | 11 |
-| 30 | `mktime()` | 3 | 6 |
+| 1 | `exit()` | 36 | 39 |
+| 2 | `file_exists()` | 14 | 18 |
+| 3 | `strip_tags()` | 8 | 9 |
+| 4 | `spl_autoload_register()` | 4 | 5 |
+| 5 | `gmdate()` | 3 | 11 |
+| 6 | `mktime()` | 3 | 6 |
+| 7 | `strtotime()` | 3 | 5 |
+| 8 | `time()` | 3 | 5 |
+| 9 | `glob()` | 3 | 4 |
+| 10 | `parse_url()` | 3 | 4 |
+| 11 | `file_get_contents()` | 2 | 2 |
+| 12 | `is_readable()` | 2 | 2 |
+| 13 | `realpath()` | 2 | 2 |
+| 14 | `strtok()` | 1 | 2 |
+| 15 | `clone()` | 1 | 1 |
+| 16 | `date_create()` | 1 | 1 |
+| 17 | `error_get_last()` | 1 | 1 |
+| 18 | `get_defined_constants()` | 1 | 1 |
+| 19 | `is_dir()` | 1 | 1 |
+| 20 | `is_file()` | 1 | 1 |
+| 21 | `mt_rand()` | 1 | 1 |
+| 22 | `register_shutdown_function()` | 1 | 1 |
+| 23 | `shuffle()` | 1 | 1 |
+| 24 | `uniqid()` | 1 | 1 |
+| 25 | `xdiff_string_diff()` | 1 | 1 |
+| 26 | `xml_error_string()` | 1 | 1 |
+| 27 | `xml_get_current_line_number()` | 1 | 1 |
+| 28 | `xml_get_error_code()` | 1 | 1 |
+| 29 | `xml_parse()` | 1 | 1 |
+| 30 | `xml_parser_create()` | 1 | 1 |
 
 #### Internal errors
 
@@ -299,125 +455,125 @@ The calls that stop the 986 files that already pass `lowerB1File` at run time (`
 | ran on PHP | 7341 | |
 | timed out on PHP | 0 | |
 | scanned (runnable) | 7341 | |
-| `lowerB1File` lowered | 2582 | 35.2% |
-| `lowerB1File` unsupported | 4579 | 62.4% |
+| `lowerB1File` lowered | 2980 | 40.6% |
+| `lowerB1File` unsupported | 4181 | 57.0% |
 | `lowerB1File` compile_fatal | 37 | 0.5% |
 | `lowerB1File` parse_error | 143 | 1.9% |
 | `lowerB1File` other_error | 0 | 0.0% |
 | `lowerFile` lowered (Truffle-level subset) | 634 | 8.6% |
-| lowered and `compileB1` clean | 2580 | 35.1% |
-| lowered, compiled, no missing builtin call | 992 | 13.5% |
+| lowered and `compileB1` clean | 2978 | 40.6% |
+| lowered, compiled, no missing builtin call | 2209 | 30.1% |
 
 #### By suite
 
 | suite | cases | lowered | unsupported | compile_fatal | parse_error | other_error |
 |---|---:|---:|---:|---:|---:|---:|
-| `Zend/tests` | 4963 | 1055 | 3736 | 37 | 135 | 0 |
-| `ext/json/tests` | 78 | 27 | 51 | 0 | 0 | 0 |
-| `ext/pcre/tests` | 145 | 89 | 56 | 0 | 0 | 0 |
-| `ext/standard/tests` | 1891 | 1281 | 610 | 0 | 0 | 0 |
-| `tests/lang` | 264 | 130 | 126 | 0 | 8 | 0 |
+| `Zend/tests` | 4963 | 1142 | 3649 | 37 | 135 | 0 |
+| `ext/json/tests` | 78 | 58 | 20 | 0 | 0 | 0 |
+| `ext/pcre/tests` | 145 | 131 | 14 | 0 | 0 | 0 |
+| `ext/standard/tests` | 1891 | 1493 | 398 | 0 | 0 | 0 |
+| `tests/lang` | 264 | 156 | 100 | 0 | 8 | 0 |
 
 #### Top 20 first-blocker `UnsupportedIr` categories
 
-188 categories over 4579 unsupported cases; sorted by cases descending, then category. A unit counts once, under the first construct the lowerer declines.
+190 categories over 4181 unsupported cases; sorted by cases descending, then category. A unit counts once, under the first construct the lowerer declines.
 
 | # | category | cases | % of unsupported | sample | example |
 |---:|---|---:|---:|---|---|
-| 1 | `AST_CONST(engine constant)` | 552 | 12.1% | AST_CONST@3 (engine constant): SORT_STRING | `Zend/tests/array_multisort_exception.php` |
-| 2 | `AST_CLASS(extends)` | 279 | 6.1% | AST_CLASS@10 (extends) | `Zend/tests/add_optional_by_ref_arg.php` |
-| 3 | `AST_CLASS(trait)` | 225 | 4.9% | AST_CLASS@4 (trait) | `Zend/tests/abstract_implicit.php` |
-| 4 | `AST_CLASS(interface)` | 223 | 4.9% | AST_CLASS@2 (interface) | `Zend/tests/bug30922.php` |
-| 5 | `AST_NAMESPACE` | 221 | 4.8% | AST_NAMESPACE@2 | `Zend/tests/bug42859.php` |
-| 6 | `AST_PROP_ELEM(hooks)` | 137 | 3.0% | AST_PROP_ELEM@4 (hooks) | `Zend/tests/gh18907.php` |
-| 7 | `AST_CLASS(enum)` | 133 | 2.9% | AST_CLASS@4 (enum) | `Zend/tests/attributes/allow_dynamic_properties_on_enum.php` |
-| 8 | `AST_UNARY_OP(@)` | 125 | 2.7% | AST_UNARY_OP@2 (@) | `Zend/tests/bug32428.php` |
-| 9 | `AST_PRINT` | 116 | 2.5% | AST_PRINT@11 | `Zend/tests/assign_property_null_object.php` |
-| 10 | `AST_NAME(type)` | 112 | 2.4% | AST_NAME@24 (type) | `Zend/tests/assign_obj_to_ref_inference.php` |
-| 11 | `AST_CLASS_NAME` | 110 | 2.4% | AST_CLASS_NAME@19 | `Zend/tests/bug41421.php` |
-| 12 | `AST_CLASS_CONST_GROUP` | 107 | 2.3% | AST_CLASS_CONST_GROUP@4 | `Zend/tests/bug35509.php` |
-| 13 | `AST_TYPE(object)` | 93 | 2.0% | AST_TYPE@5 (object) | `Zend/tests/gc_051.php` |
-| 14 | `AST_CONST_DECL` | 89 | 1.9% | AST_CONST_DECL@3 | `Zend/tests/const_array_with_resource_key.php` |
-| 15 | `AST_CLASS(abstract)` | 81 | 1.8% | AST_CLASS@2 (abstract) | `Zend/tests/abstract-static.php` |
-| 16 | `special variable $GLOBALS` | 76 | 1.7% | special variable $GLOBALS | `Zend/tests/array_add_indirect.php` |
-| 17 | `AST_PARAM(promoted)` | 75 | 1.6% | AST_PARAM@5 (promoted): flags 4097 | `Zend/tests/asymmetric_visibility/cpp_no_type.php` |
-| 18 | `AST_CLASS(anonymous)` | 70 | 1.5% | AST_CLASS@3 (anonymous) | `Zend/tests/bug72594.php` |
-| 19 | `AST_ASSIGN(destructuring)` | 65 | 1.4% | AST_ASSIGN@4 (destructuring) | `Zend/tests/bug60169.php` |
-| 20 | `AST_TYPE_UNION(type)` | 63 | 1.4% | AST_TYPE_UNION@3 (type) | `Zend/tests/gh11488.php` |
+| 1 | `AST_CLASS(extends)` | 280 | 6.7% | AST_CLASS@10 (extends) | `Zend/tests/add_optional_by_ref_arg.php` |
+| 2 | `AST_CLASS(trait)` | 259 | 6.2% | AST_CLASS@4 (trait) | `Zend/tests/abstract_implicit.php` |
+| 3 | `AST_CLASS(interface)` | 223 | 5.3% | AST_CLASS@2 (interface) | `Zend/tests/bug30922.php` |
+| 4 | `AST_NAMESPACE` | 221 | 5.3% | AST_NAMESPACE@2 | `Zend/tests/bug42859.php` |
+| 5 | `AST_PROP_ELEM(hooks)` | 137 | 3.3% | AST_PROP_ELEM@4 (hooks) | `Zend/tests/gh18907.php` |
+| 6 | `AST_UNARY_OP(@)` | 134 | 3.2% | AST_UNARY_OP@2 (@) | `Zend/tests/bug32428.php` |
+| 7 | `AST_CLASS(enum)` | 133 | 3.2% | AST_CLASS@4 (enum) | `Zend/tests/attributes/allow_dynamic_properties_on_enum.php` |
+| 8 | `AST_PRINT` | 117 | 2.8% | AST_PRINT@11 | `Zend/tests/assign_property_null_object.php` |
+| 9 | `AST_NAME(type)` | 115 | 2.8% | AST_NAME@24 (type) | `Zend/tests/assign_obj_to_ref_inference.php` |
+| 10 | `AST_CLASS_NAME` | 112 | 2.7% | AST_CLASS_NAME@19 | `Zend/tests/bug41421.php` |
+| 11 | `AST_CLASS_CONST_GROUP` | 107 | 2.6% | AST_CLASS_CONST_GROUP@4 | `Zend/tests/bug35509.php` |
+| 12 | `AST_CONST_DECL` | 102 | 2.4% | AST_CONST_DECL@3 | `Zend/tests/const_array_with_resource_key.php` |
+| 13 | `AST_TYPE(object)` | 93 | 2.2% | AST_TYPE@5 (object) | `Zend/tests/gc_051.php` |
+| 14 | `AST_CLASS(abstract)` | 83 | 2.0% | AST_CLASS@2 (abstract) | `Zend/tests/abstract-static.php` |
+| 15 | `special variable $GLOBALS` | 76 | 1.8% | special variable $GLOBALS | `Zend/tests/array_add_indirect.php` |
+| 16 | `AST_PARAM(promoted)` | 75 | 1.8% | AST_PARAM@5 (promoted): flags 4097 | `Zend/tests/asymmetric_visibility/cpp_no_type.php` |
+| 17 | `AST_CLASS(anonymous)` | 70 | 1.7% | AST_CLASS@3 (anonymous) | `Zend/tests/bug72594.php` |
+| 18 | `AST_ASSIGN(destructuring)` | 67 | 1.6% | AST_ASSIGN@4 (destructuring) | `Zend/tests/bug60169.php` |
+| 19 | `AST_TYPE_UNION(type)` | 63 | 1.5% | AST_TYPE_UNION@3 (type) | `Zend/tests/gh11488.php` |
+| 20 | `AST_METHOD(__call)` | 58 | 1.4% | AST_METHOD@4 (__call) | `Zend/tests/bug34260.php` |
 
 #### Top 30 missing builtins, all parsed cases
 
-429 distinct missing functions; sorted by cases calling it descending, then call sites descending, then name. "lowered cases": of those, how many already pass `lowerB1File`.
+217 distinct missing functions; sorted by cases calling it descending, then call sites descending, then name. "lowered cases": of those, how many already pass `lowerB1File`.
 
 | # | function | cases | call sites | lowered cases |
 |---:|---|---:|---:|---:|
-| 1 | `printf()` | 224 | 499 | 39 |
-| 2 | `set_error_handler()` | 182 | 203 | 69 |
-| 3 | `unserialize()` | 173 | 324 | 87 |
-| 4 | `fopen()` | 164 | 174 | 80 |
-| 5 | `print_r()` | 132 | 276 | 73 |
-| 6 | `error_reporting()` | 124 | 155 | 4 |
-| 7 | `serialize()` | 122 | 188 | 36 |
-| 8 | `fclose()` | 109 | 117 | 47 |
-| 9 | `get_class()` (frame-sensitive: declined as `AST_CALL(get_class)`) | 94 | 178 | 0 |
-| 10 | `spl_autoload_register()` | 89 | 91 | 26 |
-| 11 | `chr()` | 87 | 321 | 68 |
-| 12 | `preg_match()` | 77 | 253 | 43 |
-| 13 | `json_encode()` | 70 | 165 | 15 |
-| 14 | `clone()` | 70 | 123 | 14 |
-| 15 | `bin2hex()` | 54 | 187 | 29 |
-| 16 | `var_export()` | 50 | 294 | 21 |
-| 17 | `register_shutdown_function()` | 49 | 63 | 33 |
-| 18 | `range()` | 46 | 93 | 25 |
-| 19 | `exit()` | 44 | 55 | 17 |
-| 20 | `class_alias()` | 38 | 42 | 11 |
-| 21 | `ob_start()` | 36 | 47 | 18 |
-| 22 | `unlink()` | 35 | 39 | 21 |
-| 23 | `json_decode()` | 33 | 91 | 16 |
-| 24 | `extract()` (frame-sensitive: declined as `AST_CALL(extract)`) | 33 | 78 | 0 |
-| 25 | `array_walk()` | 33 | 69 | 22 |
-| 26 | `array_chunk()` | 32 | 98 | 32 |
-| 27 | `file_put_contents()` | 32 | 60 | 7 |
-| 28 | `array_multisort()` | 32 | 43 | 7 |
-| 29 | `strip_tags()` | 30 | 63 | 28 |
-| 30 | `preg_match_all()` | 29 | 68 | 12 |
+| 1 | `set_error_handler()` | 182 | 203 | 82 |
+| 2 | `unserialize()` | 173 | 324 | 88 |
+| 3 | `fopen()` | 164 | 174 | 88 |
+| 4 | `serialize()` | 122 | 188 | 36 |
+| 5 | `fclose()` | 109 | 117 | 51 |
+| 6 | `get_class()` (frame-sensitive: declined as `AST_CALL(get_class)`) | 94 | 178 | 0 |
+| 7 | `spl_autoload_register()` | 89 | 91 | 27 |
+| 8 | `clone()` | 70 | 123 | 15 |
+| 9 | `register_shutdown_function()` | 49 | 63 | 34 |
+| 10 | `exit()` | 44 | 55 | 22 |
+| 11 | `class_alias()` | 38 | 42 | 11 |
+| 12 | `unlink()` | 35 | 39 | 25 |
+| 13 | `extract()` (frame-sensitive: declined as `AST_CALL(extract)`) | 33 | 78 | 0 |
+| 14 | `file_put_contents()` | 32 | 60 | 14 |
+| 15 | `array_multisort()` | 32 | 43 | 21 |
+| 16 | `strip_tags()` | 30 | 63 | 28 |
+| 17 | `debug_print_backtrace()` | 29 | 38 | 11 |
+| 18 | `settype()` | 29 | 30 | 28 |
+| 19 | `unpack()` | 27 | 111 | 26 |
+| 20 | `debug_backtrace()` | 26 | 33 | 7 |
+| 21 | `assert()` (frame-sensitive: declined as `AST_CALL(assert)`) | 24 | 68 | 0 |
+| 22 | `proc_open()` | 24 | 42 | 19 |
+| 23 | `array_walk_recursive()` | 23 | 51 | 20 |
+| 24 | `pack()` | 22 | 124 | 20 |
+| 25 | `getenv()` | 20 | 29 | 13 |
+| 26 | `file_get_contents()` | 20 | 21 | 19 |
+| 27 | `fprintf()` | 18 | 63 | 18 |
+| 28 | `trigger_error()` | 18 | 40 | 9 |
+| 29 | `get_class_methods()` | 16 | 41 | 2 |
+| 30 | `sscanf()` | 16 | 38 | 9 |
 
 #### Top 30 missing builtins in lowered cases
 
-The calls that stop the 2582 cases that already pass `lowerB1File` at run time (`Call to undefined function`); 335 distinct functions, same sort.
+The calls that stop the 2980 cases that already pass `lowerB1File` at run time (`Call to undefined function`); 159 distinct functions, same sort.
 
 | # | function | lowered cases | call sites |
 |---:|---|---:|---:|
-| 1 | `unserialize()` | 87 | 157 |
-| 2 | `fopen()` | 80 | 84 |
-| 3 | `print_r()` | 73 | 132 |
-| 4 | `set_error_handler()` | 69 | 72 |
-| 5 | `chr()` | 68 | 284 |
-| 6 | `fclose()` | 47 | 53 |
-| 7 | `preg_match()` | 43 | 101 |
-| 8 | `printf()` | 39 | 144 |
-| 9 | `serialize()` | 36 | 60 |
-| 10 | `register_shutdown_function()` | 33 | 46 |
-| 11 | `array_chunk()` | 32 | 98 |
-| 12 | `bin2hex()` | 29 | 144 |
-| 13 | `strip_tags()` | 28 | 60 |
-| 14 | `settype()` | 28 | 29 |
-| 15 | `vprintf()` | 26 | 50 |
-| 16 | `spl_autoload_register()` | 26 | 26 |
-| 17 | `range()` | 25 | 56 |
-| 18 | `array_walk()` | 22 | 43 |
-| 19 | `var_export()` | 21 | 198 |
-| 20 | `fdiv()` | 21 | 50 |
-| 21 | `array_merge_recursive()` | 21 | 48 |
-| 22 | `unlink()` | 21 | 22 |
-| 23 | `preg_replace()` | 20 | 43 |
-| 24 | `array_walk_recursive()` | 19 | 41 |
-| 25 | `file_get_contents()` | 19 | 20 |
-| 26 | `fprintf()` | 18 | 63 |
-| 27 | `array_splice()` | 18 | 31 |
-| 28 | `ob_start()` | 18 | 21 |
-| 29 | `pack()` | 17 | 108 |
-| 30 | `unpack()` | 17 | 94 |
+| 1 | `unserialize()` | 88 | 158 |
+| 2 | `fopen()` | 88 | 94 |
+| 3 | `set_error_handler()` | 82 | 93 |
+| 4 | `fclose()` | 51 | 59 |
+| 5 | `serialize()` | 36 | 60 |
+| 6 | `register_shutdown_function()` | 34 | 47 |
+| 7 | `strip_tags()` | 28 | 60 |
+| 8 | `settype()` | 28 | 29 |
+| 9 | `spl_autoload_register()` | 27 | 27 |
+| 10 | `unpack()` | 26 | 110 |
+| 11 | `unlink()` | 25 | 28 |
+| 12 | `exit()` | 22 | 26 |
+| 13 | `array_multisort()` | 21 | 29 |
+| 14 | `pack()` | 20 | 122 |
+| 15 | `array_walk_recursive()` | 20 | 42 |
+| 16 | `proc_open()` | 19 | 30 |
+| 17 | `file_get_contents()` | 19 | 20 |
+| 18 | `fprintf()` | 18 | 63 |
+| 19 | `parse_ini_string()` | 15 | 45 |
+| 20 | `clone()` | 15 | 30 |
+| 21 | `crypt()` | 14 | 33 |
+| 22 | `file_put_contents()` | 14 | 17 |
+| 23 | `getenv()` | 13 | 21 |
+| 24 | `parse_ini_file()` | 12 | 15 |
+| 25 | `setlocale()` | 11 | 17 |
+| 26 | `proc_close()` | 11 | 16 |
+| 27 | `debug_print_backtrace()` | 11 | 14 |
+| 28 | `class_alias()` | 11 | 12 |
+| 29 | `array_rand()` | 10 | 33 |
+| 30 | `array_diff_uassoc()` | 10 | 27 |
 
 #### Internal errors
 

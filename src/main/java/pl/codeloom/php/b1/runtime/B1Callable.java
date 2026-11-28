@@ -83,7 +83,7 @@ public abstract class B1Callable {
     final Object forwarded(B1RequestContext ctx,B1Array args,int offset,int param) {
         if (byRef(param)) {
             if (args.rawAt(offset) instanceof B1Ref ref && ref.reference()) return ref;
-            ctx.diagnostic("Warning",display + "(): Argument #" + (param+1) + " ($" + locals[param]
+            ctx.diagnostic("Warning",display + "(): Argument #" + (param+1) + " ($" + paramName(param)
                     + ") must be passed by reference, value given");
         }
         return args.valueAt(offset);
@@ -99,9 +99,13 @@ public abstract class B1Callable {
         this.locals = locals.clone();
     }
     final int arity() { return byRef.length; }
+    /** Arguments past the declared parameters are by reference too (a builtin's &...$vars, sscanf's). */
+    boolean refTail;
+    /** A parameter's name in messages; past the declared ones, the variadic parameter's. */
+    public final String paramName(int index) { return index < locals.length ? locals[index] : locals[locals.length - 1]; }
     /** A positional argument a leaf call can take as it is (no skipped parameter, no named arguments). */
     public static boolean positional(Object argument) { return argument != OMITTED && !(argument instanceof ShortNamed); }
-    public final boolean byRef(int index) { return index < byRef.length && byRef[index]; }
+    public final boolean byRef(int index) { return index < byRef.length ? byRef[index] : refTail; }
 
     public Object invokeFrameless1(B1RequestContext ctx,B1Object self,Object a) { return invoke1(ctx,self,a); }
     public Object invokeFrameless2(B1RequestContext ctx,B1Object self,Object a,Object b) { return invoke2(ctx,self,a,b); }

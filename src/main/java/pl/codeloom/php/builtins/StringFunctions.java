@@ -3,6 +3,9 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.EncodingCore;
+import pl.codeloom.php.core.Resources;
+import pl.codeloom.php.core.StringCore;
 import pl.codeloom.php.runtime.ByteBuilder;
 import pl.codeloom.php.runtime.Convert;
 import pl.codeloom.php.runtime.ArrayKey;
@@ -228,16 +231,9 @@ public final class StringFunctions {
                 true));
         r.fn("strtok", (context, a) -> strtok(context.builtinState(), a));
         r.fn("strpbrk", a -> {
-            byte[] haystack = Str.bytes(Args.str(a, 0));
-            byte[] chars = Str.bytes(Args.str(a, 1));
-            for (int i = 0; i < haystack.length; i++) {
-                for (byte c : chars) {
-                    if (haystack[i] == c) {
-                        return Str.of(haystack, i, haystack.length - i);
-                    }
-                }
-            }
-            return Boolean.FALSE;
+            byte[] haystack = Str.readBytes(Args.str(a, 0));
+            int i = StringCore.strpbrk(haystack, Str.readBytes(Args.str(a, 1)));
+            return i < 0 ? Boolean.FALSE : Str.of(haystack, i, haystack.length - i);
         });
         r.fn("chunk_split", (context, a) -> {
             Args.arity(a, "chunk_split", 1, 3);
@@ -245,45 +241,13 @@ public final class StringFunctions {
             long length = Args.has(a, 1) ? Args.integer(context, a, 1, "chunk_split", "length", "int") : 76;
             byte[] end = Args.has(a, 2) ? Str.bytes(Args.string(context, a, 2, "chunk_split", "separator", false))
                     : new byte[] {'\r', '\n'};
-            if (length <= 0) {
-                throw new PhpError("ValueError", "chunk_split(): Argument #2 ($length) must be greater than 0");
-            }
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            if (length > body.length) {
-                // the string and the ending, an empty string's too (php-src's BC)
-                out.writeBytes(body);
-                out.writeBytes(end);
-                return Str.of(out.toByteArray());
-            }
-            for (int i = 0; i < body.length; i += (int) length) {
-                out.write(body, i, Math.min((int) length, body.length - i));
-                out.writeBytes(end);
-            }
-            return Str.of(out.toByteArray());
+            return Str.of(StringCore.chunkSplit(TruffleCoreHost.of(context), body, length, end));
         });
-        r.fn("quotemeta", a -> {
-            byte[] input = Str.bytes(Args.str(a, 0));
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            for (byte b : input) {
-                if (".\\+*?[^]$()".indexOf(b) >= 0) {
-                    out.write('\\');
-                }
-                out.write(b);
-            }
-            return Str.of(out.toByteArray());
-        });
+        r.fn("quotemeta", a -> Str.of(StringCore.quotemeta(Str.readBytes(Args.str(a, 0)))));
         r.fn("strrchr", a -> strrchr(Args.str(a, 0), Args.str(a, 1)));
         r.fn("strstr", a -> strstr(Args.str(a, 0), Args.str(a, 1), Args.bool(a, 2, false), false));
         r.fn("stristr", a -> strstr(Args.str(a, 0), Args.str(a, 1), Args.bool(a, 2, false), true));
-        r.fn("strrev", a -> {
-            byte[] bytes = Str.bytes(Args.str(a, 0));
-            for (int i = 0, j = bytes.length - 1; i < j; i++, j--) {
-                byte t = bytes[i];
-                bytes[i] = bytes[j];
-                bytes[j] = t;
-            }
-            return Str.of(bytes);
-        });
+        r.fn("strrev", a -> Str.of(StringCore.strrev(Str.readBytes(Args.str(a, 0)))));
         r.fn("str_split", a -> strSplit(Args.str(a, 0), Args.lng(a, 1, 1)));
         r.fn("addslashes", a -> addslashes(Args.str(a, 0)));
         r.fn("stripslashes", a -> stripslashes(Args.str(a, 0)));
@@ -300,14 +264,14 @@ public final class StringFunctions {
         r.fn("get_html_translation_table", a -> Html.translationTable(Args.lng(a, 0, 0),
                 Args.lng(a, 1, Html.DEFAULT_FLAGS), charsetArg(a, 2)));
         r.fn("strip_tags", a -> StripTags.strip(Args.str(a, 0), Args.get(a, 1)));
-        r.fn("nl2br", a -> nl2br(Args.str(a, 0)));
+        r.fn("nl2br", a -> nl2br(Args.str(a, 0), Args.bool(a, 1, true)));
         r.fn("str_increment", a -> strStep(Args.str(a, 0), true));
         r.fn("str_decrement", a -> strStep(Args.str(a, 0), false));
         r.fn("rawurlencode", a -> urlencode(Args.str(a, 0), true));
         r.fn("urlencode", a -> urlencode(Args.str(a, 0), false));
         r.fn("rawurldecode", a -> urldecode(Args.str(a, 0), false));
         r.fn("urldecode", a -> urldecode(Args.str(a, 0), true));
-        r.fn("bin2hex", a -> Str.of(java.util.HexFormat.of().formatHex(Str.readBytes(Args.str(a, 0)))));
+        r.fn("bin2hex", a -> Str.of(EncodingCore.bin2hex(Str.readBytes(Args.str(a, 0)))));
         r.fn("chr", (context, a) -> {
             Args.arity(a, "chr", 1, 1);
             return Str.singleByte((int) Math.floorMod(Args.integer(context, a, 0, "chr", "codepoint", "int"), 256));
@@ -427,6 +391,10 @@ public final class StringFunctions {
         r.fn("ctype_xdigit", a -> ctype(Args.get(a, 0), "xdigit"));
         r.fn("ctype_upper", a -> ctype(Args.get(a, 0), "upper"));
         r.fn("ctype_lower", a -> ctype(Args.get(a, 0), "lower"));
+        r.fn("ctype_punct", a -> ctype(Args.get(a, 0), "punct"));
+        r.fn("ctype_print", a -> ctype(Args.get(a, 0), "print"));
+        r.fn("ctype_graph", a -> ctype(Args.get(a, 0), "graph"));
+        r.fn("ctype_cntrl", a -> ctype(Args.get(a, 0), "cntrl"));
     }
 
     /** An optional length argument: null when missing or null. */
@@ -461,128 +429,42 @@ public final class StringFunctions {
         return s.substringByteIndexUncached((int) start, (int) (end - start), Str.ENC, true);
     }
 
-    @TruffleBoundary
+    /** The shared core's search (StringCore.indexOf). */
     static int indexOf(byte[] haystack, byte[] needle, int from, boolean ignoreCase) {
-        if (needle.length == 0) {
-            return from <= haystack.length ? from : -1;
-        }
-        if (!ignoreCase) {
-            return indexOfExact(haystack, needle, from);
-        }
-        int last = haystack.length - needle.length;
-        byte first = ignoreCase ? lowerByte(needle[0]) : needle[0];
-        outer:
-        for (int i = from; i <= last; i++) {
-            byte b = ignoreCase ? lowerByte(haystack[i]) : haystack[i];
-            if (b != first) {
-                continue;
-            }
-            for (int j = 1; j < needle.length; j++) {
-                byte x = haystack[i + j];
-                byte y = needle[j];
-                if (x != y && !(ignoreCase && lowerByte(x) == lowerByte(y))) {
-                    continue outer;
-                }
-            }
-            return i;
-        }
-        return -1;
-    }
-
-    /** Case-sensitive search: a tight scan for the first byte, then a (vectorized) range compare. */
-    private static int indexOfExact(byte[] haystack, byte[] needle, int from) {
-        byte first = needle[0];
-        int rest = needle.length - 1;
-        int last = haystack.length - needle.length;
-        for (int i = Math.max(from, 0); i <= last; i++) {
-            if (haystack[i] == first && (rest == 0
-                    || Arrays.equals(haystack, i + 1, i + 1 + rest, needle, 1, needle.length))) {
-                return i;
-            }
-        }
-        return -1;
+        return StringCore.indexOf(haystack, needle, from, ignoreCase);
     }
 
     @TruffleBoundary
     private static Object strpos(TruffleString haystack, TruffleString needle, long offset, boolean ignoreCase) {
-        byte[] h = Str.readBytes(haystack);
-        if (offset < 0) {
-            offset += h.length;
-        }
-        if (offset < 0 || offset > h.length) {
-            throw offsetError(ignoreCase ? "stripos" : "strpos", 3, "offset");
-        }
-        int index = indexOf(h, Str.readBytes(needle), (int) offset, ignoreCase);
+        int index = StringCore.strpos(TruffleCoreHost.AMBIENT, Str.readBytes(haystack), Str.readBytes(needle), offset, ignoreCase);
         return index < 0 ? (Object) Boolean.FALSE : (Object) (long) index;
     }
 
     @TruffleBoundary
     private static Object strrpos(TruffleString haystack, TruffleString needle, long offset, boolean ignoreCase) {
-        byte[] h = Str.readBytes(haystack);
-        byte[] n = Str.readBytes(needle);
-        if (offset > h.length || offset < -h.length) {
-            throw offsetError(ignoreCase ? "strripos" : "strrpos", 3, "offset");
-        }
-        int start;
-        int limit;
-        if (offset >= 0) {
-            start = (int) offset;
-            limit = h.length - n.length;
-        } else {
-            start = 0;
-            limit = (int) Math.min(h.length - n.length, h.length + offset);
-        }
-        for (int i = limit; i >= start; i--) {
-            if (regionMatches(h, i, n, ignoreCase)) {
-                return (long) i;
-            }
-        }
-        return Boolean.FALSE;
-    }
-
-    /** zend_argument_value_error's "must be contained in argument #1 ($haystack)". */
-    private static PhpError offsetError(String function, int position, String name) {
-        return new PhpError("ValueError", function + "(): Argument #" + position + " ($" + name + ") must be "
-                + "contained in argument #1 ($haystack)");
+        int index = StringCore.strrpos(TruffleCoreHost.AMBIENT, Str.readBytes(haystack), Str.readBytes(needle), offset, ignoreCase);
+        return index < 0 ? (Object) Boolean.FALSE : (Object) (long) index;
     }
 
     private static boolean regionMatches(byte[] h, int at, byte[] n, boolean ignoreCase) {
-        if (at < 0 || at + n.length > h.length) {
-            return false;
-        }
-        for (int j = 0; j < n.length; j++) {
-            byte x = h[at + j];
-            byte y = n[j];
-            if (x != y && !(ignoreCase && lowerByte(x) == lowerByte(y))) {
-                return false;
-            }
-        }
-        return true;
+        return StringCore.regionMatches(h, at, n, ignoreCase);
     }
 
     @TruffleBoundary
     private static boolean startsWith(byte[] s, byte[] prefix) {
-        return regionMatches(s, 0, prefix, false);
+        return StringCore.startsWith(s, prefix);
     }
 
     @TruffleBoundary
     private static boolean endsWith(byte[] s, byte[] suffix) {
-        return regionMatches(s, s.length - suffix.length, suffix, false);
+        return StringCore.endsWith(s, suffix);
     }
 
     @TruffleBoundary
     private static Object strrchr(TruffleString haystack, TruffleString needle) {
         byte[] h = Str.readBytes(haystack);
-        byte[] n = Str.readBytes(needle);
-        if (n.length == 0) {
-            return Boolean.FALSE;
-        }
-        for (int i = h.length - 1; i >= 0; i--) {
-            if (h[i] == n[0]) {
-                return Str.of(h, i, h.length - i);
-            }
-        }
-        return Boolean.FALSE;
+        int i = StringCore.strrchr(h, Str.readBytes(needle));
+        return i < 0 ? Boolean.FALSE : Str.of(h, i, h.length - i);
     }
 
     @TruffleBoundary
@@ -656,8 +538,13 @@ public final class StringFunctions {
         if (searchLength == 0 || Str.length(subject) < searchLength) {
             return subject;
         }
-        int index = ignoreCase ? indexOf(Str.readBytes(subject), Str.readBytes(search), 0, true)
-                : Str.indexOf(subject, search, 0);
+        if (ignoreCase) {
+            byte[] view = Str.readBytes(subject);
+            byte[] replaced = StringCore.replace(view, Str.readBytes(search), Str.readBytes(with), true, count);
+            return replaced == view ? subject : Str.of(replaced);
+        }
+        // the shared core's replacement (StringCore.replace), searching with TruffleString's vectorized indexOf
+        int index = Str.indexOf(subject, search, 0);
         if (index < 0) {
             return subject;
         }
@@ -673,7 +560,7 @@ public final class StringFunctions {
                 out.write(w, 0, w.length);
                 count[0]++;
                 from = index + f.length;
-                index = ignoreCase ? indexOf(s, f, from, true) : Str.indexOf(subject, search, from);
+                index = Str.indexOf(subject, search, from);
             }
             out.write(s, from, s.length - from);
             return out.toStr();
@@ -691,7 +578,6 @@ public final class StringFunctions {
         }
         byte[][] keys = new byte[n][];
         byte[][] values = new byte[n][];
-        boolean singleBytes = true;
         int k = 0;
         for (int p = pairs.firstPosition(); p >= 0; p = pairs.nextPosition(p)) {
             byte[] key = Str.readBytes(Convert.toStr(pairs.keyAt(p)));
@@ -700,109 +586,18 @@ public final class StringFunctions {
             }
             keys[k] = key;
             values[k] = Str.readBytes(Convert.toStr(pairs.valueAt(p)));
-            singleBytes &= key.length == 1;
             k++;
         }
         byte[] s = Str.readBytes(subject);
-        return singleBytes ? strtrBytes(subject, s, keys, values) : strtrKeys(subject, s, keys, values);
-    }
-
-    /** strtr with one-byte keys only (escaping tables like kses's): a byte-indexed table, one pass. */
-    private static TruffleString strtrBytes(TruffleString subject, byte[] s, byte[][] keys, byte[][] values) {
-        byte[][] table = new byte[256][];
-        for (int k = 0; k < keys.length; k++) {
-            table[keys[k][0] & 0xff] = values[k];
-        }
-        int i = 0;
-        while (i < s.length && table[s[i] & 0xff] == null) {
-            i++;
-        }
-        if (i == s.length) {
-            return subject;
-        }
-        ByteBuilder out = new ByteBuilder(s.length + 16);
-        out.write(s, 0, i);
-        for (; i < s.length; i++) {
-            byte[] value = table[s[i] & 0xff];
-            if (value == null) {
-                out.write(s[i]);
-            } else {
-                out.write(value, 0, value.length);
-            }
-        }
-        return out.toStr();
-    }
-
-    /**
-     * strtr with keys of any length: at each position the longest key that matches wins, and replaced text is not
-     * rescanned. Keys are chained per first byte, longest first.
-     */
-    private static TruffleString strtrKeys(TruffleString subject, byte[] s, byte[][] keys, byte[][] values) {
-        Integer[] byLength = new Integer[keys.length];
-        for (int k = 0; k < keys.length; k++) {
-            byLength[k] = k;
-        }
-        Arrays.sort(byLength, (a, b) -> Integer.compare(keys[a].length, keys[b].length));
-        int[] head = new int[256];
-        Arrays.fill(head, -1);
-        int[] next = new int[keys.length];
-        for (int k : byLength) {
-            int first = keys[k][0] & 0xff;
-            next[k] = head[first];
-            head[first] = k;
-        }
-        ByteBuilder out = null;
-        int copied = 0;
-        int i = 0;
-        while (i < s.length) {
-            int found = -1;
-            for (int k = head[s[i] & 0xff]; k >= 0; k = next[k]) {
-                byte[] key = keys[k];
-                if (i + key.length <= s.length && Arrays.equals(s, i, i + key.length, key, 0, key.length)) {
-                    found = k;
-                    break;
-                }
-            }
-            if (found < 0) {
-                i++;
-                continue;
-            }
-            if (out == null) {
-                out = new ByteBuilder(s.length + 16);
-            }
-            out.write(s, copied, i - copied);
-            out.write(values[found], 0, values[found].length);
-            i += keys[found].length;
-            copied = i;
-        }
-        if (out == null) {
-            return subject;
-        }
-        out.write(s, copied, s.length - copied);
-        return out.toStr();
+        byte[] replaced = StringCore.strtrPairs(s, keys, values);
+        return replaced == s ? subject : Str.of(replaced);
     }
 
     @TruffleBoundary
     private static TruffleString strtrChars(TruffleString subject, TruffleString from, TruffleString to) {
-        byte[] f = Str.readBytes(from);
-        byte[] t = Str.readBytes(to);
-        int n = Math.min(f.length, t.length);
-        if (n == 0) {
-            return subject;
-        }
-        byte[] map = new byte[256];
-        boolean[] mapped = new boolean[256];
-        for (int i = 0; i < n; i++) {
-            map[f[i] & 0xFF] = t[i];
-            mapped[f[i] & 0xFF] = true;
-        }
-        byte[] s = Str.bytes(subject);
-        for (int i = 0; i < s.length; i++) {
-            if (mapped[s[i] & 0xFF]) {
-                s[i] = map[s[i] & 0xFF];
-            }
-        }
-        return Str.of(s);
+        byte[] view = Str.readBytes(subject);
+        byte[] replaced = StringCore.strtrChars(view, Str.readBytes(from), Str.readBytes(to));
+        return replaced == view ? subject : Str.of(replaced);
     }
 
     @TruffleBoundary
@@ -869,251 +664,83 @@ public final class StringFunctions {
 
     /** The string with length bytes from offset replaced (substr_replace's clamping; a null length: to the end). */
     private static TruffleString spliced(TruffleString s, TruffleString replacement, long offset, Long length) {
-        byte[] b = Str.readBytes(s);
-        long n = Str.length(s);
-        long f = offset < 0 ? Math.max(0, n + offset) : Math.min(offset, n);
-        long l = length == null ? n : length;
-        if (l < 0) {
-            l = Math.max(0, n - f + l);
-        }
-        if (l > n - f) {
-            l = n - f;
-        }
-        byte[] r = Str.readBytes(replacement);
-        int rl = Str.length(replacement);
-        byte[] out = new byte[(int) (n - l + rl)];
-        System.arraycopy(b, 0, out, 0, (int) f);
-        System.arraycopy(r, 0, out, (int) f, rl);
-        System.arraycopy(b, (int) (f + l), out, (int) f + rl, (int) (n - f - l));
-        return Str.of(out);
+        return Str.of(StringCore.spliced(Str.readBytes(s), Str.readBytes(replacement), offset, length));
     }
 
     // ---- trimming and case ----
 
-    /**
-     * A character set as php_charmask: "a..z" ranges allowed; a malformed range warns as from the function and
-     * adds none of its dots.
-     */
+    /** php_charmask (StringCore.charMask): "a..z" ranges allowed, a malformed range warns. */
     static boolean[] charMask(byte[] chars, String function) {
-        boolean[] mask = new boolean[256];
-        int length = chars.length;
-        for (int i = 0; i < length; i++) {
-            int c = chars[i] & 0xFF;
-            if (i + 3 < length && chars[i + 1] == '.' && chars[i + 2] == '.' && (chars[i + 3] & 0xFF) >= c) {
-                for (int x = c; x <= (chars[i + 3] & 0xFF); x++) {
-                    mask[x] = true;
-                }
-                i += 3;
-            } else if (i + 1 < length && chars[i] == '.' && chars[i + 1] == '.') {
-                String problem;
-                if (i == 0) {
-                    problem = ", no character to the left of '..'";
-                } else if (i + 2 >= length) {
-                    problem = ", no character to the right of '..'";
-                } else if ((chars[i - 1] & 0xFF) > (chars[i + 2] & 0xFF)) {
-                    problem = ", '..'-range needs to be incrementing";
-                } else {
-                    problem = "";
-                }
-                PhpContext context = PhpContext.get(null);
-                ErrorFunctions.raise(context, ErrorFunctions.E_WARNING,
-                        Str.of(function + "(): Invalid '..'-range" + problem), SourceLocation.current());
-            } else {
-                mask[c] = true;
-            }
-        }
-        return mask;
+        return StringCore.charMask(TruffleCoreHost.AMBIENT, chars, function);
     }
 
-    private static final boolean[] DEFAULT_TRIM = charMask(new byte[]{' ', '\t', '\n', '\r', 0, 0x0B}, "trim");
-
-    /** Character lists up to this long without a '.' (so without a range) are searched instead of masked. */
-    private static final int SHORT_TRIM_LIST = 8;
-
-    /**
-     * mode bit 1 trims the left, bit 2 the right. A short list without ranges ("/", "/\\", ", ") is searched
-     * per byte, as php_charmask's mask would answer it, without making a mask per call.
-     */
+    /** trim, ltrim, rtrim (mode bit 1 the left, bit 2 the right): the shared core's range, as a substring. */
     @TruffleBoundary
     private static TruffleString trim(TruffleString s, Object chars, int mode) {
         byte[] list = chars == null ? null : Str.readBytes(Convert.toStr(chars));
-        boolean[] mask = list == null ? DEFAULT_TRIM : isShortList(list) ? null
-                : charMask(list, mode == 3 ? "trim" : mode == 1 ? "ltrim" : "rtrim");
-        int n = Str.length(s);
-        int start = 0;
-        int end = n;
-        if ((mode & 1) != 0) {
-            while (start < end && trims(mask, list, Str.byteAt(s, start))) {
-                start++;
-            }
-        }
-        if ((mode & 2) != 0) {
-            while (end > start && trims(mask, list, Str.byteAt(s, end - 1))) {
-                end--;
-            }
-        }
-        if (start == 0 && end == n) {
+        long range = StringCore.trimRange(TruffleCoreHost.AMBIENT, Str.readBytes(s), list, mode);
+        int start = (int) (range >>> 32);
+        int end = (int) range;
+        if (start == 0 && end == Str.length(s)) {
             return s;
         }
         return s.substringByteIndexUncached(start, end - start, Str.ENC, true);
     }
 
-    private static boolean isShortList(byte[] list) {
-        if (list.length > SHORT_TRIM_LIST) {
-            return false;
-        }
-        for (byte b : list) {
-            if (b == '.') {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** Whether trim removes the byte c: by the mask, or else by searching the short list. */
-    private static boolean trims(boolean[] mask, byte[] list, int c) {
-        if (mask != null) {
-            return mask[c];
-        }
-        for (byte b : list) {
-            if ((b & 0xFF) == c) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     static byte lowerByte(byte b) {
-        return b >= 'A' && b <= 'Z' ? (byte) (b + 32) : b;
+        return StringCore.lowerByte(b);
     }
 
     static byte upperByte(byte b) {
-        return b >= 'a' && b <= 'z' ? (byte) (b - 32) : b;
+        return StringCore.upperByte(b);
     }
 
     @TruffleBoundary
     public static TruffleString lower(TruffleString s) {
         byte[] view = Str.readBytes(s);
-        int first = 0;
-        while (first < view.length && !(view[first] >= 'A' && view[first] <= 'Z')) {
-            first++;
-        }
-        if (first == view.length) {
-            return s;
-        }
-        byte[] b = view.clone();
-        for (int i = first; i < b.length; i++) {
-            if (b[i] >= 'A' && b[i] <= 'Z') {
-                b[i] += 32;
-            }
-        }
-        return Str.of(b);
+        byte[] lowered = StringCore.lower(view);
+        return lowered == view ? s : Str.of(lowered);
     }
 
     @TruffleBoundary
     public static TruffleString upper(TruffleString s) {
         byte[] view = Str.readBytes(s);
-        int first = 0;
-        while (first < view.length && !(view[first] >= 'a' && view[first] <= 'z')) {
-            first++;
-        }
-        if (first == view.length) {
-            return s;
-        }
-        byte[] b = view.clone();
-        for (int i = first; i < b.length; i++) {
-            if (b[i] >= 'a' && b[i] <= 'z') {
-                b[i] -= 32;
-            }
-        }
-        return Str.of(b);
+        byte[] raised = StringCore.upper(view);
+        return raised == view ? s : Str.of(raised);
     }
 
     @TruffleBoundary
     public static TruffleString caseFirst(TruffleString s, boolean upper) {
-        byte[] b = Str.bytes(s);
-        if (b.length == 0) {
-            return s;
-        }
-        byte first = upper ? upperByte(b[0]) : lowerByte(b[0]);
-        if (first == b[0]) {
-            return s;
-        }
-        b[0] = first;
-        return Str.of(b);
+        byte[] view = Str.readBytes(s);
+        byte[] changed = StringCore.caseFirst(view, upper);
+        return changed == view ? s : Str.of(changed);
     }
 
     @TruffleBoundary
     private static TruffleString ucwords(TruffleString s, TruffleString delimiters) {
-        if (Str.length(s) == 0) {
-            return s;
-        }
-        boolean[] mask = charMask(Str.readBytes(delimiters), "ucwords");
-        byte[] b = Str.bytes(s);
-        boolean start = true;
-        for (int i = 0; i < b.length; i++) {
-            if (start) {
-                b[i] = upperByte(b[i]);
-            }
-            start = mask[b[i] & 0xFF];
-        }
-        return Str.of(b);
+        byte[] view = Str.readBytes(s);
+        byte[] changed = StringCore.ucwords(TruffleCoreHost.AMBIENT, view, Str.readBytes(delimiters));
+        return changed == view ? s : Str.of(changed);
     }
 
-    /**
-     * zend_binary_strncmp and zend_binary_strncasecmp on a from offset and b, length bytes at most: the first
-     * differing bytes' difference (glibc's memcmp), else -1, 0 or 1 by the compared lengths.
-     */
+    /** zend_binary_strncmp / zend_binary_strncasecmp (StringCore.compare). */
     static int compare(byte[] a, int offset, byte[] b, long length, boolean ignoreCase) {
-        long aLength = Math.min(length, a.length - offset);
-        long bLength = Math.min(length, b.length);
-        int n = (int) Math.min(aLength, bLength);
-        for (int i = 0; i < n; i++) {
-            int x = a[offset + i] & 0xFF;
-            int y = b[i] & 0xFF;
-            if (ignoreCase) {
-                x = lowerByte((byte) x) & 0xFF;
-                y = lowerByte((byte) y) & 0xFF;
-            }
-            if (x != y) {
-                return x - y;
-            }
-        }
-        return Long.compare(aLength, bLength);
+        return StringCore.compare(a, offset, b, length, ignoreCase);
     }
 
     private static long nonNegative(String function, long length) {
-        if (length < 0) {
-            throw new PhpError("ValueError", function + "(): Argument #3 ($length) must be greater than or equal to 0");
-        }
-        return length;
+        return StringCore.nonNegative(TruffleCoreHost.AMBIENT, function, length);
     }
 
     // ---- splitting and joining ----
 
     @TruffleBoundary
     private static PhpArray explode(TruffleString separator, TruffleString s, long limit) {
-        byte[] sep = Str.readBytes(separator);
-        if (sep.length == 0) {
-            throw new PhpError("ValueError", "explode(): Argument #1 ($separator) cannot be empty");
-        }
         byte[] b = Str.readBytes(s);
-        List<TruffleString> parts = new ArrayList<>();
-        int from = 0;
-        int index = indexOf(b, sep, 0, false);
-        while (index >= 0 && (limit <= 0 || parts.size() < limit - 1)) {
-            parts.add(Str.of(b, from, index - from));
-            from = index + sep.length;
-            index = indexOf(b, sep, from, false);
-        }
-        parts.add(Str.of(b, from, b.length - from));
-        if (limit < 0) {
-            int keep = (int) Math.max(0, parts.size() + limit);
-            parts = parts.subList(0, keep);
-        }
-        PhpArray result = PhpArray.ofCapacity(parts.size());
-        for (TruffleString part : parts) {
-            result.append(part);
+        int[] ranges = StringCore.explodeRanges(TruffleCoreHost.AMBIENT, b, Str.readBytes(separator), limit);
+        PhpArray result = PhpArray.ofCapacity(ranges.length / 2);
+        for (int i = 0; i < ranges.length; i += 2) {
+            result.append(Str.of(b, ranges[i], ranges[i + 1] - ranges[i]));
         }
         return result;
     }
@@ -1163,13 +790,11 @@ public final class StringFunctions {
 
     @TruffleBoundary
     private static PhpArray strSplit(TruffleString s, long length) {
-        if (length < 1) {
-            throw new PhpError("ValueError", "str_split(): Argument #2 ($length) must be greater than 0");
-        }
+        int chunk = StringCore.splitLength(TruffleCoreHost.AMBIENT, length);
         byte[] b = Str.readBytes(s);
         PhpArray result = new PhpArray();
-        for (int i = 0; i < b.length; i += (int) length) {
-            result.append(Str.of(b, i, (int) Math.min(length, b.length - i)));
+        for (int i = 0; i < b.length; i += chunk) {
+            result.append(Str.of(b, i, Math.min(chunk, b.length - i)));
         }
         return result;
     }
@@ -1178,82 +803,24 @@ public final class StringFunctions {
     private static TruffleString strPad(TruffleString s, long length, TruffleString pad, long type) {
         byte[] b = Str.readBytes(s);
         byte[] p = Str.readBytes(pad);
-        if (length <= b.length || p.length == 0) {
-            return s;
-        }
-        int total = (int) length - b.length;
-        int left = type == 0 ? total : type == 2 ? total / 2 : 0;
-        int right = total - left;
-        byte[] out = new byte[(int) length];
-        for (int i = 0; i < left; i++) {
-            out[i] = p[i % p.length];
-        }
-        System.arraycopy(b, 0, out, left, b.length);
-        for (int i = 0; i < right; i++) {
-            out[left + b.length + i] = p[i % p.length];
-        }
-        return Str.of(out);
+        StringCore.checkPad(TruffleCoreHost.AMBIENT, p, type);
+        byte[] padded = StringCore.strPad(b, length, p, type);
+        return padded == b ? s : Str.of(padded);
     }
 
     @TruffleBoundary
     private static TruffleString repeat(TruffleString s, long times) {
-        if (times < 0) {
-            throw new PhpError("ValueError", "str_repeat(): Argument #2 ($times) must be greater than or equal to 0");
-        }
-        byte[] b = Str.readBytes(s);
-        byte[] out = new byte[(int) (b.length * times)];
-        for (int i = 0; i < times; i++) {
-            System.arraycopy(b, 0, out, i * b.length, b.length);
-        }
-        return Str.of(out);
+        return Str.of(StringCore.repeat(TruffleCoreHost.AMBIENT, Str.readBytes(s), times));
     }
 
     @TruffleBoundary
     private static long span(TruffleString s, TruffleString mask, long offset, Long length, boolean accept) {
-        byte[] b = Str.readBytes(s);
-        boolean[] set = new boolean[256];
-        for (byte m : Str.readBytes(mask)) {
-            set[m & 0xFF] = true;
-        }
-        int n = b.length;
-        long start = offset < 0 ? Math.max(0, n + offset) : Math.min(offset, n);
-        long end = length == null ? n : length < 0 ? Math.max(start, n + length) : Math.min(n, start + length);
-        int i = (int) start;
-        while (i < end && set[b[i] & 0xFF] == accept) {
-            i++;
-        }
-        return i - start;
+        return StringCore.span(Str.readBytes(s), Str.readBytes(mask), offset, length, accept);
     }
 
     @TruffleBoundary
     private static long substrCount(TruffleString haystack, TruffleString needle, long offset, Long length) {
-        byte[] h = Str.readBytes(haystack);
-        byte[] n = Str.readBytes(needle);
-        if (n.length == 0) {
-            throw new PhpError("ValueError", "substr_count(): Argument #2 ($needle) must not be empty");
-        }
-        if (offset < 0) {
-            offset += h.length;
-        }
-        if (offset < 0 || offset > h.length) {
-            throw offsetError("substr_count", 3, "offset");
-        }
-        int start = (int) offset;
-        int end = h.length;
-        if (length != null) {
-            long l = length < 0 ? length + (h.length - offset) : length;
-            if (l < 0 || l > h.length - offset) {
-                throw offsetError("substr_count", 4, "length");
-            }
-            end = (int) (start + l);
-        }
-        long count = 0;
-        int i = indexOf(h, n, start, false);
-        while (i >= 0 && i + n.length <= end) {
-            count++;
-            i = indexOf(h, n, i + n.length, false);
-        }
-        return count;
+        return StringCore.substrCount(TruffleCoreHost.AMBIENT, Str.readBytes(haystack), Str.readBytes(needle), offset, length);
     }
 
     @TruffleBoundary
@@ -1263,179 +830,41 @@ public final class StringFunctions {
         long offset = Args.lng(a, 2, 0);
         Long length = lengthArg(a, 3);
         boolean ignoreCase = Args.bool(a, 4, false);
-        if (length != null && length <= 0) {
-            if (length == 0) {
-                return 0L;
-            }
-            throw new PhpError("ValueError", "substr_compare(): Argument #4 ($length) must be greater than or equal to 0");
-        }
-        if (offset < 0) {
-            offset = Math.max(0, main.length + offset);
-        }
-        if (offset > main.length) {
-            throw new PhpError("ValueError", "substr_compare(): Argument #3 ($offset) must be contained in argument "
-                    + "#1 ($haystack)");
-        }
-        long limit = length == null ? Math.max(main.length - offset, other.length) : length;
-        return (long) compare(main, (int) offset, other, limit, ignoreCase);
+        return StringCore.substrCompare(TruffleCoreHost.AMBIENT, main, other, offset, length, ignoreCase);
     }
 
     // ---- escaping ----
 
     @TruffleBoundary
     static TruffleString addslashes(TruffleString s) {
-        byte[] b = Str.readBytes(s);
-        ByteBuilder out = new ByteBuilder(b.length + 8);
-        for (byte c : b) {
-            if (c == '\'' || c == '"' || c == '\\') {
-                out.write('\\');
-                out.write(c);
-            } else if (c == 0) {
-                out.write('\\');
-                out.write('0');
-            } else {
-                out.write(c);
-            }
-        }
-        return out.toStr();
+        return Str.of(StringCore.addslashes(Str.readBytes(s)));
     }
 
     @TruffleBoundary
     private static TruffleString stripslashes(TruffleString s) {
-        byte[] b = Str.readBytes(s);
-        ByteBuilder out = new ByteBuilder(b.length);
-        for (int i = 0; i < b.length; i++) {
-            if (b[i] == '\\') {
-                if (++i < b.length) {
-                    out.write(b[i] == '0' ? 0 : b[i]);
-                }
-            } else {
-                out.write(b[i]);
-            }
-        }
-        return out.toStr();
+        return Str.of(StringCore.stripslashes(Str.readBytes(s)));
     }
 
     @TruffleBoundary
     private static TruffleString addcslashes(TruffleString s, TruffleString chars) {
-        if (Str.length(s) == 0 || Str.length(chars) == 0) {
-            return s;
-        }
-        boolean[] mask = charMask(Str.readBytes(chars), "addcslashes");
-        byte[] b = Str.readBytes(s);
-        ByteBuilder out = new ByteBuilder(b.length + 8);
-        for (byte c : b) {
-            int u = c & 0xFF;
-            if (!mask[u]) {
-                out.write(c);
-                continue;
-            }
-            out.write('\\');
-            if (u < 32 || u > 126) {
-                String escape = switch (u) {
-                    case '\n' -> "n";
-                    case '\t' -> "t";
-                    case '\r' -> "r";
-                    case 7 -> "a";
-                    case 0x0B -> "v";
-                    case '\b' -> "b";
-                    case '\f' -> "f";
-                    default -> String.format("%03o", u);
-                };
-                out.write(escape.getBytes(StandardCharsets.ISO_8859_1));
-            } else {
-                out.write(c);
-            }
-        }
-        return out.toStr();
+        byte[] view = Str.readBytes(s);
+        byte[] escaped = StringCore.addcslashes(TruffleCoreHost.AMBIENT, view, Str.readBytes(chars));
+        return escaped == view ? s : Str.of(escaped);
     }
 
     @TruffleBoundary
     private static TruffleString stripcslashes(TruffleString s) {
-        byte[] b = Str.readBytes(s);
-        ByteBuilder out = new ByteBuilder(b.length);
-        for (int i = 0; i < b.length; i++) {
-            if (b[i] != '\\' || i + 1 >= b.length) {
-                out.write(b[i]);
-                continue;
-            }
-            byte c = b[++i];
-            switch (c) {
-                case 'n' -> out.write('\n');
-                case 't' -> out.write('\t');
-                case 'r' -> out.write('\r');
-                case 'a' -> out.write(7);
-                case 'v' -> out.write(0x0B);
-                case 'b' -> out.write('\b');
-                case 'f' -> out.write('\f');
-                case 'x' -> {
-                    int value = 0;
-                    int digits = 0;
-                    while (digits < 2 && i + 1 < b.length && Character.digit(b[i + 1], 16) >= 0) {
-                        value = value * 16 + Character.digit(b[++i], 16);
-                        digits++;
-                    }
-                    if (digits == 0) {
-                        out.write('x');
-                    } else {
-                        out.write(value);
-                    }
-                }
-                default -> {
-                    if (c >= '0' && c <= '7') {
-                        int value = c - '0';
-                        int digits = 1;
-                        while (digits < 3 && i + 1 < b.length && b[i + 1] >= '0' && b[i + 1] <= '7') {
-                            value = value * 8 + (b[++i] - '0');
-                            digits++;
-                        }
-                        out.write(value & 0xFF);
-                    } else {
-                        out.write(c);
-                    }
-                }
-            }
-        }
-        return out.toStr();
+        return Str.of(StringCore.stripcslashes(Str.readBytes(s)));
     }
 
     @TruffleBoundary
-    private static TruffleString nl2br(TruffleString s) {
-        byte[] b = Str.readBytes(s);
-        ByteBuilder out = new ByteBuilder(b.length + 16);
-        for (int i = 0; i < b.length; i++) {
-            if (b[i] == '\r' || b[i] == '\n') {
-                out.write("<br />".getBytes(StandardCharsets.ISO_8859_1));
-                out.write(b[i]);
-                if (i + 1 < b.length && (b[i + 1] == '\r' || b[i + 1] == '\n') && b[i + 1] != b[i]) {
-                    out.write(b[++i]);
-                }
-            } else {
-                out.write(b[i]);
-            }
-        }
-        return out.toStr();
+    private static TruffleString nl2br(TruffleString s, boolean xhtml) {
+        return Str.of(StringCore.nl2br(Str.readBytes(s), xhtml));
     }
 
     @TruffleBoundary
     static TruffleString urlencode(TruffleString s, boolean raw) {
-        byte[] b = Str.readBytes(s);
-        ByteBuilder out = new ByteBuilder(b.length * 3 / 2);
-        for (byte c : b) {
-            int u = c & 0xFF;
-            boolean safe = u >= 'a' && u <= 'z' || u >= 'A' && u <= 'Z' || u >= '0' && u <= '9' || u == '-' || u == '_'
-                    || u == '.' || raw && u == '~';
-            if (safe) {
-                out.write(u);
-            } else if (!raw && u == ' ') {
-                out.write('+');
-            } else {
-                out.write('%');
-                out.write("0123456789ABCDEF".charAt(u >> 4));
-                out.write("0123456789ABCDEF".charAt(u & 15));
-            }
-        }
-        return out.toStr();
+        return Str.of(StringCore.urlencode(Str.readBytes(s), raw));
     }
 
     /**
@@ -1495,238 +924,48 @@ public final class StringFunctions {
 
     @TruffleBoundary
     static TruffleString urldecode(TruffleString s, boolean plusAsSpace) {
-        byte[] b = Str.readBytes(s);
-        ByteBuilder out = new ByteBuilder(b.length);
-        for (int i = 0; i < b.length; i++) {
-            if (b[i] == '+' && plusAsSpace) {
-                out.write(' ');
-            } else if (b[i] == '%' && i + 2 < b.length && Character.digit(b[i + 1], 16) >= 0
-                    && Character.digit(b[i + 2], 16) >= 0) {
-                out.write(Character.digit(b[i + 1], 16) * 16 + Character.digit(b[i + 2], 16));
-                i += 2;
-            } else {
-                out.write(b[i]);
-            }
-        }
-        return out.toStr();
+        return Str.of(StringCore.urldecode(Str.readBytes(s), plusAsSpace));
     }
 
     @TruffleBoundary
     private static TruffleString numberFormat(Object number, long decimals, String point, String separator) {
-        // a float of 2^52 or more has no fraction: formatted as the int it is (zend's own check)
-        if (number instanceof Double d && Math.abs(d) >= 4503599627370496.0 && d >= -9.223372036854775808E18
-                && d < 9.223372036854775807E18) {
-            number = (long) (double) d;
-        }
-        boolean negative;
-        String digits;
-        String fraction = "";
-        if (number instanceof Long l) {
-            // _php_math_number_format_long: an unsigned magnitude, rounded half up to a negative place
-            negative = l < 0;
-            java.math.BigInteger magnitude = java.math.BigInteger.valueOf(l).abs();
-            if (decimals < 0) {
-                java.math.BigInteger power = java.math.BigInteger.TEN.pow((int) Math.min(-decimals, 20));
-                java.math.BigInteger[] parts = magnitude.divideAndRemainder(power);
-                magnitude = decimals < -19 ? java.math.BigInteger.ZERO : parts[0].multiply(power).add(
-                        parts[1].compareTo(power.shiftRight(1)) >= 0 ? power : java.math.BigInteger.ZERO);
-                negative &= magnitude.signum() != 0;
-            }
-            digits = magnitude.toString();
-            if (decimals > 0) {
-                fraction = "0".repeat((int) decimals);
-            }
-        } else {
-            // _php_math_number_format_ex: rounded half up, then printed as %.*F
-            double d = (Double) number;
-            negative = d < 0;
-            int places = (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, decimals));
-            d = CoreFunctions.round(Math.abs(d), places, 1);
-            places = Math.max(0, places);
-            if (!Double.isFinite(d)) {
-                return Str.of(Double.isNaN(d) ? "NAN" : "INF");
-            }
-            negative &= d != 0;
-            String printed = new java.math.BigDecimal(d).setScale(places, java.math.RoundingMode.HALF_EVEN)
-                    .toPlainString();
-            int dot = printed.indexOf('.');
-            digits = dot < 0 ? printed : printed.substring(0, dot);
-            fraction = dot < 0 ? "" : printed.substring(dot + 1);
-        }
-        StringBuilder out = new StringBuilder(negative ? "-" : "");
-        for (int i = 0; i < digits.length(); i++) {
-            if (i > 0 && (digits.length() - i) % 3 == 0) {
-                out.append(separator);
-            }
-            out.append(digits.charAt(i));
-        }
-        if (decimals > 0) {
-            out.append(point).append(fraction);
-        }
-        return Str.of(out.toString());
+        return Str.of(StringCore.numberFormat(number, decimals, point.getBytes(StandardCharsets.UTF_8),
+                separator.getBytes(StandardCharsets.UTF_8)));
     }
 
     @TruffleBoundary
     private static TruffleString wordwrap(TruffleString s, long width, TruffleString brk, boolean cut) {
-        String text = Str.java(s);
-        String breakText = Str.java(brk);
-        if (breakText.isEmpty()) {
-            throw new PhpError("ValueError", "wordwrap(): Argument #3 ($break) must not be empty");
-        }
-        if (width == 0 && cut) {
-            throw new PhpError("ValueError", "wordwrap(): Argument #4 ($cut_long_words) cannot be true when "
-                    + "argument #2 ($width) is 0");
-        }
-        StringBuilder out = new StringBuilder();
-        int lineStart = 0;
-        int lastSpace = -1;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (text.startsWith(breakText, i)) {
-                out.append(text, lineStart, i + breakText.length());
-                i += breakText.length() - 1;
-                lineStart = i + 1;
-                lastSpace = -1;
-                continue;
-            }
-            if (c == ' ') {
-                if (i - lineStart >= width) {
-                    out.append(text, lineStart, i).append(breakText);
-                    lineStart = i + 1;
-                    lastSpace = -1;
-                    continue;
-                }
-                lastSpace = i;
-            }
-            if (i - lineStart >= width && lastSpace >= lineStart) {
-                out.append(text, lineStart, lastSpace).append(breakText);
-                lineStart = lastSpace + 1;
-                lastSpace = -1;
-            } else if (cut && i - lineStart >= width) {
-                out.append(text, lineStart, i).append(breakText);
-                lineStart = i;
-            }
-        }
-        out.append(text.substring(lineStart));
-        return Str.of(out.toString());
+        return Str.of(StringCore.wordwrap(TruffleCoreHost.AMBIENT, Str.readBytes(s), width, Str.readBytes(brk), cut));
     }
 
     // ---- paths ----
 
     @TruffleBoundary
     private static TruffleString dirname(TruffleString path, long levels) {
-        byte[] p = Str.bytes(path);
-        int length = p.length;
-        int previous;
-        do {
-            previous = length;
-            length = zendDirname(p, length);
-        } while (length < previous && --levels > 0);
-        // zend_dirname writes "/" or "." over the start for the paths it reduces to one
-        return Str.of(p, 0, length);
-    }
-
-    /** zend_dirname (unix): the length of the parent, "/" or "." written at the start when it is one of those. */
-    private static int zendDirname(byte[] p, int length) {
-        if (length == 0) {
-            return 0;
-        }
-        int end = length - 1;
-        while (end >= 0 && p[end] == '/') {
-            end--;
-        }
-        if (end >= 0) {
-            while (end >= 0 && p[end] != '/') {
-                end--;
-            }
-            if (end < 0) {
-                p[0] = '.';
-                return 1;
-            }
-            while (end >= 0 && p[end] == '/') {
-                end--;
-            }
-        }
-        if (end < 0) {
-            p[0] = '/';
-            return 1;
-        }
-        return end + 1;
+        return Str.of(StringCore.dirname(Str.readBytes(path), levels));
     }
 
     @TruffleBoundary
     private static TruffleString basename(TruffleString path, TruffleString suffix) {
-        // php_basename in an ASCII-compatible locale (C, C.UTF-8): bytes
-        byte[] p = Str.readBytes(path);
-        int end = p.length - 1;
-        while (end >= 0 && p[end] == '/') {
-            end--;
-        }
-        int start = end++;
-        while (start > 0 && p[start - 1] != '/') {
-            start--;
-        }
-        if (end <= 0) {
-            return Str.EMPTY;
-        }
-        byte[] x = Str.readBytes(suffix);
-        if (x.length < end - start && Arrays.equals(p, end - x.length, end, x, 0, x.length)) {
-            end -= x.length;
-        }
-        return Str.of(p, start, end - start);
+        return Str.of(StringCore.basename(Str.readBytes(path), Str.readBytes(suffix)));
     }
 
     @TruffleBoundary
     private static Object pathinfo(TruffleString path, long options) {
-        PhpArray info = new PhpArray();
-        TruffleString dirname = (options & 1) != 0 ? dirname(path, 1) : Str.EMPTY;
-        if (Str.length(dirname) > 0) {
-            info.put(Str.of("dirname"), dirname);
-        }
-        TruffleString base = basename(path, Str.EMPTY);
-        if ((options & 2) != 0) {
-            info.put(Str.of("basename"), base);
-        }
-        byte[] b = Str.readBytes(base);
-        int dot = b.length - 1;
-        while (dot >= 0 && b[dot] != '.') {
-            dot--;
-        }
-        if ((options & 4) != 0 && dot >= 0) {
-            info.put(Str.of("extension"), Str.of(b, dot + 1, b.length - dot - 1));
-        }
-        if ((options & 8) != 0) {
-            info.put(Str.of("filename"), dot >= 0 ? Str.of(b, 0, dot) : base);
-        }
+        byte[][] parts = StringCore.pathinfo(Str.readBytes(path), options);
         if (options != 15) {
-            Object only = info.firstPosition() >= 0 ? info.valueAt(info.firstPosition()) : Str.EMPTY;
-            return only;
+            return parts.length == 0 ? Str.EMPTY : Str.of(parts[1]);
+        }
+        PhpArray info = new PhpArray();
+        for (int i = 0; i < parts.length; i += 2) {
+            info.put(Str.of(parts[i]), Str.of(parts[i + 1]));
         }
         return info;
     }
 
     @TruffleBoundary
     private static boolean ctype(Object value, String kind) {
-        if (!(value instanceof TruffleString s) || Str.length(s) == 0) {
-            return false;
-        }
-        for (byte b : Str.readBytes(s)) {
-            int c = b & 0xFF;
-            boolean ok = switch (kind) {
-                case "digit" -> c >= '0' && c <= '9';
-                case "alpha" -> c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
-                case "alnum" -> c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9';
-                case "space" -> c == ' ' || c >= 9 && c <= 13;
-                case "xdigit" -> Character.digit(c, 16) >= 0;
-                case "upper" -> c >= 'A' && c <= 'Z';
-                case "lower" -> c >= 'a' && c <= 'z';
-                default -> false;
-            };
-            if (!ok) {
-                return false;
-            }
-        }
-        return true;
+        return value instanceof TruffleString s && StringCore.ctype(Str.readBytes(s), kind);
     }
 
     /** Reads a bundled resource next to this class. */
@@ -1737,111 +976,12 @@ public final class StringFunctions {
     }
 
     static byte[] resource(String name) {
-        try (InputStream in = StringFunctions.class.getResourceAsStream(name)) {
-            if (in == null) {
-                throw new PhpError("missing resource " + name);
-            }
-            return in.readAllBytes();
-        } catch (IOException e) {
-            throw new PhpError("cannot read resource " + name);
-        }
+        return Resources.read(name);
     }
 
-    /**
-     * php-src's strnatcmp_ex: leading zeros are skipped at the start only, whitespace is skipped, digit runs
-     * compare as numbers (right-aligned) or, when one starts with 0, as fractions (left-aligned).
-     */
-    @TruffleBoundary
+    /** php-src's strnatcmp_ex (StringCore.naturalCompare). */
     static int naturalCompare(byte[] a, byte[] b, boolean foldCase) {
-        if (a.length == 0 || b.length == 0) {
-            return a.length == b.length ? 0 : a.length > b.length ? 1 : -1;
-        }
-        int[] ap = {0};
-        int[] bp = {0};
-        boolean leading = true;
-        while (true) {
-            int ca = at(a, ap[0]);
-            int cb = at(b, bp[0]);
-            while (leading && ca == '0' && ap[0] + 1 < a.length && isDigit(a[ap[0] + 1])) {
-                ca = at(a, ++ap[0]);
-            }
-            while (leading && cb == '0' && bp[0] + 1 < b.length && isDigit(b[bp[0] + 1])) {
-                cb = at(b, ++bp[0]);
-            }
-            leading = false;
-            while (isSpace(ca)) {
-                ca = at(a, ++ap[0]);
-            }
-            while (isSpace(cb)) {
-                cb = at(b, ++bp[0]);
-            }
-            if (isDigit((byte) ca) && isDigit((byte) cb)) {
-                int result = ca == '0' || cb == '0' ? compareLeft(a, ap, b, bp) : compareRight(a, ap, b, bp);
-                if (result != 0) {
-                    return result;
-                } else if (ap[0] >= a.length && bp[0] >= b.length) {
-                    return 0;
-                } else if (ap[0] >= a.length) {
-                    return -1;
-                } else if (bp[0] >= b.length) {
-                    return 1;
-                }
-                ca = at(a, ap[0]);
-                cb = at(b, bp[0]);
-            }
-            if (foldCase) {
-                // zend_toupper_ascii: ASCII letters only
-                ca = ca >= 'a' && ca <= 'z' ? ca - ('a' - 'A') : ca;
-                cb = cb >= 'a' && cb <= 'z' ? cb - ('a' - 'A') : cb;
-            }
-            if (ca != cb) {
-                return ca < cb ? -1 : 1;
-            }
-            ap[0]++;
-            bp[0]++;
-            if (ap[0] >= a.length && bp[0] >= b.length) {
-                return 0;
-            } else if (ap[0] >= a.length) {
-                return -1;
-            } else if (bp[0] >= b.length) {
-                return 1;
-            }
-        }
-    }
-
-    /** Right-aligned digit runs: the longer run wins, else the first differing digit (kept as the bias). */
-    private static int compareRight(byte[] a, int[] ap, byte[] b, int[] bp) {
-        int bias = 0;
-        for (;; ap[0]++, bp[0]++) {
-            boolean aEnd = ap[0] >= a.length || !isDigit(a[ap[0]]);
-            boolean bEnd = bp[0] >= b.length || !isDigit(b[bp[0]]);
-            if (aEnd && bEnd) {
-                return bias;
-            } else if (aEnd) {
-                return -1;
-            } else if (bEnd) {
-                return 1;
-            } else if (bias == 0 && a[ap[0]] != b[bp[0]]) {
-                bias = a[ap[0]] < b[bp[0]] ? -1 : 1;
-            }
-        }
-    }
-
-    /** Left-aligned (fractional) digit runs: the first differing digit wins. */
-    private static int compareLeft(byte[] a, int[] ap, byte[] b, int[] bp) {
-        for (;; ap[0]++, bp[0]++) {
-            boolean aEnd = ap[0] >= a.length || !isDigit(a[ap[0]]);
-            boolean bEnd = bp[0] >= b.length || !isDigit(b[bp[0]]);
-            if (aEnd && bEnd) {
-                return 0;
-            } else if (aEnd) {
-                return -1;
-            } else if (bEnd) {
-                return 1;
-            } else if (a[ap[0]] != b[bp[0]]) {
-                return a[ap[0]] < b[bp[0]] ? -1 : 1;
-            }
-        }
+        return StringCore.naturalCompare(a, b, foldCase);
     }
 
     private static int at(byte[] bytes, int index) {
@@ -1910,68 +1050,12 @@ public final class StringFunctions {
                 + "() is deprecated since " + sinceAndMessage), SourceLocation.current());
     }
 
-    /** levenshtein.c's reference_levdist. */
     private static long levenshtein(byte[] s1, byte[] s2, long ins, long rep, long del) {
-        if (s1.length == 0) {
-            return s2.length * ins;
-        }
-        if (s2.length == 0) {
-            return s1.length * del;
-        }
-        if (s1.length < s2.length && ins == rep && rep == del) {
-            byte[] t = s1;
-            s1 = s2;
-            s2 = t;
-        }
-        long[] p1 = new long[s2.length + 1];
-        long[] p2 = new long[s2.length + 1];
-        for (int i2 = 0; i2 <= s2.length; i2++) {
-            p1[i2] = i2 * ins;
-        }
-        for (byte c : s1) {
-            p2[0] = p1[0] + del;
-            for (int i2 = 0; i2 < s2.length; i2++) {
-                long c0 = p1[i2] + (c == s2[i2] ? 0 : rep);
-                c0 = Math.min(c0, p1[i2 + 1] + del);
-                p2[i2 + 1] = Math.min(c0, p2[i2] + ins);
-            }
-            long[] t = p1;
-            p1 = p2;
-            p2 = t;
-        }
-        return p1[s2.length];
+        return StringCore.levenshtein(s1, s2, ins, rep, del);
     }
 
-    /** php_similar_char: the longest common substring, then the same left and right of it. */
     private static long similar(byte[] t1, int from1, int len1, byte[] t2, int from2, int len2) {
-        int max = 0;
-        int count = 0;
-        int pos1 = 0;
-        int pos2 = 0;
-        for (int p = 0; p < len1; p++) {
-            for (int q = 0; q < len2; q++) {
-                int l = 0;
-                while (p + l < len1 && q + l < len2 && t1[from1 + p + l] == t2[from2 + q + l]) {
-                    l++;
-                }
-                if (l > max) {
-                    max = l;
-                    count++;
-                    pos1 = p;
-                    pos2 = q;
-                }
-            }
-        }
-        long sum = max;
-        if (sum > 0) {
-            if (pos1 > 0 && pos2 > 0 && count > 1) {
-                sum += similar(t1, from1, pos1, t2, from2, pos2);
-            }
-            if (pos1 + max < len1 && pos2 + max < len2) {
-                sum += similar(t1, from1 + pos1 + max, len1 - pos1 - max, t2, from2 + pos2 + max, len2 - pos2 - max);
-            }
-        }
-        return sum;
+        return StringCore.similar(t1, from1, len1, t2, from2, len2);
     }
 
     /** soundex.c: Knuth's soundex, of the ASCII letters. */

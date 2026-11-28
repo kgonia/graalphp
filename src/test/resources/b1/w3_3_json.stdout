@@ -1,0 +1,146 @@
+[1,2,3]
+{"a":1,"b":[true,false,null],"c":1.5,"d":0.30000000000000004}
+{"3":"x","4":"y"}
+[] {}
+"a\/b \"q\" <tag> & 'apos' \t\n \u00e9 \u2603 \ud83d\ude00"
+"a/b \u003Ctag\u003E \u0026 \u0027apos\u0027 \u0022q\u0022"
+"é ☃ 😀 \u2028"
+" "
+{"n":12,"f":1.5,"s":"x12"}
+10 10.0 -0 1.0e+100
+{
+    "a": [
+        1,
+        {
+            "b": 2
+        }
+    ],
+    "e": [],
+    "o": {}
+}
+{"x":1,"y":4}
+{"a":1,"b":[1,2]}
+{"v":"me"}
+{"0":{"x":1,"y":7},"k":{"a":1,"b":[1,2]}}
+{"name":"n","list":[1,2],"1":"one"}
+{}
+bad-utf8: false
+error: 5
+msg: 'Malformed UTF-8 characters, possibly incorrectly encoded'
+ignore: '"ab"'
+substitute: '"a\\ufffdb"'
+partial: '["ok",null]'
+error: 5
+nan: false
+msg: 'Inf and NaN cannot be JSON encoded'
+depth: false
+msg: 'Maximum stack depth exceeded'
+recursion: false
+msg: 'Recursion detected'
+JsonException: array (
+  0 => 'Inf and NaN cannot be JSON encoded',
+  1 => 7,
+  2 => true,
+)
+after-throw: 6
+decode: array (
+  'a' => 1,
+  'b' => 
+  array (
+    0 => 1,
+    1 => 2,
+    2 => 
+    array (
+      'c' => NULL,
+    ),
+  ),
+  'd' => 1.5,
+  'e' => 'xé😀
+',
+)
+decode-obj: (object) array(
+   'a' => 
+  (object) array(
+     'b' => 
+    array (
+    ),
+  ),
+   '' => 1,
+)
+decode-list: array (
+  0 => 1,
+  1 => '2',
+  2 => true,
+  3 => false,
+  4 => NULL,
+  5 => 0,
+  6 => 100.0,
+  7 => 1.2345678901234567E+19,
+)
+bigint: array (
+  0 => '12345678901234567890',
+)
+int-edge: array (
+  0 => 9223372036854775807,
+  1 => -9223372036854775807-1,
+  2 => 9.223372036854776E+18,
+)
+flags-assoc: array (
+  'a' => 
+  array (
+    'b' => 1,
+  ),
+)
+assoc-false: (object) array(
+   'a' => 1,
+)
+scalar: 'str'
+empty: NULL
+error: 4
+syntax: NULL
+msg: 'Syntax error'
+mismatch: NULL
+msg: 'State mismatch (invalid or malformed JSON)'
+ctrl: NULL
+msg: 'Control character error, possibly incorrectly encoded'
+utf16: NULL
+msg: 'Single unpaired UTF-16 surrogate in unicode escape'
+nul-prop: NULL
+msg: 'The decoded property name is invalid'
+depth: NULL
+msg: 'Maximum stack depth exceeded'
+ok: array (
+  0 => 
+  array (
+    0 => 1,
+  ),
+)
+error: 0
+invalid-ignore: 'ab'
+invalid-sub: '61efbfbd62'
+JsonException: array (
+  0 => 'Syntax error',
+  1 => 4,
+)
+ValueError: 'json_decode(): Argument #3 ($depth) must be greater than 0'
+roundtrip: array (
+  'k' => 
+  array (
+    'v' => 
+    array (
+      0 => 1.25,
+      1 => 'é',
+    ),
+  ),
+)
+constants: array (
+  0 => 1,
+  1 => 128,
+  2 => 4194304,
+  3 => 4,
+  4 => 0,
+  5 => 1,
+  6 => 2,
+  7 => 2097152,
+  8 => 11,
+)

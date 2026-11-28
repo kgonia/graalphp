@@ -3,6 +3,8 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.RecursionGuard;
+import pl.codeloom.php.core.SortCore;
 import pl.codeloom.php.runtime.ArrayKey;
 import pl.codeloom.php.runtime.Callables;
 import pl.codeloom.php.runtime.Convert;
@@ -1124,9 +1126,6 @@ public final class ArrayFunctions {
     private static final long SORT_NATURAL = 6;
     private static final long SORT_FLAG_CASE = 8;
 
-    /** A bucket being sorted: its key, raw value and original position (Z_EXTRA, for the stable fallback). */
-    private record Sorted(Object key, Object value, int order) {
-    }
 
     /**
      * sort, rsort, asort, arsort, ksort, krsort and the u* variants: zend_hash_sort with php_get_data_compare_func's
@@ -1144,7 +1143,7 @@ public final class ArrayFunctions {
         if (!(ref.get() instanceof PhpArray array)) {
             throw Args.typeError(name, 1, "array", "array", ref.get());
         }
-        Comparator<Sorted> compare;
+        Comparator<SortCore.Entry> compare;
         if (user) {
             Callables.Target callback = Callables.parameter(context, Args.get(a, 1),
                     new Callables.Parameter(name, 2, false));
@@ -1156,23 +1155,13 @@ public final class ArrayFunctions {
                 Object first = byKey ? x.key() : PhpRef.deref(x.value());
                 Object second = byKey ? y.key() : PhpRef.deref(y.value());
                 Object result = PhpRef.deref(callback.callScalar(first, second));
-                if (result instanceof Boolean b) {
-                    if (!deprecated[0]) {
-                        deprecated[0] = true;
-                        ErrorFunctions.raise(context, ErrorFunctions.E_DEPRECATED, Str.of(name + "(): Returning bool "
-                                + "from comparison function is deprecated, return an integer less than, equal to, "
-                                + "or greater than zero"), SourceLocation.current());
-                    }
-                    if (!b) {
-                        // retried with the operands swapped
-                        return -Long.signum(Convert.toLong(PhpRef.deref(callback.callScalar(second, first))));
-                    }
-                }
-                return Long.signum(Convert.toLong(result));
+                // a false is retried with the operands swapped (SortCore.userResult)
+                return SortCore.userResult(TruffleCoreHost.of(context), name, result, deprecated,
+                        () -> PhpRef.deref(callback.callScalar(second, first)));
             };
         } else {
             long flags = Args.has(a, 1) ? Args.integer(context, a, 1, name, "flags", "int") : 0;
-            Comparator<Sorted> base = byKey ? keyCompare(flags) : dataCompare(flags);
+            Comparator<SortCore.Entry> base = byKey ? keyCompare(flags) : dataCompare(flags);
             compare = reverse ? (x, y) -> -base.compare(x, y) : base;
         }
         sortBuckets(ref, array, compare, keepKeys);
@@ -1192,15 +1181,12 @@ public final class ArrayFunctions {
     }
 
     /** zend_hash_sort: the buckets sorted, ties in their original order, renumbered unless keepKeys. */
-    private static void sortBuckets(PhpRef ref, PhpArray array, Comparator<Sorted> unstable, boolean keepKeys) {
-        Sorted[] buckets = buckets(array);
+    private static void sortBuckets(PhpRef ref, PhpArray array, Comparator<SortCore.Entry> unstable, boolean keepKeys) {
+        SortCore.Entry[] buckets = buckets(array);
         int n = buckets.length;
-        zendSort(buckets, 0, n, (x, y) -> {
-            int result = unstable.compare(x, y);
-            return result != 0 ? result : Integer.compare(x.order(), y.order());
-        });
+        SortCore.zendSort(buckets, 0, n, SortCore.stable(unstable));
         PhpArray result = PhpArray.ofCapacity(n);
-        for (Sorted bucket : buckets) {
+        for (SortCore.Entry bucket : buckets) {
             Object key = keepKeys ? bucket.key() : (Object) result.nextIndex();
             if (bucket.value() instanceof PhpRef r) {
                 result.putRef(key, r);
@@ -1215,11 +1201,11 @@ public final class ArrayFunctions {
     }
 
     /** The array's buckets in order, with their positions. */
-    private static Sorted[] buckets(PhpArray array) {
-        Sorted[] buckets = new Sorted[array.size()];
+    private static SortCore.Entry[] buckets(PhpArray array) {
+        SortCore.Entry[] buckets = new SortCore.Entry[array.size()];
         int n = 0;
         for (int p = array.firstPosition(); p >= 0; p = array.nextPosition(p)) {
-            buckets[n] = new Sorted(array.keyAt(p), array.rawAt(p), n);
+            buckets[n] = new SortCore.Entry(array.keyAt(p), array.rawAt(p), n);
             n++;
         }
         return buckets;
@@ -1232,18 +1218,8 @@ public final class ArrayFunctions {
     private static int userCompare(PhpContext context, String name, Callables.Target callback, Object first,
                                    Object second, boolean[] deprecated) {
         Object result = callback.callScalar(first, second);
-        if (result instanceof Boolean b) {
-            if (!deprecated[0]) {
-                deprecated[0] = true;
-                ErrorFunctions.raise(context, ErrorFunctions.E_DEPRECATED, Str.of(name + "(): Returning bool from "
-                        + "comparison function is deprecated, return an integer less than, equal to, or greater than "
-                        + "zero"), SourceLocation.current());
-            }
-            if (!b) {
-                return -Long.signum(Convert.toLong(callback.callScalar(second, first)));
-            }
-        }
-        return Long.signum(Convert.toLong(result));
+        return SortCore.userResult(TruffleCoreHost.of(context), name, result, deprecated,
+                () -> callback.callScalar(second, first));
     }
 
     /** An array argument of the diff and intersect functions, whose others are variadic and unnamed. */
@@ -1310,22 +1286,22 @@ public final class ArrayFunctions {
         Callables.Target keyCallback = userKey ? (userData ? second : first) : null;
         Callables.Target[] active = {byValue ? dataCallback : keyCallback};
         boolean[] deprecated = {false};
-        Comparator<Sorted> data = userData
+        Comparator<SortCore.Entry> data = userData
                 ? (x, y) -> userCompare(context, name, active[0], PhpRef.deref(x.value()), PhpRef.deref(y.value()),
                         deprecated)
                 : (x, y) -> Str.compare(Convert.toStr(PhpRef.deref(x.value())), Convert.toStr(PhpRef.deref(y.value())));
-        Comparator<Sorted> key = userKey
+        Comparator<SortCore.Entry> key = userKey
                 ? (x, y) -> userCompare(context, name, active[0], x.key(), y.key(), deprecated)
                 : (x, y) -> Str.compare(Convert.toStr(x.key()), Convert.toStr(y.key()));
-        Sorted[][] lists = new Sorted[count][];
+        SortCore.Entry[][] lists = new SortCore.Entry[count][];
         for (int i = 0; i < count; i++) {
             lists[i] = buckets(arrayArgument(a, i, name));
             if (lists[i].length > 1) {
-                zendSort(lists[i], 0, lists[i].length, byValue ? data : key);
+                SortCore.zendSort(lists[i], 0, lists[i].length, byValue ? data : key);
             }
         }
         PhpArray result = ((PhpArray) Args.get(a, 0)).copy();
-        Sorted[] list = lists[0];
+        SortCore.Entry[] list = lists[0];
         int[] ptrs = new int[count];
         int c = 0;
         walk:
@@ -1337,7 +1313,7 @@ public final class ArrayFunctions {
             if (diff) {
                 c = 1;
                 for (i = 1; i < count; i++) {
-                    Sorted[] other = lists[i];
+                    SortCore.Entry[] other = lists[i];
                     int ptr = ptrs[i];
                     if (byValue) {
                         while (ptrs[i] < other.length && 0 < (c = data.compare(list[ptrs[0]], other[ptrs[i]]))) {
@@ -1375,7 +1351,7 @@ public final class ArrayFunctions {
                 }
             } else {
                 for (i = 1; i < count; i++) {
-                    Sorted[] other = lists[i];
+                    SortCore.Entry[] other = lists[i];
                     if (byValue) {
                         while (ptrs[i] < other.length && 0 < (c = data.compare(list[ptrs[0]], other[ptrs[i]]))) {
                             ptrs[i]++;
@@ -1456,7 +1432,7 @@ public final class ArrayFunctions {
     private static Object multisort(Object[] a) {
         Args.arity(a, "array_multisort", 1, Integer.MAX_VALUE);
         List<PhpRef> arrays = new ArrayList<>();
-        List<Comparator<Sorted>> orders = new ArrayList<>();
+        List<Comparator<SortCore.Entry>> orders = new ArrayList<>();
         boolean orderAllowed = false;
         boolean typeAllowed = false;
         long order = SORT_ASC;
@@ -1506,15 +1482,15 @@ public final class ArrayFunctions {
         }
         orders.add(multisortOrder(type, order));
         int columns = arrays.size();
-        Sorted[][] rows = new Sorted[size][columns];
+        SortCore.Entry[][] rows = new SortCore.Entry[size][columns];
         for (int i = 0; i < columns; i++) {
-            Sorted[] column = buckets((PhpArray) arrays.get(i).get());
+            SortCore.Entry[] column = buckets((PhpArray) arrays.get(i).get());
             for (int k = 0; k < size; k++) {
                 rows[k][i] = column[k];
             }
         }
         // php_multisort_compare: the columns in turn, then the first column's original order
-        zendSort(rows, 0, size, (x, y) -> {
+        SortCore.zendSort(rows, 0, size, (x, y) -> {
             for (int i = 0; i < columns; i++) {
                 int result = orders.get(i).compare(x[i], y[i]);
                 if (result != 0) {
@@ -1525,7 +1501,7 @@ public final class ArrayFunctions {
         });
         for (int i = 0; i < columns; i++) {
             PhpArray result = PhpArray.ofCapacity(size);
-            for (Sorted[] row : rows) {
+            for (SortCore.Entry[] row : rows) {
                 Object key = row[i].key() instanceof Long ? (Object) result.nextIndex() : row[i].key();
                 if (row[i].value() instanceof PhpRef r) {
                     result.putRef(key, r);
@@ -1540,247 +1516,19 @@ public final class ArrayFunctions {
     }
 
     /** php_get_data_compare_func_unstable for an array_multisort column, reversed for SORT_DESC. */
-    private static Comparator<Sorted> multisortOrder(long type, long order) {
-        Comparator<Sorted> compare = dataCompare(type);
+    private static Comparator<SortCore.Entry> multisortOrder(long type, long order) {
+        Comparator<SortCore.Entry> compare = dataCompare(type);
         return order == SORT_DESC ? (x, y) -> -compare.compare(x, y) : compare;
     }
 
-    /** php_get_data_compare_func's comparisons (unstable, ascending). */
-    private static Comparator<Sorted> dataCompare(long flags) {
-        boolean fold = (flags & 8) != 0;
-        return switch ((int) (flags & ~8L)) {
-            case 1 -> (x, y) -> threeWay(Convert.toDouble(PhpRef.deref(x.value())),
-                    Convert.toDouble(PhpRef.deref(y.value())));
-            case 2, 5 -> (x, y) -> stringCompare(Convert.toStr(PhpRef.deref(x.value())),
-                    Convert.toStr(PhpRef.deref(y.value())), fold && (flags & 7) == 2);
-            case 6 -> (x, y) -> StringFunctions.naturalCompare(Str.bytes(Convert.toStr(PhpRef.deref(x.value()))),
-                    Str.bytes(Convert.toStr(PhpRef.deref(y.value()))), fold);
-            default -> (x, y) -> Convert.compare(PhpRef.deref(x.value()), PhpRef.deref(y.value()));
-        };
+    /** php_get_data_compare_func's comparisons (unstable, ascending): SortCore.dataCompare. */
+    private static Comparator<SortCore.Entry> dataCompare(long flags) {
+        return SortCore.dataCompare(TruffleCoreHost.AMBIENT, flags);
     }
 
-    /** php_get_key_compare_func's comparisons (unstable, ascending). */
-    private static Comparator<Sorted> keyCompare(long flags) {
-        boolean fold = (flags & 8) != 0;
-        return switch ((int) (flags & ~8L)) {
-            case 1 -> (x, y) -> x.key() instanceof Long l && y.key() instanceof Long m ? (l > m ? 1 : -1)
-                    : threeWay(keyDouble(x.key()), keyDouble(y.key()));
-            case 2, 5 -> (x, y) -> stringCompare(Convert.toStr(x.key()), Convert.toStr(y.key()), fold && (flags & 7) == 2);
-            case 6 -> (x, y) -> StringFunctions.naturalCompare(Str.bytes(Convert.toStr(x.key())),
-                    Str.bytes(Convert.toStr(y.key())), fold);
-            default -> (x, y) -> x.key() instanceof Long l && y.key() instanceof Long m ? (l > m ? 1 : -1)
-                    : Convert.compare(x.key(), y.key());
-        };
-    }
-
-    /** zend_strtod of a string key, an int key as a double. */
-    private static double keyDouble(Object key) {
-        return key instanceof Long l ? (double) l : Convert.toDouble(Convert.parseNumber(Str.readBytes(
-                (TruffleString) key), true) instanceof Object number ? number : 0L);
-    }
-
-    /** ZEND_THREEWAY_COMPARE. */
-    private static int threeWay(double a, double b) {
-        return a == b ? 0 : a < b ? -1 : 1;
-    }
-
-    /** zend_binary_strcmp, or zend_binary_strcasecmp_l (ASCII case folded, the C locale's). */
-    private static int stringCompare(TruffleString a, TruffleString b, boolean fold) {
-        byte[] x = Str.readBytes(a);
-        byte[] y = Str.readBytes(b);
-        int lx = Str.length(a);
-        int ly = Str.length(b);
-        for (int i = 0; i < Math.min(lx, ly); i++) {
-            int c = x[i] & 0xFF;
-            int d = y[i] & 0xFF;
-            if (fold) {
-                c = c >= 'A' && c <= 'Z' ? c + 32 : c;
-                d = d >= 'A' && d <= 'Z' ? d + 32 : d;
-            }
-            if (c != d) {
-                return c - d;
-            }
-        }
-        return Integer.compare(lx, ly);
-    }
-
-    // ---- zend_sort (Zend/zend_sort.c): insertion sort up to 16 elements, else a pivoted partition ----
-
-    private static <T> void swap(T[] a, int i, int j) {
-        T t = a[i];
-        a[i] = a[j];
-        a[j] = t;
-    }
-
-    private static <T> void sort3(T[] a, int i, int j, int k, Comparator<T> cmp) {
-        if (!(cmp.compare(a[i], a[j]) > 0)) {
-            if (!(cmp.compare(a[j], a[k]) > 0)) {
-                return;
-            }
-            swap(a, j, k);
-            if (cmp.compare(a[i], a[j]) > 0) {
-                swap(a, i, j);
-            }
-            return;
-        }
-        if (!(cmp.compare(a[k], a[j]) > 0)) {
-            swap(a, i, k);
-            return;
-        }
-        swap(a, i, j);
-        if (cmp.compare(a[j], a[k]) > 0) {
-            swap(a, j, k);
-        }
-    }
-
-    private static <T> void sort4(T[] a, int i, int j, int k, int l, Comparator<T> cmp) {
-        sort3(a, i, j, k, cmp);
-        if (cmp.compare(a[k], a[l]) > 0) {
-            swap(a, k, l);
-            if (cmp.compare(a[j], a[k]) > 0) {
-                swap(a, j, k);
-                if (cmp.compare(a[i], a[j]) > 0) {
-                    swap(a, i, j);
-                }
-            }
-        }
-    }
-
-    private static <T> void sort5(T[] a, int i, int j, int k, int l, int m, Comparator<T> cmp) {
-        sort4(a, i, j, k, l, cmp);
-        if (cmp.compare(a[l], a[m]) > 0) {
-            swap(a, l, m);
-            if (cmp.compare(a[k], a[l]) > 0) {
-                swap(a, k, l);
-                if (cmp.compare(a[j], a[k]) > 0) {
-                    swap(a, j, k);
-                    if (cmp.compare(a[i], a[j]) > 0) {
-                        swap(a, i, j);
-                    }
-                }
-            }
-        }
-    }
-
-    /** zend_insert_sort; elements move by successive swaps, as php-src's swp calls. */
-    private static <T> void insertSort(T[] a, int start, int n, Comparator<T> cmp) {
-        switch (n) {
-            case 0, 1 -> {
-            }
-            case 2 -> {
-                if (cmp.compare(a[start], a[start + 1]) > 0) {
-                    swap(a, start, start + 1);
-                }
-            }
-            case 3 -> sort3(a, start, start + 1, start + 2, cmp);
-            case 4 -> sort4(a, start, start + 1, start + 2, start + 3, cmp);
-            case 5 -> sort5(a, start, start + 1, start + 2, start + 3, start + 4, cmp);
-            default -> {
-                int end = start + n;
-                int sentry = start + 6;
-                for (int i = start + 1; i < sentry; i++) {
-                    int j = i - 1;
-                    if (!(cmp.compare(a[j], a[i]) > 0)) {
-                        continue;
-                    }
-                    while (j != start) {
-                        j--;
-                        if (!(cmp.compare(a[j], a[i]) > 0)) {
-                            j++;
-                            break;
-                        }
-                    }
-                    for (int k = i; k > j; k--) {
-                        swap(a, k, k - 1);
-                    }
-                }
-                for (int i = sentry; i < end; i++) {
-                    int j = i - 1;
-                    if (!(cmp.compare(a[j], a[i]) > 0)) {
-                        continue;
-                    }
-                    while (true) {
-                        j -= 2;
-                        if (!(cmp.compare(a[j], a[i]) > 0)) {
-                            j++;
-                            if (!(cmp.compare(a[j], a[i]) > 0)) {
-                                j++;
-                            }
-                            break;
-                        }
-                        if (j == start) {
-                            break;
-                        }
-                        if (j == start + 1) {
-                            j--;
-                            if (cmp.compare(a[i], a[j]) > 0) {
-                                j++;
-                            }
-                            break;
-                        }
-                    }
-                    for (int k = i; k > j; k--) {
-                        swap(a, k, k - 1);
-                    }
-                }
-            }
-        }
-    }
-
-    /** zend_sort. */
-    private static <T> void zendSort(T[] a, int start, int n, Comparator<T> cmp) {
-        while (true) {
-            if (n <= 16) {
-                insertSort(a, start, n, cmp);
-                return;
-            }
-            int end = start + n;
-            int offset = n >> 1;
-            int pivot = start + offset;
-            if ((n >> 10) != 0) {
-                int delta = offset >> 1;
-                sort5(a, start, start + delta, pivot, pivot + delta, end - 1, cmp);
-            } else {
-                sort3(a, start, pivot, end - 1, cmp);
-            }
-            swap(a, start + 1, pivot);
-            pivot = start + 1;
-            int i = pivot + 1;
-            int j = end - 1;
-            partition:
-            while (true) {
-                while (cmp.compare(a[pivot], a[i]) > 0) {
-                    i++;
-                    if (i == j) {
-                        break partition;
-                    }
-                }
-                j--;
-                if (j == i) {
-                    break;
-                }
-                while (cmp.compare(a[j], a[pivot]) > 0) {
-                    j--;
-                    if (j == i) {
-                        break partition;
-                    }
-                }
-                swap(a, i, j);
-                i++;
-                if (i == j) {
-                    break;
-                }
-            }
-            swap(a, pivot, i - 1);
-            if ((i - 1) - start < end - i) {
-                zendSort(a, start, i - start - 1, cmp);
-                n = end - i;
-                start = i;
-            } else {
-                zendSort(a, i, end - i, cmp);
-                n = i - start - 1;
-            }
-        }
+    /** php_get_key_compare_func's comparisons (unstable, ascending): SortCore.keyCompare. */
+    private static Comparator<SortCore.Entry> keyCompare(long flags) {
+        return SortCore.keyCompare(TruffleCoreHost.AMBIENT, flags);
     }
 
     private static Object current(Object value) {

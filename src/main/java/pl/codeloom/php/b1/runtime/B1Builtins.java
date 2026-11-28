@@ -72,16 +72,9 @@ public final class B1Builtins {
     public static Object str_replace(B1RequestContext ctx, Object search, Object replace, Object subject) {
         if (search instanceof B1Bytes s && replace instanceof B1Bytes r && subject instanceof B1Bytes text && s.length() > 0)
             return text.replace(s.raw(), r.raw());
-        B1Object.retain(search);
-        B1Object.retain(replace);
-        B1Object.retain(subject);
-        Object result = null;
-        Throwable pending = null;
-        try { result = B1RequestContext.function(ctx, "str_replace").invoke(ctx, null, new Object[]{search, replace, subject}); }
-        catch (Throwable ex) { pending = ex; }
-        pending = B1Thrown.released(ctx, search, pending);
-        pending = B1Thrown.released(ctx, replace, pending);
-        return settled(ctx, result, B1Thrown.released(ctx, subject, pending));
+        // the builtin holds its arguments and lets a converted object go (php-src's frameless call keeps only the
+        // caller's variable): a later __toString that clears that variable destructs the object there
+        return B1RequestContext.function(ctx, "str_replace").invoke(ctx, null, new Object[]{search, replace, subject});
     }
     /** current() and key() read the array by value; the result is a counted copy. */
     public static Object current(B1RequestContext ctx, Object a) {

@@ -3,6 +3,8 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.CurlNative;
+import pl.codeloom.php.core.CurlConstants;
 import pl.codeloom.php.ffi.NativeLibrary;
 import pl.codeloom.php.ffi.Upcall;
 import pl.codeloom.php.runtime.ArrayKey;
@@ -20,8 +22,8 @@ import pl.codeloom.php.runtime.PhpResource;
 import pl.codeloom.php.runtime.SourceLocation;
 import pl.codeloom.php.runtime.Str;
 
-import static pl.codeloom.php.builtins.CurlConstants.value;
-import static pl.codeloom.php.builtins.CurlNative.CURLE_OK;
+import static pl.codeloom.php.core.CurlConstants.value;
+import static pl.codeloom.php.core.CurlNative.CURLE_OK;
 
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -664,11 +666,11 @@ final class CurlFunctions {
         CurlNative.setoptLong(cp, CurlNative.OPT_NOPROGRESS, 1);
         CurlNative.setoptLong(cp, CurlNative.OPT_VERBOSE, 0);
         CurlNative.setoptPointer(cp, CurlNative.OPT_ERRORBUFFER, ch.errorBuffer);
-        CurlNative.setoptPointer(cp, CurlNative.OPT_WRITEFUNCTION, CurlNative.Callbacks.WRITE);
+        CurlNative.setoptPointer(cp, CurlNative.OPT_WRITEFUNCTION, CurlCallbacks.Callbacks.WRITE);
         CurlNative.setoptPointer(cp, CurlNative.OPT_WRITEDATA, ch.userdata());
-        CurlNative.setoptPointer(cp, CurlNative.OPT_READFUNCTION, CurlNative.Callbacks.READ);
+        CurlNative.setoptPointer(cp, CurlNative.OPT_READFUNCTION, CurlCallbacks.Callbacks.READ);
         CurlNative.setoptPointer(cp, CurlNative.OPT_READDATA, ch.userdata());
-        CurlNative.setoptPointer(cp, CurlNative.OPT_HEADERFUNCTION, CurlNative.Callbacks.WRITE_HEADER);
+        CurlNative.setoptPointer(cp, CurlNative.OPT_HEADERFUNCTION, CurlCallbacks.Callbacks.WRITE_HEADER);
         CurlNative.setoptPointer(cp, CurlNative.OPT_HEADERDATA, ch.userdata());
         CurlNative.setoptLong(cp, CurlNative.OPT_DNS_CACHE_TIMEOUT, 120);
         CurlNative.setoptLong(cp, CurlNative.OPT_MAXREDIRS, 20); // prevent infinite redirects
@@ -1137,22 +1139,22 @@ final class CurlFunctions {
             ch.read.method = USER;
         } else if (option == CurlNative.OPT_PROGRESSFUNCTION) {
             ch.progress = callable(context, ch, value, arrayConfig, function, "CURLOPT_PROGRESSFUNCTION",
-                    CurlNative.OPT_PROGRESSFUNCTION, CurlNative.Callbacks.PROGRESS, CurlNative.OPT_PROGRESSDATA);
+                    CurlNative.OPT_PROGRESSFUNCTION, CurlCallbacks.Callbacks.PROGRESS, CurlNative.OPT_PROGRESSDATA);
         } else if (option == CurlNative.OPT_XFERINFOFUNCTION) {
             ch.xferinfo = callable(context, ch, value, arrayConfig, function, "CURLOPT_XFERINFOFUNCTION",
-                    CurlNative.OPT_XFERINFOFUNCTION, CurlNative.Callbacks.XFERINFO, CurlNative.OPT_XFERINFODATA);
+                    CurlNative.OPT_XFERINFOFUNCTION, CurlCallbacks.Callbacks.XFERINFO, CurlNative.OPT_XFERINFODATA);
         } else if (option == CurlNative.OPT_FNMATCH_FUNCTION) {
             ch.fnmatch = callable(context, ch, value, arrayConfig, function, "CURLOPT_FNMATCH_FUNCTION",
-                    CurlNative.OPT_FNMATCH_FUNCTION, CurlNative.Callbacks.FNMATCH, CurlNative.OPT_FNMATCH_DATA);
+                    CurlNative.OPT_FNMATCH_FUNCTION, CurlCallbacks.Callbacks.FNMATCH, CurlNative.OPT_FNMATCH_DATA);
         } else if (option == CurlNative.OPT_DEBUGFUNCTION) {
             ch.debug = callable(context, ch, value, arrayConfig, function, "CURLOPT_DEBUGFUNCTION",
-                    CurlNative.OPT_DEBUGFUNCTION, CurlNative.Callbacks.DEBUG, CurlNative.OPT_DEBUGDATA);
+                    CurlNative.OPT_DEBUGFUNCTION, CurlCallbacks.Callbacks.DEBUG, CurlNative.OPT_DEBUGDATA);
         } else if (option == CurlNative.OPT_PREREQFUNCTION) {
             ch.prereq = callable(context, ch, value, arrayConfig, function, "CURLOPT_PREREQFUNCTION",
-                    CurlNative.OPT_PREREQFUNCTION, CurlNative.Callbacks.PREREQ, CurlNative.OPT_PREREQDATA);
+                    CurlNative.OPT_PREREQFUNCTION, CurlCallbacks.Callbacks.PREREQ, CurlNative.OPT_PREREQDATA);
         } else if (option == CurlNative.OPT_SSH_HOSTKEYFUNCTION) {
             ch.sshHostkey = callable(context, ch, value, arrayConfig, function, "CURLOPT_SSH_HOSTKEYFUNCTION",
-                    CurlNative.OPT_SSH_HOSTKEYFUNCTION, CurlNative.Callbacks.SSH_HOSTKEY,
+                    CurlNative.OPT_SSH_HOSTKEYFUNCTION, CurlCallbacks.Callbacks.SSH_HOSTKEY,
                     CurlNative.OPT_SSH_HOSTKEYDATA);
         } else if (option == OPT_SSL_VERIFYHOST && Convert.toLong(value) == 1) {
             ErrorFunctions.raise(context, ErrorFunctions.E_NOTICE, Str.of(function + "(): CURLOPT_SSL_VERIFYHOST no "
@@ -1261,7 +1263,7 @@ final class CurlFunctions {
                         + "CURLOPT_DEBUGFUNCTION option is set");
             }
             if (Convert.toBool(value)) {
-                CurlNative.setoptPointer(cp, CurlNative.OPT_DEBUGFUNCTION, CurlNative.Callbacks.DEBUG);
+                CurlNative.setoptPointer(cp, CurlNative.OPT_DEBUGFUNCTION, CurlCallbacks.Callbacks.DEBUG);
                 CurlNative.setoptPointer(cp, CurlNative.OPT_DEBUGDATA, ch.userdata());
                 CurlNative.setoptLong(cp, CurlNative.OPT_VERBOSE, 1);
             } else {
@@ -1487,7 +1489,9 @@ final class CurlFunctions {
                 MIME_SOURCES.put(source.id, source);
                 int formError;
                 if ((formError = CurlNative.mimeString(CurlNative.Library.MIME_NAME, part, key)) != CURLE_OK
-                        || (formError = CurlNative.mimeDataCallback(part, filesize, seekable, source.id)) != CURLE_OK
+                        || (formError = CurlNative.mimeDataCallback(part, filesize, CurlCallbacks.Callbacks.MIME_READ,
+                        seekable ? CurlCallbacks.Callbacks.MIME_SEEK : MemorySegment.NULL, CurlCallbacks.Callbacks.MIME_FREE,
+                        source.id)) != CURLE_OK
                         || (formError = CurlNative.mimeString(CurlNative.Library.MIME_FILENAME, part,
                                 postname != null ? postname : filename)) != CURLE_OK
                         || (formError = CurlNative.mimeString(CurlNative.Library.MIME_TYPE, part,
@@ -2065,7 +2069,7 @@ final class CurlFunctions {
             }
             mh.serverPush = target;
             error = CurlNative.multiSetoptPointer(mh.multi, CurlNative.MOPT_PUSHFUNCTION,
-                    CurlNative.Callbacks.PUSH);
+                    CurlCallbacks.Callbacks.PUSH);
             if (error != CurlNative.CURLM_OK) {
                 return Boolean.FALSE;
             }

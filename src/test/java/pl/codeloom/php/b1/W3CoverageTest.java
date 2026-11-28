@@ -54,7 +54,7 @@ class W3CoverageTest {
             {"<?php function f($x = PHP_EOL) {}", "AST_CONST(default value)", "AST_CONST(default value)"},
             {"<?php class A { public $x = [1, M_PI]; }", "AST_CONST(default value)", "AST_CONST(default value)"},
             {"<?php switch (1) { case $x: }", "AST_VAR(case label)", "AST_VAR(case label)"},
-            {"<?php echo PHP_EOL;", "AST_CONST(engine constant)", "AST_CONST"},
+            {"<?php echo STDIN;", "AST_CONST(engine constant)", "AST_CONST"},
             {"<?php echo \\Foo\\BAR;", "AST_CONST(namespaced)", "AST_CONST"},
             {"<?php [$a, $b] = [1, 2];", "AST_ASSIGN(destructuring)", "AST_ASSIGN(destructuring)"},
             {"<?php if (true) { function f() {} }", "AST_FUNC_DECL(nested)", "AST_FUNC_DECL(nested)"},
@@ -98,8 +98,8 @@ class W3CoverageTest {
 
     @Test void messagesKeepKindAndLineAndAddTheNameInvolved() {
         var declined = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
-                "<?php\n\necho PHP_EOL;".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
-        assertEquals("AST_CONST@3 (engine constant): PHP_EOL", declined.getMessage());
+                "<?php\n\necho STDIN;".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
+        assertEquals("AST_CONST@3 (engine constant): STDIN", declined.getMessage());
         assertEquals("AST_CONST(engine constant)", declined.category());
         var plain = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
                 "<?php\necho match(1) { 1 => 2 };".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
@@ -164,9 +164,9 @@ class W3CoverageTest {
 
     @Test void scansAWordPressStyleTree(@TempDir Path dir) throws Exception {
         Path wp = dir.resolve("wp");
-        write(wp, "index.php", "<?php echo wp_helper(); echo strlen('x'); echo strtoupper('a');");
-        write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return str_pad('a', 3); } function wp_other() { return array_merge([], []); }");
-        write(wp, "wp-includes/ns.php", "<?php namespace Foo; function bar() { return str_pad('b', 2); } echo bar(); echo \\strtoupper('c'); echo Baz\\qux();");
+        write(wp, "index.php", "<?php echo wp_helper(); echo strlen('x'); echo soundex('a');");
+        write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return metaphone('a', 3); } function wp_other() { return array_walk_recursive([], []); }");
+        write(wp, "wp-includes/ns.php", "<?php namespace Foo; function bar() { return metaphone('b', 2); } echo bar(); echo \\soundex('c'); echo Baz\\qux();");
         write(wp, "wp-includes/class-a.php", "<?php class A extends B { function f() { return compact('x'); } }");
         write(wp, "wp-includes/class-c.php", "<?php class C extends D {}");
         write(wp, "wp-admin/broken.php", "<?php function (");
@@ -188,9 +188,9 @@ class W3CoverageTest {
                 "| 1 | `AST_CLASS(extends)` | 2 | 66.7% | AST_CLASS@1 (extends) | `wp-includes/class-a.php` |",
                 "| 2 | `AST_NAMESPACE` | 1 | 33.3% | AST_NAMESPACE@1 | `wp-includes/ns.php` |",
                 // Sorted by files, then call sites, then name. wp_helper and bar are declared by the corpus.
-                "| 1 | `str_pad()` | 2 | 2 | 1 |",
-                "| 2 | `strtoupper()` | 2 | 2 | 1 |",
-                "| 3 | `array_merge()` | 1 | 1 | 1 |",
+                "| 1 | `metaphone()` | 2 | 2 | 1 |",
+                "| 2 | `soundex()` | 2 | 2 | 1 |",
+                "| 3 | `array_walk_recursive()` | 1 | 1 | 1 |",
                 "| 4 | `compact()` (frame-sensitive: declined as `AST_CALL(compact)`) | 1 | 1 | 0 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
         assertFalse(report.contains("wp_helper()"), report);
@@ -202,26 +202,26 @@ class W3CoverageTest {
 
     @Test void callsResolveAgainstTheNamespaceAndImportsInEffect(@TempDir Path dir) throws Exception {
         Path wp = dir.resolve("wp");
-        // wp-includes/sodium_compat: a namespaced bin2hex() must not hide PHP's global one from the other files.
-        write(wp, "sodium.php", "<?php namespace Sodium; function bin2hex($s) { return \\bin2hex($s); } "
-                + "function hex2bin($s) { return hex2bin($s); }");
-        write(wp, "global.php", "<?php echo bin2hex('a'); echo \\hex2bin('61');");
-        write(wp, "other.php", "<?php namespace Other; echo bin2hex('a'); echo BIN2HEX('b');");
+        // wp-includes/sodium_compat: a namespaced quoted_printable_encode() must not hide PHP's global one from the other files.
+        write(wp, "sodium.php", "<?php namespace Sodium; function quoted_printable_encode($s) { return \\quoted_printable_encode($s); } "
+                + "function quoted_printable_decode($s) { return quoted_printable_decode($s); }");
+        write(wp, "global.php", "<?php echo quoted_printable_encode('a'); echo \\quoted_printable_decode('61');");
+        write(wp, "other.php", "<?php namespace Other; echo quoted_printable_encode('a'); echo QUOTED_PRINTABLE_ENCODE('b');");
         // A same-namespace call reaches the namespace's function, by any spelling of its name.
         write(wp, "same.php", "<?php namespace Foo; function helper() {} helper(); namespace\\helper(); \\Foo\\HELPER(); Foo\\helper();");
-        write(wp, "braced.php", "<?php namespace Bar { function strtoupper($s) { return $s; } echo strtoupper('a'); }"
-                + " namespace { echo strtoupper('b'); echo namespace\\lcfirst('C'); }");
-        write(wp, "imported.php", "<?php namespace Baz; use function Sodium\\bin2hex; use function Foo\\helper as h, ucfirst as up;"
-                + " use Foo as F; echo bin2hex('x'); echo h(); echo up('x'); echo F\\helper(); echo F\\missing();"
+        write(wp, "braced.php", "<?php namespace Bar { function soundex($s) { return $s; } echo soundex('a'); }"
+                + " namespace { echo soundex('b'); echo namespace\\str_word_count('C'); }");
+        write(wp, "imported.php", "<?php namespace Baz; use function Sodium\\quoted_printable_encode; use function Foo\\helper as h, ucfirst as up;"
+                + " use Foo as F; echo quoted_printable_encode('x'); echo h(); echo up('x'); echo F\\helper(); echo F\\missing();"
                 // Group uses: the statement's kind, else each element's.
                 + " use function Foo\\{helper as g1}; use Foo\\{function helper as g2, const C}; echo g1(); echo g2();");
         String report = scan(dir.resolve("wp.md"), "--wordpress=" + wp);
         for (String row : List.of(
-                // sodium.php's \bin2hex(), global.php and other.php (twice); not imported.php's Sodium\bin2hex.
-                "| 1 | `bin2hex()` | 3 | 4 | 1 |",
-                "| 2 | `hex2bin()` | 1 | 1 | 1 |",
-                "| 3 | `lcfirst()` | 1 | 1 | 0 |",
-                "| 4 | `strtoupper()` | 1 | 1 | 0 |"))
+                // sodium.php's \quoted_printable_encode(), global.php and other.php (twice); not imported.php's Sodium\quoted_printable_encode.
+                "| 1 | `quoted_printable_encode()` | 3 | 4 | 1 |",
+                "| 2 | `quoted_printable_decode()` | 1 | 1 | 1 |",
+                "| 3 | `soundex()` | 1 | 1 | 0 |",
+                "| 4 | `str_word_count()` | 1 | 1 | 0 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
         assertTrue(report.contains("\n4 distinct missing functions; "), report);
         // up() is ucfirst(), which B1 registers; F\missing() is Foo\missing, namespaced and undeclared.
@@ -255,11 +255,11 @@ class W3CoverageTest {
         write(root, "cases/cases.txt", String.join("\n", manifest) + "\n");
         write(root, "expected/results.txt", "Zend/tests/a.php\tran\t0\nZend/tests/b.php\tskip\t0\nZend/tests/c.php\tran\t255\n"
                 + "ext/standard/tests/d.php\tran\t0\n");
-        write(root, "cases/Zend/tests/a.php", "<?php require __DIR__ . '/a.inc'; echo helper(); echo strtoupper('x');");
-        write(root, "cases/Zend/tests/a.inc", "<?php function helper() { return lcfirst('A'); }");
+        write(root, "cases/Zend/tests/a.php", "<?php require __DIR__ . '/a.inc'; echo helper(); echo soundex('x');");
+        write(root, "cases/Zend/tests/a.inc", "<?php function helper() { return str_word_count('A'); }");
         write(root, "cases/Zend/tests/b.php", "<?php echo skipped_function();");
         write(root, "cases/Zend/tests/c.php", "<?php class X extends Y {}");
-        write(root, "cases/ext/standard/tests/d.php", "<?php echo str_pad('a', 2); echo helper();");
+        write(root, "cases/ext/standard/tests/d.php", "<?php echo metaphone('a', 2); echo helper();");
         String report = scan(dir.resolve("phpt.md"), "--phpt=" + root);
         for (String row : List.of(
                 "| manifest cases | 4 | |", "| skipped (SKIPIF) | 1 | |", "| ran on PHP | 3 | |", "| scanned (runnable) | 3 | |",
@@ -269,8 +269,8 @@ class W3CoverageTest {
                 // helper() is declared for a.php by its include, not for d.php; a.inc's own calls are not a case's.
                 "| 1 | `helper()` | 1 | 1 | 1 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
-        assertTrue(report.contains("`str_pad()`") && report.contains("`strtoupper()`"), report);
-        assertFalse(report.contains("skipped_function") || report.contains("lcfirst"), report);
+        assertTrue(report.contains("`metaphone()`") && report.contains("`soundex()`"), report);
+        assertFalse(report.contains("skipped_function") || report.contains("str_word_count"), report);
 
         String selected = scan(dir.resolve("selected.md"), "--phpt=" + root, "--selector=ext/standard/tests");
         assertTrue(selected.contains("| manifest cases (selected) | 1 | |\n") && selected.contains("| scanned (runnable) | 1 | |\n"), selected);
@@ -299,7 +299,7 @@ class W3CoverageTest {
         cases.put("Zend/a/skipped.php", new String[]{"<?php echo 'x';", "", "0"});
         cases.put("Zend/b/undefined.php", new String[]{"<?php echo 'a'; echo FOO;", "a", "255"});
         cases.put("Zend/b/diff.php", new String[]{"<?php echo 'x';", "x\n", "0"});
-        cases.put("Zend/b/missing.php", new String[]{"<?php echo strtoupper('a');", "A", "0"});
+        cases.put("Zend/b/missing.php", new String[]{"<?php echo soundex('a');", "A000", "0"});
         // PHP's compile-time fatals: the lowering raises PhpCompileFatal and the parser ZendCompileError. The pre-check
         // leaves both to the child, which exits 255 before printing anything, as PHP does.
         cases.put("Zend/c/fatal.php", new String[]{"<?php echo 'a'; try { echo 'b'; }", "", "255"});

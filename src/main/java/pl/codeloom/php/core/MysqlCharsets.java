@@ -1,6 +1,5 @@
-package pl.codeloom.php.builtins;
+package pl.codeloom.php.core;
 
-import pl.codeloom.php.runtime.Str;
 
 import java.io.ByteArrayOutputStream;
 import java.util.Map;
@@ -12,17 +11,17 @@ import java.util.Map;
  * The functions are ported as php-src has them, including that mysqlnd_mbcharlen gets the byte as a sign-extended
  * `char` (x86): the UTF-8 and GB18030 variants then never report a lead byte, the others mask it to a byte.
  */
-final class MysqlCharsets {
+public final class MysqlCharsets {
     private MysqlCharsets() {
     }
 
     /** How a charset recognises multibyte characters: mysqlnd's mb_valid and mb_charlen pairs. */
-    enum Encoding {
+    public enum Encoding {
         SINGLE_BYTE(0x100), BIG5(0xA1), CP932(0x80), EUCKR(0x80), EUCJPMS(0x80), GB2312(0xA1), GBK(0x80), SJIS(0x80),
         UCS2(0x00), UJIS(0x80), UTF16(0x00), UTF32(0x00), GB18030(0x00), UTF8MB3(0x80), UTF8MB4(0x80);
 
         /** cset->lowest_mb_byte: bytes below it are never part of a multibyte character. */
-        final int lowestMultibyte;
+        public final int lowestMultibyte;
 
         Encoding(int lowestMultibyte) {
             this.lowestMultibyte = lowestMultibyte;
@@ -53,12 +52,12 @@ final class MysqlCharsets {
             Map.entry("tis620", Encoding.SINGLE_BYTE));
 
     /** The charset mysqlnd knows by this name (case-insensitive), or null. */
-    static Encoding find(String name) {
-        return CHARSETS.get(Str.lower(name));
+    public static Encoding find(String name) {
+        return CHARSETS.get(Ascii.lower(name));
     }
 
     /** mysqlnd_cset_escape_slashes: backslash before NUL, \n, \r, \, ', ", Ctrl-Z and invalid lead bytes. */
-    static byte[] escapeSlashes(Encoding charset, byte[] s) {
+    public static byte[] escapeSlashes(Encoding charset, byte[] s) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(s.length + 16);
         int i = 0;
         while (i < s.length) {
@@ -97,7 +96,7 @@ final class MysqlCharsets {
     }
 
     /** mysqlnd_cset_escape_quotes, for NO_BACKSLASH_ESCAPES: only ' is escaped, by doubling it. */
-    static byte[] escapeQuotes(Encoding charset, byte[] s) {
+    public static byte[] escapeQuotes(Encoding charset, byte[] s) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(s.length + 16);
         int i = 0;
         while (i < s.length) {

@@ -1200,7 +1200,8 @@ final class FilterFunctions {
     /** pcre_get_compiled_regex (with its warning for a bad pattern) and one pcre2_match. */
     private static boolean match(Call call, TruffleString regexp, TruffleString value) {
         String[] warning = new String[1];
-        int matched = call.context.builtinState().pcre.filterMatch(regexp, value, warning);
+        int matched = call.context.builtinState().pcre(call.context).filterMatch(regexp, Str.readBytes(value),
+                warning);
         if (matched < 0) {
             call.warn(warning[0]);
         }

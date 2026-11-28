@@ -1,6 +1,5 @@
-package pl.codeloom.php.builtins;
+package pl.codeloom.php.core;
 
-import pl.codeloom.php.runtime.Str;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -16,39 +15,39 @@ import java.util.Map;
  * group is a holder class, so a table is parsed on first use (class initialization makes that once and
  * thread-safe) and then read lock-free.
  */
-final class HtmlTables {
+public final class HtmlTables {
     /** enum entity_charset. */
-    static final int CS_UTF_8 = 0;
-    static final int CS_8859_1 = 1;
-    static final int CS_CP1252 = 2;
-    static final int CS_8859_15 = 3;
-    static final int CS_CP1251 = 4;
-    static final int CS_8859_5 = 5;
-    static final int CS_CP866 = 6;
-    static final int CS_MACROMAN = 7;
-    static final int CS_KOI8R = 8;
-    static final int CS_BIG5 = 9;
-    static final int CS_GB2312 = 10;
-    static final int CS_BIG5HKSCS = 11;
-    static final int CS_SJIS = 12;
-    static final int CS_EUCJP = 13;
+    public static final int CS_UTF_8 = 0;
+    public static final int CS_8859_1 = 1;
+    public static final int CS_CP1252 = 2;
+    public static final int CS_8859_15 = 3;
+    public static final int CS_CP1251 = 4;
+    public static final int CS_8859_5 = 5;
+    public static final int CS_CP866 = 6;
+    public static final int CS_MACROMAN = 7;
+    public static final int CS_KOI8R = 8;
+    public static final int CS_BIG5 = 9;
+    public static final int CS_GB2312 = 10;
+    public static final int CS_BIG5HKSCS = 11;
+    public static final int CS_SJIS = 12;
+    public static final int CS_EUCJP = 13;
 
     /** The longest entity name, without & and ;. */
-    static final int LONGEST_ENTITY_LENGTH = 31;
+    public static final int LONGEST_ENTITY_LENGTH = 31;
 
     private HtmlTables() {
     }
 
     /** A code point's entity (name without & and ;), or for an ambiguous row the entities of two-code-point pairs. */
-    record Entity(byte[] name, int[] secondCps, byte[][] secondNames) {
-        boolean ambiguous() {
+    public record Entity(byte[] name, int[] secondCps, byte[][] secondNames) {
+        public boolean ambiguous() {
             return secondCps != null;
         }
     }
 
     private static List<String[]> lines(String kind, String table) {
         List<String[]> result = new ArrayList<>();
-        String text = new String(StringFunctions.resource("html-tables.txt"), StandardCharsets.ISO_8859_1);
+        String text = new String(Resources.read("html-tables.txt"), StandardCharsets.ISO_8859_1);
         for (String line : text.split("\n")) {
             if (line.startsWith(kind + " ") && (table == null || line.startsWith(kind + " " + table + " "))) {
                 result.add(line.split(" "));
@@ -72,7 +71,7 @@ final class HtmlTables {
         private static Map<String, Integer> load() {
             Map<String, Integer> map = new HashMap<>();
             for (String[] line : lines("charset", null)) {
-                map.put(Str.lower(line[1]), Integer.parseInt(line[2], 16));
+                map.put(Ascii.lower(line[1]), Integer.parseInt(line[2], 16));
             }
             return map;
         }
@@ -91,20 +90,20 @@ final class HtmlTables {
     }
 
     /** The charset for a name in charset_map, or -1. */
-    static int charset(String name) {
-        Integer cs = Charsets.BY_NAME.get(Str.lower(name));
+    public static int charset(String name) {
+        Integer cs = Charsets.BY_NAME.get(Ascii.lower(name));
         return cs == null ? -1 : cs;
     }
 
     /** enc_to_uni_index[charset], or null for UTF-8 and the multi-byte charsets. */
-    static int[] toUnicode(int charset) {
+    public static int[] toUnicode(int charset) {
         return Charsets.TO_UNICODE[charset];
     }
 
     /** A unimap_* table: Unicode code points ascending, with the charset's byte for each. */
-    record UniMap(int[] codePoints, int[] bytes) {
+    public record UniMap(int[] codePoints, int[] bytes) {
         /** unimap_bsearch: the byte for a code point, or 0. */
-        int find(int code) {
+        public int find(int code) {
             if (code > 0xFFFF) {
                 return 0;
             }
@@ -133,7 +132,7 @@ final class HtmlTables {
         }
     }
 
-    static UniMap uniMap(String name) {
+    public static UniMap uniMap(String name) {
         return UniMaps.TABLES.get(name);
     }
 
@@ -168,7 +167,7 @@ final class HtmlTables {
     }
 
     /** entity_ms_table_html5 or entity_ms_table_html4, by code point. */
-    static Map<Integer, Entity> encodeTable(boolean html5) {
+    public static Map<Integer, Entity> encodeTable(boolean html5) {
         return html5 ? EncodeHtml5.TABLE : EncodeHtml4.TABLE;
     }
 
@@ -186,7 +185,7 @@ final class HtmlTables {
     }
 
     /** stage3_table_be_noapos_00000 (HTML 4.01) or stage3_table_be_apos_00000: 64 rows, entity names or null. */
-    static byte[][] basicTable(boolean apos) {
+    public static byte[][] basicTable(boolean apos) {
         return apos ? Basic.APOS : Basic.NOAPOS;
     }
 
@@ -213,13 +212,13 @@ final class HtmlTables {
         static final Map<String, int[]> NOAPOS = loadDecode("be_noapos");
     }
 
-    static final int INV_HTML5 = 0;
-    static final int INV_HTML4 = 1;
-    static final int INV_BE_APOS = 2;
-    static final int INV_BE_NOAPOS = 3;
+    public static final int INV_HTML5 = 0;
+    public static final int INV_HTML4 = 1;
+    public static final int INV_BE_APOS = 2;
+    public static final int INV_BE_NOAPOS = 3;
 
     /** ent_ht_html5, ent_ht_html4, ent_ht_be_apos or ent_ht_be_noapos: entity name to {cp1, cp2 or 0}. */
-    static Map<String, int[]> decodeTable(int which) {
+    public static Map<String, int[]> decodeTable(int which) {
         return switch (which) {
             case INV_HTML5 -> DecodeHtml5.TABLE;
             case INV_HTML4 -> DecodeHtml4.TABLE;

@@ -151,6 +151,11 @@ public final class B1Array implements B1GcNode {
         int pos = position(k);
         return pos < 0 ? null : valueAt(pos);
     }
+    /** The element of an integer key as stored (a reference element is its B1Ref), or null when absent. */
+    Object rawGet(long k) {
+        int pos = position(k);
+        return pos < 0 ? null : values[pos];
+    }
     public Object get(Object k) {
         int pos = position(key(k));
         return pos < 0 ? null : valueAt(pos);
@@ -406,6 +411,42 @@ public final class B1Array implements B1GcNode {
         cursor = 0;
     }
 
+    /** Reorders the entries in place (sort(), asort(), ksort(), usort()...): the new i-th entry is the old
+     * order[i]-th. renumber drops the keys for 0..n-1 (sort, rsort, usort, shuffle make a list). Element
+     * references move with their entries; the internal pointer is reset. */
+    void reorder(int[] order, boolean renumber) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (!renumber && keys == null) {
+            // a packed array whose keys move with their values (asort, natsort): its keys become explicit
+            boolean identity = true;
+            for (int i = 0; i < size && identity; i++) identity = order[i] == i;
+            if (identity) { cursor = 0; return; }
+            hashed();
+        }
+        Object[] reordered = new Object[values.length];
+        for (int i = 0; i < size; i++) reordered[i] = values[order[i]];
+        values = reordered;
+        if (renumber) {
+            keys = null; hashes = null; table = null;
+            next = size;
+            hasIntegerKey = size > 0;
+        } else if (keys != null) {
+            Object[] reorderedKeys = new Object[keys.length];
+            for (int i = 0; i < size; i++) reorderedKeys[i] = keys[order[i]];
+            keys = reorderedKeys;
+            if (hashes != null) {
+                int[] reorderedHashes = new int[hashes.length];
+                for (int i = 0; i < size; i++) reorderedHashes[i] = hashes[order[i]];
+                hashes = reorderedHashes;
+                rehash(values.length);
+            }
+        }
+        cursor = 0;
+    }
+    /** The internal pointer (current(), next(), end()...): a position, size past the end. */
+    int cursor() { return cursor; }
+    void cursor(int position) { cursor = position; }
+
     public void remove(B1RequestContext ctx, Object key) {
         if (frozen) throw new IllegalStateException("Write to frozen array");
         int pos = position(key(key));
@@ -511,6 +552,8 @@ public final class B1Array implements B1GcNode {
         final B1Ref source;
         int pos;
         Object lastKey;
+        /** The element reference the last step bound: a prepend that renumbers the keys moves it. */
+        B1Ref lastSlot;
         RefCursor(B1Ref source) { this.source = source; source.bind(); }
     }
 

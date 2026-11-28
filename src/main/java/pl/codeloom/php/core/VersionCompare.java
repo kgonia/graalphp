@@ -1,18 +1,14 @@
-package pl.codeloom.php.builtins;
-
-import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
-import pl.codeloom.php.runtime.PhpError;
+package pl.codeloom.php.core;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /** version_compare(), following php-src's ext/standard/versioning.c. */
-final class VersionCompare {
+public final class VersionCompare {
     private VersionCompare() {
     }
 
-    @TruffleBoundary
-    static int compare(String a, String b) {
+    public static int compare(String a, String b) {
         List<String> left = canonical(a);
         List<String> right = canonical(b);
         int n = Math.max(left.size(), right.size());
@@ -86,8 +82,8 @@ final class VersionCompare {
         return -1;
     }
 
-    @TruffleBoundary
-    static boolean test(int c, String operator) {
+    /** The comparison's outcome for version_compare()'s operator; a ValueError for an operator it doesn't know. */
+    public static boolean test(PhpHost host, int c, String operator) {
         switch (operator) {
             case "<", "lt":
                 return c < 0;
@@ -102,7 +98,7 @@ final class VersionCompare {
             case "!=", "<>", "ne":
                 return c != 0;
             default:
-                throw new PhpError("ValueError", "version_compare(): Argument #3 ($operator) must be a valid comparison"
+                throw host.error("ValueError", "version_compare(): Argument #3 ($operator) must be a valid comparison"
                         + " operator");
         }
     }
