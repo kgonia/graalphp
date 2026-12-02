@@ -1,0 +1,43 @@
+before
+destruct parse_str
+after
+array(2) {
+  ["a"]=>
+  string(1) "1"
+  ["b"]=>
+  array(1) {
+    [0]=>
+    string(1) "2"
+  }
+}
+sscanf: destruct x
+destruct y
+2
+after sscanf
+int(12)
+string(2) "ab"
+sscanf2: 1
+int(12)
+object(D)#2 (1) {
+  ["n"]=>
+  string(1) "z"
+}
+sscanf3: -1
+object(D)#1 (1) {
+  ["n"]=>
+  string(1) "w"
+}
+destruct in-array
+destruct nested
+array(1) {
+  ["q"]=>
+  string(1) "1"
+}
+alias still: kept
+destruct kept
+scan: destruct through-function
+1
+int(7)
+destruct z
+destruct w
+done

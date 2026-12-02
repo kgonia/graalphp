@@ -4,7 +4,8 @@ import pl.codeloom.php.core.CoreArgs;
 
 /**
  * What B1's builtin modules share: zend_parse_parameters through the shared {@link CoreArgs} (with the builtin's
- * php-src name and parameter names), results as B1 values, and the request's state. Arguments are borrowed;
+ * php-src name and parameter names), results as B1 values, and the request's state. A module borrows its arguments
+ * (B1Builtin owns them for the call when its caller handed them over, and releases them when the module returns);
  * results are owned (strings are not counted; a borrowed array or object is handed out through retain).
  */
 abstract class B1Module extends B1BuiltinRegistry.Module {
@@ -82,13 +83,16 @@ abstract class B1Module extends B1BuiltinRegistry.Module {
         return values;
     }
     /**
-     * A held argument a string parameter converted: an object goes now, as zend_parse_arg_str_weak's OBJ_RELEASE
-     * replaces it with the string in php-src's frame (its destructor runs here when that was its last owner).
+     * Held argument index, which a string parameter converted: zend_parse_arg_str_weak's OBJ_RELEASE replaces it
+     * with the string in php-src's frame. The call's own reference (when its caller handed the arguments over, see
+     * B1ArgFrame) and the hold both go now, so its destructor runs here when nothing else owns it; a throw from it is
+     * pending until the builtin returns (B1ArgFrame). held[index] must be argument index.
      */
     static void converted(B1RequestContext ctx, Object[] held, int index) {
         Object value = held[index];
         held[index] = null;
-        B1Object.release(ctx, value);
+        ctx.argumentConverted(null, index, value);
+        ctx.releaseHeld(value);
     }
     /** Gives up what {@link #hold} took; a destructor's throw goes on once all are released. */
     static void release(B1RequestContext ctx, Object[] held) {

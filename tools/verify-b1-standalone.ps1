@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [string] $Jdk = 'C:\Users\krzgo\AppData\Local\javm\jdk\temurin@25.0.4',
-    [string] $PhpImage = 'php@sha256:dbf32b33595283b79fd1a37ebc1614bdf1b83d3750daad9a57d67dbb9b96ec16'
+    [string] $PhpImage = 'php@sha256:dbf32b33595283b79fd1a37ebc1614bdf1b83d3750daad9a57d67dbb9b96ec16',
+    # The same PHP 8.5.13 with ext/mysqli (no reference image has it): Dockerfile in target/w3-3b/agents/mysqli.
+    [string] $MysqliImage = 'w3-3b-php-mysqli:8.5'
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -11,6 +13,9 @@ $work = Join-Path $root ('target/b1-standalone/' + [guid]::NewGuid().ToString('N
 $classes = (New-Item -ItemType Directory -Force -Path (Join-Path $work 'classes')).FullName
 $javac = Join-Path $Jdk 'bin/javac.exe'
 $java = Join-Path $Jdk 'bin/java.exe'
+# MySQL's wire protocol (core/MysqlDriver) runs on MariaDB Connector/J; B1 loads it only when a mysqli function runs.
+$mariadb = Join-Path $env:USERPROFILE '.m2/repository/org/mariadb/jdbc/mariadb-java-client/3.5.1/mariadb-java-client-3.5.1.jar'
+$classPath = "$classes;$mariadb"
 
 # Use OS byte streams. Windows PowerShell's native-output redirection decodes, then re-encodes text.
 function Capture([string] $exe, [string] $arguments, [string] $file, [string] $diagnostics, [int] $expectedExit = 0) {
@@ -51,20 +56,24 @@ $sources = @(
 $argfile = Join-Path $work 'sources.txt'
 [IO.File]::WriteAllLines($argfile, [string[]]($sources | ForEach-Object { '"' + $_.Replace('\','/') + '"' }),
     (New-Object Text.UTF8Encoding($false)))
-& $javac --release 25 -encoding UTF-8 -proc:none --class-path $classes --source-path $classes -d $classes "@$argfile"
+& $javac --release 25 -encoding UTF-8 -proc:none --class-path $classPath --source-path $classes -d $classes "@$argfile"
 if ($LASTEXITCODE -ne 0) { throw 'Truffle-free compilation failed' }
 # The core's php-src tables (arity.txt, params.txt, ...) are resources next to its classes.
 $resources = Join-Path $root 'src/main/resources/pl/codeloom/php/core'
 $coreClasses = Join-Path $classes 'pl/codeloom/php/core'
 Get-ChildItem $resources -File | Copy-Item -Destination $coreClasses
 foreach ($dir in 'b1/runtime','core','ffi') {
-    & $java -cp $classes pl.codeloom.php.b1.B1Lint (Join-Path $classes "pl/codeloom/php/$dir")
+    & $java -cp $classPath pl.codeloom.php.b1.B1Lint (Join-Path $classes "pl/codeloom/php/$dir")
     if ($LASTEXITCODE -ne 0) { throw "Lint of $dir failed" }
 }
 
 $cases = @('contract_d17','w1d35_aget','w1d35_hooks','w1d35_post','w1d35_eval_mega','w1d35_sideblob','w1d35_outline','w2_bound_closure','w2_gc','w2b_generators','w2b_fibers','d17_fixture','large-function')
 # W3-3's shared builtins run at B1's language level (B1Main -Db1.extended=true, as B1BatchMain --extended).
 $extended = @('w3_3_pcre','w3_3_json','w3_3_strings','w3_3_fixes')
+# W3-3b's extension fixtures (serialize, date, files, cURL, ...) are found by name.
+$extended += @(Get-ChildItem $fixtures -Filter 'w3_3b_*.php' | Sort-Object Name | ForEach-Object BaseName)
+# mysqli without a server (the live fixtures need gate2-mariadb), against the PHP image with ext/mysqli.
+$extended += @('mysqli/offline')
 $cases += $extended
 $cases += @(Get-ChildItem $fixtures -Filter 'w2_audit_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += @(Get-ChildItem (Join-Path $fixtures 'audit_d35') -Filter '*.php' | Sort-Object Name | ForEach-Object { 'audit_d35/' + $_.BaseName })
@@ -81,11 +90,14 @@ foreach ($name in $cases) {
         'audit/*' { Join-Path $fixtures 'audit' }
         'd17_fixture'    { Join-Path $root 'bench/b1-precheck/probe-b/php-ref' }
         'large-function' { Join-Path $root 'src/test/resources/compile' }
+        'mysqli/*'       { Join-Path $fixtures 'mysqli' }
         default          { $fixtures }
     }
+    if ($name.StartsWith('mysqli/')) { $relative = $name.Substring(7) }
+    $image = if ($name.StartsWith('mysqli/')) { $MysqliImage } else { $PhpImage }
     $script = Join-Path $dir "$relative.php"
     $expectedExit = if ($name -eq 'w2_audit_callable_fatal' -or $name -like 'audit_d35/fatal_*') { 255 } else { 0 }
-    Capture 'docker' "run --rm -v ""${dir}:/fixtures:ro"" $PhpImage php /fixtures/$relative.php" $oracle $null $expectedExit
+    Capture 'docker' "run --rm -v ""${dir}:/fixtures:ro"" $image php /fixtures/$relative.php" $oracle $null $expectedExit
     $expected = [Convert]::ToBase64String([IO.File]::ReadAllBytes($oracle))
     if ($name -eq 'd17_fixture' -and (Get-Item $oracle).Length -ne 556) { throw 'Unexpected D17 transcript length' }
     $budgets = if ($name -in 'w1d35_outline','w2b_generators') { 7500,220 } else { 7500 }
@@ -93,7 +105,7 @@ foreach ($name in $cases) {
         $log = "$label-$budget.log"
         $report = Join-Path $work "$label-$budget.lint"
         $level = if ($name -in $extended) { '-Db1.extended=true ' } else { '' }
-        Capture $java "--enable-native-access=ALL-UNNAMED $level-XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -Xlog:class+load=info:file=$log -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/$relative.php $budget" $actual $report $expectedExit
+        Capture $java "--enable-native-access=ALL-UNNAMED $level-XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -Xlog:class+load=info:file=$log -cp ""$classPath"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/$relative.php $budget" $actual $report $expectedExit
         $log = Join-Path $work $log
         if (Select-String -Path $log -Pattern 'com[./]oracle[./]truffle[./]' -Quiet) { throw 'Truffle class loaded' }
         $hidden = @(Select-String -Path $log -Pattern ' pl\.codeloom\.php\.b1\.Compiled\d+/0x[0-9a-f]+ source: __JVM_LookupDefineClass__')
@@ -105,7 +117,9 @@ foreach ($name in $cases) {
             Write-Host "$name verified fatal, exit 255, $($hidden.Count) hidden classes and 0 Truffle loads."
             continue
         }
-        $stats = [IO.File]::ReadAllText($report).Trim()
+        # MariaDB Connector/J (mysqli's wire protocol) notes on stderr that it has no SLF4J logger
+        $stats = (@(Get-Content $report) | Where-Object { $_ -notmatch '^SLF4J: ' }) -join "`n"
+        $stats = $stats.Trim()
         if ($stats -notmatch '^B1Lint: (\d+) hidden classes \((\d+) eval\), 0 violations; live destructibles: 0; outline helpers: (\d+); max Code: (\d+)$') {
             throw "Invalid execution report for $name. $stats"
         }
@@ -121,7 +135,7 @@ foreach ($name in $cases) {
 # Check request reinitialization with a statement-bound class and a static initializer.
 $repeat = Join-Path $fixtures 'w2_audit_repeat.php'
 $repeatOut = Join-Path $work 'repeat.stdout'
-Capture $java "--enable-native-access=ALL-UNNAMED -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$repeat"" /fixtures/w2_audit_repeat.php 7500 3" $repeatOut (Join-Path $work 'repeat.methods')
+Capture $java "--enable-native-access=ALL-UNNAMED -cp ""$classPath"" pl.codeloom.php.b1.B1Main ""$repeat"" /fixtures/w2_audit_repeat.php 7500 3" $repeatOut (Join-Path $work 'repeat.methods')
 if ([IO.File]::ReadAllText($repeatOut) -cne ([IO.File]::ReadAllText((Join-Path $work 'w2_audit_repeat.php.stdout')) * 3)) { throw 'Repeated request output differs from PHP' }
 
 # Each request calls Query::sql 600 times. Keep compilation events separate from the PHP bytes.
@@ -129,7 +143,7 @@ $script = Join-Path $root 'src/test/resources/compile/large-function.php'
 $compilation = Join-Path $work 'large-function.c2.log'
 $methods = Join-Path $work 'large-function.methods'
 $warmOutput = Join-Path $work 'large-function.c2.stdout'
-Capture $java "--enable-native-access=ALL-UNNAMED -Xbatch -Xmx256m -XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -XX:CompileThresholdScaling=0.12 -Xlog:jit+compilation=debug:file=large-function.c2.log:uptimemillis -Xlog:class+load=info:file=c2-loads.log -cp ""$classes"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/large-function.php 7500 12" $warmOutput $methods
+Capture $java "--enable-native-access=ALL-UNNAMED -Xbatch -Xmx256m -XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -XX:CompileThresholdScaling=0.12 -Xlog:jit+compilation=debug:file=large-function.c2.log:uptimemillis -Xlog:class+load=info:file=c2-loads.log -cp ""$classPath"" pl.codeloom.php.b1.B1Main ""$script"" /fixtures/large-function.php 7500 12" $warmOutput $methods
 $expectedWarm = [Text.Encoding]::ASCII.GetBytes(("1094741`n" * 12))
 if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($warmOutput)) -cne [Convert]::ToBase64String($expectedWarm)) { throw 'C2 output differs from PHP' }
 $steadyMarker = Select-String -Path $methods -Pattern '^STEADY (\d+)$'

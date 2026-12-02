@@ -21,10 +21,41 @@ public final class B1BuiltinState implements AutoCloseable {
     final ArrayList<OutputBuffer> buffers = new ArrayList<>();
     /** The buffer whose handler runs (php-src's OG(running)), or null: no output operation may start meanwhile. */
     OutputBuffer running;
+    /** How many builtins hold a pending throw (PhpHost#exceptionPending): no output handler is called meanwhile. */
+    int pendingExceptions;
     /** error_reporting(). */
     long errorReporting = ErrorLevels.E_ALL;
     /** http_response_code() as a script set it, or 0 (none set: false under the CLI). */
     long responseCode;
+    /**
+     * The id of the request's next resource (B1CoreHost#newResource). php-cli's STDIN, STDOUT and STDERR are 1-3; the
+     * default stream context a script's first fopen() makes (FG(default_context)) is 4, so that stream is resource(5).
+     */
+    int nextResourceId = 4;
+
+    // W3-3b: each extension's B1-only request state below its marker (keep the markers; insert directly after one)
+    // W3-3b serialize
+
+    // W3-3b date
+
+    // W3-3b files
+    /** The request's file system (java.nio.file under the request's own current directory). */
+    final B1FileSystem files = new B1FileSystem(core.files);
+
+    // W3-3b mysqli
+
+    // W3-3b curl
+
+    // W3-3b misc
+
+    // W3-3b random
+    /**
+     * error_get_last(): the request's last diagnostic (PG(last_error_*)), recorded whether or not it was shown, or
+     * null; a restored request starts without one.
+     */
+    String lastErrorLevel, lastErrorMessage, lastErrorFile;
+    long lastErrorLine;
+
 
     B1BuiltinState(B1RequestContext ctx) {
         host = new B1CoreHost(ctx, core);
@@ -71,6 +102,7 @@ public final class B1BuiltinState implements AutoCloseable {
     /** This request's settings; an idle request's (no output buffer open). */
     Baseline baseline() {
         if (!buffers.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open output buffers");
+        if (core.holdsHandles()) throw new IllegalArgumentException("Snapshot of a request with open OS or native handles");
         return new Baseline(errorReporting, responseCode, core.settings());
     }
 
@@ -79,7 +111,15 @@ public final class B1BuiltinState implements AutoCloseable {
         if (!buffers.isEmpty() || running != null) throw new IllegalStateException("output buffers are open");
         errorReporting = baseline.errorReporting();
         responseCode = baseline.responseCode();
+        clearLastError();
         core.restore(baseline.core());
+        nextResourceId = 4; // as a new php-cli request's: the previous request's resources are gone
+    }
+
+    /** error_clear_last(): no last error, and nothing of the previous one kept (its strings included). */
+    void clearLastError() {
+        lastErrorLevel = lastErrorMessage = lastErrorFile = null;
+        lastErrorLine = 0;
     }
 
     /** The request's shared-core host. */
@@ -96,6 +136,8 @@ public final class B1BuiltinState implements AutoCloseable {
 
     /** Frees the core's native memory (PCRE2 match context, JIT stack, the request's patterns); idempotent. */
     @Override public void close() {
+        // W3-3b: B1-only native/OS handles close here, before the core's (keep the marker)
+        // W3-3b close
         try { core.close(); }
         finally { patterns.close(); }
     }

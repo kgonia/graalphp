@@ -1,0 +1,46 @@
+-- prepare again
+bool(true)
+bool(true)
+[prepared param destructed]
+caught: prepared param threw
+bool(true)
+int(0)
+string(0) ""
+int(0)
+bool(true)
+int(42)
+-- execute with a list of values
+bool(true)
+[old param destructed]
+caught: old param threw
+int(1)
+int(0)
+array(1) {
+  [0]=>
+  array(1) {
+    [0]=>
+    string(3) "new"
+  }
+}
+bool(true)
+int(1)
+-- free_result
+bool(true)
+bool(true)
+bool(true)
+[result destructed]
+caught: result threw
+int(0)
+bool(true)
+int(0)
+bool(true)
+int(1)
+-- close after an error
+bool(false)
+int(1064)
+string(155) "You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'SELEC 1' at line 1"
+[closed param destructed]
+caught: closed param threw
+int(0)
+string(0) ""
+done

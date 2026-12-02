@@ -95,3 +95,4 @@ One file per finding or problem, named `NNN-short-name.md`. Each records the sym
 | [111](111-get-called-class-namespace.md) | `get_called_class()` in a namespace is an undefined function (Elementor fails) | Fixed |
 | [112](112-ob-get-status.md) | `ob_get_status()` is missing (Elementor fails) | Fixed |
 | [113](113-relative-date-formats.md) | Relative dates with a time of day, weekdays or "first day of" fail; hours aren't wall-clock (WooCommerce's Action Scheduler fails) | Fixed |
+| [114](114-trace-args-keep-objects-alive.md) | An exception's trace doesn't keep its frames' arguments alive: their destructors run early (D17; B1 and Truffle) | Open |

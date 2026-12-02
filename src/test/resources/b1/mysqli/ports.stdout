@@ -1,0 +1,9 @@
+
+Warning: mysqli_connect(): (HY000/2002): Failed to parse port of address "127.0.0.1:70000" in /fixtures/ports.php on line 7
+70000: 2002
+
+Warning: mysqli_connect(): (HY000/2002): Failed to parse port of address "127.0.0.1:4294967295" in /fixtures/ports.php on line 7
+-1: 2002
+
+Warning: mysqli_connect(): (HY000/2002): Failed to parse port of address "127.0.0.1:68843" in /fixtures/ports.php on line 7
+68843: 2002

@@ -1,0 +1,141 @@
+-- the W3-3b Slice 2 table
+password_verify: A::toString
+A::destruct
+B::toString
+
+password_hash: A::toString
+A::destruct
+B::toString
+
+password_needs_rehash: A::toString
+A::destruct
+B::toString
+
+crypt: A::toString
+A::destruct
+B::toString
+
+pack: A::toString
+A::destruct
+B::toString
+
+unpack: A::toString
+A::destruct
+B::toString
+
+strip_tags: A::toString
+A::destruct
+B::toString
+
+strip_tags array: A::toString
+A::destruct
+B::toString
+
+sscanf: A::toString
+A::destruct
+B::toString
+
+http_build_query: A::toString
+A::destruct
+B::toString
+
+date_parse_from_format: A::toString
+A::destruct
+B::toString
+
+-- top level (frame body)
+A::toString
+A::destruct
+B::toString
+call done
+-- top level, four arguments
+A::toString
+A::destruct
+B::toString
+call done
+-- function
+A::toString
+A::destruct
+B::toString
+call done
+-- function, four arguments
+A::toString
+A::destruct
+B::toString
+call done
+-- generator
+yield 1
+A::toString
+A::destruct
+B::toString
+call done
+yield 2
+-- callback after the conversion
+A::toString
+A::destruct
+callback
+call done
+-- dynamic call
+A::toString
+A::destruct
+B::toString
+call done
+-- call_user_func_array over a literal
+A::toString
+A::destruct
+B::toString
+call done
+-- call_user_func_array with names
+A::toString
+A::destruct
+B::toString
+call done
+-- call_user_func_array over a variable
+A::toString
+B::toString
+call done
+A::destruct
+released
+-- array_map
+A::toString
+A::destruct
+call done
+-- argument kept
+call done
+A::destruct
+released
+-- argument returned
+call done
+A::destruct
+released
+-- variable argument
+A::toString
+B::toString
+call done
+A::destruct
+released
+-- __toString clears its own variable
+C::toString
+C::destruct
+B::toString
+call done
+-- frameless site
+A::toString
+B::toString
+A::destruct
+call done
+A::toString
+B::toString
+A::destruct
+call done
+-- frameless name, more arguments than its frameless arity
+A::toString
+A::destruct
+B::toString
+call done
+-- by-reference parameter
+A::toString
+A::destruct
+B::toString
+call done 12
+end

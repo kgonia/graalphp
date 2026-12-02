@@ -1,0 +1,60 @@
+-- callbacks
+unset first
+[first destructed]
+replaced by second
+[second destructed]
+cleared
+[rejected destructed]
+TypeError
+after the TypeError
+bool(true)
+original reset
+[progress destructed]
+copy freed
+-- private
+string(11) "private one"
+[private one gone]
+private replaced
+string(5) "plain"
+reset keeps private
+string(11) "private two"
+[header destructed]
+[private two gone]
+handle freed
+-- cycles
+cycle left
+[other destructed]
+bool(true)
+cycle collected
+[closure handle gone]
+closure handle left
+closure handle collected
+captured handle left
+[captured handle gone]
+bool(true)
+captured handle collected
+-- destructors that throw
+[replaced throws]
+caught replaced
+[reset throws]
+caught reset
+[freed throws]
+caught freed
+after the throws
+-- multi
+easy kept by the multi handle
+[push one destructed]
+push replaced
+[easy in multi gone]
+multi closed
+[push two destructed]
+multi freed
+[removed easy gone]
+removed easy freed
+[easy of freed multi gone]
+[push three destructed]
+second multi freed
+-- share
+share kept
+[share user gone]
+done

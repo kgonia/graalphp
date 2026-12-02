@@ -1,0 +1,342 @@
+-- settype
+int: array (
+  0 => true,
+  1 => 12,
+)
+integer: array (
+  0 => true,
+  1 => 12,
+)
+INT: array (
+  0 => true,
+  1 => 12,
+)
+float: array (
+  0 => true,
+  1 => 12.5,
+)
+double: array (
+  0 => true,
+  1 => 12.5,
+)
+string: array (
+  0 => true,
+  1 => '12.5abc',
+)
+bool: array (
+  0 => true,
+  1 => true,
+)
+boolean: array (
+  0 => true,
+  1 => true,
+)
+array: array (
+  0 => true,
+  1 => 
+  array (
+    0 => '12.5abc',
+  ),
+)
+null: array (
+  0 => true,
+  1 => NULL,
+)
+float to int: 3
+true to string: '1'
+null to array: array (
+)
+array to bool: true
+empty array to int: 0
+
+Warning: Array to string conversion in /fixtures/w3_3b_wpmisc.php on line 30
+array to string: 'Array'
+ValueError: Cannot convert to resource type
+ValueError: settype(): Argument #2 ($type) must be a valid type
+-- strtok
+
+Warning: strtok(): Both arguments must be provided when starting tokenization in /fixtures/w3_3b_wpmisc.php on line 36
+before any string: false
+tokens: array (
+  0 => 'This',
+  1 => 'is',
+  2 => 'an',
+  3 => 'example',
+  4 => 'string',
+)
+at the end: array (
+  0 => false,
+  1 => false,
+)
+path: array (
+  0 => 'something',
+  1 => 'else',
+  2 => false,
+)
+empty fields: array (
+  0 => 'a',
+  1 => 'b',
+  2 => false,
+  3 => false,
+)
+empty string: array (
+  0 => false,
+  1 => false,
+)
+no delimiters: array (
+  0 => 'abc',
+  1 => false,
+)
+null token: array (
+  0 => 'first',
+  1 => false,
+)
+binary: '61'
+changing tokens: array (
+  0 => 'a',
+  1 => 'b',
+  2 => 'c',
+  3 => 'd',
+)
+int arguments: array (
+  0 => '1',
+  1 => '3',
+)
+-- setlocale
+query all: 'LC_CTYPE=C.UTF-8;LC_NUMERIC=C;LC_TIME=C;LC_COLLATE=C;LC_MONETARY=C;LC_MESSAGES=C;LC_PAPER=C;LC_NAME=C;LC_ADDRESS=C;LC_TELEPHONE=C;LC_MEASUREMENT=C;LC_IDENTIFICATION=C'
+query ctype: 'C.UTF-8'
+C: 'C'
+after C: 'C'
+first that exists: 'C'
+array: 'C.UTF-8'
+missing: false
+numeric: 'C'
+mixed: 'LC_CTYPE=C.UTF-8;LC_NUMERIC=C;LC_TIME=C.UTF-8;LC_COLLATE=C.UTF-8;LC_MONETARY=C.UTF-8;LC_MESSAGES=C.UTF-8;LC_PAPER=C.UTF-8;LC_NAME=C.UTF-8;LC_ADDRESS=C.UTF-8;LC_TELEPHONE=C.UTF-8;LC_MEASUREMENT=C.UTF-8;LC_IDENTIFICATION=C.UTF-8'
+bad category: array (
+  0 => false,
+  1 => false,
+)
+
+Warning: setlocale(): Specified locale name is too long in /fixtures/w3_3b_wpmisc.php on line 62
+too long: false
+reset: 'C.UTF-8'
+ArgumentCountError: setlocale() expects at least 2 arguments, 1 given
+TypeError: setlocale(): Argument #2 ($locales) must be of type array|string|null, stdClass given
+TypeError: setlocale(): Argument #3 must be of type array|string|null, stdClass given
+-- php_uname, getenv
+uname s: 'Linux'
+uname m: 'x86_64'
+uname a: true
+ValueError: php_uname(): Argument #1 ($mode) must be one of "a", "m", "n", "r", "s", or "v"
+ValueError: php_uname(): Argument #1 ($mode) must be a single character
+ValueError: php_uname(): Argument #1 ($mode) must be a single character
+unset variable: false
+local only: false
+all: true
+null name: true
+TypeError: getenv(): Argument #1 ($name) must be of type ?string, array given
+-- memory
+ints: true
+positive: true
+peak at least usage: true
+-- ini_restore
+limit: '128M'
+set: '128M'
+changed: '256M'
+restore: NULL
+restored: '128M'
+unknown: NULL
+-- error_get_last
+none yet: array (
+  'type' => 2,
+  'message' => 'setlocale(): Specified locale name is too long',
+  'file' => '/fixtures/w3_3b_wpmisc.php',
+  'line' => 62,
+)
+
+
+hidden one: array (
+  'type' => 2,
+  'message' => 'Undefined array key "missing"',
+  'file' => '/fixtures/w3_3b_wpmisc.php',
+  'line' => 103,
+)
+clear: NULL
+cleared: NULL
+1
+unset
+
+Warning: Undefined array key "shown" in /fixtures/w3_3b_wpmisc.php on line 111
+
+shown one: array (
+  'type' => 2,
+  'message' => 'Undefined array key "shown"',
+  'file' => '/fixtures/w3_3b_wpmisc.php',
+  'line' => 111,
+)
+ArgumentCountError: error_get_last() expects exactly 0 arguments, 1 given
+-- parse_ini_string
+normal: array (
+  'name' => 'quoted value',
+  'plain' => 'bare words here',
+  'number' => '42',
+  'float' => '3.14',
+  'octal' => '0755',
+  'enabled' => '1',
+  'disabled' => '',
+  'nothing' => '',
+  'empty' => '',
+  'flags' => '2',
+  'mine' => 'from a constant',
+  'version' => '
+',
+  'list' => 
+  array (
+    0 => 'one',
+    1 => 'two',
+  ),
+  'map' => 
+  array (
+    'key' => 'value',
+    7 => 'seven',
+  ),
+  'env' => 'fallback',
+  'concat' => 'abc',
+  5 => 'five',
+  -3 => 'minus three',
+)
+sections: array (
+  'first' => 
+  array (
+    'name' => 'quoted value',
+    'plain' => 'bare words here',
+    'number' => '42',
+    'float' => '3.14',
+    'octal' => '0755',
+    'enabled' => '1',
+    'disabled' => '',
+    'nothing' => '',
+    'empty' => '',
+    'flags' => '2',
+    'mine' => 'from a constant',
+    'version' => '
+',
+    'list' => 
+    array (
+      0 => 'one',
+      1 => 'two',
+    ),
+    'map' => 
+    array (
+      'key' => 'value',
+      7 => 'seven',
+    ),
+    'env' => 'fallback',
+    'concat' => 'abc',
+  ),
+  'second' => 
+  array (
+    5 => 'five',
+    -3 => 'minus three',
+  ),
+)
+raw: array (
+  'first' => 
+  array (
+    'name' => 'quoted value',
+    'plain' => 'bare words here',
+    'number' => '42',
+    'float' => '3.14',
+    'octal' => '0755',
+    'enabled' => 'on',
+    'disabled' => 'off',
+    'nothing' => 'null',
+    'empty' => '',
+    'flags' => 'E_ALL & E_WARNING',
+    'mine' => 'W3_INI_CONSTANT',
+    'version' => 'PHP_EOL',
+    'list' => 
+    array (
+      0 => 'one',
+      1 => 'two',
+    ),
+    'map' => 
+    array (
+      'key' => 'value',
+      7 => 'seven',
+    ),
+    'env' => '${B1_NO_SUCH_VARIABLE_W3_3B:-fallback}',
+    'concat' => 'a"b"c',
+  ),
+  'second' => 
+  array (
+    5 => 'five',
+    -3 => 'minus three',
+  ),
+)
+typed: array (
+  'first' => 
+  array (
+    'name' => 'quoted value',
+    'plain' => 'bare words here',
+    'number' => 42,
+    'float' => 3.14,
+    'octal' => 755,
+    'enabled' => true,
+    'disabled' => false,
+    'nothing' => NULL,
+    'empty' => '',
+    'flags' => 2,
+    'mine' => 'from a constant',
+    'version' => '
+',
+    'list' => 
+    array (
+      0 => 'one',
+      1 => 'two',
+    ),
+    'map' => 
+    array (
+      'key' => 'value',
+      7 => 'seven',
+    ),
+    'env' => 'fallback',
+    'concat' => 'abc',
+  ),
+  'second' => 
+  array (
+    5 => 'five',
+    -3 => 'minus three',
+  ),
+)
+nul ends it: array (
+  'a' => '1',
+)
+repeated section: array (
+  's' => 
+  array (
+    'b' => '2',
+  ),
+)
+
+Warning: syntax error, unexpected '=' in Unknown on line 2
+ in /fixtures/w3_3b_wpmisc.php on line 148
+syntax error: false
+
+Warning: Invalid scanner mode in /fixtures/w3_3b_wpmisc.php on line 149
+bad mode: false
+
+Warning: syntax error, unexpected end of file, expecting TC_DOLLAR_CURLY or TC_QUOTED_STRING or '"' in Unknown on line 1
+ in /fixtures/w3_3b_wpmisc.php on line 150
+unterminated: false
+empty: array (
+)
+-- the trivial ones
+is_float: array (
+  0 => true,
+  1 => false,
+  2 => true,
+  3 => false,
+)
+flush: NULL
+set_time_limit: true

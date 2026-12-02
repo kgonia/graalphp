@@ -1,0 +1,268 @@
+-- prepare and bind_param
+bool(true)
+int(5)
+int(0)
+int(5)
+int(0)
+int(0)
+string(5) "00000"
+bool(true)
+bool(false)
+int(2031)
+string(53) "No data supplied for parameters in prepared statement"
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+int(1)
+int(1)
+int(1)
+int(1)
+int(1)
+int(1)
+bool(true)
+int(2)
+bool(true)
+int(3)
+bool(true)
+bool(true)
+int(5)
+bool(true)
+mysqli_stmt_execute(): Argument #2 ($params) must consist of exactly 5 elements, 2 present
+mysqli_stmt_execute(): Argument #2 ($params) must be a list array
+The number of variables must match the number of parameters in the prepared statement
+The number of elements in the type definition string must match the number of bind variables
+mysqli_stmt_bind_param(): Argument #2 ($types) must not be empty
+mysqli_stmt_bind_param(): Argument #2 ($types) must only contain the "b", "d", "i", "s" type specifiers
+bool(false)
+bool(false)
+int(2014)
+string(52) "Commands out of sync; you can't run this command now"
+bool(false)
+int(2014)
+array(2) {
+  [0]=>
+  array(3) {
+    ["errno"]=>
+    int(2034)
+    ["sqlstate"]=>
+    string(5) "HY000"
+    ["error"]=>
+    string(24) "Invalid parameter number"
+  }
+  [1]=>
+  array(3) {
+    ["errno"]=>
+    int(2014)
+    ["sqlstate"]=>
+    string(5) "HY000"
+    ["error"]=>
+    string(52) "Commands out of sync; you can't run this command now"
+  }
+}
+string(5) "HY000"
+bool(true)
+mysqli_stmt object is already closed
+-- the binary protocol's values
+bool(true)
+bool(true)
+bool(true)
+int(15)
+bool(true)
+int(1)
+array(15) {
+  ["id"]=>
+  int(7)
+  ["i"]=>
+  int(1)
+  ["f"]=>
+  float(1.5)
+  ["fl"]=>
+  float(1.1)
+  ["d"]=>
+  string(5) "2.250"
+  ["s"]=>
+  string(4) "text"
+  ["b"]=>
+  NULL
+  ["u"]=>
+  string(20) "18446744073709551615"
+  ["bits"]=>
+  int(5)
+  ["dt"]=>
+  string(22) "2024-02-29 12:34:56.78"
+  ["tm"]=>
+  string(12) "-01:02:03.45"
+  ["da"]=>
+  string(10) "2024-01-02"
+  ["y"]=>
+  string(4) "2024"
+  ["ti"]=>
+  int(255)
+  ["n"]=>
+  NULL
+}
+NULL
+bool(true)
+string(22) "00ff626c6f622d6d6f7265"
+string(15) "zażółć 😀"
+int(7)
+float(2.5)
+-- bind_result and fetch
+bool(false)
+int(2014)
+string(52) "Commands out of sync; you can't run this command now"
+Number of bind variables doesn't match number of fields in prepared statement
+int(2014)
+NULL
+bool(true)
+int(0)
+int(-1)
+bool(true)
+int(7)
+int(7)
+int(7)
+bool(true)
+array(4) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(7)
+  [2]=>
+  string(15) "zażółć 😀"
+  [3]=>
+  NULL
+}
+array(4) {
+  [0]=>
+  int(2)
+  [1]=>
+  int(-9223372036854775808)
+  [2]=>
+  string(13) "it's "quoted""
+  [3]=>
+  NULL
+}
+array(4) {
+  [0]=>
+  int(3)
+  [1]=>
+  int(123)
+  [2]=>
+  string(2) "42"
+  [3]=>
+  NULL
+}
+array(4) {
+  [0]=>
+  int(4)
+  [1]=>
+  NULL
+  [2]=>
+  NULL
+  [3]=>
+  NULL
+}
+array(4) {
+  [0]=>
+  int(5)
+  [1]=>
+  int(5)
+  [2]=>
+  string(12) "from execute"
+  [3]=>
+  NULL
+}
+array(4) {
+  [0]=>
+  int(6)
+  [1]=>
+  NULL
+  [2]=>
+  NULL
+  [3]=>
+  NULL
+}
+array(4) {
+  [0]=>
+  int(7)
+  [1]=>
+  int(1)
+  [2]=>
+  string(4) "text"
+  [3]=>
+  NULL
+}
+NULL
+bool(true)
+int(2)
+bool(false)
+int(2014)
+string(52) "Commands out of sync; you can't run this command now"
+bool(false)
+int(2014)
+bool(false)
+int(15)
+string(2) "id"
+NULL
+bool(false)
+bool(true)
+string(2) "id"
+NULL
+-- unbuffered statement results
+bool(true)
+bool(true)
+int(2)
+bool(false)
+int(2014)
+string(52) "Commands out of sync; you can't run this command now"
+bool(true)
+int(2)
+bool(true)
+NULL
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+int(2014)
+bool(false)
+-- stmt_init and errors
+bool(true)
+int(0)
+string(5) "00000"
+mysqli_stmt object is not fully initialized
+bool(false)
+int(1064)
+string(5) "42000"
+string(155) "You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'SELEC ?' at line 1"
+int(1064)
+int(1)
+mysqli_stmt object is not fully initialized
+bool(true)
+int(0)
+bool(true)
+bool(true)
+array(1) {
+  [0]=>
+  int(42)
+}
+bool(false)
+int(1146)
+string(50) "Table 'wordpress.no_such_table_here' doesn't exist"
+
+Warning: mysqli_prepare(): (42000/1064): You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'SELEC 1' at line 1 in /fixtures/live_stmt.php on line 153
+bool(false)
+mysqli_sql_exception: 1064 / 42000
+mysqli_sql_exception: Duplicate entry '1' for key 'PRIMARY' / 1062 / 23000
+int(1062)
+string(5) "23000"
+-- close
+bool(true)
+bool(true)
+bool(true)
+mysqli_stmt object is already closed
+bool(false)
+int(2006)
+string(26) "MySQL server has gone away"
+bool(true)
+done

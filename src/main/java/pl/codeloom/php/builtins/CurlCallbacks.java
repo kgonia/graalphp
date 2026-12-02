@@ -1,55 +1,132 @@
 package pl.codeloom.php.builtins;
 
-import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import pl.codeloom.php.core.CurlState;
+import pl.codeloom.php.core.CurlUpcalls;
 import pl.codeloom.php.ffi.Upcall;
 
-import static pl.codeloom.php.core.CurlNative.INT;
-import static pl.codeloom.php.core.CurlNative.OFF_T;
-import static pl.codeloom.php.core.CurlNative.PTR;
-import static pl.codeloom.php.core.CurlNative.SIZE_T;
-
 /**
- * Truffle PHP's libcurl callbacks: upcall stubs into {@link CurlFunctions.Upcalls}, which call back into Truffle
- * PHP's handles. The bindings themselves (downcalls, constants) are the shared core's (pl.codeloom.php.core
- * CurlNative, CurlConstants).
+ * Truffle PHP's libcurl callbacks: direct upcalls (which a native image compiles into stubs of its own) into the
+ * shared core's {@link CurlUpcalls}. A direct upcall has no state of its own, so each finds its request's
+ * {@link CurlState} by the userdata's high 32 bits, which name the context's state here ({@link #stubs}).
  */
 final class CurlCallbacks {
     private CurlCallbacks() {
     }
 
-    // ---- the callbacks: upcall stubs, made once, whose userdata is a handle's id (see CurlFunctions) ----
+    /** The contexts' curl states by the base their userdata carries, while they have handles' stubs. */
+    private static final Map<Long, CurlState> STATES = new ConcurrentHashMap<>();
+    private static final AtomicLong BASES = new AtomicLong();
 
-    /** The callbacks as direct upcalls into CurlFunctions.Upcalls: declared with the downcalls (build time). */
+    /** A context's stubs: the direct ones, with a base that finds its state until it closes them. */
+    static CurlState.Stubs stubs(CurlState state) {
+        long base = BASES.incrementAndGet() & 0xFFFFFFFFL;
+        STATES.put(base, state);
+        return new CurlState.Stubs() {
+            @Override
+            public long base() {
+                return base;
+            }
+
+            @Override
+            public MemorySegment stub(int kind) {
+                return Callbacks.stub(kind);
+            }
+
+            @Override
+            public void close() {
+                STATES.remove(base);
+            }
+        };
+    }
+
+    private static CurlState state(MemorySegment userdata) {
+        return STATES.get(userdata.address() >>> 32);
+    }
+
+    // ---- the direct upcalls' targets: the state found, the core's callback entered ----
+
+    static long write(MemorySegment data, long size, long nmemb, MemorySegment userdata) {
+        return CurlUpcalls.write(state(userdata), data, size, nmemb, userdata);
+    }
+
+    static long writeHeader(MemorySegment data, long size, long nmemb, MemorySegment userdata) {
+        return CurlUpcalls.writeHeader(state(userdata), data, size, nmemb, userdata);
+    }
+
+    static long read(MemorySegment data, long size, long nmemb, MemorySegment userdata) {
+        return CurlUpcalls.read(state(userdata), data, size, nmemb, userdata);
+    }
+
+    static int progress(MemorySegment clientp, double dltotal, double dlnow, double ultotal, double ulnow) {
+        return CurlUpcalls.progress(state(clientp), clientp, dltotal, dlnow, ultotal, ulnow);
+    }
+
+    static int xferinfo(MemorySegment clientp, long dltotal, long dlnow, long ultotal, long ulnow) {
+        return CurlUpcalls.xferinfo(state(clientp), clientp, dltotal, dlnow, ultotal, ulnow);
+    }
+
+    static int fnmatch(MemorySegment ctx, MemorySegment pattern, MemorySegment string) {
+        return CurlUpcalls.fnmatch(state(ctx), ctx, pattern, string);
+    }
+
+    static int debug(MemorySegment handle, int type, MemorySegment data, long size, MemorySegment clientp) {
+        return CurlUpcalls.debug(state(clientp), handle, type, data, size, clientp);
+    }
+
+    static int prereq(MemorySegment clientp, MemorySegment primaryIp, MemorySegment localIp, int primaryPort,
+                      int localPort) {
+        return CurlUpcalls.prereq(state(clientp), clientp, primaryIp, localIp, primaryPort, localPort);
+    }
+
+    static int sshHostkey(MemorySegment clientp, int keytype, MemorySegment key, long keylen) {
+        return CurlUpcalls.sshHostkey(state(clientp), clientp, keytype, key, keylen);
+    }
+
+    static long mimeRead(MemorySegment buffer, long size, long nitems, MemorySegment arg) {
+        return CurlUpcalls.mimeRead(state(arg), buffer, size, nitems, arg);
+    }
+
+    static int mimeSeek(MemorySegment arg, long offset, int origin) {
+        return CurlUpcalls.mimeSeek(state(arg), arg, offset, origin);
+    }
+
+    static void mimeFree(MemorySegment arg) {
+        CurlUpcalls.mimeFree(state(arg), arg);
+    }
+
+    static int serverPush(MemorySegment parent, MemorySegment easy, long numHeaders, MemorySegment headers,
+                          MemorySegment userp) {
+        return CurlUpcalls.serverPush(state(userp), parent, easy, numHeaders, headers, userp);
+    }
+
+    /** The callbacks as direct upcalls into this class: declared with the downcalls (build time). */
     static final class Upcalls {
         private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
 
-        /** size_t (char *, size_t, size_t, void *): curl_write, curl_write_header, curl_read and read_cb. */
-        private static final FunctionDescriptor DATA = FunctionDescriptor.of(SIZE_T, PTR, SIZE_T, SIZE_T, PTR);
-
-        static final Upcall WRITE = upcall("write", DATA);
-        static final Upcall WRITE_HEADER = upcall("writeHeader", DATA);
-        static final Upcall READ = upcall("read", DATA);
-        static final Upcall PROGRESS = upcall("progress", FunctionDescriptor.of(INT, PTR,
-                ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
-        static final Upcall XFERINFO = upcall("xferinfo", FunctionDescriptor.of(INT, PTR, OFF_T, OFF_T, OFF_T,
-                OFF_T));
-        static final Upcall FNMATCH = upcall("fnmatch", FunctionDescriptor.of(INT, PTR, PTR, PTR));
-        static final Upcall DEBUG = upcall("debug", FunctionDescriptor.of(INT, PTR, INT, PTR, SIZE_T, PTR));
-        static final Upcall PREREQ = upcall("prereq", FunctionDescriptor.of(INT, PTR, PTR, PTR, INT, INT));
-        static final Upcall SSH_HOSTKEY = upcall("sshHostkey", FunctionDescriptor.of(INT, PTR, INT, PTR, SIZE_T));
-        static final Upcall MIME_READ = upcall("mimeRead", DATA);
-        static final Upcall MIME_SEEK = upcall("mimeSeek", FunctionDescriptor.of(INT, PTR, OFF_T, INT));
-        static final Upcall MIME_FREE = upcall("mimeFree", FunctionDescriptor.ofVoid(PTR));
-        static final Upcall PUSH = upcall("serverPush", FunctionDescriptor.of(INT, PTR, PTR, SIZE_T, PTR, PTR));
+        static final Upcall WRITE = upcall(CurlUpcalls.WRITE);
+        static final Upcall WRITE_HEADER = upcall(CurlUpcalls.HEADER);
+        static final Upcall READ = upcall(CurlUpcalls.READ);
+        static final Upcall PROGRESS = upcall(CurlUpcalls.PROGRESS);
+        static final Upcall XFERINFO = upcall(CurlUpcalls.XFERINFO);
+        static final Upcall FNMATCH = upcall(CurlUpcalls.FNMATCH);
+        static final Upcall DEBUG = upcall(CurlUpcalls.DEBUG);
+        static final Upcall PREREQ = upcall(CurlUpcalls.PREREQ);
+        static final Upcall SSH_HOSTKEY = upcall(CurlUpcalls.SSH_HOSTKEY);
+        static final Upcall MIME_READ = upcall(CurlUpcalls.MIME_READ);
+        static final Upcall MIME_SEEK = upcall(CurlUpcalls.MIME_SEEK);
+        static final Upcall MIME_FREE = upcall(CurlUpcalls.MIME_FREE);
+        static final Upcall PUSH = upcall(CurlUpcalls.PUSH);
 
         private Upcalls() {
         }
 
-        private static Upcall upcall(String method, FunctionDescriptor descriptor) {
-            return Upcall.of(LOOKUP, CurlFunctions.Upcalls.class, method, descriptor);
+        private static Upcall upcall(int kind) {
+            return Upcall.of(LOOKUP, CurlCallbacks.class, CurlUpcalls.method(kind), CurlUpcalls.descriptor(kind));
         }
     }
 
@@ -71,6 +148,24 @@ final class CurlCallbacks {
 
         private Callbacks() {
         }
-    }
 
+        /** The stub of a CurlUpcalls kind. */
+        static MemorySegment stub(int kind) {
+            return switch (kind) {
+                case CurlUpcalls.WRITE -> WRITE;
+                case CurlUpcalls.HEADER -> WRITE_HEADER;
+                case CurlUpcalls.READ -> READ;
+                case CurlUpcalls.PROGRESS -> PROGRESS;
+                case CurlUpcalls.XFERINFO -> XFERINFO;
+                case CurlUpcalls.FNMATCH -> FNMATCH;
+                case CurlUpcalls.DEBUG -> DEBUG;
+                case CurlUpcalls.PREREQ -> PREREQ;
+                case CurlUpcalls.SSH_HOSTKEY -> SSH_HOSTKEY;
+                case CurlUpcalls.MIME_READ -> MIME_READ;
+                case CurlUpcalls.MIME_SEEK -> MIME_SEEK;
+                case CurlUpcalls.MIME_FREE -> MIME_FREE;
+                default -> PUSH;
+            };
+        }
+    }
 }

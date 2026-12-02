@@ -1,0 +1,51 @@
+
+Warning: unserialize(): Error at offset 49 of 54 bytes in /fixtures/destructors.php on line 29
+destruct n1
+result boolean
+freed
+
+Warning: unserialize(): Error at offset 89 of 94 bytes in /fixtures/destructors.php on line 29
+destruct n2
+wakeup w1
+destruct waker w1
+result boolean
+freed
+
+Warning: unserialize(): Error at offset 46 of 51 bytes in /fixtures/destructors.php on line 29
+result boolean
+freed
+
+Warning: unserialize(): Error at offset 49 of 54 bytes in /fixtures/destructors.php on line 29
+unserialize u1
+destruct unser u1
+result boolean
+freed
+
+Warning: unserialize(): Error at offset 43 of 48 bytes in /fixtures/destructors.php on line 29
+result boolean
+freed
+wakeup bad
+destruct n3
+Exception: wakeup failed
+unserialize ok
+unserialize bad
+destruct unser ok
+Exception: unserialize failed
+destruct n4
+Exception: Unserialization of 'Closure' is not allowed
+destruct n5
+result array
+destruct n6
+freed
+
+Deprecated: Creation of dynamic property Plain::$y is deprecated in /fixtures/destructors.php on line 29
+result object
+freed
+serialize
+destruct fresh
+O:6:"Holder":1:{s:5:"fresh";O:5:"Noisy":1:{s:4:"name";s:5:"fresh";}}
+after holder
+sleep
+a:2:{i:0;O:6:"Sleepy":1:{s:1:"a";O:5:"Noisy":1:{s:4:"name";s:4:"kept";}}i:1;r:3;}
+destruct kept
+end

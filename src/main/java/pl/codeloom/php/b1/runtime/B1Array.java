@@ -27,6 +27,10 @@ public final class B1Array implements B1GcNode {
     int gcSlot = -1;
     private int owners = 1;
     private boolean frozen;
+    /** php-src's layout of this array may hold a hole: an element other than its last was removed (here or in the
+     * array it was copied from), or it is a builtin's result that php-src deletes from a duplicate. array_rand()
+     * samples those slots. */
+    private boolean holes;
 
     /** Condy roots and their children have process lifetime and can be read by concurrent requests. */
     public B1Array freeze() {
@@ -159,6 +163,11 @@ public final class B1Array implements B1GcNode {
     public Object get(Object k) {
         int pos = position(key(k));
         return pos < 0 ? null : valueAt(pos);
+    }
+    /** The element of a key as stored (a reference element is its B1Ref), or {@link #MISSING}. */
+    Object rawOrMissing(Object canonical) {
+        int pos = position(canonical);
+        return pos < 0 ? MISSING : values[pos];
     }
     /** One probe for isset/dim/array_key_exists: the value of a canonical key, or {@link #MISSING}. */
     public Object getOrMissing(Object canonical) {
@@ -333,6 +342,8 @@ public final class B1Array implements B1GcNode {
             Object value = values[i] instanceof B1Ref ref ? ref.get() : values[i];
             if (value instanceof B1Array nested) value = nested.constantCopy(ctx,path);
             else if (value instanceof B1Object || value instanceof B1Closure) throw ctx.unsupported("objects in constants");
+            // a frozen copy holds its elements uncounted: a counted resource can't be one
+            else if (value instanceof pl.codeloom.php.core.PhpResource) throw ctx.unsupported("resources in array constants");
             copy.values[i] = value;
         }
         path.remove(this);
@@ -351,6 +362,7 @@ public final class B1Array implements B1GcNode {
         B1Array copy = new B1Array(0);
         copy.values = size == 0 ? EMPTY : new Object[size];
         copy.size = size;
+        copy.holes = holes;
         copy.next = next;
         copy.cursor = cursor;
         copy.hasIntegerKey = hasIntegerKey;
@@ -416,6 +428,8 @@ public final class B1Array implements B1GcNode {
      * references move with their entries; the internal pointer is reset. */
     void reorder(int[] order, boolean renumber) {
         if (frozen) throw new IllegalStateException("Write to frozen literal");
+        // zend_hash_sort and php_array_data_shuffle close the holes
+        holes = false;
         if (!renumber && keys == null) {
             // a packed array whose keys move with their values (asort, natsort): its keys become explicit
             boolean identity = true;
@@ -443,6 +457,35 @@ public final class B1Array implements B1GcNode {
         }
         cursor = 0;
     }
+    /** array_multisort's restructuring in place: the new i-th entry is the old order[i]-th, integer keys renumbered
+     * from 0 and string keys kept (packed when none is left), the next free key the size, the pointer reset. */
+    void multisorted(int[] order) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        holes = false;
+        Object[] reordered = new Object[values.length];
+        for (int i = 0; i < size; i++) reordered[i] = values[order[i]];
+        values = reordered;
+        if (keys != null) {
+            Object[] reorderedKeys = new Object[keys.length];
+            boolean strings = false;
+            long n = 0;
+            for (int i = 0; i < size; i++) {
+                Object key = keys[order[i]];
+                strings |= !(key instanceof Long);
+                reorderedKeys[i] = key instanceof Long ? (Object) n++ : key;
+            }
+            if (!strings) { keys = null; hashes = null; table = null; }
+            else {
+                keys = reorderedKeys;
+                hashes = new int[keys.length];
+                for (int i = 0; i < size; i++) hashes[i] = hash(keys[i]);
+                rehash(values.length);
+            }
+        }
+        next = size;
+        hasIntegerKey = size > 0;
+        cursor = 0;
+    }
     /** The internal pointer (current(), next(), end()...): a position, size past the end. */
     int cursor() { return cursor; }
     void cursor(int position) { cursor = position; }
@@ -453,6 +496,7 @@ public final class B1Array implements B1GcNode {
         if (pos >= 0) removeAt(ctx, pos);
     }
     private void removeAt(B1RequestContext ctx, int pos) {
+        if (pos != size - 1) holes = true;
         if (keys != null && table == null) { removeUnindexed(ctx, pos); return; }
         Object old = values[pos];
         int last = size - 1;
@@ -558,6 +602,10 @@ public final class B1Array implements B1GcNode {
     }
 
     boolean packed() { return keys == null; }
+    /** Whether php-src's layout of this array may hold a hole (see {@link #holes}). */
+    boolean mayHaveHoles() { return holes; }
+    /** A builtin's result php-src makes by deleting from a duplicate of its input, or that is its input as is. */
+    void inheritHoles(boolean from) { holes |= from; }
 
     int sliceStart(long offset) {
         return (int)(offset < 0 ? Math.max(0L,size + offset) : Math.min(size,offset));

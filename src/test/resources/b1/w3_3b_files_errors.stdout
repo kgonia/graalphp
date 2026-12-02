@@ -1,0 +1,346 @@
+--- opening
+
+Warning: fopen(missing.txt): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 14
+
+Warning: fopen(f.txt): Failed to open stream: `q' is not a valid mode for fopen in /fixtures/w3_3b_files_errors.php on line 14
+
+Warning: fopen(f.txt): Failed to open stream: File exists in /fixtures/w3_3b_files_errors.php on line 14
+
+Warning: fopen(missing/f.txt): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 14
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+ValueError: Path must not be empty
+ValueError: fopen(): Argument #1 ($filename) must not contain any null bytes
+ValueError: Path must not be empty
+
+Warning: fopen(): Invalid php:// URL specified in /fixtures/w3_3b_files_errors.php on line 18
+
+Warning: fopen(php://nothing): Failed to open stream: operation failed in /fixtures/w3_3b_files_errors.php on line 18
+bool(false)
+
+Warning: file_get_contents(missing.txt): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 19
+
+Warning: file(missing.txt): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 19
+
+Warning: readfile(missing.txt): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 19
+bool(false)
+bool(false)
+bool(false)
+ValueError: file_get_contents(): Argument #5 ($length) must be greater than or equal to 0
+
+Warning: file_get_contents(): Failed to seek to position -100 in the stream in /fixtures/w3_3b_files_errors.php on line 21
+string(0) ""
+bool(false)
+
+Warning: file_put_contents(d): Failed to open stream: Is a directory in /fixtures/w3_3b_files_errors.php on line 22
+
+Warning: file_put_contents(missing/x.txt): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 22
+bool(false)
+bool(false)
+ValueError: file(): Argument #2 ($flags) must be a valid flag value
+--- the wrong direction and bad arguments
+
+Notice: fwrite(): Write of 1 bytes failed with errno=9 Bad file descriptor in /fixtures/w3_3b_files_errors.php on line 27
+
+Notice: fputs(): Write of 2 bytes failed with errno=9 Bad file descriptor in /fixtures/w3_3b_files_errors.php on line 27
+bool(false)
+bool(false)
+int(0)
+
+Notice: fread(): Read of 8192 bytes failed with errno=9 Bad file descriptor in /fixtures/w3_3b_files_errors.php on line 29
+
+Notice: fgets(): Read of 8192 bytes failed with errno=9 Bad file descriptor in /fixtures/w3_3b_files_errors.php on line 29
+
+Notice: fgetc(): Read of 8192 bytes failed with errno=9 Bad file descriptor in /fixtures/w3_3b_files_errors.php on line 29
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+ValueError: fread(): Argument #2 ($length) must be greater than 0
+ValueError: fgets(): Argument #2 ($length) must be greater than 0
+int(0)
+int(0)
+int(2)
+int(3)
+int(-1)
+int(0)
+int(-1)
+int(0)
+int(3)
+int(0)
+int(100)
+bool(false)
+bool(false)
+int(12)
+ValueError: ftruncate(): Argument #2 ($size) must be greater than or equal to 0
+
+Warning: ftruncate(): Can't truncate this stream! in /fixtures/w3_3b_files_errors.php on line 37
+
+Warning: fseek(): Stream does not support seeking in /fixtures/w3_3b_files_errors.php on line 37
+bool(false)
+int(-1)
+int(0)
+
+Warning: stream_get_contents(): Failed to seek to position 5 in the stream in /fixtures/w3_3b_files_errors.php on line 38
+bool(false)
+ValueError: stream_get_contents(): Argument #2 ($length) must be greater than or equal to -1
+ValueError: flock(): Argument #2 ($operation) must be one of LOCK_SH, LOCK_EX, or LOCK_UN
+bool(false)
+bool(false)
+string(0) ""
+bool(true)
+--- the file system
+
+Warning: mkdir(): File exists in /fixtures/w3_3b_files_errors.php on line 49
+
+Warning: mkdir(): No such file or directory in /fixtures/w3_3b_files_errors.php on line 49
+
+Warning: rmdir(missing): No such file or directory in /fixtures/w3_3b_files_errors.php on line 49
+bool(false)
+bool(false)
+bool(false)
+
+Warning: rmdir(d): Directory not empty in /fixtures/w3_3b_files_errors.php on line 51
+
+Warning: rmdir(f.txt): Not a directory in /fixtures/w3_3b_files_errors.php on line 51
+
+Warning: unlink(missing): No such file or directory in /fixtures/w3_3b_files_errors.php on line 51
+
+Warning: unlink(d): Is a directory in /fixtures/w3_3b_files_errors.php on line 51
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Warning: rename(missing,x): No such file or directory in /fixtures/w3_3b_files_errors.php on line 52
+
+Warning: rename(f.txt,d): Is a directory in /fixtures/w3_3b_files_errors.php on line 52
+
+Warning: rename(d,f.txt): Not a directory in /fixtures/w3_3b_files_errors.php on line 52
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+
+Warning: copy(missing): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 53
+
+Warning: copy(missing/x): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 53
+
+Warning: copy(): The first argument to copy() function cannot be a directory in /fixtures/w3_3b_files_errors.php on line 53
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Warning: touch(): Unable to create file missing/x because No such file or directory in /fixtures/w3_3b_files_errors.php on line 54
+
+Warning: chmod(): No such file or directory in /fixtures/w3_3b_files_errors.php on line 54
+
+Warning: chdir(): No such file or directory (errno 2) in /fixtures/w3_3b_files_errors.php on line 54
+
+Warning: chdir(): Not a directory (errno 20) in /fixtures/w3_3b_files_errors.php on line 54
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Warning: filesize(): stat failed for missing in /fixtures/w3_3b_files_errors.php on line 55
+
+Warning: filemtime(): stat failed for missing in /fixtures/w3_3b_files_errors.php on line 55
+
+Warning: fileperms(): stat failed for missing in /fixtures/w3_3b_files_errors.php on line 55
+
+Warning: filetype(): Lstat failed for missing in /fixtures/w3_3b_files_errors.php on line 55
+
+Warning: stat(): stat failed for missing in /fixtures/w3_3b_files_errors.php on line 55
+
+Warning: lstat(): Lstat failed for missing in /fixtures/w3_3b_files_errors.php on line 55
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Warning: filesize(): Filename contains null byte in /fixtures/w3_3b_files_errors.php on line 57
+
+Warning: scandir(missing): Failed to open directory: No such file or directory in /fixtures/w3_3b_files_errors.php on line 58
+
+Warning: scandir(): (errno 2): No such file or directory in /fixtures/w3_3b_files_errors.php on line 58
+
+Warning: scandir(f.txt): Failed to open directory: Not a directory in /fixtures/w3_3b_files_errors.php on line 58
+
+Warning: scandir(): (errno 20): Not a directory in /fixtures/w3_3b_files_errors.php on line 58
+
+Warning: opendir(missing): Failed to open directory: No such file or directory in /fixtures/w3_3b_files_errors.php on line 58
+
+Warning: opendir(f.txt): Failed to open directory: Not a directory in /fixtures/w3_3b_files_errors.php on line 58
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+ValueError: scandir(): Argument #1 ($directory) must not be empty
+
+Warning: mkdir(): No such file or directory in /fixtures/w3_3b_files_errors.php on line 61
+array(0) {
+}
+bool(false)
+ValueError: realpath(): Argument #1 ($path) must not contain any null bytes
+
+Warning: fopen(d): Failed to open stream: Is a directory in /fixtures/w3_3b_files_errors.php on line 64
+
+Warning: fopen(d): Failed to open stream: Is a directory in /fixtures/w3_3b_files_errors.php on line 64
+
+Warning: fopen(d): Failed to open stream: Is a directory in /fixtures/w3_3b_files_errors.php on line 64
+
+Warning: fopen(d): Failed to open stream: File exists in /fixtures/w3_3b_files_errors.php on line 64
+
+Warning: fopen(d): Failed to open stream: Is a directory in /fixtures/w3_3b_files_errors.php on line 64
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Warning: fopen(): Unable to find the wrapper "Foo-Bar" - did you forget to enable it when you configured PHP? in /fixtures/w3_3b_files_errors.php on line 65
+
+Warning: fopen(Foo-Bar://x): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 65
+
+Warning: file_get_contents(): Unable to find the wrapper "nowrapper" - did you forget to enable it when you configured PHP? in /fixtures/w3_3b_files_errors.php on line 65
+
+Warning: file_get_contents(nowrapper://x): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 65
+bool(false)
+bool(false)
+--- a trailing slash names a directory
+
+Warning: filesize(): stat failed for f.txt/ in /fixtures/w3_3b_files_errors.php on line 68
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(false)
+
+Warning: fopen(f.txt/): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 69
+
+Warning: fopen(new/): Failed to open stream: Is a directory in /fixtures/w3_3b_files_errors.php on line 69
+
+Warning: fopen(missing/): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 69
+
+Warning: file_get_contents(f.txt/): Failed to open stream: No such file or directory in /fixtures/w3_3b_files_errors.php on line 69
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Warning: mkdir(): File exists in /fixtures/w3_3b_files_errors.php on line 70
+
+Warning: unlink(f.txt/): Not a directory in /fixtures/w3_3b_files_errors.php on line 70
+
+Warning: rmdir(f.txt/): Not a directory in /fixtures/w3_3b_files_errors.php on line 70
+
+Warning: rename(f.txt,moved/): Not a directory in /fixtures/w3_3b_files_errors.php on line 70
+
+Warning: rename(f.txt/,moved): Not a directory in /fixtures/w3_3b_files_errors.php on line 70
+
+Warning: copy(new/): Failed to open stream: Is a directory in /fixtures/w3_3b_files_errors.php on line 70
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Warning: touch(): Unable to create file f.txt/ because Is a directory in /fixtures/w3_3b_files_errors.php on line 71
+
+Warning: chmod(): Not a directory in /fixtures/w3_3b_files_errors.php on line 71
+
+Warning: scandir(f.txt/): Failed to open directory: Not a directory in /fixtures/w3_3b_files_errors.php on line 71
+
+Warning: scandir(): (errno 20): Not a directory in /fixtures/w3_3b_files_errors.php on line 71
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+
+Notice: tempnam(): file created in the system's temporary directory in /fixtures/w3_3b_files_errors.php on line 72
+bool(true)
+bool(true)
+bool(true)
+--- the last opened directory
+
+Deprecated: readdir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 77
+TypeError: No resource supplied
+
+Deprecated: readdir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 80
+
+Deprecated: readdir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 80
+
+Deprecated: readdir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 80
+
+Deprecated: readdir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 80
+array(3) {
+  [0]=>
+  string(1) "."
+  [1]=>
+  string(2) ".."
+  [2]=>
+  string(6) "in.txt"
+}
+
+Deprecated: rewinddir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 83
+
+Deprecated: readdir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 84
+bool(true)
+
+Deprecated: closedir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 85
+
+Deprecated: readdir(): Passing null is deprecated, instead the last opened directory stream should be provided in /fixtures/w3_3b_files_errors.php on line 86
+TypeError: No resource supplied
+bool(false)
+--- php://temp
+int(2)
+int(2)
+int(2)
+int(4)
+int(2)
+int(5)
+bool(true)
+string(6) "abcdef"
+int(1)
+bool(true)
+string(1) "x"
+string(2) "rb"
+bool(false)
+string(0) ""
+ValueError: fopen(): Argument #2 ($mode) must be greater than or equal to 0
+int(3)
+string(4) "TEMP"
+string(15) "php://TEMPorary"
+int(2097151)
+int(2)
+int(1)
+int(4)
+int(2097152)
+int(0)
+string(5) "xxxxy"
+int(-1)
+int(2097152)
+--- contexts
+ValueError: stream_context_set_option(): Argument #3 ($option_name) cannot be null when argument #2 ($wrapper_or_options) is a string
+ValueError: Options should have the form ["wrappername"]["optionname"] = $value
+
+Deprecated: Calling stream_context_set_option() with 2 arguments is deprecated, use stream_context_set_options() instead in /fixtures/w3_3b_files_errors.php on line 111
+bool(true)
+TypeError: fopen(): supplied resource is not a valid Stream-Context resource
+bool(true)

@@ -79,7 +79,8 @@ final class B1OutputBuiltins extends B1Module {
 
     /**
      * php_output_handler_op: the buffer's bytes through its handler with the mode's flags (START the first time),
-     * the buffer then empty. A disabled handler isn't called and passes nothing. False or a throw (B1 declining
+     * the buffer then empty. A disabled handler isn't called and passes nothing; while a builtin holds a pending
+     * throw (PhpHost#exceptionPending) the call fails without running, as a false does. False or a throw (B1 declining
      * something included) disables the handler and passes the bytes on as they are; true passes nothing; anything
      * else is converted to a string while the handler still counts as running (an object that can't be converted
      * throws, passing nothing). The result is released then: its destructor's throw is chained onto the
@@ -93,6 +94,12 @@ final class B1OutputBuiltins extends B1Module {
         if (buffer.callback == null) return new Processed(input, null);
         int flags = mode | (buffer.started ? 0 : START);
         buffer.started = true;
+        if (host(ctx).exceptionPending()) {
+            // zend_call_function calls nothing while an exception is pending (an argument's destructor or a builtin's
+            // held throw): the call failed
+            buffer.disabled = true;
+            return new Processed(input, null);
+        }
         state.running = buffer;
         try {
             Object result;
@@ -397,6 +404,7 @@ final class B1OutputBuiltins extends B1Module {
             }
             case B1Object obj -> exportObject(ctx, out, obj, level, active);
             case B1Closure closure -> throw ctx.unsupported("var_export() of closures");
+            case pl.codeloom.php.core.PhpResource r -> ascii(out, "NULL"); // php_var_export_ex's default
             default -> { out.write('\''); out.writeBytes(quoted(B1Bytes.bytes(value), true)); out.write('\''); }
         }
     }

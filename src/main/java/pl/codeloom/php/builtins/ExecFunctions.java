@@ -9,7 +9,9 @@ import pl.codeloom.php.runtime.ByteBuilder;
 import pl.codeloom.php.runtime.Convert;
 import pl.codeloom.php.runtime.PhpArray;
 import pl.codeloom.php.runtime.PhpNull;
-import pl.codeloom.php.runtime.PhpResource;
+import pl.codeloom.php.core.PhpResource;
+import pl.codeloom.php.core.PhpStream;
+import pl.codeloom.php.core.PhpStreams;
 import pl.codeloom.php.runtime.SourceLocation;
 import pl.codeloom.php.runtime.PhpError;
 import pl.codeloom.php.runtime.Str;
@@ -225,52 +227,10 @@ final class ExecFunctions {
 
     /**
      * glibc's mblen() in C.UTF-8 (php_mblen of a non-ZTS build): the length of the character at i, -1 for an invalid
-     * or incomplete one. glibc's decoder takes the 5- and 6-byte forms (up to 0x7FFFFFFF) and refuses overlong forms
-     * and surrogates.
+     * or incomplete one (the shared core's {@link pl.codeloom.php.core.CsvCore#mblen}).
      */
     private static int mblen(byte[] s, int i) {
-        return mblen(s, i, s.length);
-    }
-
-    /** mblen(s + i, end - i) in a UTF-8 locale: the character's length, 0 for NUL, -1 if it isn't one. */
-    static int mblen(byte[] s, int i, int end) {
-        int ch = s[i] & 0xFF;
-        if (ch < 0x80) {
-            return ch == 0 ? 0 : 1;
-        }
-        int count;
-        if (ch >= 0xC2 && ch < 0xE0) {
-            count = 2;
-            ch &= 0x1F;
-        } else if ((ch & 0xF0) == 0xE0) {
-            count = 3;
-            ch &= 0x0F;
-        } else if ((ch & 0xF8) == 0xF0) {
-            count = 4;
-            ch &= 0x07;
-        } else if ((ch & 0xFC) == 0xF8) {
-            count = 5;
-            ch &= 0x03;
-        } else if ((ch & 0xFE) == 0xFC) {
-            count = 6;
-            ch &= 0x01;
-        } else {
-            return -1;
-        }
-        if (i + count > end) {
-            return -1;
-        }
-        for (int k = 1; k < count; k++) {
-            int trail = s[i + k] & 0xFF;
-            if ((trail & 0xC0) != 0x80) {
-                return -1;
-            }
-            ch = (ch << 6) | (trail & 0x3F);
-        }
-        if ((count > 2 && (ch >>> (5 * count - 4)) == 0) || (ch >= 0xD800 && ch <= 0xDFFF)) {
-            return -1;
-        }
-        return count;
+        return pl.codeloom.php.core.CsvCore.mblen(s, i, s.length);
     }
 
     private static int indexOf(byte[] s, byte b, int from) {
@@ -706,9 +666,8 @@ final class ExecFunctions {
             /** proc_open_rsrc_dtor: the pipes closed, then the exit code (waiting when asked), or -1. */
             int close(PhpContext context, boolean wait) {
                 for (PhpResource pipe : pipes) {
-                    if (pipe.getHandle() instanceof FileFunctions.Stream stream) {
-                        context.builtinState().openStreams.remove(stream);
-                        FileFunctions.closeStream(stream);
+                    if (pipe.getHandle() instanceof PhpStream stream) {
+                        FileFunctions.close(context, stream);
                         pipe.close();
                     }
                 }
@@ -762,7 +721,7 @@ final class ExecFunctions {
         }
 
         /** A pipe's parent end as php_stream_fopen_from_fd makes it: read(2) and write(2), not seekable. */
-        static final class PipeStream extends FileFunctions.Stream {
+        static final class PipeStream extends PhpStream {
             private final int fd;
 
             PipeStream(int fd, String mode) {
@@ -771,7 +730,7 @@ final class ExecFunctions {
             }
 
             @Override
-            int rawRead(byte[] into, int offset, int length) {
+            protected int rawRead(byte[] into, int offset, int length) {
                 try (Arena arena = Arena.ofConfined()) {
                     MemorySegment buffer = arena.allocate(Math.max(1, length));
                     MemorySegment state = arena.allocate(Libc.CAPTURED);
@@ -791,7 +750,7 @@ final class ExecFunctions {
             }
 
             @Override
-            int rawWrite(byte[] bytes, int offset, int length) {
+            protected int rawWrite(byte[] bytes, int offset, int length) {
                 try (Arena arena = Arena.ofConfined()) {
                     byte[] slice = Arrays.copyOfRange(bytes, offset, offset + length);
                     return Spawn.write(arena, fd, slice) == 0 ? length : -1;
@@ -801,12 +760,12 @@ final class ExecFunctions {
             }
 
             @Override
-            boolean greedy() {
+            protected boolean greedy() {
                 return false;
             }
 
             @Override
-            void rawClose() {
+            protected void rawClose() {
                 try {
                     int ignored = (int) Libc.CLOSE.invokeExact(fd);
                 } catch (Throwable t) {
@@ -815,12 +774,12 @@ final class ExecFunctions {
             }
 
             @Override
-            String wrapperType() {
+            public String wrapperType() {
                 return null;
             }
 
             @Override
-            String streamType() {
+            public String streamType() {
                 return "STDIO";
             }
         }
@@ -912,10 +871,10 @@ final class ExecFunctions {
                     Descriptor descriptor = new Descriptor((int) (long) index);
                     if (entries[i + 1] instanceof PhpResource resource) {
                         int fd = resource.getHandle() instanceof PipeStream pipe ? pipe.fd
-                                : resource.getHandle() instanceof FileFunctions.StdStream std ? std.fd() : -1;
+                                : resource.getHandle() instanceof PhpStreams.Standard std ? std.fd() : -1;
                         if (fd < 0) {
                             warn(context, "Cannot represent a stream of type " + (resource.getHandle()
-                                    instanceof FileFunctions.Stream stream ? stream.streamType() : "Unknown")
+                                    instanceof PhpStream stream ? stream.streamType() : "Unknown")
                                     + " as a File Descriptor");
                             return fail(descriptors);
                         }

@@ -111,6 +111,28 @@ public final class B1RequestContext {
     }
     /** The callee about to receive owned arguments (set by a moving caller, cleared by the callee's entry). */
     public B1Callable moved;
+    /** The running builtin call's owned arguments when one is an object (see B1ArgFrame); null otherwise. */
+    B1ArgFrame argFrame;
+
+    /**
+     * A string parameter of the running builtin (named function; null: the running builtin's own module) converted
+     * argument index from value: its call frame gives value up now (zend_parse_arg_str_weak's OBJ_RELEASE).
+     */
+    void argumentConverted(String function, int index, Object value) {
+        B1ArgFrame frame = argFrame;
+        if (frame != null) frame.converted(this, function, index, value);
+    }
+    /** Releases a value the running builtin counted itself; a destructor's throw is pending when it has a frame. */
+    void releaseHeld(Object value) {
+        B1ArgFrame frame = argFrame;
+        if (frame != null) frame.release(this, value);
+        else B1Object.release(this, value);
+    }
+    /** Before PHP code runs for the running builtin (a __toString): a pending destructor throw ends the builtin. */
+    void raisePending() {
+        B1ArgFrame frame = argFrame;
+        if (frame != null) B1Thrown.propagate(frame.pending());
+    }
     final ClassDef generatorClass;
     B1Fiber currentFiber;
     /** Inside a fiber: frames may be parked with it (fast functions then run their frame-based body). */
@@ -128,6 +150,8 @@ public final class B1RequestContext {
     public int fiberThreadCount() { return fiberThreads.size(); }
 
     B1Frame swapFrame(B1Frame next) { B1Frame previous = frame(); current = next; return previous; }
+    /** A fiber switch: the builtin call frame of the stack that runs next (see swapFrame); returns the previous. */
+    B1ArgFrame swapArgFrame(B1ArgFrame next) { B1ArgFrame previous = argFrame; argFrame = next; return previous; }
     void attach(B1Frame resumed) { resumed.caller = frame(); current = resumed; }
     <T extends B1Object> T track(T object) { destructibles.add(object); return object; }
 
@@ -178,15 +202,19 @@ public final class B1RequestContext {
         for (String method : List.of("__construct", "getMessage", "getLine", "getPrevious", "getFile", "getCode", "getTrace", "getTraceAsString", "__toString")) {
             methods.put(pl.codeloom.php.ir.AsciiCase.lower(method), new ExceptionMethod(method));
         }
-        for (String type : List.of("Exception", "Error", "TypeError", "ArgumentCountError", "ArithmeticError", "DivisionByZeroError", "ValueError", "ParseError", "CompileError", "FiberError", "ClosedGeneratorException", "JsonException")) {
+        for (String type : List.of("Exception", "Error", "TypeError", "ArgumentCountError", "ArithmeticError", "DivisionByZeroError", "ValueError", "ParseError", "CompileError", "FiberError", "ClosedGeneratorException", "JsonException",
+                "Random\\RandomError", "Random\\BrokenRandomEngineError")) {
             classes.put(pl.codeloom.php.ir.AsciiCase.lower(type), new ClassDef(type,
                     List.of("message", "file", "line", "code", "trace", "previous"), methods));
         }
         classes.put("stdclass", new ClassDef("stdClass", List.of(), Map.of()));
+        classes.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
         generatorClass = B1CoroutineMethod.definition("Generator","current","key","valid","rewind","next","send","throw","getreturn");
         classes.put("generator",generatorClass);
         classes.put("fiber",B1CoroutineMethod.definition("Fiber","__construct","start","resume","throw","getreturn","isstarted",
                 "issuspended","isrunning","isterminated","suspend","getcurrent"));
+        // the internal classes builtins create (CurlHandle, mysqli, ...), fresh for this request
+        B1BuiltinRegistry.installClasses(classes);
         // PHP forbids redeclaring a builtin: the request's function table starts as the registry's
         functions.putAll(B1BuiltinRegistry.table());
     }
@@ -225,6 +253,8 @@ public final class B1RequestContext {
     /** The closure a call made with no PHP frame (an output handler at the request's shutdown) binds. */
     private B1Closure orphanClosure;
     private Object callInternal(B1Callable fn, B1Object self, Object[] args, B1Closure closure) {
+        // zend_call_function calls nothing while an exception is pending (a destructor's, see B1ArgFrame)
+        if (argFrame != null && argFrame.pending() != null) return null;
         B1Frame caller = frame();
         if (caller == null) {
             orphanClosure = closure;
@@ -270,24 +300,84 @@ public final class B1RequestContext {
         return def != null && def.interfaces().contains(lowerTarget);
     }
     /** The php-cli defaults (main.c's INI entries, php_cli.c's overrides) of the settings B1 answers ini_get for. */
-    private static final Map<String, String> INI_DEFAULTS = Map.ofEntries(
-            Map.entry("display_errors", "1"), Map.entry("memory_limit", "128M"), Map.entry("max_execution_time", "0"),
-            Map.entry("default_charset", "UTF-8"), Map.entry("precision", "14"), Map.entry("serialize_precision", "-1"),
-            Map.entry("html_errors", "0"), Map.entry("implicit_flush", "1"), Map.entry("output_buffering", "0"),
-            Map.entry("date.timezone", ""), Map.entry("max_input_time", "-1"), Map.entry("upload_max_filesize", "2M"),
-            Map.entry("post_max_size", "8M"), Map.entry("file_uploads", "1"), Map.entry("allow_url_fopen", "1"),
-            Map.entry("pcre.backtrack_limit", "1000000"), Map.entry("pcre.recursion_limit", "100000"),
-            Map.entry("pcre.jit", "1"));
+    private static final Map<String, String> INI_DEFAULTS = iniDefaults();
+    private static Map<String, String> iniDefaults() {
+        HashMap<String, String> defaults = new HashMap<>();
+        defaults.put("display_errors", "1");
+        defaults.put("memory_limit", "128M");
+        defaults.put("max_execution_time", "0");
+        defaults.put("default_charset", "UTF-8");
+        defaults.put("precision", "14");
+        defaults.put("serialize_precision", "-1");
+        defaults.put("html_errors", "0");
+        defaults.put("implicit_flush", "1");
+        defaults.put("output_buffering", "0");
+        defaults.put("date.timezone", "");
+        defaults.put("max_input_time", "-1");
+        defaults.put("upload_max_filesize", "2M");
+        defaults.put("post_max_size", "8M");
+        defaults.put("file_uploads", "1");
+        defaults.put("allow_url_fopen", "1");
+        defaults.put("pcre.backtrack_limit", "1000000");
+        defaults.put("pcre.recursion_limit", "100000");
+        defaults.put("pcre.jit", "1");
+        // W3-3b: each extension's settings below its marker (php-cli's defaults; keep the markers)
+        // W3-3b serialize
+        defaults.put("unserialize_max_depth", "4096");
+        defaults.put("unserialize_callback_func", "");
+
+        // W3-3b date
+
+        // W3-3b files
+
+        // W3-3b mysqli
+        defaults.put("mysqli.allow_local_infile", "0");
+        defaults.put("mysqli.local_infile_directory", "");
+        defaults.put("mysqli.allow_persistent", "1");
+        defaults.put("mysqli.max_persistent", "-1");
+        defaults.put("mysqli.max_links", "-1");
+        defaults.put("mysqli.default_port", "3306");
+        defaults.put("mysqli.default_socket", "");
+        defaults.put("mysqli.default_host", "");
+        defaults.put("mysqli.default_user", "");
+        defaults.put("mysqli.default_pw", "");
+        defaults.put("mysqli.rollback_on_cached_plink", "0");
+
+        // W3-3b curl
+        defaults.put("curl.cainfo", "");
+        defaults.put("openssl.cafile", "");
+        defaults.put("open_basedir", "");
+
+        // W3-3b misc
+        defaults.put("arg_separator.input", "&");
+        defaults.put("arg_separator.output", "&");
+        defaults.put("max_input_vars", "1000");
+        defaults.put("max_input_nesting_level", "64");
+
+        // W3-3b random
+
+
+        return Map.copyOf(defaults);
+    }
     private Map<String, String> ini;
+    /** The settings the request started with beyond php-cli's defaults (a snapshot's ini_set()s), for ini_restore(). */
+    private Map<String, String> iniStart = Map.of();
     /** ini_get(): the request's value, false for a setting PHP doesn't have; B1 stops on one it doesn't model. */
     Object iniGet(String name) {
+        return B1Bytes.ofUtf8(iniValue(name));
+    }
+    /** A setting's value as the shared core reads it (PhpHost#ini); B1 stops on one it doesn't model. */
+    String iniValue(String name) {
         String value = ini != null && ini.containsKey(name) ? ini.get(name) : INI_DEFAULTS.get(name);
         if (value == null) throw unsupported("ini_get(\"" + name + "\")");
-        return B1Bytes.ofUtf8(value);
+        return value;
     }
     /** ini_set(): the old value; B1 stops on a setting it doesn't model or whose change it would not apply. */
     Object iniSet(String name, String value) {
         Object old = iniGet(name);
+        int serialize = B1SerializeBuiltins.iniSetting(this, name, value); // W3-3b serialize: SerializeCore reads them
+        if (serialize == 0) return Boolean.FALSE;
+        if (serialize > 0) { if (ini == null) ini = new HashMap<>(); ini.put(name, value); return old; }
         // the settings whose change B1 does not need to apply (it enforces no limits and sends no headers)
         if (!Set.of("memory_limit", "max_execution_time", "html_errors", "default_charset", "implicit_flush",
                 "max_input_time", "upload_max_filesize", "post_max_size").contains(name))
@@ -300,6 +390,13 @@ public final class B1RequestContext {
         if (ini == null) ini = new HashMap<>();
         ini.put(name, value);
         return old;
+    }
+    /** ini_restore(): the setting's value at the request's start again (nothing for one B1 never changed). */
+    void iniRestore(String name) {
+        if (ini == null) return;
+        String start = iniStart.get(name);
+        if (start != null) ini.put(name, start);
+        else ini.remove(name);
     }
     /** zend_atol of a size setting ("128M", "2G", "512K", bytes); -1 is unlimited. */
     private static long iniBytes(String value) {
@@ -340,6 +437,39 @@ public final class B1RequestContext {
             }
         }
         return forwardSlow(value, source, offsetValue, lengthValue, sliced);
+    }
+    /**
+     * call_user_func_array($f, [...]) over an array the call owns (a temporary: ZEND_SEND_ARRAY copies its elements
+     * into the callee's frame and frees it). A builtin callee gets them as its own arguments (B1Builtin, moved),
+     * the array going first, so a converted object goes at its conversion as in a direct call. Any other callee
+     * borrows them from the array, which goes when the call returns.
+     */
+    public Object forwardOwned(Object value, Object source) {
+        B1Builtin builtin = value instanceof B1Bytes name && source instanceof B1Array
+                && functions.get(name.symbolKey()) instanceof B1Builtin b ? b : null;
+        Object result = null;
+        Throwable pending = null;
+        if (builtin == null) {
+            try { result = forward(value, source, null, null, false); }
+            catch (Throwable ex) { pending = ex; }
+        } else {
+            Object[] args;
+            try { args = builtin.namedArguments(this, (B1Array) source, 0, ((B1Array) source).size()); }
+            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, source, ex)); throw ex; }
+            for (Object arg : args) if (arg != B1Callable.OMITTED) B1Object.retain(arg);
+            B1Object.release(this, source); // every element is counted again, so no destructor runs here
+            moved = builtin;
+            return switch (args.length) {
+                case 0 -> builtin.invoke0(this, null);
+                case 1 -> builtin.invoke1(this, null, args[0]);
+                case 2 -> builtin.invoke2(this, null, args[0], args[1]);
+                case 3 -> builtin.invoke3(this, null, args[0], args[1], args[2]);
+                default -> builtin.invoke(this, null, args);
+            };
+        }
+        pending = B1Thrown.released(this, source, pending);
+        if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
+        return result;
     }
     /**
      * The object of a [&$obj, 'method'] callable (its first element a reference), counted for the call as
@@ -464,6 +594,7 @@ public final class B1RequestContext {
         if (key instanceof B1Bytes b) return b.arrayKey();
         if (key instanceof B1Array || key instanceof B1Object || key instanceof B1Closure)
             throw error("TypeError","Cannot access offset of type " + typeName(key) + " on array");
+        if (key instanceof pl.codeloom.php.core.PhpResource r) return B1Resources.offset(this, r);
         if (key instanceof Double d) integer(d);
         return B1Array.key(key);
     }
@@ -642,6 +773,8 @@ public final class B1RequestContext {
         }
         if (a instanceof B1Array) return 1;
         if (b instanceof B1Array) return -1;
+        if (a instanceof pl.codeloom.php.core.PhpResource || b instanceof pl.codeloom.php.core.PhpResource)
+            return B1Resources.compare(this, a, b);
         Number x = number(a,false), y = number(b,false);
         if (x instanceof Long && y instanceof Long) return Long.compare(x.longValue(),y.longValue());
         if (x != null && y != null) {
@@ -818,14 +951,15 @@ public final class B1RequestContext {
         if (name.contains("::")) throw error("ValueError","define(): Argument #1 ($constant_name) cannot be a class constant");
         if (caseInsensitive) diagnostic("Warning","define(): Argument #3 ($case_insensitive) is ignored since declaration of case-insensitive constants is no longer supported");
         if (value instanceof B1Object || value instanceof B1Closure) throw unsupported("object constants");
-        Object stored = value instanceof B1Array array
-                ? array.constantCopy(this,Collections.newSetFromMap(new IdentityHashMap<>())) : value;
         if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
                 || pl.codeloom.php.core.CoreConstants.value(name) != null) {
             diagnostic("Warning","Constant " + name + " already defined, this will be an error in PHP 9");
             return false;
         }
         if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(name)) throw unsupported("define() of a name PHP may define (" + name + ")");
+        // the constant owns its value: an array's copy, or a counted resource's reference (its stream stays open)
+        Object stored = value instanceof B1Array array
+                ? array.constantCopy(this,Collections.newSetFromMap(new IdentityHashMap<>())) : B1Object.retain(value);
         constants.put(name, stored);
         return true;
     }
@@ -848,6 +982,7 @@ public final class B1RequestContext {
                 Number n = pl.codeloom.php.ir.PhpNumericString.parse(B1Bytes.bytes(value),true);
                 return n == null ? 0.0 : n.doubleValue();
             }
+            if (value instanceof pl.codeloom.php.core.PhpResource r) return (double) r.getId();
             throw unsupported("(float) casts of objects");
         }
         if (value instanceof B1Array array) { array.retain(); return array; }
@@ -1142,13 +1277,13 @@ public final class B1RequestContext {
     }
     public B1Callable resolve(B1Object recv, String lowerName, String name, int symbol) {
         var target = recv.definition().methodAt(this, lowerName, symbol);
-        if (target == null) throw error("Error", "Call to undefined method " + typeName(recv) + "::" + name + "()");
+        if (target == null) throw recv.undefinedMethod(this, name);
         if (target.visibility != 1) visible(target);
         return target;
     }
     public B1Callable resolve(B1Object recv, String lowerName, String name) {
         var target = recv.method(this,lowerName);
-        if (target == null) throw error("Error", "Call to undefined method " + typeName(recv) + "::" + name + "()");
+        if (target == null) throw recv.undefinedMethod(this, name);
         if (target.visibility != 1) visible(target);
         return target;
     }
@@ -1177,6 +1312,16 @@ public final class B1RequestContext {
             B1Object.release(this,trace);
         }
         return obj;
+    }
+    /**
+     * object_init_ex of an internal class (B1BuiltinRegistry.Builder#addClass) for a builtin: no constructor runs, and
+     * the object carries the builtin's state (B1InternalObject), owned by the caller.
+     */
+    public B1InternalObject allocateInternal(String name, Object internal) {
+        String lower = folded(name);
+        ClassDef cls = findClass(this, lower);
+        if (cls == null) throw new IllegalStateException("internal class " + name + " is not registered");
+        return new B1InternalObject(this, acquireObjectId(), lower, cls, internal);
     }
     void forget(B1Object obj) { destructibles.remove(obj); }
     public int liveDestructibleCount() { return destructibles.size(); }
@@ -1311,6 +1456,7 @@ public final class B1RequestContext {
         B1Snapshot.Settings settings = snapshot.settings();
         builtins.restore(settings.builtins());
         ini = settings.ini().isEmpty() ? null : new HashMap<>(settings.ini());
+        iniStart = settings.ini();
         exceptionHandler = settings.exceptionHandler();
         outputStarted = false;
         B1Thrown.propagate(pending);
@@ -1363,12 +1509,18 @@ public final class B1RequestContext {
         if (value instanceof Long) return "int";
         if (value instanceof Double) return "float";
         if (value instanceof String || value instanceof B1Bytes) return "string";
+        if (value instanceof pl.codeloom.php.core.PhpResource) return "resource";
         return value == null ? "null" : "bool";
     }
 
     void diagnostic(String level, String message) {
-        if (!displayErrors || (builtins.errorReporting & ErrorLevels.ofLabel(level)) == 0) return;
         B1Frame at = frame();
+        // php_error_cb records every error for error_get_last(), shown or not
+        builtins.lastErrorLevel = level;
+        builtins.lastErrorMessage = message;
+        builtins.lastErrorFile = at == null ? "Unknown" : at.file;
+        builtins.lastErrorLine = at == null ? 0 : at.line;
+        if (!displayErrors || (builtins.errorReporting & ErrorLevels.ofLabel(level)) == 0) return;
         // no PHP code runs (the request's shutdown, a restore): php_error_cb's "Unknown" and line 0
         echo("\n" + level + ": " + message + " in " + (at == null ? "Unknown" : at.file) + " on line "
                 + (at == null ? 0 : at.line) + "\n");
@@ -1414,7 +1566,14 @@ public final class B1RequestContext {
     private Object convertObject(B1Object obj) {
         var convert = obj.method(this,"__tostring");
         if (convert == null) throw error("Error", "Object of class " + typeName(obj) + " could not be converted to string");
-        Object result = convert.invoke0(this,obj);
+        // zend_std_cast_object_tostring's GC_ADDREF: the object outlives a __toString that drops its last holder
+        B1Object.retain(obj);
+        Object result;
+        try { result = convert.invoke0(this,obj); }
+        catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, obj, ex)); throw ex; }
+        Throwable released = B1Thrown.released(this, obj, null);
+        // a throw releasing the result too is chained onto the object's, not put in its place
+        if (released != null) B1Thrown.propagate(B1Thrown.released(this, result, released));
         if (result instanceof String || result instanceof B1Bytes || result instanceof Number || result instanceof Boolean) return result;
         try { throw error("TypeError", typeName(obj) + "::__toString(): Return value must be of type string, "
                 + typeName(result) + " returned"); }
@@ -1429,6 +1588,7 @@ public final class B1RequestContext {
         if (value instanceof Map || value instanceof B1Array) { diagnostic("Warning", "Array to string conversion"); return "Array"; }
         if (value instanceof Boolean flag) return flag ? "1" : "";
         if (value instanceof Double d) return pl.codeloom.php.ir.PhpFloatFormat.formatDouble(d, 14);
+        if (value instanceof pl.codeloom.php.core.PhpResource r) return B1Resources.string(r);
         return value == null ? "" : value.toString();
     }
 
@@ -1478,7 +1638,10 @@ public final class B1RequestContext {
 
     public Object castLong(Object value) {
         if (value instanceof B1Array a) return a.size() == 0 ? 0L : 1L;
+        if (value instanceof pl.codeloom.php.core.PhpResource r) return (long) r.getId();
         if (value instanceof B1Object || value instanceof B1Closure) {
+            // curl_cast_object: (int) of a CurlHandle or CurlMultiHandle is its object id
+            if (value instanceof B1InternalObject obj && B1CurlBuiltins.castsToId(obj)) return obj.id;
             diagnostic("Warning","Object of class " + typeName(value) + " could not be converted to int");
             return 1L;
         }

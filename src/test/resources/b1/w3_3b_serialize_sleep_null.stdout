@@ -1,0 +1,26 @@
+-- __sleep() naming null properties
+
+Deprecated: Creation of dynamic property Sleeper::$d is deprecated in /fixtures/w3_3b_serialize_sleep_null.php on line 16
+O:7:"Sleeper":7:{s:1:"x";N;s:1:"y";N;s:1:"z";N;s:4:"~*~p";N;s:10:"~Sleeper~q";N;s:3:"set";i:1;s:1:"d";N;}
+
+Deprecated: Creation of dynamic property Sleeper::$d is deprecated in /fixtures/w3_3b_serialize_sleep_null.php on line 18
+object(Sleeper)#2 (7) {
+  ["x"]=>
+  NULL
+  ["y"]=>
+  NULL
+  ["z"]=>
+  NULL
+  ["p":protected]=>
+  NULL
+  ["q":"Sleeper":private]=>
+  NULL
+  ["set"]=>
+  int(1)
+  ["d"]=>
+  NULL
+}
+
+Warning: serialize(): "nope" returned as member variable from __sleep() but does not exist in /fixtures/w3_3b_serialize_sleep_null.php on line 23
+O:7:"Missing":1:{s:1:"x";N;}
+done

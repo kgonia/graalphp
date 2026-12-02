@@ -1,535 +1,358 @@
 package pl.codeloom.php.builtins;
 
-import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
-import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
-import pl.codeloom.php.core.MysqlCharsets;
-import pl.codeloom.php.runtime.ArrayKey;
-import pl.codeloom.php.runtime.Convert;
-import pl.codeloom.php.runtime.PhpArray;
+import pl.codeloom.php.core.Ascii;
+import pl.codeloom.php.core.BuiltinMetadata;
+import pl.codeloom.php.core.CoreArgs;
+import pl.codeloom.php.core.MysqlCore;
+import pl.codeloom.php.core.MysqlResult;
+import pl.codeloom.php.core.MysqlStatement;
 import pl.codeloom.php.runtime.PhpError;
-import pl.codeloom.php.runtime.PhpException;
+import pl.codeloom.php.runtime.PhpFunction;
 import pl.codeloom.php.runtime.PhpNull;
-import pl.codeloom.php.runtime.PhpObject;
-import pl.codeloom.php.runtime.Str;
 
 import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.ResultSetMetaData;
-import java.sql.SQLException;
-import java.sql.Statement;
-import java.sql.Types;
-import org.mariadb.jdbc.client.Completion;
-import org.mariadb.jdbc.client.Context;
-import org.mariadb.jdbc.client.socket.Writer;
-import org.mariadb.jdbc.message.ClientMessage;
-import org.mariadb.jdbc.message.server.OkPacket;
-import org.mariadb.jdbc.util.constants.ServerStatus;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 
 /**
- * The procedural mysqli API on JDBC (MariaDB Connector/J), as WordPress's wpdb uses it. Results come back as
- * mysqli returns them without MYSQLI_OPT_INT_AND_FLOAT_NATIVE: every value a string of the column's bytes, or
- * null. A `mysqli` object holds a {@link Link}, a `mysqli_result` a {@link Result}.
+ * ext/mysqli on Truffle PHP: zend_parse_parameters here, the shared core ({@link MysqlCore}, {@link MysqlResult},
+ * {@link MysqlStatement}, B1's too) for the rest. The mysqli, mysqli_result and mysqli_stmt objects carry the
+ * core's state as their internal; the core writes their properties after each operation.
  */
 final class MysqliFunctions {
     private MysqliFunctions() {
     }
 
-    /** A connection and the state mysqli reports about its last operation. */
-    static final class Link {
-        Connection connection;
-        String charset = "utf8mb4";
-        int errno;
-        String error = "";
-        long affectedRows;
-        long insertId;
+    /** One mysqli builtin's body over the request's host, its php-src name and its arguments. */
+    @FunctionalInterface
+    private interface Body {
+        Object call(Call c);
     }
 
-    /** A query's rows, read eagerly (mysqli_query's default MYSQLI_STORE_RESULT). */
-    static final class Result {
-        final String[] names;
-        final String[] tables;
-        final int[] types;
-        final List<byte[][]> rows = new ArrayList<>();
-        int position;
-        int field;
+    /** A call's arguments read as zend_parse_parameters reads them, with the builtin's parameter names. */
+    private static final class Call {
+        final TruffleCoreHost host;
+        final String name;
+        final Object[] a;
 
-        Result(int columns) {
-            names = new String[columns];
-            tables = new String[columns];
-            types = new int[columns];
+        Call(TruffleCoreHost host, String name, Object[] a) {
+            this.host = host;
+            this.name = name;
+            this.a = a;
+        }
+
+        boolean has(int index) {
+            return Args.has(a, index);
+        }
+
+        Object get(int index) {
+            return Args.get(a, index);
+        }
+
+        String param(int index) {
+            BuiltinMetadata.Signature signature = BuiltinMetadata.signature(name);
+            String[] params = signature == null ? new String[0] : signature.params();
+            return params.length == 0 ? "" : params[Math.min(index, params.length - 1)];
+        }
+
+        byte[] str(int index) {
+            return CoreArgs.string(host, get(index), name, index + 1, param(index));
+        }
+
+        byte[] nullableStr(int index) {
+            Object value = get(index);
+            return value == null || value == PhpNull.NULL ? null
+                    : CoreArgs.string(host, value, name, index + 1, param(index), "?string");
+        }
+
+        long lng(int index) {
+            Object value = get(index);
+            return value instanceof Long n ? n : CoreArgs.integer(host, value, name, index + 1, param(index));
+        }
+
+        long lng(int index, long missing) {
+            return has(index) ? lng(index) : missing;
+        }
+
+        Long nullableLng(int index) {
+            Object value = get(index);
+            return value == null || value == PhpNull.NULL ? null
+                    : CoreArgs.integer(host, value, name, index + 1, param(index), "?int");
+        }
+
+        boolean bool(int index) {
+            Object value = get(index);
+            return value instanceof Boolean flag ? flag : CoreArgs.bool(host, value, name, index + 1, param(index));
+        }
+
+        Object array(int index) {
+            return CoreArgs.array(host, get(index), name, index + 1, param(index));
+        }
+
+        /** The by-reference variadic arguments from index on (the references the caller sent). */
+        Object[] refs(int index) {
+            int first = PhpFunction.ARG_FIRST + index;
+            return first >= a.length ? new Object[0] : Arrays.copyOfRange(a, first, a.length);
+        }
+
+        MysqlCore.Link link() {
+            return MysqlCore.link(host, get(0), name, 1, param(0));
+        }
+
+        MysqlResult.Result result() {
+            return MysqlResult.result(host, get(0), name, 1);
+        }
+
+        MysqlStatement.Stmt stmt() {
+            return MysqlStatement.stmt(host, get(0), name, 1);
         }
     }
 
-    static final long ASSOC = 1;
-    static final long NUM = 2;
+    private static void fn(Registry r, String name, Body body) {
+        fn(r, name, "", body);
+    }
+
+    private static void fn(Registry r, String name, String refMask, Body body) {
+        r.fn(name, refMask, (PhpContext context, Object[] a) -> body.call(new Call(TruffleCoreHost.of(context), name, a)));
+    }
 
     static void register(Registry r) {
-        r.fn("mysqli_init", (context, a) -> newLink(context));
-        r.fn("mysqli_real_connect", (context, a) -> connect(context, link(a, 0, "mysqli_real_connect"), a, 1));
-        r.fn("mysqli_connect", (context, a) -> {
-            PhpObject object = newLink(context);
-            return connect(context, object, a, 0) ? (Object) object : Boolean.FALSE;
+        registerLink(r);
+        registerSession(r);
+        registerResult(r);
+        registerStatement(r);
+    }
+
+    private static void registerLink(Registry r) {
+        fn(r, "mysqli_init", c -> MysqlCore.init(c.host));
+        fn(r, "mysqli_real_connect", c -> {
+            MysqlCore.Link link = c.link();
+            byte[] hostname = c.nullableStr(1);
+            byte[] user = c.nullableStr(2);
+            byte[] password = c.nullableStr(3);
+            byte[] database = c.nullableStr(4);
+            Long port = c.nullableLng(5);
+            byte[] socket = c.nullableStr(6);
+            long flags = c.lng(7, 0);
+            return MysqlCore.realConnect(c.host, c.get(0), link, hostname, user, password, database, port, socket,
+                    flags, c.name);
         });
-        r.fn("mysqli_connect_errno", (context, a) -> (long) context.builtinState().mysqliConnectErrno);
-        r.fn("mysqli_connect_error", (context, a) -> context.builtinState().mysqliConnectError == null
-                ? PhpNull.NULL : Str.of(context.builtinState().mysqliConnectError));
-        r.fn("mysqli_query", (context, a) -> query(context, link(a, 0, "mysqli_query"), Str.bytes(Args.str(a, 1))));
-        r.fn("mysqli_real_escape_string",
-                a -> escape(link(a, 0, "mysqli_real_escape_string"), Str.bytes(Args.str(a, 1))));
-        r.fn("mysqli_escape_string", a -> escape(link(a, 0, "mysqli_escape_string"), Str.bytes(Args.str(a, 1))));
-        r.fn("mysqli_set_charset",
-                (context, a) -> setCharset(link(a, 0, "mysqli_set_charset"), Str.java(Args.str(a, 1))));
-        r.fn("mysqli_character_set_name", a -> Str.of(state(link(a, 0, "mysqli_character_set_name")).charset));
-        r.fn("mysqli_select_db", a -> selectDb(link(a, 0, "mysqli_select_db"), Str.java(Args.str(a, 1))));
-        r.fn("mysqli_error", a -> Str.of(state(link(a, 0, "mysqli_error")).error));
-        r.fn("mysqli_errno", a -> (long) state(link(a, 0, "mysqli_errno")).errno);
-        r.fn("mysqli_affected_rows", a -> state(link(a, 0, "mysqli_affected_rows")).affectedRows);
-        r.fn("mysqli_insert_id", a -> state(link(a, 0, "mysqli_insert_id")).insertId);
-        r.fn("mysqli_get_server_info", a -> serverInfo(link(a, 0, "mysqli_get_server_info")));
-        r.fn("mysqli_get_client_info", a -> Str.of("mysqlnd 8.5.12"));
-        r.fn("mysqli_ping", a -> ping(link(a, 0, "mysqli_ping")));
-        r.fn("mysqli_close", a -> close(link(a, 0, "mysqli_close")));
-        r.fn("mysqli_report", (context, a) -> {
-            context.builtinState().mysqliReport = Args.lng(a, 0, 0);
-            return Boolean.TRUE;
+        fn(r, "mysqli_connect", c -> {
+            byte[] hostname = c.nullableStr(0);
+            byte[] user = c.nullableStr(1);
+            byte[] password = c.nullableStr(2);
+            byte[] database = c.nullableStr(3);
+            Long port = c.nullableLng(4);
+            byte[] socket = c.nullableStr(5);
+            return MysqlCore.connect(c.host, hostname, user, password, database, port, socket, c.name);
         });
-        r.fn("mysqli_more_results", a -> Boolean.FALSE);
-        r.fn("mysqli_next_result", a -> Boolean.FALSE);
-        r.fn("mysqli_num_fields", a -> (long) result(a, 0, "mysqli_num_fields").names.length);
-        r.fn("mysqli_num_rows", a -> (long) result(a, 0, "mysqli_num_rows").rows.size());
-        r.fn("mysqli_fetch_field", (context, a) -> fetchField(context, result(a, 0, "mysqli_fetch_field")));
-        r.fn("mysqli_fetch_object", (context, a) -> fetchObject(context, result(a, 0, "mysqli_fetch_object")));
-        r.fn("mysqli_fetch_array", a -> fetchArray(result(a, 0, "mysqli_fetch_array"), Args.lng(a, 1, ASSOC | NUM)));
-        r.fn("mysqli_fetch_assoc", a -> fetchArray(result(a, 0, "mysqli_fetch_assoc"), ASSOC));
-        r.fn("mysqli_fetch_row", a -> fetchArray(result(a, 0, "mysqli_fetch_row"), NUM));
-        r.fn("mysqli_data_seek", a -> {
-            Result result = result(a, 0, "mysqli_data_seek");
-            long row = Args.lng(a, 1, 0);
-            if (row < 0 || row >= result.rows.size()) {
-                return Boolean.FALSE;
-            }
-            result.position = (int) row;
-            return Boolean.TRUE;
-        });
-        r.fn("mysqli_free_result", a -> PhpNull.NULL);
-    }
-
-    // ---- objects ----
-
-    private static PhpObject newLink(PhpContext context) {
-        PhpObject object = context.getClass("mysqli").instantiate();
-        object.setInternal(new Link());
-        object.setProperty("connect_errno", 0L);
-        object.setProperty("connect_error", PhpNull.NULL);
-        return object;
-    }
-
-    private static PhpObject link(Object[] a, int index, String function) {
-        if (Args.get(a, index) instanceof PhpObject object && object.getInternal() instanceof Link) {
-            return object;
-        }
-        throw new PhpError("TypeError", function + "(): Argument #" + (index + 1) + " ($mysql) must be of type mysqli, "
-                + Convert.debugType(Args.get(a, index, PhpNull.NULL)) + " given");
-    }
-
-    private static Link state(PhpObject object) {
-        return (Link) object.getInternal();
-    }
-
-    private static Result result(Object[] a, int index, String function) {
-        if (Args.get(a, index) instanceof PhpObject object && object.getInternal() instanceof Result result) {
-            return result;
-        }
-        throw new PhpError("TypeError", function + "(): Argument #" + (index + 1)
-                + " ($result) must be of type mysqli_result, " + Convert.debugType(Args.get(a, index, PhpNull.NULL))
-                + " given");
-    }
-
-    /** mysqli's properties mirror the last operation (wpdb reads $dbh->connect_errno). */
-    private static void reflect(PhpObject object) {
-        Link link = state(object);
-        object.setProperty("errno", (long) link.errno);
-        object.setProperty("error", Str.of(link.error));
-        object.setProperty("affected_rows", link.affectedRows);
-        object.setProperty("insert_id", link.insertId);
-    }
-
-    // ---- connection ----
-
-    /** (host, user, password, database, port, socket[, flags]) from index on. */
-    @TruffleBoundary
-    private static boolean connect(PhpContext context, PhpObject object, Object[] a, int index) {
-        Link link = state(object);
-        String host = Args.has(a, index) && Args.get(a, index) != PhpNull.NULL ? Str.java(Args.str(a, index))
-                : "localhost";
-        if (host.startsWith("p:")) {
-            host = host.substring(2);
-        }
-        String user = Args.has(a, index + 1) ? Str.java(Args.str(a, index + 1)) : "";
-        String password = Args.has(a, index + 2) ? Str.java(Args.str(a, index + 2)) : "";
-        String database = Args.has(a, index + 3) && Args.get(a, index + 3) != PhpNull.NULL
-                ? Str.java(Args.str(a, index + 3)) : "";
-        long port = Args.has(a, index + 4) && Args.get(a, index + 4) != PhpNull.NULL ? Args.lng(a, index + 4, 3306)
-                : 3306;
-        // LOAD DATA LOCAL INFILE stays off, as mysqli.allow_local_infile's default
-        String url = "jdbc:mariadb://" + host + ":" + port + "/" + database
-                + "?connectTimeout=10000&allowLocalInfile=false";
-        BuiltinState state = context.builtinState();
-        try {
-            link.connection = DriverManager.getConnection(url, user, password);
-            state.mysqliConnectErrno = 0;
-            state.mysqliConnectError = null;
-            state.openConnections.add(link.connection);
-            object.setProperty("connect_errno", 0L);
-            object.setProperty("connect_error", PhpNull.NULL);
-            setCharset(object, link.charset);
-            return true;
-        } catch (SQLException e) {
-            state.mysqliConnectErrno = e.getErrorCode() != 0 ? e.getErrorCode() : 2002;
-            state.mysqliConnectError = e.getMessage();
-            object.setProperty("connect_errno", (long) state.mysqliConnectErrno);
-            object.setProperty("connect_error", Str.of(e.getMessage()));
-            // a failed connection throws under MYSQLI_REPORT_STRICT alone (php_mysqli_throw_sql_exception), with
-            // mysqlnd's sqlstate for a handshake error
-            if ((state.mysqliReport & REPORT_STRICT) != 0) {
-                throw sqlException(context, "HY000", state.mysqliConnectErrno, e.getMessage());
-            }
-            return false;
-        }
-    }
-
-    /**
-     * mysqli_set_charset: SET NAMES, and the charset mysqli_real_escape_string escapes for; a name mysqlnd
-     * doesn't know fails with CR_CANT_FIND_CHARSET, before anything is sent.
-     */
-    @TruffleBoundary
-    private static boolean setCharset(PhpObject object, String charset) {
-        Link link = state(object);
-        if (link.connection == null) {
-            return false;
-        }
-        if (MysqlCharsets.find(charset) == null) {
-            link.errno = 2019;
-            link.error = "Invalid character set was provided";
-            reflect(object);
-            reportError("HY000", link.errno, link.error);
-            return false;
-        }
-        try (Statement statement = link.connection.createStatement()) {
-            statement.execute("SET NAMES " + charset);
-            link.charset = Str.lower(charset);
-            return true;
-        } catch (SQLException e) {
-            failed(object, e);
-            return false;
-        }
-    }
-
-    @TruffleBoundary
-    private static boolean selectDb(PhpObject object, String database) {
-        try {
-            state(object).connection.setCatalog(database);
-            return true;
-        } catch (SQLException e) {
-            failed(object, e);
-            return false;
-        }
-    }
-
-    @TruffleBoundary
-    private static Object serverInfo(PhpObject object) {
-        try {
-            return Str.of(state(object).connection.getMetaData().getDatabaseProductVersion());
-        } catch (SQLException e) {
-            return Boolean.FALSE;
-        }
-    }
-
-    @TruffleBoundary
-    private static boolean ping(PhpObject object) {
-        try {
-            return state(object).connection != null && state(object).connection.isValid(5);
-        } catch (SQLException e) {
-            return false;
-        }
-    }
-
-    @TruffleBoundary
-    private static boolean close(PhpObject object) {
-        Link link = state(object);
-        try {
-            if (link.connection != null) {
-                link.connection.close();
-            }
-        } catch (SQLException e) {
-            return false;
-        }
-        link.connection = null;
-        return true;
-    }
-
-    private static void failed(PhpObject object, SQLException e) {
-        Link link = state(object);
-        link.errno = e.getErrorCode();
-        link.error = e.getMessage();
-        reflect(object);
-        reportError(sqlState(e), link.errno, link.error);
-    }
-
-    // mysqli_report() flags
-    private static final long REPORT_ERROR = 1;
-    private static final long REPORT_STRICT = 2;
-    private static final long REPORT_INDEX = 4;
-    // SERVER_QUERY_NO_GOOD_INDEX_USED, SERVER_QUERY_NO_INDEX_USED
-    private static final int NO_GOOD_INDEX_USED = 16;
-    private static final int NO_INDEX_USED = 32;
-
-    private static String sqlState(SQLException e) {
-        return e.getSQLState() != null ? e.getSQLState() : "HY000";
-    }
-
-    /**
-     * MYSQLI_REPORT_MYSQL_ERROR: under MYSQLI_REPORT_ERROR an error is reported, as a mysqli_sql_exception with
-     * MYSQLI_REPORT_STRICT, else as a warning (which this runtime doesn't print).
-     */
-    private static void reportError(String sqlState, long code, String message) {
-        PhpContext context = PhpContext.get(null);
-        long mode = context.builtinState().mysqliReport;
-        if ((mode & REPORT_ERROR) != 0 && (mode & REPORT_STRICT) != 0) {
-            throw sqlException(context, sqlState, code, message);
-        }
-    }
-
-    /** php_mysqli_report_index: under MYSQLI_REPORT_INDEX, a query the server ran without a (good) index. */
-    private static void reportIndex(PhpContext context, Link link, byte[] sql) {
-        long mode = context.builtinState().mysqliReport;
-        if ((mode & REPORT_INDEX) == 0) {
-            return;
-        }
-        int status = driver(link).getContext().getServerStatus();
-        String index = (status & NO_GOOD_INDEX_USED) != 0 ? "Bad index"
-                : (status & NO_INDEX_USED) != 0 ? "No index" : null;
-        if (index != null && (mode & REPORT_STRICT) != 0) {
-            throw sqlException(context, "00000", 0, index + " used in query/prepared statement "
-                    + new String(sql, StandardCharsets.UTF_8));
-        }
-    }
-
-    /** php_mysqli_throw_sql_exception: the object made without its constructor, message, sqlstate and code set. */
-    private static PhpException sqlException(PhpContext context, String sqlState, long code, String message) {
-        PhpObject exception = context.findClassAutoloading("mysqli_sql_exception").instantiate();
-        exception.setProperty("message", Str.of(message));
-        exception.setProperty("sqlstate", Str.of(sqlState));
-        exception.setProperty("code", code);
-        return new PhpException(exception);
-    }
-
-    // ---- queries ----
-
-    @TruffleBoundary
-    private static Object query(PhpContext context, PhpObject object, byte[] sql) {
-        Link link = state(object);
-        if (link.connection == null) {
-            throw new PhpError("mysqli object is already closed");
-        }
-        link.errno = 0;
-        link.error = "";
-        org.mariadb.jdbc.Connection driver = driver(link);
-        try (Statement statement = driver.createStatement()) {
-            // without the driver's statement lock: a connection belongs to one context, run by one thread at a time
-            List<Completion> completions = driver.getClient().execute(new RawQuery(sql),
-                    (org.mariadb.jdbc.Statement) statement, 0, 0L, ResultSet.CONCUR_READ_ONLY,
-                    ResultSet.TYPE_FORWARD_ONLY, false, false);
-            Completion first = completions.get(0);
-            if (first instanceof ResultSet resultSet) {
-                try (ResultSet rows = resultSet) {
-                    Result result = read(rows);
-                    link.affectedRows = result.rows.size();
-                    reflect(object);
-                    PhpObject resultObject = context.getClass("mysqli_result").instantiate();
-                    resultObject.setInternal(result);
-                    resultObject.setProperty("num_rows", (long) result.rows.size());
-                    resultObject.setProperty("field_count", (long) result.names.length);
-                    reportIndex(context, link, sql);
-                    return resultObject;
+        fn(r, "mysqli_close", c -> MysqlCore.close(c.host, c.get(0), c.link()));
+        fn(r, "mysqli_connect_errno", c -> MysqlCore.connectErrno(c.host));
+        fn(r, "mysqli_connect_error", c -> MysqlCore.connectError(c.host));
+        fn(r, "mysqli_report", c -> MysqlCore.report(c.host, c.lng(0)));
+        fn(r, "mysqli_get_client_info", c -> {
+            if (c.has(0)) {
+                if (c.get(0) != PhpNull.NULL) {
+                    c.link();
                 }
+                c.host.deprecated(c.name + "(): Passing connection object as an argument is deprecated");
             }
-            OkPacket ok = (OkPacket) first;
-            link.affectedRows = ok.getAffectedRows();
-            link.insertId = ok.getLastInsertId();
-            reflect(object);
-            reportIndex(context, link, sql);
-            return Boolean.TRUE;
-        } catch (SQLException e) {
-            failed(object, e);
-            return Boolean.FALSE;
+            return MysqlCore.clientInfo(c.host);
+        });
+        fn(r, "mysqli_get_client_version", c -> MysqlCore.clientVersion());
+        String[] readers = {"mysqli_errno", "mysqli_error", "mysqli_sqlstate", "mysqli_error_list",
+            "mysqli_affected_rows", "mysqli_insert_id", "mysqli_field_count", "mysqli_info", "mysqli_warning_count",
+            "mysqli_get_server_info", "mysqli_get_server_version", "mysqli_get_host_info", "mysqli_get_proto_info",
+            "mysqli_thread_id"};
+        for (MysqlCore.Info info : MysqlCore.Info.values()) {
+            fn(r, readers[info.ordinal()], c -> MysqlCore.info(c.host, c.get(0), c.link(), info));
         }
     }
 
-    private static Result read(ResultSet rows) throws SQLException {
-        ResultSetMetaData meta = rows.getMetaData();
-        int columns = meta.getColumnCount();
-        Result result = new Result(columns);
-        for (int i = 0; i < columns; i++) {
-            result.names[i] = meta.getColumnLabel(i + 1);
-            result.tables[i] = meta.getTableName(i + 1);
-            result.types[i] = mysqliType(meta.getColumnType(i + 1));
-        }
-        boolean[] bytes = new boolean[columns];
-        for (int i = 0; i < columns; i++) {
-            int type = meta.getColumnType(i + 1);
-            bytes[i] = switch (type) {
-                case Types.CHAR, Types.VARCHAR, Types.LONGVARCHAR, Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR,
-                     Types.CLOB, Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> true;
-                default -> false;
-            };
-        }
-        while (rows.next()) {
-            byte[][] row = new byte[columns][];
-            for (int i = 0; i < columns; i++) {
-                // the text protocol's value as mysqlnd returns it: text as the bytes the server sent, in the
-                // session's character set (not necessarily UTF-8); a number or a date as its (ASCII) text
-                if (bytes[i]) {
-                    row[i] = rows.getBytes(i + 1);
-                } else {
-                    String text = rows.getString(i + 1);
-                    row[i] = text == null ? null : text.getBytes(StandardCharsets.UTF_8);
-                }
+    private static void registerSession(Registry r) {
+        fn(r, "mysqli_query", c -> {
+            MysqlCore.Link link = c.link();
+            byte[] sql = c.str(1);
+            long mode = c.lng(2, MysqlCore.STORE_RESULT);
+            return MysqlCore.query(c.host, c.get(0), link, sql, mode, c.name);
+        });
+        fn(r, "mysqli_real_query", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.realQuery(c.host, c.get(0), link, c.str(1), c.name);
+        });
+        fn(r, "mysqli_multi_query", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.multiQuery(c.host, c.get(0), link, c.str(1), c.name);
+        });
+        fn(r, "mysqli_store_result", c -> {
+            MysqlCore.Link link = c.link();
+            if (c.has(1)) {
+                c.lng(1);
+                c.host.deprecated("Passing the $mode parameter is deprecated since 8.4, as it has been ignored since 8.1");
             }
-            result.rows.add(row);
-        }
-        return result;
-    }
-
-    /** JDBC column types as mysqli's MYSQLI_TYPE_* codes (fetch_field()->type). */
-    private static int mysqliType(int jdbcType) {
-        return switch (jdbcType) {
-            case Types.TINYINT, Types.BOOLEAN, Types.BIT -> 1;
-            case Types.SMALLINT -> 2;
-            case Types.INTEGER -> 3;
-            case Types.FLOAT, Types.REAL -> 4;
-            case Types.DOUBLE -> 5;
-            case Types.TIMESTAMP -> 7;
-            case Types.BIGINT -> 8;
-            case Types.DATE -> 10;
-            case Types.TIME -> 11;
-            case Types.DECIMAL, Types.NUMERIC -> 246;
-            case Types.BLOB, Types.LONGVARBINARY, Types.LONGVARCHAR, Types.CLOB -> 252;
-            case Types.CHAR -> 254;
-            default -> 253;
+            return MysqlCore.storeResult(c.host, c.get(0), link, c.name);
+        });
+        fn(r, "mysqli_use_result", c -> MysqlCore.useResult(c.host, c.get(0), c.link(), c.name));
+        fn(r, "mysqli_more_results", c -> MysqlCore.moreResults(c.host, c.get(0), c.link()));
+        fn(r, "mysqli_next_result", c -> MysqlCore.nextResult(c.host, c.get(0), c.link(), c.name));
+        Body escape = c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.escape(c.host, c.get(0), link, c.str(1));
         };
+        fn(r, "mysqli_real_escape_string", escape);
+        fn(r, "mysqli_escape_string", escape);
+        fn(r, "mysqli_set_charset", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.setCharset(c.host, c.get(0), link, c.str(1), c.name);
+        });
+        fn(r, "mysqli_character_set_name", c -> MysqlCore.characterSetName(c.host, c.get(0), c.link()));
+        fn(r, "mysqli_select_db", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.selectDb(c.host, c.get(0), link, c.str(1), c.name);
+        });
+        fn(r, "mysqli_ping", c -> {
+            c.host.deprecated("Function mysqli_ping() is deprecated since 8.4, because the reconnect feature has "
+                    + "been removed in PHP 8.2 and this function is now redundant");
+            return MysqlCore.ping(c.host, c.get(0), c.link(), c.name);
+        });
+        Body options = c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.options(c.host, c.get(0), link, c.lng(1), c.get(2));
+        };
+        fn(r, "mysqli_options", options);
+        fn(r, "mysqli_set_opt", options);
+        fn(r, "mysqli_begin_transaction", c -> {
+            MysqlCore.Link link = c.link();
+            long flags = c.lng(1, 0);
+            return MysqlCore.beginTransaction(c.host, c.get(0), link, flags, c.nullableStr(2), c.name);
+        });
+        fn(r, "mysqli_commit", c -> endTransaction(c, true));
+        fn(r, "mysqli_rollback", c -> endTransaction(c, false));
+        fn(r, "mysqli_autocommit", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.autocommit(c.host, c.get(0), link, c.bool(1), c.name);
+        });
+        fn(r, "mysqli_savepoint", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.savepoint(c.host, c.get(0), link, c.str(1), false, c.name);
+        });
+        fn(r, "mysqli_release_savepoint", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlCore.savepoint(c.host, c.get(0), link, c.str(1), true, c.name);
+        });
     }
 
-    @TruffleBoundary
-    private static Object fetchField(PhpContext context, Result result) {
-        if (result.field >= result.names.length) {
-            return Boolean.FALSE;
-        }
-        int i = result.field++;
-        PhpObject field = context.getClass("stdClass").instantiate();
-        field.setProperty("name", Str.of(result.names[i]));
-        field.setProperty("orgname", Str.of(result.names[i]));
-        field.setProperty("table", Str.of(result.tables[i] == null ? "" : result.tables[i]));
-        field.setProperty("orgtable", Str.of(result.tables[i] == null ? "" : result.tables[i]));
-        field.setProperty("def", Str.EMPTY);
-        field.setProperty("db", Str.EMPTY);
-        field.setProperty("catalog", Str.of("def"));
-        long maxLength = 0;
-        for (byte[][] row : result.rows) {
-            if (row[i] != null) {
-                maxLength = Math.max(maxLength, row[i].length);
+    private static Object endTransaction(Call c, boolean commit) {
+        MysqlCore.Link link = c.link();
+        long flags = c.lng(1, 0);
+        return MysqlCore.endTransaction(c.host, c.get(0), link, commit, flags, c.nullableStr(2), c.name);
+    }
+
+    private static void registerResult(Registry r) {
+        fn(r, "mysqli_fetch_assoc", c -> MysqlResult.fetchArray(c.host, c.get(0), c.result(), MysqlResult.ASSOC, c.name));
+        fn(r, "mysqli_fetch_row", c -> MysqlResult.fetchArray(c.host, c.get(0), c.result(), MysqlResult.NUM, c.name));
+        fn(r, "mysqli_fetch_array", c -> {
+            MysqlResult.Result result = c.result();
+            return MysqlResult.fetchArray(c.host, c.get(0), result, c.lng(1, MysqlResult.BOTH), c.name);
+        });
+        fn(r, "mysqli_fetch_object", c -> {
+            MysqlResult.Result result = c.result();
+            if (c.has(1) && !Ascii.lower(new String(c.str(1), StandardCharsets.ISO_8859_1)).equals("stdclass")) {
+                // the core fills a stdClass; another class's properties and constructor are not modelled
+                throw new PhpError("Error", "mysqli_fetch_object() into a class other than stdClass is not supported");
             }
-        }
-        field.setProperty("max_length", maxLength);
-        field.setProperty("length", 0L);
-        field.setProperty("charsetnr", 255L);
-        field.setProperty("flags", 0L);
-        field.setProperty("type", (long) result.types[i]);
-        field.setProperty("decimals", 0L);
-        return field;
-    }
-
-    @TruffleBoundary
-    private static Object fetchObject(PhpContext context, Result result) {
-        if (result.position >= result.rows.size()) {
+            int constructorArguments = c.has(2) ? c.host.size(c.array(2)) : 0;
+            return MysqlResult.fetchObject(c.host, c.get(0), result, constructorArguments, c.name);
+        });
+        fn(r, "mysqli_fetch_all", c -> {
+            MysqlResult.Result result = c.result();
+            return MysqlResult.fetchAll(c.host, c.get(0), result, c.lng(1, MysqlResult.NUM), c.name);
+        });
+        fn(r, "mysqli_fetch_column", c -> {
+            MysqlResult.Result result = c.result();
+            return MysqlResult.fetchColumn(c.host, c.get(0), result, c.lng(1, 0), c.name);
+        });
+        fn(r, "mysqli_num_rows", c -> MysqlResult.numRows(c.host, c.get(0), c.result(), c.name));
+        fn(r, "mysqli_num_fields", c -> MysqlResult.numFields(c.host, c.get(0), c.result()));
+        fn(r, "mysqli_free_result", c -> {
+            MysqlResult.free(c.host, c.get(0), c.result());
             return PhpNull.NULL;
-        }
-        byte[][] row = result.rows.get(result.position++);
-        PhpObject object = context.getClass("stdClass").instantiate();
-        for (int i = 0; i < row.length; i++) {
-            object.setProperty(Str.sourceKey(result.names[i]), value(row[i]));
-        }
-        return object;
+        });
+        fn(r, "mysqli_data_seek", c -> {
+            MysqlResult.Result result = c.result();
+            return MysqlResult.dataSeek(c.host, c.get(0), result, c.lng(1), c.name);
+        });
+        fn(r, "mysqli_fetch_field", c -> MysqlResult.fetchField(c.host, c.get(0), c.result()));
+        fn(r, "mysqli_fetch_fields", c -> MysqlResult.fetchFields(c.host, c.get(0), c.result()));
+        fn(r, "mysqli_fetch_field_direct", c -> {
+            MysqlResult.Result result = c.result();
+            return MysqlResult.fetchFieldDirect(c.host, c.get(0), result, c.lng(1), c.name);
+        });
+        fn(r, "mysqli_field_seek", c -> {
+            MysqlResult.Result result = c.result();
+            return MysqlResult.fieldSeek(c.host, c.get(0), result, c.lng(1), c.name);
+        });
+        fn(r, "mysqli_field_tell", c -> MysqlResult.fieldTell(c.host, c.get(0), c.result()));
+        fn(r, "mysqli_fetch_lengths", c -> MysqlResult.fetchLengths(c.host, c.get(0), c.result()));
     }
 
-    @TruffleBoundary
-    private static Object fetchArray(Result result, long mode) {
-        if (result.position >= result.rows.size()) {
+    private static void registerStatement(Registry r) {
+        fn(r, "mysqli_prepare", c -> {
+            MysqlCore.Link link = c.link();
+            return MysqlStatement.prepare(c.host, c.get(0), link, c.str(1), c.name);
+        });
+        fn(r, "mysqli_stmt_init", c -> MysqlStatement.init(c.host, c.get(0), c.link()));
+        fn(r, "mysqli_stmt_prepare", c -> {
+            MysqlStatement.Stmt stmt = c.stmt();
+            return MysqlStatement.prepare(c.host, c.get(0), stmt, c.str(1), c.name);
+        });
+        fn(r, "mysqli_stmt_bind_param", "00*", c -> {
+            MysqlStatement.Stmt stmt = c.stmt();
+            return MysqlStatement.bindParam(c.host, c.get(0), stmt, c.str(1), c.refs(2), c.name);
+        });
+        fn(r, "mysqli_stmt_execute", MysqliFunctions::execute);
+        fn(r, "mysqli_execute", c -> {
+            c.host.deprecated("Function mysqli_execute() is deprecated since 8.5, use mysqli_stmt_execute() instead");
+            return execute(c);
+        });
+        fn(r, "mysqli_stmt_bind_result", "0*", c -> {
+            MysqlStatement.Stmt stmt = c.stmt();
+            return MysqlStatement.bindResult(c.host, c.get(0), stmt, c.refs(1));
+        });
+        fn(r, "mysqli_stmt_fetch", c -> MysqlStatement.fetch(c.host, c.get(0), c.stmt(), c.name));
+        fn(r, "mysqli_stmt_get_result", c -> MysqlStatement.getResult(c.host, c.get(0), c.stmt(), c.name));
+        fn(r, "mysqli_stmt_store_result", c -> MysqlStatement.storeResult(c.host, c.get(0), c.stmt(), c.name));
+        fn(r, "mysqli_stmt_free_result", c -> {
+            MysqlStatement.freeResult(c.host, c.get(0), c.stmt());
             return PhpNull.NULL;
-        }
-        byte[][] row = result.rows.get(result.position++);
-        PhpArray array = new PhpArray();
-        for (int i = 0; i < row.length; i++) {
-            Object value = value(row[i]);
-            if ((mode & NUM) != 0) {
-                array.put((long) i, value);
-            }
-            if ((mode & ASSOC) != 0) {
-                array.put(ArrayKey.of(Str.of(result.names[i])), value);
-            }
-        }
-        return array;
-    }
-
-    private static Object value(byte[] bytes) {
-        return bytes == null ? PhpNull.NULL : Str.of(bytes);
-    }
-
-    /**
-     * COM_QUERY with the query's own bytes, as mysqlnd sends them: in a session of another character set (latin1)
-     * they need not be UTF-8, which the driver's QueryPacket (a Java string, UTF-8 encoded) can't carry. Encoded
-     * as QueryPacket.encode does it.
-     */
-    private record RawQuery(byte[] sql) implements ClientMessage {
-        @Override
-        public int encode(Writer writer, Context context) throws java.io.IOException {
-            writer.initPacket();
-            writer.writeByte(0x03);
-            writer.writeBytes(sql);
-            writer.flush();
-            return 1;
-        }
-
-        @Override
-        public String description() {
-            return new String(sql, StandardCharsets.UTF_8);
+        });
+        fn(r, "mysqli_stmt_close", c -> MysqlStatement.close(c.host, c.get(0), c.stmt()));
+        fn(r, "mysqli_stmt_reset", c -> MysqlStatement.reset(c.host, c.get(0), c.stmt()));
+        fn(r, "mysqli_stmt_data_seek", c -> {
+            MysqlStatement.Stmt stmt = c.stmt();
+            MysqlStatement.dataSeek(c.host, c.get(0), stmt, c.lng(1), c.name);
+            return PhpNull.NULL;
+        });
+        fn(r, "mysqli_stmt_result_metadata", c -> MysqlStatement.resultMetadata(c.host, c.get(0), c.stmt(), c.name));
+        fn(r, "mysqli_stmt_send_long_data", c -> {
+            MysqlStatement.Stmt stmt = c.stmt();
+            long param = c.lng(1);
+            return MysqlStatement.sendLongData(c.host, c.get(0), stmt, param, c.str(2), c.name);
+        });
+        String[] readers = {"mysqli_stmt_errno", "mysqli_stmt_error", "mysqli_stmt_error_list",
+            "mysqli_stmt_sqlstate", "mysqli_stmt_affected_rows", "mysqli_stmt_insert_id", "mysqli_stmt_num_rows",
+            "mysqli_stmt_param_count", "mysqli_stmt_field_count"};
+        for (MysqlStatement.Info info : MysqlStatement.Info.values()) {
+            fn(r, readers[info.ordinal()], c -> MysqlStatement.info(c.host, c.get(0), c.stmt(), info));
         }
     }
 
-    private static org.mariadb.jdbc.Connection driver(Link link) {
-        try {
-            return link.connection.unwrap(org.mariadb.jdbc.Connection.class);
-        } catch (SQLException e) {
-            throw new IllegalStateException(e);
+    private static Object execute(Call c) {
+        MysqlStatement.Stmt stmt = c.stmt();
+        Object params = null;
+        if (c.has(1) && c.get(1) != PhpNull.NULL) {
+            params = c.array(1);
         }
-    }
-
-    /**
-     * mysqli_real_escape_string as mysqlnd does it: for the connection's charset (the last mysqli_set_charset), and,
-     * when the server reports NO_BACKSLASH_ESCAPES in its sql_mode, by doubling quotes instead of backslashes.
-     */
-    @TruffleBoundary
-    private static TruffleString escape(PhpObject object, byte[] input) {
-        Link link = state(object);
-        MysqlCharsets.Encoding charset = MysqlCharsets.find(link.charset);
-        boolean noBackslashEscapes = link.connection != null
-                && (driver(link).getContext().getServerStatus() & ServerStatus.NO_BACKSLASH_ESCAPES) != 0;
-        return Str.of(noBackslashEscapes ? MysqlCharsets.escapeQuotes(charset, input)
-                : MysqlCharsets.escapeSlashes(charset, input));
+        return MysqlStatement.execute(c.host, c.get(0), stmt, params, c.name);
     }
 }

@@ -15,7 +15,8 @@ public abstract class B1Callable {
     public B1Callable[] siblings;
     public java.util.Map<Integer,B1RequestContext.ClassDef> statementClasses = java.util.Map.of();
     public String display;
-    /** Generated callables take ownership of arguments a moving caller passes (see B1RequestContext.moved). */
+    /** Generated callables and builtins take ownership of arguments a moving caller passes (see
+     * B1RequestContext.moved); a call site php-src compiles frameless does not hand them to a builtin. */
     public boolean consumes;
 
     @HotPath
@@ -65,6 +66,11 @@ public abstract class B1Callable {
         return ctx.error("Error","Named parameter $" + key + " overwrites previous argument");
     }
     private Object namedMany(B1RequestContext ctx,B1Object self,B1Array args,int start,int count) {
+        return invoke(ctx,self,namedArguments(ctx,args,start,count));
+    }
+    /** The positional arguments of an array's range whose string keys name parameters (OMITTED: skipped), with
+     * named()'s errors and by-reference warnings. */
+    final Object[] namedArguments(B1RequestContext ctx,B1Array args,int start,int count) {
         Object[] values = new Object[Math.max(arity(),count)];
         java.util.Arrays.fill(values,OMITTED);
         int highest = 0;
@@ -78,7 +84,7 @@ public abstract class B1Callable {
             values[pos] = forwarded(ctx,args,start+i,pos);
             highest = Math.max(highest,pos+1);
         }
-        return invoke(ctx,self,java.util.Arrays.copyOf(values,highest));
+        return java.util.Arrays.copyOf(values,highest);
     }
     final Object forwarded(B1RequestContext ctx,B1Array args,int offset,int param) {
         if (byRef(param)) {

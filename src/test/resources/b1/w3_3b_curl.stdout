@@ -1,0 +1,152 @@
+-- lifecycle
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+new CurlHandle: Error: Cannot directly construct CurlHandle, use curl_init() instead
+new CurlMultiHandle: Error: Cannot directly construct CurlMultiHandle, use curl_multi_init() instead
+new CurlShareHandle: Error: Cannot directly construct CurlShareHandle, use curl_share_init() instead
+curl_init(int): '12'
+curl_init(object): 'http://127.0.0.1:1/from-object'
+curl_init(null): ''
+curl_init(array): TypeError: curl_init(): Argument #1 ($url) must be of type ?string, array given
+curl_errno(string): TypeError: curl_errno(): Argument #1 ($handle) must be of type CurlHandle, string given
+
+Deprecated: Function curl_close() is deprecated since 8.5, as it has no effect since PHP 8.0 in /fixtures/w3_3b_curl.php on line 39
+curl_close: NULL
+int(0)
+string(0) ""
+-- setopt
+URL: true
+string(20) "http://127.0.0.1:1/a"
+RETURNTRANSFER: true
+TIMEOUT string: true
+FOLLOWLOCATION: true
+HTTPHEADER: true
+HTTPHEADER string: TypeError: curl_setopt(): The CURLOPT_HTTPHEADER option must have an array value
+USERAGENT: true
+USERAGENT null: true
+ENCODING null: true
+
+Warning: Array to string conversion in /fixtures/w3_3b_curl.php on line 53
+URL array: true
+URL nul: ValueError: curl_setopt(): cURL option must not contain any null bytes
+POSTFIELDS string: true
+POSTFIELDS array: true
+POSTFIELDS empty: true
+POSTFIELDS string file: true
+unknown option: ValueError: curl_setopt(): Argument #2 ($option) is not a valid cURL option
+option string: TypeError: curl_setopt(): Argument #2 ($option) must be of type int, string given
+SAFE_UPLOAD false: ValueError: curl_setopt(): Disabling safe uploads is no longer supported
+SAFE_UPLOAD true: true
+
+Notice: curl_setopt(): CURLOPT_SSL_VERIFYHOST no longer accepts the value 1, value 2 will be used instead in /fixtures/w3_3b_curl.php on line 63
+SSL_VERIFYHOST 1: true
+SSL_VERIFYHOST 2: true
+FILE string: TypeError: curl_setopt(): supplied argument is not a valid File-Handle resource
+FILE null: true
+SHARE string: true
+setopt_array: true
+string(20) "http://127.0.0.1:1/b"
+setopt_array string key: ValueError: curl_setopt_array(): Argument #2 ($options) contains an invalid cURL option
+setopt_array unknown: ValueError: curl_setopt_array(): Argument #2 ($options) must contain only valid cURL options
+string(20) "http://127.0.0.1:1/b"
+setopt_array stops at false: true
+setopt_array not array: TypeError: curl_setopt_array(): Argument #2 ($options) must be of type array, string given
+-- callbacks checked when set
+WRITEFUNCTION missing: TypeError: curl_setopt(): Argument #3 ($value) must be a valid callback for option CURLOPT_WRITEFUNCTION, function "no_such_function" not found or invalid function name
+WRITEFUNCTION int: TypeError: curl_setopt(): Argument #3 ($value) must be a valid callback for option CURLOPT_WRITEFUNCTION, no array or string given
+HEADERFUNCTION method: TypeError: curl_setopt(): Argument #3 ($value) must be a valid callback for option CURLOPT_HEADERFUNCTION, class Writer does not have a method "nope"
+[probe destructed]
+PROGRESSFUNCTION array: TypeError: curl_setopt(): Argument #3 ($value) must be a valid callback for option CURLOPT_PROGRESSFUNCTION, array callback must have exactly two members
+XFERINFOFUNCTION class: TypeError: curl_setopt(): Argument #3 ($value) must be a valid callback for option CURLOPT_XFERINFOFUNCTION, class "NoSuchClass" not found
+READFUNCTION closure: true
+WRITEFUNCTION builtin: true
+WRITEFUNCTION null: true
+setopt_array callback: TypeError: curl_setopt_array(): Argument #2 ($options) must be a valid callback for option CURLOPT_HEADERFUNCTION, function "no_such_function" not found or invalid function name
+-- getinfo
+url => 'http://127.0.0.1:1/fresh'
+content_type => NULL
+http_code => 0
+header_size => 0
+request_size => 0
+filetime => -1
+ssl_verify_result => 0
+redirect_count => 0
+total_time => 0.0
+namelookup_time => 0.0
+connect_time => 0.0
+pretransfer_time => 0.0
+size_upload => 0.0
+size_download => 0.0
+speed_download => 0.0
+speed_upload => 0.0
+download_content_length => -1.0
+upload_content_length => -1.0
+starttransfer_time => 0.0
+redirect_time => 0.0
+redirect_url => ''
+primary_ip => ''
+certinfo => array (
+)
+primary_port => -1
+local_ip => ''
+local_port => -1
+bool(false)
+int(0)
+bool(false)
+bool(false)
+bool(false)
+int(0)
+float(0)
+getinfo null: true
+getinfo unknown: false
+-- errors
+bool(false)
+int(3)
+bool(false)
+int(1)
+bool(false)
+int(7)
+bool(true)
+int(0)
+string(25) "http://127.0.0.1:1/closed"
+int(7)
+bool(true)
+0: No error
+1: Unsupported protocol
+3: URL using bad/illegal format or missing URL
+6: Could not resolve hostname
+7: Could not connect to server
+28: Timeout was reached
+-1: Unknown error
+9999: Unknown error
+multi 0: No error
+multi 1: Invalid multi handle
+multi 2: Invalid easy handle
+multi 3: Out of memory
+multi 4: Internal error
+share 0: No error
+share 1: Unknown share option
+share 2: Share currently in use
+share 3: Invalid share handle
+-- escape
+string(27) "a%20b%26c%2Fd%3Fe%3Df%C3%A9"
+string(13) "a b&c/d?e=fé"
+string(0) ""
+string(5) "%zzA+"
+string(7) "%00~-._"
+escape object: 'http%3A%2F%2F127.0.0.1%3A1%2Ffrom-object'
+escape array: TypeError: curl_escape(): Argument #2 ($string) must be of type string, array given
+-- pause and upkeep
+bool(true)
+-- copy
+string(24) "http://127.0.0.1:1/fresh"
+string(4) "kept"
+string(22) "http://127.0.0.1:1/dup"
+string(24) "http://127.0.0.1:1/fresh"
+copy string: TypeError: curl_copy_handle(): Argument #1 ($handle) must be of type CurlHandle, string given
+setopt multi: TypeError: curl_setopt(): Argument #1 ($handle) must be of type CurlHandle, CurlMultiHandle given
+-- end
+done

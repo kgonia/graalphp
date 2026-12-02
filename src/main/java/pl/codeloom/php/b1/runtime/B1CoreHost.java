@@ -2,7 +2,9 @@ package pl.codeloom.php.b1.runtime;
 
 import pl.codeloom.php.core.CoreState;
 import pl.codeloom.php.core.CoreValues;
+import pl.codeloom.php.core.PhpFileSystem;
 import pl.codeloom.php.core.PhpHost;
+import pl.codeloom.php.core.PhpResource;
 
 /**
  * B1's side of the shared builtin core's seam ({@link PhpHost}): B1Bytes (or Java String) strings, Java null,
@@ -52,6 +54,11 @@ public final class B1CoreHost implements PhpHost {
     @Override public Object retained(Object borrowed) { return B1Object.retain(borrowed); }
     @Override public void release(Object owned) { B1Object.release(ctx, owned); }
     @Override public Throwable released(Object owned, Throwable pending) { return B1Thrown.released(ctx, owned, pending); }
+    @Override public Throwable chained(Throwable next, Throwable previous) { return B1Thrown.chain(ctx, next, previous); }
+    @Override public void exceptionPending(boolean pending) { ctx.builtinState().pendingExceptions += pending ? 1 : -1; }
+    @Override public Throwable cleared(Throwable thrown) {
+        return thrown instanceof B1Thrown php ? B1Thrown.released(ctx, php.exception, null) : thrown;
+    }
     @Override public void copyElement(Object target, Object key, Object source, int position) {
         ((B1Array) target).put(ctx, key, ((B1Array) source).rawAt(position));
     }
@@ -103,7 +110,17 @@ public final class B1CoreHost implements PhpHost {
         }
         return (Double) ctx.convert(value, "float");
     }
-    @Override public byte[] toBytes(Object value) { return ctx.stringBytes(value); }
+    @Override public byte[] toBytes(Object value) {
+        // a destructor's pending throw: zend_call_function runs no __toString, the conversion ends the builtin
+        if (value instanceof B1Object) ctx.raisePending();
+        return ctx.stringBytes(value);
+    }
+    @Override public void argumentConverted(Object object, String function, int argNumber) {
+        ctx.argumentConverted(function, argNumber - 1, object);
+    }
+    @Override public boolean exceptionPending() {
+        return (ctx.argFrame != null && ctx.argFrame.pending() != null) || ctx.builtinState().pendingExceptions > 0;
+    }
     @Override public boolean strictTypes() { return ctx.strict(); }
     @Override public int compare(Object a, Object b) { return ctx.order(a, b); }
     @Override public boolean looseEquals(Object a, Object b) { return ctx.looseEquals(a, b); }
@@ -119,6 +136,291 @@ public final class B1CoreHost implements PhpHost {
         B1Thrown thrown = ctx.error(phpClass, message);
         thrown.exception.write(ctx, "code", code);
         return thrown;
+    }
+    @Override public RuntimeException error(String phpClass, byte[] message) {
+        B1Thrown thrown = ctx.error(phpClass, "");
+        thrown.exception.write(ctx, "message", B1Bytes.of(message));
+        return thrown;
+    }
+
+    // ------------------------------------------------------------------ internal objects and resources
+
+    @Override public Object newInternalObject(String className, Object internal) { return ctx.allocateInternal(className, internal); }
+    @Override public Object internal(Object value) { return value instanceof B1InternalObject obj ? obj.internal() : null; }
+    @Override public PhpResource newResource(String type, Object handle) {
+        return new PhpResource(ctx.builtins().nextResourceId++, type, handle);
+    }
+
+    @Override public String ini(String name) { return ctx.iniValue(name); }
+
+    // ------------------------------------------------------------------ W3-3b extension seams (keep the markers)
+
+    // W3-3b serialize
+
+    /** serialize()'s view of Closure: a class B1 knows without a definition (its objects are B1Closures). */
+    private static final Object CLOSURE_CLASS = new Object();
+
+    @Override public Object rawAt(Object array, int position) { return ((B1Array) array).rawAt(position); }
+    @Override public boolean isReference(Object value) { return value instanceof B1Ref; }
+    /** A slot's box is a reference once something else binds it too; a frozen literal array is always shared. */
+    @Override public boolean isShared(Object value) {
+        if (value instanceof B1Ref ref) return ref.reference() && ref.shared();
+        if (value instanceof B1Array array) return array.frozen() || array.gcCount() > 1;
+        if (value instanceof B1Object obj) return obj.gcCount() > 1;
+        return value instanceof B1Closure closure && closure.gcCount() > 1;
+    }
+    @Override public void hold(Object value) { B1Object.retain(value); }
+    @Override public Throwable unheld(Object value, Throwable pending) { return B1Thrown.released(ctx, value, pending); }
+    @Override public Object newReference(Object owned) {
+        B1Ref ref = new B1Ref();
+        ref.adopt(owned);
+        ref.markReference(ctx);
+        return ref;
+    }
+    @Override public Object classOf(Object object) { return object instanceof B1Object obj ? obj.definition() : null; }
+    /**
+     * A declared class, or Closure; B1 registers no autoloaders yet (spl_autoload_register is W3-4), so a lookup
+     * that autoloads finds what is declared. A built-in class of the reference PHP that B1 doesn't define declines.
+     */
+    @Override public Object findClass(String name, boolean autoload) {
+        String lower = ctx.folded(name);
+        B1RequestContext.ClassDef def = ctx.classDefinition(lower);
+        if (def != null) return def;
+        if (lower.equals("closure")) return CLOSURE_CLASS;
+        if (B1SerializeBuiltins.builtinClass(lower)) throw ctx.unsupported("unserialize() of the built-in class " + name);
+        return null;
+    }
+    @Override public String classNameOf(Object cls) {
+        return cls == CLOSURE_CLASS ? "Closure" : ((B1RequestContext.ClassDef) cls).name();
+    }
+    /**
+     * User classes, stdClass and __PHP_Incomplete_Class; Closure, Generator and Fiber refuse serialization. B1's
+     * exception classes (whose properties aren't php-src's) and the extensions' internal classes decline.
+     */
+    @Override public int serialFlags(Object cls) {
+        if (cls == CLOSURE_CLASS) return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
+        B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
+        String lower = ctx.folded(def.name());
+        if (lower.equals("generator") || lower.equals("fiber")) return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
+        boolean incomplete = lower.equals("__php_incomplete_class");
+        if (def.declaration() == null && !incomplete && !lower.equals("stdclass"))
+            throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");
+        int flags = incomplete ? pl.codeloom.php.core.SerializeCore.CLASS_INCOMPLETE : 0;
+        if (def.declaration() == null || def.allowDynamicProperties()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
+        if (def.methods().containsKey("__serialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE;
+        if (def.methods().containsKey("__unserialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;
+        if (def.methods().containsKey("__sleep")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SLEEP;
+        if (def.methods().containsKey("__wakeup")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_WAKEUP;
+        if (def.interfaces().contains("serializable")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZABLE;
+        return flags;
+    }
+    /**
+     * The class definition unserialize()'s incomplete objects carry: __PHP_Incomplete_Class without the constructor
+     * that declines {@code new}, so a call of any method, __construct() too, finds none and meets the incomplete
+     * handler (php-src's get_method throws before the arguments are evaluated).
+     */
+    private B1RequestContext.ClassDef incompleteObjects;
+    private B1RequestContext.ClassDef incompleteObjects() {
+        if (incompleteObjects == null) incompleteObjects = new B1RequestContext.ClassDef(
+                pl.codeloom.php.core.SerializeCore.INCOMPLETE_CLASS, java.util.List.of(), java.util.Map.of());
+        return incompleteObjects;
+    }
+    @Override public Object instantiate(Object cls) {
+        B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
+        String lower = ctx.folded(def.name());
+        if (lower.equals("__php_incomplete_class")) return new B1IncompleteObject(ctx, ctx.acquireObjectId(), lower, incompleteObjects());
+        B1Object obj = ctx.allocate(lower, def.name());
+        obj.constructing = false;
+        return obj;
+    }
+    @Override public boolean declaresProperties(Object cls) {
+        return cls != CLOSURE_CLASS && !((B1RequestContext.ClassDef) cls).properties().isEmpty();
+    }
+    /** B1 has no inheritance: a property's key is its class's mangling; a static one's name declines. */
+    @Override public String declaredKey(Object cls, String name) {
+        if (cls == CLOSURE_CLASS) return null;
+        B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
+        String property = new String(name.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), java.nio.charset.StandardCharsets.UTF_8);
+        B1RequestContext.Property declared = def.properties().get(property);
+        if (declared == null) return null;
+        if (declared.isStatic()) throw ctx.unsupported("unserialize() of a static property's name");
+        int visibility = def.visibility().getOrDefault(property, 1);
+        return visibility == 1 ? name : visibility == 2 ? "\0*\0" + name : "\0" + new String(
+                def.name().getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
+    }
+    /** B1 has no property hooks. */
+    @Override public String virtualProperty(Object cls, String name) { return null; }
+    /** B1 has no enums (an enum is declined where it is declared, a built-in one where it is looked up). */
+    @Override public Object enumCase(Object cls, String name) { throw ctx.unsupported("enum cases"); }
+    @Override public Object[] serialProperties(Object object) {
+        return object instanceof B1Object obj ? obj.propertyTable() : new Object[0];
+    }
+    @Override public int propertySlot(Object object, String key) { return ((B1Object) object).serialSlot(key); }
+    @Override public Object slotValue(Object container, Object key) {
+        if (container instanceof B1Array array) {
+            Object value = array.getOrMissing(ctx.arrayKey(key));
+            return value == B1Array.MISSING ? MISSING : value;
+        }
+        return ((B1Object) container).serialValue((String) key);
+    }
+    /** An array's element is replaced, not written through (putInit); a value it held that counts is the caller's. */
+    @Override public Object replaceSlot(Object container, Object key, Object value) {
+        if (container instanceof B1Array array) {
+            Object canonical = ctx.arrayKey(key);
+            if (!array.contains(canonical)) {
+                array.put(ctx, canonical, value);
+                return MISSING;
+            }
+            Object old = array.getOrMissing(canonical);
+            Object displaced = old == null || old instanceof Long || old instanceof B1Bytes || old instanceof Boolean
+                    || old instanceof Double || old instanceof String ? MISSING : B1Object.retain(old);
+            array.putInit(ctx, canonical, value);
+            return displaced;
+        }
+        return ((B1Object) container).serialReplace(ctx, (String) key, value);
+    }
+    @Override public Object slotReference(Object container, Object key) {
+        if (container instanceof B1Array array) {
+            B1Ref ref = array.reference(ctx, ctx.arrayKey(key));
+            ref.markReference(ctx);
+            return ref;
+        }
+        return ((B1Object) container).serialReference(ctx, (String) key);
+    }
+    @Override public Object callMagic(Object object, String name, Object... arguments) {
+        B1Object obj = (B1Object) object;
+        B1Callable fn = obj.method(ctx, ctx.folded(name));
+        if (fn == null) throw obj.undefinedMethod(ctx, name);
+        return ctx.callInternal(fn, obj, arguments);
+    }
+    /** B1's callables by name are functions: a "Class::method" string declines. */
+    @Override public String uncallableReason(Object callable) {
+        if (ctx.isCallable(callable)) return null;
+        String name = ctx.string(callable);
+        if (name.indexOf("::") > 0) throw ctx.unsupported("a \"Class::method\" callback name");
+        return "function \"" + name + "\" not found or invalid function name";
+    }
+    @Override public void suppressDestructor(Object object) {
+        if (object instanceof B1Object obj) obj.suppressDestructor(ctx);
+    }
+
+    // W3-3b date
+
+    // W3-3b files
+    @Override public PhpFileSystem files() { return ctx.builtins().files; }
+    @Override public void writeOutput(byte[] bytes) { ctx.echo(B1Bytes.wrap(bytes)); }
+    /** php-cli's fd 1 is the SAPI's output (past the buffers, after what echo wrote); fd 2 the process's stderr. */
+    @Override public boolean writeStandard(int fd, byte[] bytes, int offset, int length) {
+        try {
+            if (fd == 1) ctx.write(java.util.Arrays.copyOfRange(bytes, offset, offset + length));
+            else {
+                System.err.write(bytes, offset, length);
+                System.err.flush();
+            }
+            return true;
+        } catch (java.io.UncheckedIOException e) { return false; }
+    }
+    @Override public int readStandardInput(byte[] into, int offset, int length) {
+        try { return Math.max(System.in.read(into, offset, length), 0); }
+        catch (java.io.IOException e) { return -1; }
+    }
+    /** The CLI has no request body. */
+    @Override public byte[] requestBody() { return new byte[0]; }
+    /** LC_CTYPE as setlocale() left it: php-cli starts in C.UTF-8, and only "C" is single-byte. */
+    @Override public boolean multibyteCtype() { return !state.system.locale(0).equals("C"); }
+    @Override public void await(Object monitor) {
+        try { monitor.wait(); }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw ctx.unsupported("an interrupted flock() wait");
+        }
+    }
+    @Override public void unmodeled(String what) { throw ctx.unsupported(what); }
+
+    // W3-3b mysqli
+    @Override public RuntimeException mysqliException(String message, long code, String sqlState) {
+        B1Thrown thrown = ctx.error("mysqli_sql_exception", message);
+        thrown.exception.write(ctx, "code", code);
+        thrown.exception.write(ctx, "sqlstate", B1Bytes.ofUtf8(sqlState));
+        return thrown;
+    }
+
+    // W3-3b curl
+
+    /** Upcall stubs bound to the request's own state: no registry, nothing static (B1-04). */
+    @Override public pl.codeloom.php.core.CurlState.Stubs curlStubs(pl.codeloom.php.core.CurlState curl) {
+        return pl.codeloom.php.core.CurlUpcalls.bound(curl);
+    }
+    /** A handle's native part is freed at its object's last release (B1InternalObject closes the internal). */
+    @Override public void curlTrack(Object internal, Runnable unreachable) { }
+    @Override public Object curlCallable(Object value) { return B1CurlBuiltins.callable(ctx, value); }
+    @Override public Object curlCall(Object call, Object... arguments) {
+        return ((B1Module.Checked) call).call(ctx, arguments);
+    }
+    @Override public void curlOutput(byte[] bytes) { ctx.echo(B1Bytes.wrap(bytes)); }
+    /** A stream resource of the request (CURLOPT_FILE and its kin) through the shared stream layer. */
+    @Override public pl.codeloom.php.core.CurlStream curlStream(PhpResource resource) {
+        if (resource.getHandle() instanceof pl.codeloom.php.core.CurlStream stream) return stream;
+        if (resource.getHandle() instanceof pl.codeloom.php.core.PhpStream stream) return new B1CurlStream(stream);
+        return null;
+    }
+    /** A CURLFile part's file: php_stream_open_wrapper(name, "rb") of the shared stream layer, quietly. */
+    @Override public pl.codeloom.php.core.CurlStream curlOpen(byte[] filename) {
+        pl.codeloom.php.core.PhpStream opened = pl.codeloom.php.core.CurlPhpStream.openPart(this, filename);
+        return opened == null ? null : new B1CurlStream(opened);
+    }
+    /**
+     * A stream as ext/curl uses it on B1. CURLOPT_STDERR's FILE* over a PHP stream (fopencookie, whose cookie
+     * functions would be a process-wide upcall registry) is declined.
+     */
+    private final class B1CurlStream extends pl.codeloom.php.core.CurlPhpStream {
+        B1CurlStream(pl.codeloom.php.core.PhpStream stream) { super(B1CoreHost.this, stream); }
+        @Override public Stdio stdio() { throw ctx.unsupported("CURLOPT_STDERR (a FILE* over a PHP stream)"); }
+    }
+    @Override public boolean curlAllowedPath(byte[] path, String function) {
+        if (ctx.iniValue("open_basedir").isEmpty()) return true;
+        throw ctx.unsupported(function + "() under open_basedir");
+    }
+    @Override public Object curlProperty(Object object, String name) {
+        return object instanceof B1Object obj ? obj.read(name) : null;
+    }
+
+    // W3-3b misc
+
+    /** B1 has no inheritance: a protected or private property is accessible from its own class's scope only. */
+    @Override public Object[] accessibleProperties(Object object) {
+        if (!(object instanceof B1Object obj)) return new Object[0];
+        Object[] table = obj.propertyTable();
+        boolean inScope = obj.type.equals(ctx.scope());
+        int n = 0;
+        for (int i = 0; i < table.length; i += 2) {
+            String name = (String) table[i];
+            if (name.startsWith("\0")) {
+                if (!inScope) continue;
+                name = name.substring(name.indexOf('\0', 1) + 1);
+            }
+            table[n++] = name;
+            table[n++] = table[i + 1];
+        }
+        return n == table.length ? table : java.util.Arrays.copyOf(table, n);
+    }
+    @Override public Throwable assigned(Object reference, Object owned, Throwable pending) {
+        try { B1Module.assign(ctx, reference, owned); }
+        catch (Throwable ex) { return B1Thrown.chain(ctx, ex, pending); }
+        return pending;
+    }
+
+    // W3-3b random
+    /** B1 reads the process's environment (it has no putenv()). */
+    @Override public java.util.Map<String, String> environment() { return System.getenv(); }
+    /** php-cli without a php.ini, as the reference image runs it: no directive is configured. */
+    @Override public String configuration(String name) { return null; }
+    /** B1 stops on an engine constant it doesn't model (defined()). */
+    @Override public byte[] constantString(String name) {
+        if (!ctx.defined(name)) return null;
+        Object value = ctx.constantByName(name);
+        try { return ctx.stringBytes(value); }
+        finally { B1Object.release(ctx, value); }
     }
 
     @Override public CoreState state() { return state; }

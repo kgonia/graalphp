@@ -1,6 +1,7 @@
 package pl.codeloom.php.builtins;
 
 import pl.codeloom.php.core.EncodingCore;
+import pl.codeloom.php.core.RandomCore;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -16,7 +17,6 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.zip.CRC32;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -59,13 +59,25 @@ final class EncodingFunctions {
             }
             return toBase(CoreFunctions.baseToNumber(context, number, (int) from), (int) to);
         });
-        r.fn("random_bytes", a -> {
-            byte[] bytes = new byte[(int) Args.lng(a, 0, 0)];
-            RANDOM.nextBytes(bytes);
-            return Str.of(bytes);
+        // ext/random's CSPRNG functions and uniqid(): the shared core's RandomCore
+        r.fn("random_bytes", (context, a) -> {
+            Args.arity(a, "random_bytes", 1, 1);
+            return Str.of(RandomCore.randomBytes(TruffleCoreHost.of(context),
+                    Args.integer(context, a, 0, "random_bytes", "length", "int")));
         });
-        r.fn("random_int", a -> randomInt(Args.lng(a, 0, 0), Args.lng(a, 1, 0)));
-        r.fn("uniqid", a -> uniqid(Str.java(Args.str(a, 0, Str.EMPTY)), Args.bool(a, 1, false)));
+        r.fn("random_int", (context, a) -> {
+            Args.arity(a, "random_int", 2, 2);
+            long min = Args.integer(context, a, 0, "random_int", "min", "int");
+            long max = Args.integer(context, a, 1, "random_int", "max", "int");
+            return RandomCore.randomInt(TruffleCoreHost.of(context), min, max);
+        });
+        r.fn("uniqid", (context, a) -> {
+            Args.arity(a, "uniqid", 0, 2);
+            byte[] prefix = Args.has(a, 0) ? Str.bytes(Args.string(context, a, 0, "uniqid", "prefix", false))
+                    : new byte[0];
+            boolean entropy = Args.has(a, 1) && Args.bool(context, a, 1, "uniqid", "more_entropy");
+            return Str.of(RandomCore.uniqid(TruffleCoreHost.of(context), prefix, entropy));
+        });
         r.fn("hash", a -> hash(Str.java(Args.str(a, 0)), Str.bytes(Args.str(a, 1)), Args.bool(a, 2, false)));
         r.fn("hash_hmac", a -> hmac(Str.java(Args.str(a, 0)), Str.bytes(Args.str(a, 1)), Str.bytes(Args.str(a, 2)),
                 Args.bool(a, 3, false)));
@@ -93,29 +105,6 @@ final class EncodingFunctions {
     @TruffleBoundary
     private static TruffleString toBase(Object number, int base) {
         return Str.of(EncodingCore.toBase(TruffleCoreHost.AMBIENT, number, base));
-    }
-
-    @TruffleBoundary
-    private static long randomInt(long min, long max) {
-        if (min > max) {
-            throw new PhpError("ValueError", "random_int(): Argument #1 ($min) must be less than or equal to "
-                    + "argument #2 ($max)");
-        }
-        // bounded draws are uniform (RandomGenerator.nextLong(origin, bound)); max + 1 may overflow
-        if (max < Long.MAX_VALUE) {
-            return RANDOM.nextLong(min, max + 1);
-        }
-        return min == Long.MIN_VALUE ? RANDOM.nextLong() : RANDOM.nextLong(min - 1, max) + 1;
-    }
-
-    @TruffleBoundary
-    private static TruffleString uniqid(String prefix, boolean moreEntropy) {
-        long micros = pl.codeloom.php.runtime.WallClock.uniqidMicros();
-        String id = prefix + String.format("%08x%05x", micros / 1_000_000, micros % 1_000_000);
-        if (moreEntropy) {
-            id += String.format(Locale.ROOT, ".%08d", RANDOM.nextInt(100_000_000));
-        }
-        return Str.of(id);
     }
 
     @TruffleBoundary

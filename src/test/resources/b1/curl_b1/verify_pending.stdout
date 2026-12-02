@@ -1,0 +1,43 @@
+-- curl_exec
+bool(true)
+bool(true)
+
+Warning: curl_exec(): CURLOPT_WRITEHEADER resource has gone away, resetting to default in /fixtures/verify_pending.php on line 31
+
+Warning: curl_exec(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/verify_pending.php on line 31
+BODY
+|caught: handler
+string(5) "unset"
+int(1)
+int(0)
+-- curl_multi_add_handle
+
+Warning: curl_multi_add_handle(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/verify_pending.php on line 49
+|caught: handler
+string(5) "unset"
+int(1)
+-- curl_multi_exec
+
+Warning: curl_multi_exec(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/verify_pending.php on line 75
+
+Warning: curl_multi_exec(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/verify_pending.php on line 75
+BODY
+BODY
+|caught: handler
+bool(true)
+-- curl_multi_close
+
+Warning: curl_multi_close(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/verify_pending.php on line 94
+
+Warning: curl_multi_close(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/verify_pending.php on line 94
+|caught: handler
+int(0)
+-- curl_multi_exec, a handler drops a handle
+
+Warning: curl_multi_exec(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/verify_pending.php on line 123
+BODY
+
+|exec: 0
+int(1)
+NULL
+done

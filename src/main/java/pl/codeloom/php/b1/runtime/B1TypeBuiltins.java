@@ -47,7 +47,7 @@ final class B1TypeBuiltins extends B1Module {
             case IS_SCALAR -> a instanceof Long || a instanceof Double || a instanceof Boolean || a instanceof B1Bytes || a instanceof String;
             case IS_ITERABLE -> a instanceof B1Array || a instanceof B1Generator || a instanceof B1Object obj && ctx.instanceOf(obj, "traversable");
             case IS_COUNTABLE -> a instanceof B1Array || a instanceof B1Object obj && ctx.instanceOf(obj, "countable");
-            case IS_RESOURCE -> Boolean.FALSE;
+            case IS_RESOURCE -> a instanceof pl.codeloom.php.core.PhpResource r && !r.isClosed();
             case GETTYPE -> ascii(switch (a) {
                 case null -> "NULL";
                 case Boolean flag -> "boolean";
@@ -56,6 +56,7 @@ final class B1TypeBuiltins extends B1Module {
                 case B1Array array -> "array";
                 case B1Object obj -> "object";
                 case B1Closure closure -> "object";
+                case pl.codeloom.php.core.PhpResource r -> B1Resources.typeName(r);
                 default -> "string";
             });
             case GET_DEBUG_TYPE -> ascii(switch (a) {
@@ -66,6 +67,7 @@ final class B1TypeBuiltins extends B1Module {
                 case B1Array array -> "array";
                 case B1Object obj -> ctx.typeName(obj);
                 case B1Closure closure -> "Closure";
+                case pl.codeloom.php.core.PhpResource r -> B1Resources.debugType(r);
                 default -> "string";
             });
             case INTVAL -> ctx.castLong(a);

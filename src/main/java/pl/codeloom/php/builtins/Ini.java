@@ -47,6 +47,7 @@ public final class Ini {
     private static Map<String, Directive> directives() {
         Map<String, Directive> directives = new TreeMap<>();
         directives.put("allow_url_fopen", new Directive("1", SYSTEM));
+        directives.put("arg_separator.input", new Directive("&", SYSTEM | PERDIR));
         directives.put("arg_separator.output", new Directive("&", ALL));
         directives.put("default_mimetype", new Directive("text/html", ALL));
         directives.put("default_socket_timeout", new Directive("60", ALL, "standard"));
@@ -79,6 +80,7 @@ public final class Ini {
         directives.put("max_execution_time", new Directive("30", ALL));
         directives.put("max_file_uploads", new Directive("20", SYSTEM | PERDIR));
         directives.put("max_input_time", new Directive("-1", SYSTEM | PERDIR));
+        directives.put("max_input_nesting_level", new Directive("64", SYSTEM | PERDIR));
         directives.put("max_input_vars", new Directive("1000", SYSTEM | PERDIR));
         directives.put("memory_limit", new Directive("128M", ALL));
         directives.put("open_basedir", new Directive(null, ALL));

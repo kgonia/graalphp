@@ -25,7 +25,7 @@ public final class CoreConstants {
 
     /** The table, built in parts: each method stays under B1Lint's size limits (B1-01). */
     private static Object[][] table() {
-        Object[][][] parts = {table0(), table1()};
+        Object[][][] parts = {table0(), table1(), mysqliTable()};
         int length = 0;
         for (Object[][] part : parts) {
             length += part.length;
@@ -87,6 +87,7 @@ public final class CoreConstants {
     private static Object[][] table1() {
         return new Object[][]{
                 {"MB_CASE_UPPER", 0L}, {"MB_CASE_LOWER", 1L}, {"MB_CASE_TITLE", 2L},
+                {"MT_RAND_MT19937", RandomCore.MT_RAND_MT19937},
                 {"CONNECTION_ABORTED", 1L}, {"CONNECTION_NORMAL", 0L}, {"CONNECTION_TIMEOUT", 2L},
                 {"LC_CTYPE", 0L}, {"LC_NUMERIC", 1L}, {"LC_TIME", 2L},
                 {"LC_COLLATE", 3L}, {"LC_MONETARY", 4L}, {"LC_MESSAGES", 5L},
@@ -97,9 +98,9 @@ public final class CoreConstants {
                 {"FILE_SKIP_EMPTY_LINES", 4L}, {"FILE_APPEND", 8L}, {"FILE_NO_DEFAULT_CONTEXT", 16L},
                 {"LOCK_SH", 1L}, {"LOCK_EX", 2L}, {"LOCK_UN", 3L},
                 {"LOCK_NB", 4L}, {"SEEK_SET", 0L}, {"SEEK_CUR", 1L},
-                {"SEEK_END", 2L}, {"GLOB_MARK", 2L}, {"GLOB_NOSORT", 4L},
-                {"GLOB_NOCHECK", 16L}, {"GLOB_NOESCAPE", 64L}, {"GLOB_ERR", 1L},
-                {"GLOB_BRACE", 1024L}, {"GLOB_ONLYDIR", 8192L}, {"GLOB_AVAILABLE_FLAGS", 9303L},
+                {"SEEK_END", 2L}, {"GLOB_MARK", 8L}, {"GLOB_NOSORT", 32L},
+                {"GLOB_NOCHECK", 16L}, {"GLOB_NOESCAPE", 4096L}, {"GLOB_ERR", 4L},
+                {"GLOB_BRACE", 128L}, {"GLOB_ONLYDIR", 1073741824L}, {"GLOB_AVAILABLE_FLAGS", 1073746108L},
                 {"SCANDIR_SORT_ASCENDING", 0L}, {"SCANDIR_SORT_DESCENDING", 1L}, {"SCANDIR_SORT_NONE", 2L},
                 {"CASE_LOWER", 0L}, {"CASE_UPPER", 1L}, {"EXTR_OVERWRITE", 0L},
                 {"EXTR_SKIP", 1L}, {"EXTR_PREFIX_SAME", 2L}, {"EXTR_PREFIX_ALL", 3L},
@@ -109,6 +110,8 @@ public final class CoreConstants {
                 {"CRYPT_STD_DES", 1L}, {"CRYPT_EXT_DES", 1L}, {"CRYPT_MD5", 1L},
                 {"CRYPT_BLOWFISH", 1L}, {"CRYPT_SHA256", 1L}, {"CRYPT_SHA512", 1L},
                 {"PASSWORD_DEFAULT", "2y"}, {"PASSWORD_BCRYPT", "2y"}, {"PASSWORD_BCRYPT_DEFAULT_COST", BCRYPT_DEFAULT_COST},
+                {"PASSWORD_ARGON2I", "argon2i"}, {"PASSWORD_ARGON2ID", "argon2id"}, {"PASSWORD_ARGON2_DEFAULT_MEMORY_COST", 65536L},
+                {"PASSWORD_ARGON2_DEFAULT_TIME_COST", 4L}, {"PASSWORD_ARGON2_DEFAULT_THREADS", 1L}, {"PASSWORD_ARGON2_PROVIDER", "standard"},
                 {"INI_USER", 1L}, {"INI_PERDIR", 2L}, {"INI_SYSTEM", 4L},
                 {"INI_ALL", 7L}, {"DATE_ATOM", "Y-m-d\\TH:i:sP"}, {"DATE_RFC2822", "D, d M Y H:i:s O"},
                 {"DATE_RFC3339", "Y-m-d\\TH:i:sP"}, {"DATE_ISO8601", "Y-m-d\\TH:i:sO"}, {"DATE_COOKIE", "l, d-M-Y H:i:s T"},
@@ -127,6 +130,39 @@ public final class CoreConstants {
         };
     }
 
+    /** ext/mysqli's other constants (its deprecated ones, whose reading warns, are not here). */
+    private static Object[][] mysqliTable() {
+        return new Object[][]{
+                {"MYSQLI_READ_DEFAULT_GROUP", 5L}, {"MYSQLI_READ_DEFAULT_FILE", 4L}, {"MYSQLI_OPT_CONNECT_TIMEOUT", 0L},
+                {"MYSQLI_OPT_LOCAL_INFILE", 8L}, {"MYSQLI_OPT_LOAD_DATA_LOCAL_DIR", 43L}, {"MYSQLI_INIT_COMMAND", 3L},
+                {"MYSQLI_OPT_READ_TIMEOUT", 11L}, {"MYSQLI_OPT_NET_CMD_BUFFER_SIZE", 202L}, {"MYSQLI_OPT_NET_READ_BUFFER_SIZE", 203L},
+                {"MYSQLI_OPT_INT_AND_FLOAT_NATIVE", 201L}, {"MYSQLI_OPT_SSL_VERIFY_SERVER_CERT", 21L}, {"MYSQLI_SERVER_PUBLIC_KEY", 35L},
+                {"MYSQLI_CLIENT_INTERACTIVE", 1024L}, {"MYSQLI_CLIENT_IGNORE_SPACE", 256L}, {"MYSQLI_CLIENT_NO_SCHEMA", 16L},
+                {"MYSQLI_CLIENT_SSL_VERIFY_SERVER_CERT", 1073741824L}, {"MYSQLI_CLIENT_SSL_DONT_VERIFY_SERVER_CERT", 64L}, {"MYSQLI_CLIENT_CAN_HANDLE_EXPIRED_PASSWORDS", 4194304L},
+                {"MYSQLI_OPT_CAN_HANDLE_EXPIRED_PASSWORDS", 37L}, {"MYSQLI_ASYNC", 8L}, {"MYSQLI_STMT_ATTR_UPDATE_MAX_LENGTH", 0L},
+                {"MYSQLI_STMT_ATTR_CURSOR_TYPE", 1L}, {"MYSQLI_CURSOR_TYPE_NO_CURSOR", 0L}, {"MYSQLI_CURSOR_TYPE_READ_ONLY", 1L},
+                {"MYSQLI_NOT_NULL_FLAG", 1L}, {"MYSQLI_PRI_KEY_FLAG", 2L}, {"MYSQLI_UNIQUE_KEY_FLAG", 4L},
+                {"MYSQLI_MULTIPLE_KEY_FLAG", 8L}, {"MYSQLI_BLOB_FLAG", 16L}, {"MYSQLI_UNSIGNED_FLAG", 32L},
+                {"MYSQLI_ZEROFILL_FLAG", 64L}, {"MYSQLI_AUTO_INCREMENT_FLAG", 512L}, {"MYSQLI_TIMESTAMP_FLAG", 1024L},
+                {"MYSQLI_SET_FLAG", 2048L}, {"MYSQLI_NUM_FLAG", 32768L}, {"MYSQLI_PART_KEY_FLAG", 16384L},
+                {"MYSQLI_GROUP_FLAG", 32768L}, {"MYSQLI_ENUM_FLAG", 256L}, {"MYSQLI_BINARY_FLAG", 128L},
+                {"MYSQLI_NO_DEFAULT_VALUE_FLAG", 4096L}, {"MYSQLI_ON_UPDATE_NOW_FLAG", 8192L}, {"MYSQLI_TYPE_DECIMAL", 0L},
+                {"MYSQLI_TYPE_TINY", 1L}, {"MYSQLI_TYPE_SHORT", 2L}, {"MYSQLI_TYPE_LONG", 3L},
+                {"MYSQLI_TYPE_FLOAT", 4L}, {"MYSQLI_TYPE_DOUBLE", 5L}, {"MYSQLI_TYPE_NULL", 6L},
+                {"MYSQLI_TYPE_TIMESTAMP", 7L}, {"MYSQLI_TYPE_LONGLONG", 8L}, {"MYSQLI_TYPE_INT24", 9L},
+                {"MYSQLI_TYPE_DATE", 10L}, {"MYSQLI_TYPE_TIME", 11L}, {"MYSQLI_TYPE_DATETIME", 12L},
+                {"MYSQLI_TYPE_YEAR", 13L}, {"MYSQLI_TYPE_NEWDATE", 14L}, {"MYSQLI_TYPE_ENUM", 247L},
+                {"MYSQLI_TYPE_SET", 248L}, {"MYSQLI_TYPE_TINY_BLOB", 249L}, {"MYSQLI_TYPE_MEDIUM_BLOB", 250L},
+                {"MYSQLI_TYPE_LONG_BLOB", 251L}, {"MYSQLI_TYPE_BLOB", 252L}, {"MYSQLI_TYPE_VAR_STRING", 253L},
+                {"MYSQLI_TYPE_STRING", 254L}, {"MYSQLI_TYPE_CHAR", 1L}, {"MYSQLI_TYPE_GEOMETRY", 255L},
+                {"MYSQLI_TYPE_VECTOR", 242L}, {"MYSQLI_TYPE_JSON", 245L}, {"MYSQLI_TYPE_NEWDECIMAL", 246L},
+                {"MYSQLI_TYPE_BIT", 16L}, {"MYSQLI_SET_CHARSET_NAME", 7L}, {"MYSQLI_DEBUG_TRACE_ENABLED", 0L},
+                {"MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT", 1L}, {"MYSQLI_TRANS_START_READ_WRITE", 2L}, {"MYSQLI_TRANS_START_READ_ONLY", 4L},
+                {"MYSQLI_TRANS_COR_AND_CHAIN", 1L}, {"MYSQLI_TRANS_COR_AND_NO_CHAIN", 2L}, {"MYSQLI_TRANS_COR_RELEASE", 4L},
+                {"MYSQLI_TRANS_COR_NO_RELEASE", 8L},
+        };
+    }
+
     private static final Map<String, Object> BASE = build();
 
     private static Map<String, Object> build() {
@@ -142,8 +178,12 @@ public final class CoreConstants {
         return BASE;
     }
 
-    /** A core constant's value, or null when the name is not one (names are case-sensitive). */
+    /**
+     * A predefined constant's value: the core table's, else ext/curl's ({@link CurlConstants}, which Truffle PHP
+     * registers beside the table); null when the name is neither (names are case-sensitive).
+     */
     public static Object value(String name) {
-        return BASE.get(name);
+        Object value = BASE.get(name);
+        return value != null ? value : CurlConstants.VALUES.get(name);
     }
 }

@@ -1,0 +1,16 @@
+-- usort
+(object:'live',5)[destructed]
+Deprecated: usort(): Returning bool from comparison function is deprecated, return an integer less than, equal to, or greater than zero in /fixtures/usort_retry.php on line 17
+(5,'cleared')
+["cleared",5]
+-- uasort
+(object:'live',5)[destructed]
+Deprecated: uasort(): Returning bool from comparison function is deprecated, return an integer less than, equal to, or greater than zero in /fixtures/usort_retry.php on line 17
+(5,'cleared')
+["cleared",5]
+-- uksort
+(b,a)
+Deprecated: uksort(): Returning bool from comparison function is deprecated, return an integer less than, equal to, or greater than zero in /fixtures/usort_retry.php on line 29
+(a,b)
+{"b":1,"a":2}
+done

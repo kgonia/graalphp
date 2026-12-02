@@ -208,6 +208,7 @@ public final class Builtins {
         Fibers.declare(context, table.fiberMethods);
         declare(context, "mysqli", null, false);
         declare(context, "mysqli_result", null, false);
+        declare(context, "mysqli_stmt", null, false);
         if (table.curlMethods != null) {
             CurlFunctions.declareClasses(context, table.curlMethods);
         }

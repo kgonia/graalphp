@@ -12,7 +12,7 @@ import pl.codeloom.php.runtime.PhpClosure;
 import pl.codeloom.php.runtime.PhpNull;
 import pl.codeloom.php.runtime.PhpObject;
 import pl.codeloom.php.runtime.PhpRef;
-import pl.codeloom.php.runtime.PhpResource;
+import pl.codeloom.php.core.PhpResource;
 import pl.codeloom.php.runtime.PhpThrowable;
 import pl.codeloom.php.runtime.SourceLocation;
 import pl.codeloom.php.runtime.Str;

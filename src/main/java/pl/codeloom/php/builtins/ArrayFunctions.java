@@ -3,6 +3,8 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.ArrayCore;
+import pl.codeloom.php.core.RandomCore;
 import pl.codeloom.php.core.RecursionGuard;
 import pl.codeloom.php.core.SortCore;
 import pl.codeloom.php.runtime.ArrayKey;
@@ -17,17 +19,15 @@ import pl.codeloom.php.runtime.PhpClosure;
 import pl.codeloom.php.runtime.PhpObject;
 import pl.codeloom.php.runtime.PhpRef;
 import pl.codeloom.php.runtime.RefIteration;
-import pl.codeloom.php.runtime.PhpResource;
+import pl.codeloom.php.core.PhpResource;
 import pl.codeloom.php.runtime.SourceLocation;
 import pl.codeloom.php.runtime.Str;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
 
 /** ext/standard array functions. Sorts are stable, as php-src's zend_sort is since PHP 8.0. */
 public final class ArrayFunctions {
@@ -275,16 +275,15 @@ public final class ArrayFunctions {
                 false, true, true, true));
         r.fn("array_udiff_assoc", (context, a) -> keyedUserDiff(context, a, "array_udiff_assoc", true));
         r.fn("array_uintersect_assoc", (context, a) -> keyedUserDiff(context, a, "array_uintersect_assoc", false));
-        r.fn("array_rand", a -> rand(Args.array(a, 0, "array_rand"), Args.lng(a, 1, 1)));
-        r.fn("shuffle", "1", a -> {
-            PhpRef ref = Args.ref(a, 0);
-            List<Object> values = new ArrayList<>();
-            PhpArray array = writable(ref, "shuffle");
-            for (int p = array.firstPosition(); p >= 0; p = array.nextPosition(p)) {
-                values.add(array.valueAt(p));
-            }
-            Collections.shuffle(values);
-            ref.set(PhpArray.list(values.toArray()));
+        r.fn("array_rand", (context, a) -> {
+            Args.arity(a, "array_rand", 1, 2);
+            PhpArray array = Args.array(a, 0, "array_rand");
+            long num = Args.has(a, 1) ? Args.integer(context, a, 1, "array_rand", "num", "int") : 1;
+            return rand(context, array, num);
+        });
+        r.fn("shuffle", "1", (context, a) -> {
+            Args.arity(a, "shuffle", 1, 1);
+            shuffle(context, Args.ref(a, 0));
             return true;
         });
         r.fn("iterator_to_array", a -> iteratorToArray(Args.get(a, 0), Args.bool(a, 1, true)));
@@ -301,7 +300,7 @@ public final class ArrayFunctions {
         r.fn("uksort", "1", (context, a) -> sort(context, a, true, true, false, true));
         r.fn("natsort", "1", (context, a) -> natsort(context, a, "natsort"));
         r.fn("natcasesort", "1", (context, a) -> natsort(context, a, "natcasesort"));
-        r.fn("array_multisort", "2*", (context, a) -> multisort(a));
+        r.fn("array_multisort", "2*", (context, a) -> multisort(context, a));
 
         // ---- internal pointer ----
         r.fn("current", a -> current(Args.get(a, 0)));
@@ -357,9 +356,16 @@ public final class ArrayFunctions {
             if (recursive && value instanceof PhpArray replacement && target.get(key) instanceof PhpArray current) {
                 PhpArray merged = current.copy();
                 replaceInto(merged, replacement, true);
-                target.put(key, merged);
+                // SEPARATE_ZVAL: a reference there is replaced by the array, not written through
+                target.replace(key, merged);
             } else {
-                target.put(key, value);
+                // zend_hash_update with zval_add_ref: the slot is replaced; a reference others share stays one
+                Object element = source.copiedAt(p);
+                if (element instanceof PhpRef ref) {
+                    target.putRef(key, ref);
+                } else {
+                    target.replace(key, element);
+                }
             }
         }
     }
@@ -375,7 +381,10 @@ public final class ArrayFunctions {
             } else if (current == null) {
                 target.putCopied(key, source.copiedAt(p));
             } else {
-                PhpArray merged = current instanceof PhpArray existing ? existing.copy() : PhpArray.list(current);
+                // convert_to_array: null is [null], but a reference to null is unwrapped first and becomes []
+                PhpArray merged = current instanceof PhpArray existing ? existing.copy()
+                        : current == PhpNull.NULL && target.getRaw(key) instanceof PhpRef ? new PhpArray()
+                        : PhpArray.list(current);
                 if (value instanceof PhpArray nested) {
                     mergeRecursive(merged, nested);
                 } else {
@@ -453,32 +462,50 @@ public final class ArrayFunctions {
         return result;
     }
 
+    /**
+     * array_rand(): php_array_pick_keys on the default engine (RandomCore.pick), over the array laid out without
+     * holes; a key for num 1, else a list of keys in the array's order.
+     */
     @TruffleBoundary
-    private static Object rand(PhpArray array, long count) {
-        if (array.size() == 0) {
-            throw new PhpError("ValueError", "array_rand(): Argument #1 ($array) cannot be empty");
-        }
-        if (count < 1 || count > array.size()) {
-            throw new PhpError("ValueError", "array_rand(): Argument #2 ($num) must be between 1 and the number of "
-                    + "elements in argument #1 ($array)");
-        }
-        List<Object> keys = new ArrayList<>();
+    private static Object rand(PhpContext context, PhpArray array, long num) {
+        int[] picked = RandomCore.pick(TruffleCoreHost.of(context), array.size(), num);
+        Object[] keys = new Object[array.size()];
+        int n = 0;
         for (int p = array.firstPosition(); p >= 0; p = array.nextPosition(p)) {
-            keys.add(array.keyAt(p));
+            keys[n++] = array.keyAt(p);
         }
-        if (count == 1) {
-            return keys.get(ThreadLocalRandom.current().nextInt(keys.size()));
+        if (num == 1) {
+            return keys[picked[0]];
         }
-        List<Object> picked = new ArrayList<>(keys);
-        Collections.shuffle(picked);
-        Set<Object> chosen = new HashSet<>(picked.subList(0, (int) count));
-        PhpArray result = new PhpArray();
-        for (Object key : keys) {
-            if (chosen.contains(key)) {
-                result.append(key);
-            }
+        PhpArray result = PhpArray.ofCapacity(picked.length);
+        for (int position : picked) {
+            result.append(keys[position]);
         }
         return result;
+    }
+
+    /**
+     * shuffle(): php_array_data_shuffle on the default engine (RandomCore.shuffleOrder): the array becomes a list of
+     * its values in the drawn order, element references kept; an empty one stays as it is.
+     */
+    @TruffleBoundary
+    private static void shuffle(PhpContext context, PhpRef ref) {
+        PhpArray array = writable(ref, "shuffle");
+        if (array.size() == 0) {
+            return;
+        }
+        SortCore.Entry[] buckets = buckets(array);
+        int[] order = RandomCore.shuffleOrder(TruffleCoreHost.of(context), buckets.length);
+        PhpArray result = PhpArray.ofCapacity(buckets.length);
+        for (int position : order) {
+            Object value = buckets[position].value();
+            if (value instanceof PhpRef r) {
+                result.putRef(result.nextIndex(), r);
+            } else {
+                result.append(value);
+            }
+        }
+        ref.set(result);
     }
 
     @TruffleBoundary
@@ -1117,12 +1144,6 @@ public final class ArrayFunctions {
         return result;
     }
 
-    private static final long SORT_REGULAR = 0;
-    private static final long SORT_NUMERIC = 1;
-    private static final long SORT_STRING = 2;
-    private static final long SORT_DESC = 3;
-    private static final long SORT_ASC = 4;
-    private static final long SORT_LOCALE_STRING = 5;
     private static final long SORT_NATURAL = 6;
     private static final long SORT_FLAG_CASE = 8;
 
@@ -1152,12 +1173,13 @@ public final class ArrayFunctions {
             }
             boolean[] deprecated = {false};
             compare = (x, y) -> {
-                Object first = byKey ? x.key() : PhpRef.deref(x.value());
-                Object second = byKey ? y.key() : PhpRef.deref(y.value());
-                Object result = PhpRef.deref(callback.callScalar(first, second));
-                // a false is retried with the operands swapped (SortCore.userResult)
+                Object result = PhpRef.deref(callback.callScalar(byKey ? x.key() : PhpRef.deref(x.value()),
+                        byKey ? y.key() : PhpRef.deref(y.value())));
+                // a false is retried with the operands swapped (SortCore.userResult); the retry reads the buckets
+                // again: the first call may have assigned what a reference binds
                 return SortCore.userResult(TruffleCoreHost.of(context), name, result, deprecated,
-                        () -> PhpRef.deref(callback.callScalar(second, first)));
+                        () -> PhpRef.deref(callback.callScalar(byKey ? y.key() : PhpRef.deref(y.value()),
+                                byKey ? x.key() : PhpRef.deref(x.value()))));
             };
         } else {
             long flags = Args.has(a, 1) ? Args.integer(context, a, 1, name, "flags", "int") : 0;
@@ -1211,17 +1233,6 @@ public final class ArrayFunctions {
         return buckets;
     }
 
-    /**
-     * php_array_user_compare_unstable (and its key twin): the callback's result as zval_get_long, its sign; a
-     * false is retried with the operands swapped, a bool deprecated once per call of the built-in.
-     */
-    private static int userCompare(PhpContext context, String name, Callables.Target callback, Object first,
-                                   Object second, boolean[] deprecated) {
-        Object result = callback.callScalar(first, second);
-        return SortCore.userResult(TruffleCoreHost.of(context), name, result, deprecated,
-                () -> callback.callScalar(second, first));
-    }
-
     /** An array argument of the diff and intersect functions, whose others are variadic and unnamed. */
     private static PhpArray arrayArgument(Object[] a, int index, String name) {
         Object value = Args.get(a, index);
@@ -1234,8 +1245,7 @@ public final class ArrayFunctions {
 
     /**
      * php_array_diff_key and php_array_intersect_key with a data callback (array_udiff_assoc,
-     * array_uintersect_assoc): the first array's entries whose key is in (none of / all) the others with a value
-     * the callback finds equal (zval_user_compare).
+     * array_uintersect_assoc): the shared core's ArrayCore.keyedDiff; the entries kept go into a new array.
      */
     @TruffleBoundary
     private static PhpArray keyedUserDiff(PhpContext context, Object[] a, String name, boolean diff) {
@@ -1243,23 +1253,18 @@ public final class ArrayFunctions {
         int count = Args.count(a) - 1;
         Callables.Target callback = Callables.parameter(context, Args.get(a, count),
                 new Callables.Parameter(name, count + 1, false, null));
-        PhpArray[] arrays = new PhpArray[count];
+        Object[] arrays = new Object[count];
         for (int i = 0; i < count; i++) {
             arrays[i] = arrayArgument(a, i, name);
         }
+        boolean[] kept = ArrayCore.keyedDiff(TruffleCoreHost.of(context), arrays, diff,
+                (x, y) -> PhpRef.deref(callback.callScalar(x, y)));
+        PhpArray first = (PhpArray) arrays[0];
         PhpArray result = new PhpArray();
-        for (int p = arrays[0].firstPosition(); p >= 0; p = arrays[0].nextPosition(p)) {
-            Object key = arrays[0].keyAt(p);
-            Object value = arrays[0].valueAt(p);
-            boolean ok = true;
-            for (int i = 1; i < count && ok; i++) {
-                Object data = arrays[i].get(key);
-                boolean equal = data != null
-                        && Long.signum(Convert.toLong(callback.callScalar(value, PhpRef.deref(data)))) == 0;
-                ok = diff ? !equal : equal;
-            }
-            if (ok) {
-                result.put(key, value);
+        int n = 0;
+        for (int p = first.firstPosition(); p >= 0; p = first.nextPosition(p)) {
+            if (kept[n++]) {
+                result.putCopied(first.keyAt(p), first.copiedAt(p));
             }
         }
         return result;
@@ -1267,10 +1272,8 @@ public final class ArrayFunctions {
 
     /**
      * php_array_diff and php_array_intersect, for the forms with callbacks (array_udiff, array_diff_ukey,
-     * array_diff_uassoc, array_udiff_uassoc and their intersect twins): each array sorted by zend_sort, without
-     * the stable fallback, then the lists walked together. byValue compares values (array_udiff), else keys
-     * first, and with assoc the values of equal keys too. The comparisons go to the "current" callback as
-     * php-src's BG(user_compare_fci), which these functions switch between the two callbacks as php-src does.
+     * array_diff_uassoc, array_udiff_uassoc and their intersect twins): the shared core's ArrayCore.sortedDiff
+     * over the arguments; the result is a copy of the first array without the entries it leaves out.
      */
     @TruffleBoundary
     private static PhpArray sortedUserDiff(PhpContext context, Object[] a, String name, boolean diff,
@@ -1284,141 +1287,19 @@ public final class ArrayFunctions {
                 new Callables.Parameter(name, count + 2, false, null)) : null;
         Callables.Target dataCallback = userData ? first : null;
         Callables.Target keyCallback = userKey ? (userData ? second : first) : null;
-        Callables.Target[] active = {byValue ? dataCallback : keyCallback};
-        boolean[] deprecated = {false};
-        Comparator<SortCore.Entry> data = userData
-                ? (x, y) -> userCompare(context, name, active[0], PhpRef.deref(x.value()), PhpRef.deref(y.value()),
-                        deprecated)
-                : (x, y) -> Str.compare(Convert.toStr(PhpRef.deref(x.value())), Convert.toStr(PhpRef.deref(y.value())));
-        Comparator<SortCore.Entry> key = userKey
-                ? (x, y) -> userCompare(context, name, active[0], x.key(), y.key(), deprecated)
-                : (x, y) -> Str.compare(Convert.toStr(x.key()), Convert.toStr(y.key()));
-        SortCore.Entry[][] lists = new SortCore.Entry[count][];
+        Object[] arrays = new Object[count];
         for (int i = 0; i < count; i++) {
-            lists[i] = buckets(arrayArgument(a, i, name));
-            if (lists[i].length > 1) {
-                SortCore.zendSort(lists[i], 0, lists[i].length, byValue ? data : key);
-            }
+            arrays[i] = Args.get(a, i);
         }
-        PhpArray result = ((PhpArray) Args.get(a, 0)).copy();
-        SortCore.Entry[] list = lists[0];
-        int[] ptrs = new int[count];
-        int c = 0;
-        walk:
-        while (ptrs[0] < list.length) {
-            if (!byValue && userKey) {
-                active[0] = keyCallback;
-            }
-            int i;
-            if (diff) {
-                c = 1;
-                for (i = 1; i < count; i++) {
-                    SortCore.Entry[] other = lists[i];
-                    int ptr = ptrs[i];
-                    if (byValue) {
-                        while (ptrs[i] < other.length && 0 < (c = data.compare(list[ptrs[0]], other[ptrs[i]]))) {
-                            ptrs[i]++;
-                        }
-                    } else {
-                        while (ptr < other.length && 0 != (c = key.compare(list[ptrs[0]], other[ptr]))) {
-                            ptr++;
-                        }
-                    }
-                    if (c == 0) {
-                        if (byValue) {
-                            if (ptrs[i] < other.length) {
-                                ptrs[i]++;
-                            }
-                            break;
-                        } else if (assoc) {
-                            if (ptr < other.length) {
-                                if (userData) {
-                                    active[0] = dataCallback;
-                                }
-                                if (data.compare(list[ptrs[0]], other[ptr]) != 0) {
-                                    c = -1;
-                                    if (userKey) {
-                                        active[0] = keyCallback;
-                                    }
-                                } else {
-                                    break;
-                                }
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-                }
-            } else {
-                for (i = 1; i < count; i++) {
-                    SortCore.Entry[] other = lists[i];
-                    if (byValue) {
-                        while (ptrs[i] < other.length && 0 < (c = data.compare(list[ptrs[0]], other[ptrs[i]]))) {
-                            ptrs[i]++;
-                        }
-                    } else {
-                        while (ptrs[i] < other.length && 0 < (c = key.compare(list[ptrs[0]], other[ptrs[i]]))) {
-                            ptrs[i]++;
-                        }
-                        if (c == 0 && ptrs[i] < other.length && assoc) {
-                            if (userData) {
-                                active[0] = dataCallback;
-                            }
-                            if (data.compare(list[ptrs[0]], other[ptrs[i]]) != 0) {
-                                c = 1;
-                                if (userKey) {
-                                    active[0] = keyCallback;
-                                }
-                            }
-                        }
-                    }
-                    if (ptrs[i] >= other.length) {
-                        // the rest of the first list is missing from this array
-                        while (ptrs[0] < list.length) {
-                            result.remove(list[ptrs[0]++].key());
-                        }
-                        break walk;
-                    }
-                    if (c != 0) {
-                        break;
-                    }
-                    ptrs[i]++;
-                }
-                if (c != 0) {
-                    // not in every array: drop it, and with values the entries ordered before the other's
-                    while (true) {
-                        result.remove(list[ptrs[0]].key());
-                        if (++ptrs[0] >= list.length) {
-                            break walk;
-                        }
-                        if (!byValue || 0 <= data.compare(list[ptrs[0]], lists[i][ptrs[i]])) {
-                            break;
-                        }
-                    }
-                    continue;
-                }
-            }
-            if (diff && c == 0) {
-                // in another array: drop it and the entries equal to it
-                while (true) {
-                    result.remove(list[ptrs[0]].key());
-                    if (++ptrs[0] >= list.length) {
-                        break walk;
-                    }
-                    if (!byValue || data.compare(list[ptrs[0] - 1], list[ptrs[0]]) != 0) {
-                        break;
-                    }
-                }
-            } else {
-                // kept: skip the entries equal to it
-                while (true) {
-                    if (++ptrs[0] >= list.length) {
-                        break walk;
-                    }
-                    if (!byValue || data.compare(list[ptrs[0] - 1], list[ptrs[0]]) != 0) {
-                        break;
-                    }
-                }
+        boolean[] removed = ArrayCore.sortedDiff(TruffleCoreHost.of(context), name, arrays, diff, byValue, assoc,
+                dataCallback == null ? null : (x, y) -> PhpRef.deref(dataCallback.callScalar(x, y)),
+                keyCallback == null ? null : (x, y) -> PhpRef.deref(keyCallback.callScalar(x, y)));
+        PhpArray source = (PhpArray) arrays[0];
+        PhpArray result = source.copy();
+        int n = 0;
+        for (int p = source.firstPosition(); p >= 0; p = source.nextPosition(p)) {
+            if (removed[n++]) {
+                result.remove(source.keyAt(p));
             }
         }
         return result;
@@ -1426,99 +1307,52 @@ public final class ArrayFunctions {
 
     /**
      * array_multisort(): the arrays sorted together row by row, as SQL's ORDER BY, each in the order and type of
-     * the flags after it; string keys stay, int keys are renumbered.
+     * the flags after it (the shared core's ArrayCore); string keys stay, int keys are renumbered.
      */
     @TruffleBoundary
-    private static Object multisort(Object[] a) {
+    private static Object multisort(PhpContext context, Object[] a) {
         Args.arity(a, "array_multisort", 1, Integer.MAX_VALUE);
-        List<PhpRef> arrays = new ArrayList<>();
-        List<Comparator<SortCore.Entry>> orders = new ArrayList<>();
-        boolean orderAllowed = false;
-        boolean typeAllowed = false;
-        long order = SORT_ASC;
-        long type = SORT_REGULAR;
-        for (int i = 0; i < Args.count(a); i++) {
-            Object arg = Args.get(a, i);
-            String argument = "array_multisort(): Argument #" + (i + 1) + (i == 0 ? " ($array)" : "");
-            if (arg instanceof PhpArray) {
-                if (i > 0) {
-                    orders.add(multisortOrder(type, order));
-                    order = SORT_ASC;
-                    type = SORT_REGULAR;
-                }
-                arrays.add(Args.ref(a, i));
-                orderAllowed = true;
-                typeAllowed = true;
-            } else if (arg instanceof Long flag) {
-                long kind = flag & ~SORT_FLAG_CASE;
-                boolean isOrder = kind == SORT_ASC || kind == SORT_DESC;
-                if (!isOrder && kind != SORT_REGULAR && kind != SORT_NUMERIC && kind != SORT_STRING
-                        && kind != SORT_NATURAL && kind != SORT_LOCALE_STRING) {
-                    throw new PhpError("ValueError", argument + " must be a valid sort flag");
-                }
-                if (isOrder ? !orderAllowed : !typeAllowed) {
-                    throw new PhpError("TypeError", argument
-                            + " must be an array or a sort flag that has not already been specified");
-                }
-                if (isOrder) {
-                    order = flag == SORT_DESC ? SORT_DESC : SORT_ASC;
-                    orderAllowed = false;
-                } else {
-                    type = flag;
-                    typeAllowed = false;
-                }
-            } else {
-                throw new PhpError("TypeError", argument + " must be an array or a sort flag");
-            }
+        Object[] values = new Object[Args.count(a)];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = Args.get(a, i);
         }
-        int size = ((PhpArray) arrays.get(0).get()).size();
-        for (PhpRef ref : arrays) {
-            if (((PhpArray) ref.get()).size() != size) {
-                throw new PhpError("ValueError", "Array sizes are inconsistent");
-            }
+        TruffleCoreHost host = TruffleCoreHost.of(context);
+        ArrayCore.Multisort plan = ArrayCore.multisortArguments(host, values);
+        Object[] arrays = new Object[plan.arrays().length];
+        for (int i = 0; i < arrays.length; i++) {
+            arrays[i] = values[plan.arrays()[i]];
         }
+        int size = ((PhpArray) arrays[0]).size();
         if (size == 0) {
             return true;
         }
-        orders.add(multisortOrder(type, order));
-        int columns = arrays.size();
-        SortCore.Entry[][] rows = new SortCore.Entry[size][columns];
-        for (int i = 0; i < columns; i++) {
-            SortCore.Entry[] column = buckets((PhpArray) arrays.get(i).get());
-            for (int k = 0; k < size; k++) {
-                rows[k][i] = column[k];
-            }
+        // php_multisort takes the buckets before it sorts: a comparison's __toString may change the arrays meanwhile
+        SortCore.Entry[][] columns = new SortCore.Entry[arrays.length][];
+        for (int i = 0; i < arrays.length; i++) {
+            columns[i] = buckets((PhpArray) arrays[i]);
         }
-        // php_multisort_compare: the columns in turn, then the first column's original order
-        SortCore.zendSort(rows, 0, size, (x, y) -> {
-            for (int i = 0; i < columns; i++) {
-                int result = orders.get(i).compare(x[i], y[i]);
-                if (result != 0) {
-                    return result > 0 ? 1 : -1;
-                }
+        int[] order = ArrayCore.multisortOrder(host, plan, arrays);
+        for (int i = 0; i < arrays.length; i++) {
+            PhpRef place = Args.ref(a, plan.arrays()[i]);
+            if (place.get() != arrays[i]) {
+                // a comparison replaced the variable's array: php-src restructures the table it held, now orphaned
+                continue;
             }
-            return Integer.compare(x[0].order(), y[0].order());
-        });
-        for (int i = 0; i < columns; i++) {
+            SortCore.Entry[] column = columns[i];
             PhpArray result = PhpArray.ofCapacity(size);
-            for (SortCore.Entry[] row : rows) {
-                Object key = row[i].key() instanceof Long ? (Object) result.nextIndex() : row[i].key();
-                if (row[i].value() instanceof PhpRef r) {
+            for (int position : order) {
+                SortCore.Entry entry = column[position];
+                Object key = entry.key() instanceof Long ? (Object) result.nextIndex() : entry.key();
+                if (entry.value() instanceof PhpRef r) {
                     result.putRef(key, r);
                 } else {
-                    result.put(key, row[i].value());
+                    result.put(key, entry.value());
                 }
             }
             result.setNextIndex(size);
-            arrays.get(i).set(result);
+            place.set(result);
         }
         return true;
-    }
-
-    /** php_get_data_compare_func_unstable for an array_multisort column, reversed for SORT_DESC. */
-    private static Comparator<SortCore.Entry> multisortOrder(long type, long order) {
-        Comparator<SortCore.Entry> compare = dataCompare(type);
-        return order == SORT_DESC ? (x, y) -> -compare.compare(x, y) : compare;
     }
 
     /** php_get_data_compare_func's comparisons (unstable, ascending): SortCore.dataCompare. */

@@ -1,0 +1,22 @@
+bool(true)
+string(3) "UTC"
+1970-01-01 UTC UTC
+bool(true)
+string(13) "Europe/Warsaw"
+1970-01-01 01:00 Europe/Warsaw CET
+int(1593554400)
+int(7200)
+bool(true)
+string(13) "europe/warsaw"
+1970-01-01 01:00 europe/warsaw
+
+Notice: date_default_timezone_set(): Timezone ID 'Bad' is invalid in /fixtures/w3_3b_date_timezone_nul.php on line 14
+bool(false)
+string(13) "europe/warsaw"
+
+Notice: date_default_timezone_set(): Timezone ID '' is invalid in /fixtures/w3_3b_date_timezone_nul.php on line 16
+bool(false)
+string(13) "europe/warsaw"
+int(1577833200)
+int(1)
+int(1)

@@ -1,0 +1,723 @@
+
+Deprecated: Function strftime() is deprecated since 8.1, use IntlDateFormatter::format() instead in /fixtures/w3_3b_date_zones.php on line 7
+2024-07-03 11:46:40 CEST
+
+Deprecated: Function gmstrftime() is deprecated since 8.1, use IntlDateFormatter::format() instead in /fixtures/w3_3b_date_zones.php on line 8
+2024-07-03 09:46:40 GMT
+
+Deprecated: Function strftime() is deprecated since 8.1, use IntlDateFormatter::format() instead in /fixtures/w3_3b_date_zones.php on line 9
+bool(false)
+Europe/Warsaw 1720000000 ["Wed","Wednesday","Jul","July","Wed Jul  3 11:46:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","11","11","185","11","11","07","46","\n","AM","am","11:46:40 AM","11:46","1720003600","40","\t","11:46:40","3","26","27","3","27","07\/03\/24","11:46:40","24","2024","+0200","CEST","%"]
+["Wed","Wednesday","Jul","July","Wed Jul  3 09:46:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","09","09","185"," 9"," 9","07","46","\n","AM","am","09:46:40 AM","09:46","1720000000","40","\t","09:46:40","3","26","27","3","27","07\/03\/24","09:46:40","24","2024","+0000","GMT","%"]
+Europe/Warsaw -1000000000 ["Sun","Sunday","Apr","April","Sun Apr 24 23:13:20 1938","19","24","04\/24\/38","24","1938-04-24","38","1938","Apr","23","11","114","23","11","04","13","\n","PM","pm","11:13:20 PM","23:13","-999996400","20","\t","23:13:20","7","17","16","0","16","04\/24\/38","23:13:20","38","1938","+0100","CET","%"]
+["Sun","Sunday","Apr","April","Sun Apr 24 22:13:20 1938","19","24","04\/24\/38","24","1938-04-24","38","1938","Apr","22","10","114","22","10","04","13","\n","PM","pm","10:13:20 PM","22:13","-1000000000","20","\t","22:13:20","7","17","16","0","16","04\/24\/38","22:13:20","38","1938","+0000","GMT","%"]
+Europe/Warsaw 1704067200 ["Mon","Monday","Jan","January","Mon Jan  1 01:00:00 2024","20","01","01\/01\/24"," 1","2024-01-01","24","2024","Jan","01","01","001"," 1"," 1","01","00","\n","AM","am","01:00:00 AM","01:00","1704070800","00","\t","01:00:00","1","00","01","1","01","01\/01\/24","01:00:00","24","2024","+0100","CET","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 2024","20","01","01\/01\/24"," 1","2024-01-01","24","2024","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","1704067200","00","\t","00:00:00","1","00","01","1","01","01\/01\/24","00:00:00","24","2024","+0000","GMT","%"]
+Europe/Warsaw 1735603200 ["Tue","Tuesday","Dec","December","Tue Dec 31 01:00:00 2024","20","31","12\/31\/24","31","2024-12-31","25","2025","Dec","01","01","366"," 1"," 1","12","00","\n","AM","am","01:00:00 AM","01:00","1735606800","00","\t","01:00:00","2","52","01","2","53","12\/31\/24","01:00:00","24","2024","+0100","CET","%"]
+["Tue","Tuesday","Dec","December","Tue Dec 31 00:00:00 2024","20","31","12\/31\/24","31","2024-12-31","25","2025","Dec","00","12","366"," 0","12","12","00","\n","AM","am","12:00:00 AM","00:00","1735603200","00","\t","00:00:00","2","52","01","2","53","12\/31\/24","00:00:00","24","2024","+0000","GMT","%"]
+Europe/Warsaw 253402300799 ["Sat","Saturday","Jan","January","Sat Jan  1 00:59:59 10000","100","01","01\/01\/00"," 1","10000-01-01","99","9999","Jan","00","12","001"," 0","12","01","59","\n","AM","am","12:59:59 AM","00:59","253402304399","59","\t","00:59:59","6","00","52","6","00","01\/01\/00","00:59:59","00","10000","+0100","CET","%"]
+["Fri","Friday","Dec","December","Fri Dec 31 23:59:59 9999","99","31","12\/31\/99","31","9999-12-31","99","9999","Dec","23","11","365","23","11","12","59","\n","PM","pm","11:59:59 PM","23:59","253402300799","59","\t","23:59:59","5","52","52","5","52","12\/31\/99","23:59:59","99","9999","+0000","GMT","%"]
+Europe/Warsaw -62135596800 ["Mon","Monday","Jan","January","Mon Jan  1 01:24:00 1","0","01","01\/01\/01"," 1","1-01-01","01","1","Jan","01","01","001"," 1"," 1","01","24","\n","AM","am","01:24:00 AM","01:24","-62135591760","00","\t","01:24:00","1","00","01","1","01","01\/01\/01","01:24:00","01","1","+0124","LMT","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 1","0","01","01\/01\/01"," 1","1-01-01","01","1","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","-62135596800","00","\t","00:00:00","1","00","01","1","01","01\/01\/01","00:00:00","01","1","+0000","GMT","%"]
+Europe/Warsaw 1711846800 ["Sun","Sunday","Mar","March","Sun Mar 31 03:00:00 2024","20","31","03\/31\/24","31","2024-03-31","24","2024","Mar","03","03","091"," 3"," 3","03","00","\n","AM","am","03:00:00 AM","03:00","1711850400","00","\t","03:00:00","7","13","13","0","13","03\/31\/24","03:00:00","24","2024","+0200","CEST","%"]
+["Sun","Sunday","Mar","March","Sun Mar 31 01:00:00 2024","20","31","03\/31\/24","31","2024-03-31","24","2024","Mar","01","01","091"," 1"," 1","03","00","\n","AM","am","01:00:00 AM","01:00","1711846800","00","\t","01:00:00","7","13","13","0","13","03\/31\/24","01:00:00","24","2024","+0000","GMT","%"]
+America/New_York 1720000000 ["Wed","Wednesday","Jul","July","Wed Jul  3 05:46:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","05","05","185"," 5"," 5","07","46","\n","AM","am","05:46:40 AM","05:46","1719982000","40","\t","05:46:40","3","26","27","3","27","07\/03\/24","05:46:40","24","2024","-0400","EDT","%"]
+["Wed","Wednesday","Jul","July","Wed Jul  3 09:46:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","09","09","185"," 9"," 9","07","46","\n","AM","am","09:46:40 AM","09:46","1720000000","40","\t","09:46:40","3","26","27","3","27","07\/03\/24","09:46:40","24","2024","+0000","GMT","%"]
+America/New_York -1000000000 ["Sun","Sunday","Apr","April","Sun Apr 24 18:13:20 1938","19","24","04\/24\/38","24","1938-04-24","38","1938","Apr","18","06","114","18"," 6","04","13","\n","PM","pm","06:13:20 PM","18:13","-1000018000","20","\t","18:13:20","7","17","16","0","16","04\/24\/38","18:13:20","38","1938","-0400","EDT","%"]
+["Sun","Sunday","Apr","April","Sun Apr 24 22:13:20 1938","19","24","04\/24\/38","24","1938-04-24","38","1938","Apr","22","10","114","22","10","04","13","\n","PM","pm","10:13:20 PM","22:13","-1000000000","20","\t","22:13:20","7","17","16","0","16","04\/24\/38","22:13:20","38","1938","+0000","GMT","%"]
+America/New_York 1704067200 ["Sun","Sunday","Dec","December","Sun Dec 31 19:00:00 2023","20","31","12\/31\/23","31","2023-12-31","23","2023","Dec","19","07","365","19"," 7","12","00","\n","PM","pm","07:00:00 PM","19:00","1704049200","00","\t","19:00:00","7","53","52","0","52","12\/31\/23","19:00:00","23","2023","-0500","EST","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 2024","20","01","01\/01\/24"," 1","2024-01-01","24","2024","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","1704067200","00","\t","00:00:00","1","00","01","1","01","01\/01\/24","00:00:00","24","2024","+0000","GMT","%"]
+America/New_York 1735603200 ["Mon","Monday","Dec","December","Mon Dec 30 19:00:00 2024","20","30","12\/30\/24","30","2024-12-30","25","2025","Dec","19","07","365","19"," 7","12","00","\n","PM","pm","07:00:00 PM","19:00","1735585200","00","\t","19:00:00","1","52","01","1","53","12\/30\/24","19:00:00","24","2024","-0500","EST","%"]
+["Tue","Tuesday","Dec","December","Tue Dec 31 00:00:00 2024","20","31","12\/31\/24","31","2024-12-31","25","2025","Dec","00","12","366"," 0","12","12","00","\n","AM","am","12:00:00 AM","00:00","1735603200","00","\t","00:00:00","2","52","01","2","53","12\/31\/24","00:00:00","24","2024","+0000","GMT","%"]
+America/New_York 253402300799 ["Fri","Friday","Dec","December","Fri Dec 31 18:59:59 9999","99","31","12\/31\/99","31","9999-12-31","99","9999","Dec","18","06","365","18"," 6","12","59","\n","PM","pm","06:59:59 PM","18:59","253402282799","59","\t","18:59:59","5","52","52","5","52","12\/31\/99","18:59:59","99","9999","-0500","EST","%"]
+["Fri","Friday","Dec","December","Fri Dec 31 23:59:59 9999","99","31","12\/31\/99","31","9999-12-31","99","9999","Dec","23","11","365","23","11","12","59","\n","PM","pm","11:59:59 PM","23:59","253402300799","59","\t","23:59:59","5","52","52","5","52","12\/31\/99","23:59:59","99","9999","+0000","GMT","%"]
+America/New_York -62135596800 ["Sun","Sunday","Dec","December","Sun Dec 31 19:03:58 0","0","31","12\/31\/00","31","0-12-31","00","0","Dec","19","07","366","19"," 7","12","03","\n","PM","pm","07:03:58 PM","19:03","-62135614562","58","\t","19:03:58","7","53","52","0","52","12\/31\/00","19:03:58","00","0","-0456","LMT","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 1","0","01","01\/01\/01"," 1","1-01-01","01","1","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","-62135596800","00","\t","00:00:00","1","00","01","1","01","01\/01\/01","00:00:00","01","1","+0000","GMT","%"]
+America/New_York 1711846800 ["Sat","Saturday","Mar","March","Sat Mar 30 21:00:00 2024","20","30","03\/30\/24","30","2024-03-30","24","2024","Mar","21","09","090","21"," 9","03","00","\n","PM","pm","09:00:00 PM","21:00","1711828800","00","\t","21:00:00","6","12","13","6","13","03\/30\/24","21:00:00","24","2024","-0400","EDT","%"]
+["Sun","Sunday","Mar","March","Sun Mar 31 01:00:00 2024","20","31","03\/31\/24","31","2024-03-31","24","2024","Mar","01","01","091"," 1"," 1","03","00","\n","AM","am","01:00:00 AM","01:00","1711846800","00","\t","01:00:00","7","13","13","0","13","03\/31\/24","01:00:00","24","2024","+0000","GMT","%"]
+Asia/Kolkata 1720000000 ["Wed","Wednesday","Jul","July","Wed Jul  3 15:16:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","15","03","185","15"," 3","07","16","\n","PM","pm","03:16:40 PM","15:16","1720019800","40","\t","15:16:40","3","26","27","3","27","07\/03\/24","15:16:40","24","2024","+0530","IST","%"]
+["Wed","Wednesday","Jul","July","Wed Jul  3 09:46:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","09","09","185"," 9"," 9","07","46","\n","AM","am","09:46:40 AM","09:46","1720000000","40","\t","09:46:40","3","26","27","3","27","07\/03\/24","09:46:40","24","2024","+0000","GMT","%"]
+Asia/Kolkata -1000000000 ["Mon","Monday","Apr","April","Mon Apr 25 03:43:20 1938","19","25","04\/25\/38","25","1938-04-25","38","1938","Apr","03","03","115"," 3"," 3","04","43","\n","AM","am","03:43:20 AM","03:43","-999980200","20","\t","03:43:20","1","17","17","1","17","04\/25\/38","03:43:20","38","1938","+0530","IST","%"]
+["Sun","Sunday","Apr","April","Sun Apr 24 22:13:20 1938","19","24","04\/24\/38","24","1938-04-24","38","1938","Apr","22","10","114","22","10","04","13","\n","PM","pm","10:13:20 PM","22:13","-1000000000","20","\t","22:13:20","7","17","16","0","16","04\/24\/38","22:13:20","38","1938","+0000","GMT","%"]
+Asia/Kolkata 1704067200 ["Mon","Monday","Jan","January","Mon Jan  1 05:30:00 2024","20","01","01\/01\/24"," 1","2024-01-01","24","2024","Jan","05","05","001"," 5"," 5","01","30","\n","AM","am","05:30:00 AM","05:30","1704087000","00","\t","05:30:00","1","00","01","1","01","01\/01\/24","05:30:00","24","2024","+0530","IST","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 2024","20","01","01\/01\/24"," 1","2024-01-01","24","2024","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","1704067200","00","\t","00:00:00","1","00","01","1","01","01\/01\/24","00:00:00","24","2024","+0000","GMT","%"]
+Asia/Kolkata 1735603200 ["Tue","Tuesday","Dec","December","Tue Dec 31 05:30:00 2024","20","31","12\/31\/24","31","2024-12-31","25","2025","Dec","05","05","366"," 5"," 5","12","30","\n","AM","am","05:30:00 AM","05:30","1735623000","00","\t","05:30:00","2","52","01","2","53","12\/31\/24","05:30:00","24","2024","+0530","IST","%"]
+["Tue","Tuesday","Dec","December","Tue Dec 31 00:00:00 2024","20","31","12\/31\/24","31","2024-12-31","25","2025","Dec","00","12","366"," 0","12","12","00","\n","AM","am","12:00:00 AM","00:00","1735603200","00","\t","00:00:00","2","52","01","2","53","12\/31\/24","00:00:00","24","2024","+0000","GMT","%"]
+Asia/Kolkata 253402300799 ["Sat","Saturday","Jan","January","Sat Jan  1 05:29:59 10000","100","01","01\/01\/00"," 1","10000-01-01","99","9999","Jan","05","05","001"," 5"," 5","01","29","\n","AM","am","05:29:59 AM","05:29","253402320599","59","\t","05:29:59","6","00","52","6","00","01\/01\/00","05:29:59","00","10000","+0530","IST","%"]
+["Fri","Friday","Dec","December","Fri Dec 31 23:59:59 9999","99","31","12\/31\/99","31","9999-12-31","99","9999","Dec","23","11","365","23","11","12","59","\n","PM","pm","11:59:59 PM","23:59","253402300799","59","\t","23:59:59","5","52","52","5","52","12\/31\/99","23:59:59","99","9999","+0000","GMT","%"]
+Asia/Kolkata -62135596800 ["Mon","Monday","Jan","January","Mon Jan  1 05:53:28 1","0","01","01\/01\/01"," 1","1-01-01","01","1","Jan","05","05","001"," 5"," 5","01","53","\n","AM","am","05:53:28 AM","05:53","-62135575592","28","\t","05:53:28","1","00","01","1","01","01\/01\/01","05:53:28","01","1","+0553","LMT","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 1","0","01","01\/01\/01"," 1","1-01-01","01","1","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","-62135596800","00","\t","00:00:00","1","00","01","1","01","01\/01\/01","00:00:00","01","1","+0000","GMT","%"]
+Asia/Kolkata 1711846800 ["Sun","Sunday","Mar","March","Sun Mar 31 06:30:00 2024","20","31","03\/31\/24","31","2024-03-31","24","2024","Mar","06","06","091"," 6"," 6","03","30","\n","AM","am","06:30:00 AM","06:30","1711866600","00","\t","06:30:00","7","13","13","0","13","03\/31\/24","06:30:00","24","2024","+0530","IST","%"]
+["Sun","Sunday","Mar","March","Sun Mar 31 01:00:00 2024","20","31","03\/31\/24","31","2024-03-31","24","2024","Mar","01","01","091"," 1"," 1","03","00","\n","AM","am","01:00:00 AM","01:00","1711846800","00","\t","01:00:00","7","13","13","0","13","03\/31\/24","01:00:00","24","2024","+0000","GMT","%"]
+UTC 1720000000 ["Wed","Wednesday","Jul","July","Wed Jul  3 09:46:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","09","09","185"," 9"," 9","07","46","\n","AM","am","09:46:40 AM","09:46","1720000000","40","\t","09:46:40","3","26","27","3","27","07\/03\/24","09:46:40","24","2024","+0000","UTC","%"]
+["Wed","Wednesday","Jul","July","Wed Jul  3 09:46:40 2024","20","03","07\/03\/24"," 3","2024-07-03","24","2024","Jul","09","09","185"," 9"," 9","07","46","\n","AM","am","09:46:40 AM","09:46","1720000000","40","\t","09:46:40","3","26","27","3","27","07\/03\/24","09:46:40","24","2024","+0000","GMT","%"]
+UTC -1000000000 ["Sun","Sunday","Apr","April","Sun Apr 24 22:13:20 1938","19","24","04\/24\/38","24","1938-04-24","38","1938","Apr","22","10","114","22","10","04","13","\n","PM","pm","10:13:20 PM","22:13","-1000000000","20","\t","22:13:20","7","17","16","0","16","04\/24\/38","22:13:20","38","1938","+0000","UTC","%"]
+["Sun","Sunday","Apr","April","Sun Apr 24 22:13:20 1938","19","24","04\/24\/38","24","1938-04-24","38","1938","Apr","22","10","114","22","10","04","13","\n","PM","pm","10:13:20 PM","22:13","-1000000000","20","\t","22:13:20","7","17","16","0","16","04\/24\/38","22:13:20","38","1938","+0000","GMT","%"]
+UTC 1704067200 ["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 2024","20","01","01\/01\/24"," 1","2024-01-01","24","2024","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","1704067200","00","\t","00:00:00","1","00","01","1","01","01\/01\/24","00:00:00","24","2024","+0000","UTC","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 2024","20","01","01\/01\/24"," 1","2024-01-01","24","2024","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","1704067200","00","\t","00:00:00","1","00","01","1","01","01\/01\/24","00:00:00","24","2024","+0000","GMT","%"]
+UTC 1735603200 ["Tue","Tuesday","Dec","December","Tue Dec 31 00:00:00 2024","20","31","12\/31\/24","31","2024-12-31","25","2025","Dec","00","12","366"," 0","12","12","00","\n","AM","am","12:00:00 AM","00:00","1735603200","00","\t","00:00:00","2","52","01","2","53","12\/31\/24","00:00:00","24","2024","+0000","UTC","%"]
+["Tue","Tuesday","Dec","December","Tue Dec 31 00:00:00 2024","20","31","12\/31\/24","31","2024-12-31","25","2025","Dec","00","12","366"," 0","12","12","00","\n","AM","am","12:00:00 AM","00:00","1735603200","00","\t","00:00:00","2","52","01","2","53","12\/31\/24","00:00:00","24","2024","+0000","GMT","%"]
+UTC 253402300799 ["Fri","Friday","Dec","December","Fri Dec 31 23:59:59 9999","99","31","12\/31\/99","31","9999-12-31","99","9999","Dec","23","11","365","23","11","12","59","\n","PM","pm","11:59:59 PM","23:59","253402300799","59","\t","23:59:59","5","52","52","5","52","12\/31\/99","23:59:59","99","9999","+0000","UTC","%"]
+["Fri","Friday","Dec","December","Fri Dec 31 23:59:59 9999","99","31","12\/31\/99","31","9999-12-31","99","9999","Dec","23","11","365","23","11","12","59","\n","PM","pm","11:59:59 PM","23:59","253402300799","59","\t","23:59:59","5","52","52","5","52","12\/31\/99","23:59:59","99","9999","+0000","GMT","%"]
+UTC -62135596800 ["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 1","0","01","01\/01\/01"," 1","1-01-01","01","1","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","-62135596800","00","\t","00:00:00","1","00","01","1","01","01\/01\/01","00:00:00","01","1","+0000","UTC","%"]
+["Mon","Monday","Jan","January","Mon Jan  1 00:00:00 1","0","01","01\/01\/01"," 1","1-01-01","01","1","Jan","00","12","001"," 0","12","01","00","\n","AM","am","12:00:00 AM","00:00","-62135596800","00","\t","00:00:00","1","00","01","1","01","01\/01\/01","00:00:00","01","1","+0000","GMT","%"]
+UTC 1711846800 ["Sun","Sunday","Mar","March","Sun Mar 31 01:00:00 2024","20","31","03\/31\/24","31","2024-03-31","24","2024","Mar","01","01","091"," 1"," 1","03","00","\n","AM","am","01:00:00 AM","01:00","1711846800","00","\t","01:00:00","7","13","13","0","13","03\/31\/24","01:00:00","24","2024","+0000","UTC","%"]
+["Sun","Sunday","Mar","March","Sun Mar 31 01:00:00 2024","20","31","03\/31\/24","31","2024-03-31","24","2024","Mar","01","01","091"," 1"," 1","03","00","\n","AM","am","01:00:00 AM","01:00","1711846800","00","\t","01:00:00","7","13","13","0","13","03\/31\/24","01:00:00","24","2024","+0000","GMT","%"]
+%Ea=%Ea
+%Oa=%Oa
+%#a=WED
+%^a=WED
+%-a=Wed
+%_a=Wed
+%0a=Wed
+%3a=Wed
+%_3a=Wed
+%-3a=Wed
+%03a=Wed
+%12a=         Wed
+%#3a=WED
+%EA=%EA
+%OA=%OA
+%#A=WEDNESDAY
+%^A=WEDNESDAY
+%-A=Wednesday
+%_A=Wednesday
+%0A=Wednesday
+%3A=Wednesday
+%_3A=Wednesday
+%-3A=Wednesday
+%03A=Wednesday
+%12A=   Wednesday
+%#3A=WEDNESDAY
+%Eb=%Eb
+%Ob=Jul
+%#b=JUL
+%^b=JUL
+%-b=Jul
+%_b=Jul
+%0b=Jul
+%3b=Jul
+%_3b=Jul
+%-3b=Jul
+%03b=Jul
+%12b=         Jul
+%#3b=JUL
+%EB=%EB
+%OB=July
+%#B=JULY
+%^B=JULY
+%-B=July
+%_B=July
+%0B=July
+%3B=July
+%_3B=July
+%-3B=July
+%03B=July
+%12B=        July
+%#3B=JULY
+%Ec=Wed Jul  3 11:46:40 2024
+%Oc=%Oc
+%#c=Wed Jul  3 11:46:40 2024
+%^c=WED JUL  3 11:46:40 2024
+%-c=Wed Jul  3 11:46:40 2024
+%_c=Wed Jul  3 11:46:40 2024
+%0c=Wed Jul  3 11:46:40 2024
+%3c=Wed Jul  3 11:46:40 2024
+%_3c=Wed Jul  3 11:46:40 2024
+%-3c=Wed Jul  3 11:46:40 2024
+%03c=Wed Jul  3 11:46:40 2024
+%12c=Wed Jul  3 11:46:40 2024
+%#3c=Wed Jul  3 11:46:40 2024
+%EC=20
+%OC=20
+%#C=20
+%^C=20
+%-C=20
+%_C=20
+%0C=20
+%3C=020
+%_3C= 20
+%-3C= 20
+%03C=020
+%12C=000000000020
+%#3C=020
+%Ed=%Ed
+%Od=03
+%#d=03
+%^d=03
+%-d=3
+%_d= 3
+%0d=03
+%3d=003
+%_3d=  3
+%-3d=  3
+%03d=003
+%12d=000000000003
+%#3d=003
+%ED=%ED
+%OD=%OD
+%#D=07/03/24
+%^D=07/03/24
+%-D=07/03/24
+%_D=07/03/24
+%0D=07/03/24
+%3D=07/03/24
+%_3D=07/03/24
+%-3D=07/03/24
+%03D=07/03/24
+%12D=    07/03/24
+%#3D=07/03/24
+%Ee=%Ee
+%Oe= 3
+%#e= 3
+%^e= 3
+%-e=3
+%_e= 3
+%0e=03
+%3e=  3
+%_3e=  3
+%-3e=  3
+%03e=003
+%12e=           3
+%#3e=  3
+%EF=%EF
+%OF=%OF
+%#F=2024-07-03
+%^F=2024-07-03
+%-F=2024-07-03
+%_F=2024-07-03
+%0F=2024-07-03
+%3F=2024-07-03
+%_3F=2024-07-03
+%-3F=2024-07-03
+%03F=2024-07-03
+%12F=  2024-07-03
+%#3F=2024-07-03
+%Eg=%Eg
+%Og=24
+%#g=24
+%^g=24
+%-g=24
+%_g=24
+%0g=24
+%3g=024
+%_3g= 24
+%-3g= 24
+%03g=024
+%12g=000000000024
+%#3g=024
+%EG=%EG
+%OG=2024
+%#G=2024
+%^G=2024
+%-G=2024
+%_G=2024
+%0G=2024
+%3G=2024
+%_3G=2024
+%-3G=2024
+%03G=2024
+%12G=000000002024
+%#3G=2024
+%Eh=%Eh
+%Oh=Jul
+%#h=JUL
+%^h=JUL
+%-h=Jul
+%_h=Jul
+%0h=Jul
+%3h=Jul
+%_3h=Jul
+%-3h=Jul
+%03h=Jul
+%12h=         Jul
+%#3h=JUL
+%EH=%EH
+%OH=11
+%#H=11
+%^H=11
+%-H=11
+%_H=11
+%0H=11
+%3H=011
+%_3H= 11
+%-3H= 11
+%03H=011
+%12H=000000000011
+%#3H=011
+%EI=%EI
+%OI=11
+%#I=11
+%^I=11
+%-I=11
+%_I=11
+%0I=11
+%3I=011
+%_3I= 11
+%-3I= 11
+%03I=011
+%12I=000000000011
+%#3I=011
+%Ej=%Ej
+%Oj=185
+%#j=185
+%^j=185
+%-j=185
+%_j=185
+%0j=185
+%3j=185
+%_3j=185
+%-3j=185
+%03j=185
+%12j=000000000185
+%#3j=185
+%Ek=%Ek
+%Ok=11
+%#k=11
+%^k=11
+%-k=11
+%_k=11
+%0k=11
+%3k= 11
+%_3k= 11
+%-3k= 11
+%03k=011
+%12k=          11
+%#3k= 11
+%El=%El
+%Ol=11
+%#l=11
+%^l=11
+%-l=11
+%_l=11
+%0l=11
+%3l= 11
+%_3l= 11
+%-3l= 11
+%03l=011
+%12l=          11
+%#3l= 11
+%Em=%Em
+%Om=07
+%#m=07
+%^m=07
+%-m=7
+%_m= 7
+%0m=07
+%3m=007
+%_3m=  7
+%-3m=  7
+%03m=007
+%12m=000000000007
+%#3m=007
+%EM=%EM
+%OM=46
+%#M=46
+%^M=46
+%-M=46
+%_M=46
+%0M=46
+%3M=046
+%_3M= 46
+%-3M= 46
+%03M=046
+%12M=000000000046
+%#3M=046
+%En=
+
+%On=
+
+%#n=
+
+%^n=
+
+%-n=
+
+%_n=
+
+%0n=
+
+%3n=  
+
+%_3n=  
+
+%-3n=  
+
+%03n=00
+
+%12n=           
+
+%#3n=  
+
+%Ep=AM
+%Op=AM
+%#p=am
+%^p=AM
+%-p=AM
+%_p=AM
+%0p=AM
+%3p= AM
+%_3p= AM
+%-3p= AM
+%03p=0AM
+%12p=          AM
+%#3p= am
+%EP=am
+%OP=am
+%#P=am
+%^P=am
+%-P=am
+%_P=am
+%0P=am
+%3P= am
+%_3P= am
+%-3P= am
+%03P=0am
+%12P=          am
+%#3P= am
+%Er=11:46:40 AM
+%Or=11:46:40 AM
+%#r=11:46:40 AM
+%^r=11:46:40 AM
+%-r=11:46:40 AM
+%_r=11:46:40 AM
+%0r=11:46:40 AM
+%3r=11:46:40 AM
+%_3r=11:46:40 AM
+%-3r=11:46:40 AM
+%03r=11:46:40 AM
+%12r= 11:46:40 AM
+%#3r=11:46:40 AM
+%ER=11:46
+%OR=11:46
+%#R=11:46
+%^R=11:46
+%-R=11:46
+%_R=11:46
+%0R=11:46
+%3R=11:46
+%_3R=11:46
+%-3R=11:46
+%03R=11:46
+%12R=       11:46
+%#3R=11:46
+%Es=1720003600
+%Os=1720003600
+%#s=1720003600
+%^s=1720003600
+%-s=1720003600
+%_s=1720003600
+%0s=1720003600
+%3s=1720003600
+%_3s=1720003600
+%-3s=1720003600
+%03s=1720003600
+%12s=  1720003600
+%#3s=1720003600
+%ES=%ES
+%OS=40
+%#S=40
+%^S=40
+%-S=40
+%_S=40
+%0S=40
+%3S=040
+%_3S= 40
+%-3S= 40
+%03S=040
+%12S=000000000040
+%#3S=040
+%Et=	
+%Ot=	
+%#t=	
+%^t=	
+%-t=	
+%_t=	
+%0t=	
+%3t=  	
+%_3t=  	
+%-3t=  	
+%03t=00	
+%12t=           	
+%#3t=  	
+%ET=11:46:40
+%OT=11:46:40
+%#T=11:46:40
+%^T=11:46:40
+%-T=11:46:40
+%_T=11:46:40
+%0T=11:46:40
+%3T=11:46:40
+%_3T=11:46:40
+%-3T=11:46:40
+%03T=11:46:40
+%12T=    11:46:40
+%#3T=11:46:40
+%Eu=3
+%Ou=3
+%#u=3
+%^u=3
+%-u=3
+%_u=3
+%0u=3
+%3u=003
+%_3u=  3
+%-3u=  3
+%03u=003
+%12u=000000000003
+%#3u=003
+%EU=%EU
+%OU=26
+%#U=26
+%^U=26
+%-U=26
+%_U=26
+%0U=26
+%3U=026
+%_3U= 26
+%-3U= 26
+%03U=026
+%12U=000000000026
+%#3U=026
+%EV=%EV
+%OV=27
+%#V=27
+%^V=27
+%-V=27
+%_V=27
+%0V=27
+%3V=027
+%_3V= 27
+%-3V= 27
+%03V=027
+%12V=000000000027
+%#3V=027
+%Ew=%Ew
+%Ow=3
+%#w=3
+%^w=3
+%-w=3
+%_w=3
+%0w=3
+%3w=003
+%_3w=  3
+%-3w=  3
+%03w=003
+%12w=000000000003
+%#3w=003
+%EW=%EW
+%OW=27
+%#W=27
+%^W=27
+%-W=27
+%_W=27
+%0W=27
+%3W=027
+%_3W= 27
+%-3W= 27
+%03W=027
+%12W=000000000027
+%#3W=027
+%Ex=07/03/24
+%Ox=%Ox
+%#x=07/03/24
+%^x=07/03/24
+%-x=07/03/24
+%_x=07/03/24
+%0x=07/03/24
+%3x=07/03/24
+%_3x=07/03/24
+%-3x=07/03/24
+%03x=07/03/24
+%12x=    07/03/24
+%#3x=07/03/24
+%EX=11:46:40
+%OX=%OX
+%#X=11:46:40
+%^X=11:46:40
+%-X=11:46:40
+%_X=11:46:40
+%0X=11:46:40
+%3X=11:46:40
+%_3X=11:46:40
+%-3X=11:46:40
+%03X=11:46:40
+%12X=    11:46:40
+%#3X=11:46:40
+%Ey=24
+%Oy=24
+%#y=24
+%^y=24
+%-y=24
+%_y=24
+%0y=24
+%3y=024
+%_3y= 24
+%-3y= 24
+%03y=024
+%12y=000000000024
+%#3y=024
+%EY=2024
+%OY=%OY
+%#Y=2024
+%^Y=2024
+%-Y=2024
+%_Y=2024
+%0Y=2024
+%3Y=2024
+%_3Y=2024
+%-3Y=2024
+%03Y=2024
+%12Y=000000002024
+%#3Y=2024
+%Ez=+0200
+%Oz=+0200
+%#z=+0200
+%^z=+0200
+%-z=+200
+%_z=+ 200
+%0z=+0200
+%3z=  +0200
+%_3z=  + 200
+%-3z=  +200
+%03z=00+0200
+%12z=           +000000000200
+%#3z=  +0200
+%EZ=CEST
+%OZ=CEST
+%#Z=cest
+%^Z=CEST
+%-Z=CEST
+%_Z=CEST
+%0Z=CEST
+%3Z=CEST
+%_3Z=CEST
+%-3Z=CEST
+%03Z=CEST
+%12Z=        CEST
+%#3Z=cest
+%E%=%
+%O%=%
+%#%=%
+%^%=%
+%-%=%
+%_%=%
+%0%=%
+%3%=  %
+%_3%=  %
+%-3%=  %
+%03%=00%
+%12%=           %
+%#3%=  %
+"%" '%' '%'
+"abc%" 'abc%' 'abc%'
+"%%%" '%%' '%%'
+"%E" '%E' '%E'
+"%O" '%O' '%O'
+"%5" '   %5' '   %5'
+"%_" '%_' '%_'
+"%5_d" '  %5_d' '  %5_d'
+"%^q" '%^Q' '%^Q'
+"%#q" '%#q' '%#q'
+"%^5Eq" '%^5EQ' '%^5EQ'
+"%+Y" '%+Y' '%+Y'
+"a\u0000b%d" 'a' 'a'
+"%0_5d" '    3' '   24'
+"%_05d" '00003' '00024'
+"%^#a" 'WED' 'SUN'
+"%10s" '1720003600' '-999996400'
+"%015s" '000001720003600' '00000-999996400'
+"%_10z" '         +       200' '         +       100'
+"%05z" '0000+00200' '0000+00100'
+"%-z" '+200' '+100'
+int(4095)
+bool(false)
+int(4094)
+bool(false)
+bool(false)
+
+Deprecated: Function strftime() is deprecated since 8.1, use IntlDateFormatter::format() instead in /fixtures/w3_3b_date_zones.php on line 40
+strftime(): Argument #1 ($format) must be of type string, array given
+-- timezone_identifiers_list
+2047 419 Africa/Abidjan,Africa/Accra,Africa/Addis_Ababa Pacific/Wake,Pacific/Wallis,UTC
+1 52 Africa/Abidjan,Africa/Accra,Africa/Addis_Ababa Africa/Tripoli,Africa/Tunis,Africa/Windhoek
+2 144 America/Adak,America/Anchorage,America/Anguilla America/Whitehorse,America/Winnipeg,America/Yakutat
+4 11 Antarctica/Casey,Antarctica/Davis,Antarctica/DumontDUrville Antarctica/Syowa,Antarctica/Troll,Antarctica/Vostok
+8 1 Arctic/Longyearbyen Arctic/Longyearbyen
+16 82 Asia/Aden,Asia/Almaty,Asia/Amman Asia/Yangon,Asia/Yekaterinburg,Asia/Yerevan
+32 10 Atlantic/Azores,Atlantic/Bermuda,Atlantic/Canary Atlantic/South_Georgia,Atlantic/St_Helena,Atlantic/Stanley
+64 11 Australia/Adelaide,Australia/Brisbane,Australia/Broken_Hill Australia/Melbourne,Australia/Perth,Australia/Sydney
+128 58 Europe/Amsterdam,Europe/Andorra,Europe/Astrakhan Europe/Warsaw,Europe/Zagreb,Europe/Zurich
+256 11 Indian/Antananarivo,Indian/Chagos,Indian/Christmas Indian/Mauritius,Indian/Mayotte,Indian/Reunion
+512 38 Pacific/Apia,Pacific/Auckland,Pacific/Bougainville Pacific/Tongatapu,Pacific/Wake,Pacific/Wallis
+1024 1 UTC UTC
+4095 598 Africa/Abidjan,Africa/Accra,Africa/Addis_Ababa W-SU,WET,Zulu
+0 0  
+3 196 Africa/Abidjan,Africa/Accra,Africa/Addis_Ababa America/Whitehorse,America/Winnipeg,America/Yakutat
+129 110 Africa/Abidjan,Africa/Accra,Africa/Addis_Ababa Europe/Warsaw,Europe/Zagreb,Europe/Zurich
+2048 0  
+6000 153 Asia/Aden,Asia/Almaty,Asia/Amman Pacific/Wake,Pacific/Wallis,UTC
+-1 419 Africa/Abidjan,Africa/Accra,Africa/Addis_Ababa Pacific/Wake,Pacific/Wallis,UTC
+2f60348d9b5ead9dfce6e0d775a71569 5b767e6042efc1011ca169855ff8f83c
+PL ["Europe\/Warsaw"]
+US ["America\/Adak","America\/Anchorage","America\/Boise","America\/Chicago","America\/Denver","America\/Detroit","America\/Indiana\/Indianapolis","America\/Indiana\/Knox","America\/Indiana\/Marengo","America\/Indiana\/Petersburg","America\/Indiana\/Tell_City","America\/Indiana\/Vevay","America\/Indiana\/Vincennes","America\/Indiana\/Winamac","America\/Juneau","America\/Kentucky\/Louisville","America\/Kentucky\/Monticello","America\/Los_Angeles","America\/Menominee","America\/Metlakatla","America\/New_York","America\/Nome","America\/North_Dakota\/Beulah","America\/North_Dakota\/Center","America\/North_Dakota\/New_Salem","America\/Phoenix","America\/Sitka","America\/Yakutat","Pacific\/Honolulu"]
+GB ["Europe\/London"]
+IN ["Asia\/Kolkata"]
+AQ ["Antarctica\/Casey","Antarctica\/Davis","Antarctica\/DumontDUrville","Antarctica\/Mawson","Antarctica\/McMurdo","Antarctica\/Palmer","Antarctica\/Rothera","Antarctica\/Syowa","Antarctica\/Troll","Antarctica\/Vostok"]
+us []
+?? ["Africa\/Asmera","Africa\/Timbuktu","America\/Argentina\/ComodRivadavia","America\/Atka","America\/Buenos_Aires","America\/Catamarca","America\/Coral_Harbour","America\/Cordoba","America\/Ensenada","America\/Fort_Wayne","America\/Godthab","America\/Indianapolis","America\/Jujuy","America\/Knox_IN","America\/Louisville","America\/Mendoza","America\/Montreal","America\/Nipigon","America\/Pangnirtung","America\/Porto_Acre","America\/Rainy_River","America\/Rosario","America\/Santa_Isabel","America\/Shiprock","America\/Thunder_Bay","America\/Virgin","America\/Yellowknife","Antarctica\/South_Pole","Asia\/Ashkhabad","Asia\/Calcutta","Asia\/Choibalsan","Asia\/Chongqing","Asia\/Chungking","Asia\/Dacca","Asia\/Harbin","Asia\/Istanbul","Asia\/Kashgar","Asia\/Katmandu","Asia\/Macao","Asia\/Rangoon","Asia\/Saigon","Asia\/Tel_Aviv","Asia\/Thimbu","Asia\/Ujung_Pandang","Asia\/Ulan_Bator","Atlantic\/Faeroe","Atlantic\/Jan_Mayen","Australia\/ACT","Australia\/Canberra","Australia\/Currie","Australia\/LHI","Australia\/North","Australia\/NSW","Australia\/Queensland","Australia\/South","Australia\/Tasmania","Australia\/Victoria","Australia\/West","Australia\/Yancowinna","Brazil\/Acre","Brazil\/DeNoronha","Brazil\/East","Brazil\/West","Canada\/Atlantic","Canada\/Central","Canada\/Eastern","Canada\/Mountain","Canada\/Newfoundland","Canada\/Pacific","Canada\/Saskatchewan","Canada\/Yukon","CET","Chile\/Continental","Chile\/EasterIsland","CST6CDT","Cuba","EET","Egypt","Eire","EST","EST5EDT","Etc\/GMT","Etc\/GMT+0","Etc\/GMT+1","Etc\/GMT+10","Etc\/GMT+11","Etc\/GMT+12","Etc\/GMT+2","Etc\/GMT+3","Etc\/GMT+4","Etc\/GMT+5","Etc\/GMT+6","Etc\/GMT+7","Etc\/GMT+8","Etc\/GMT+9","Etc\/GMT-0","Etc\/GMT-1","Etc\/GMT-10","Etc\/GMT-11","Etc\/GMT-12","Etc\/GMT-13","Etc\/GMT-14","Etc\/GMT-2","Etc\/GMT-3","Etc\/GMT-4","Etc\/GMT-5","Etc\/GMT-6","Etc\/GMT-7","Etc\/GMT-8","Etc\/GMT-9","Etc\/GMT0","Etc\/Greenwich","Etc\/UCT","Etc\/Universal","Etc\/UTC","Etc\/Zulu","Europe\/Belfast","Europe\/Kiev","Europe\/Nicosia","Europe\/Tiraspol","Europe\/Uzhgorod","Europe\/Zaporozhye","Factory","GB","GB-Eire","GMT","GMT+0","GMT-0","GMT0","Greenwich","Hongkong","HST","Iceland","Iran","Israel","Jamaica","Japan","Kwajalein","Libya","MET","Mexico\/BajaNorte","Mexico\/BajaSur","Mexico\/General","MST","MST7MDT","Navajo","NZ","NZ-CHAT","Pacific\/Enderbury","Pacific\/Johnston","Pacific\/Ponape","Pacific\/Samoa","Pacific\/Truk","Pacific\/Yap","Poland","Portugal","PRC","PST8PDT","ROC","ROK","Singapore","Turkey","UCT","Universal","US\/Alaska","US\/Aleutian","US\/Arizona","US\/Central","US\/East-Indiana","US\/Eastern","US\/Hawaii","US\/Indiana-Starke","US\/Michigan","US\/Mountain","US\/Pacific","US\/Samoa","UTC","W-SU","WET","Zulu"]
+XX []
+["Africa\/Abidjan","Africa\/Accra","Africa\/Addis_Ababa","Africa\/Algiers","Africa\/Asmara","Africa\/Bamako","Africa\/Bangui","Africa\/Banjul","Africa\/Bissau","Africa\/Blantyre","Africa\/Brazzaville","Africa\/Bujumbura","Africa\/Cairo","Africa\/Casablanca","Africa\/Ceuta","Africa\/Conakry","Africa\/Dakar","Africa\/Dar_es_Salaam","Africa\/Djibouti","Africa\/Douala","Africa\/El_Aaiun","Africa\/Freetown","Africa\/Gaborone","Africa\/Harare","Africa\/Johannesburg","Africa\/Juba","Africa\/Kampala","Africa\/Khartoum","Africa\/Kigali","Africa\/Kinshasa","Africa\/Lagos","Africa\/Libreville","Africa\/Lome","Africa\/Luanda","Africa\/Lubumbashi","Africa\/Lusaka","Africa\/Malabo","Africa\/Maputo","Africa\/Maseru","Africa\/Mbabane","Africa\/Mogadishu","Africa\/Monrovia","Africa\/Nairobi","Africa\/Ndjamena","Africa\/Niamey","Africa\/Nouakchott","Africa\/Ouagadougou","Africa\/Porto-Novo","Africa\/Sao_Tome","Africa\/Tripoli","Africa\/Tunis","Africa\/Windhoek"]
+timezone_identifiers_list(): Argument #2 ($countryCode) must be a two-letter ISO 3166-1 compatible country code when argument #1 ($timezoneGroup) is DateTimeZone::PER_COUNTRY
+timezone_identifiers_list(): Argument #2 ($countryCode) must be a two-letter ISO 3166-1 compatible country code when argument #1 ($timezoneGroup) is DateTimeZone::PER_COUNTRY
+timezone_identifiers_list(): Argument #1 ($timezoneGroup) must be of type int, string given
+-- timezone_abbreviations_list
+144 [{"dst":true,"offset":7200,"timezone_id":"Europe\/Berlin"},{"dst":true,"offset":10800,"timezone_id":"Europe\/Kaliningrad"},{"dst":true,"offset":7200,"timezone_id":"Africa\/Algiers"},{"dst":true,"offset":7200,"timezone_id":"Africa\/Ceuta"},{"dst":true,"offset":7200,"timezone_id":"Africa\/Tripoli"},{"dst":true,"offset":7200,"timezone_id":"Africa\/Tunis"},{"dst":true,"offset":7200,"timezone_id":"Arctic\/Longyearbyen"},{"dst":true,"offset":7200,"timezone_id":"Atlantic\/Jan_Mayen"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Amsterdam"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Andorra"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Athens"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Belgrade"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Bratislava"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Brussels"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Budapest"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Busingen"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Chisinau"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Copenhagen"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Gibraltar"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Kaliningrad"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Kiev"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Lisbon"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Ljubljana"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Luxembourg"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Madrid"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Malta"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Minsk"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Monaco"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Oslo"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Paris"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Podgorica"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Prague"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Riga"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Rome"},{"dst":true,"offset":7200,"timezone_id":"Europe\/San_Marino"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Sarajevo"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Simferopol"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Skopje"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Sofia"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Stockholm"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Tallinn"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Tirane"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Tiraspol"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Uzhgorod"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Vaduz"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Vatican"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Vienna"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Vilnius"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Warsaw"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Zagreb"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Zaporozhye"},{"dst":true,"offset":7200,"timezone_id":"Europe\/Zurich"}] [{"dst":false,"offset":0,"timezone_id":null}] [{"dst":false,"offset":0,"timezone_id":"Etc\/Universal"},{"dst":false,"offset":0,"timezone_id":"Etc\/UTC"},{"dst":false,"offset":0,"timezone_id":"Etc\/Zulu"},{"dst":false,"offset":0,"timezone_id":"UTC"},{"dst":false,"offset":0,"timezone_id":"UTC"}]
+["acdt","acst","addt","adt","aedt","aest","ahdt","ahst","akdt","akst","amt","apt"] 6c13bb9dc4497d7272666583ca4e364c
+array(3) {
+  ["dst"]=>
+  bool(false)
+  ["offset"]=>
+  int(-18000)
+  ["timezone_id"]=>
+  string(16) "America/New_York"
+}
+-- timezone_name_from_abbr
+["EST"] 'America/New_York'
+["est"] 'America/New_York'
+["CEST"] 'Europe/Berlin'
+["UTC"] 'UTC'
+["gmt"] 'UTC'
+["foo"] false
+["",3600,0] 'Europe/Paris'
+["",7200,1] 'Europe/Paris'
+["",3600,1] 'Europe/London'
+["EST",-18000] 'America/New_York'
+["EST",36000] 'America/New_York'
+["ist",19800] 'Asia/Calcutta'
+["z"] false
+["a"] false
+["",-14400,0] 'America/Halifax'
+["xyz",-18000,0] 'America/New_York'
+["",1,0] false
+["bst",-1,1] 'Europe/London'
+["CET",7200,1] 'Europe/Kaliningrad'
+["",19800,0] 'Asia/Kolkata'
+["",20700,0] 'Asia/Katmandu'
+string(6) "2026.6"
+-- the database's own transitions (PHP's timezonedb, not the JDK's tzdb)
+America/Edmonton 2026-11-01 00:00:00 MDT -06:00 1 | 2026-11-01 01:59:59 MDT -06:00 1 | 2026-11-01 02:00:00 CST -06:00 0 | 5687742600 5706487800 1796148000 {"tm_sec":0,"tm_min":0,"tm_hour":18,"tm_mday":31,"tm_mon":11,"tm_year":199,"tm_wday":4,"tm_yday":364,"tm_isdst":0}
+America/Winnipeg 2026-11-01 00:00:00 CDT -05:00 1 | 2026-11-01 01:59:59 CDT -05:00 1 | 2026-11-01 02:00:00 EST -05:00 0 | 5687739000 5706484200 1796144400 {"tm_sec":0,"tm_min":0,"tm_hour":19,"tm_mday":31,"tm_mon":11,"tm_year":199,"tm_wday":4,"tm_yday":364,"tm_isdst":0}
+Africa/Casablanca 2026-09-20 00:00:00 +01 +01:00 0 | 2026-09-20 01:59:59 +01 +01:00 0 | 2026-09-20 01:00:00 +00 +00:00 0 | 5687721000 5706466200 1796126400 {"tm_sec":0,"tm_min":0,"tm_hour":0,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":0}
+Africa/Accra 1917-12-31 22:00:00 GMT +00:00 0 | 1917-12-31 23:59:59 GMT +00:00 0 | 1918-01-01 00:00:00 GMT +00:00 0 | 5687721000 5706466200 1796126400 {"tm_sec":0,"tm_min":0,"tm_hour":0,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":0}
+Europe/Amsterdam 1938-04-24 20:33:20 +0020 +00:20 0 | 1938-04-24 22:33:19 +0020 +00:20 0 | 1938-04-24 22:33:20 +0020 +00:20 0 | 5687717400 5706462600 1796122800 {"tm_sec":0,"tm_min":0,"tm_hour":1,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":0}
+Asia/Tehran 1979-05-25 22:00:00 +0330 +03:30 0 | 1979-05-25 23:59:59 +0330 +03:30 0 | 1979-05-26 01:00:00 +0430 +04:30 1 | 5687708400 5706453600 1796113800 {"tm_sec":0,"tm_min":30,"tm_hour":3,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":0}
+America/Bogota 1992-05-01 22:00:00 -05 -05:00 0 | 1992-05-01 23:59:59 -05 -05:00 0 | 1992-05-02 01:00:00 -04 -04:00 1 | 5687739000 5706484200 1796144400 {"tm_sec":0,"tm_min":0,"tm_hour":19,"tm_mday":31,"tm_mon":11,"tm_year":199,"tm_wday":4,"tm_yday":364,"tm_isdst":0}
+Europe/Warsaw 2149-12-31 23:00:00 CET +01:00 0 | 2150-01-01 00:59:59 CET +01:00 0 | 2150-01-01 01:00:00 CET +01:00 0 | 5687717400 5706462600 1796122800 {"tm_sec":0,"tm_min":0,"tm_hour":1,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":0}
+Asia/Gaza 2089-12-31 00:00:00 EET +02:00 0 | 2089-12-31 01:59:59 EET +02:00 0 | 2089-12-31 02:00:00 EET +02:00 0 | 5687713800 5706459000 1796119200 {"tm_sec":0,"tm_min":0,"tm_hour":2,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":0}
+Europe/Dublin 2099-12-31 22:00:00 GMT +00:00 1 | 2099-12-31 23:59:59 GMT +00:00 1 | 2100-01-01 00:00:00 GMT +00:00 1 | 5687721000 5706466200 1796126400 {"tm_sec":0,"tm_min":0,"tm_hour":0,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":1}
+Australia/Lord_Howe 2025-04-06 01:00:00 +11 +11:00 1 | 2025-04-06 02:29:59 +1030 +10:30 0 | 2025-04-06 02:30:00 +1030 +10:30 0 | 5687681400 5706426600 1796086800 {"tm_sec":0,"tm_min":0,"tm_hour":11,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":1}
+America/Nuuk 2100-03-29 07:40:00 -01 -01:00 1 | 2100-03-29 09:39:59 -01 -01:00 1 | 2100-03-29 09:40:00 -01 -01:00 1 | 5687728200 5706473400 1796133600 {"tm_sec":0,"tm_min":0,"tm_hour":22,"tm_mday":31,"tm_mon":11,"tm_year":199,"tm_wday":4,"tm_yday":364,"tm_isdst":0}
+CST6CDT 292277026596-12-04 13:30:07 CDT +00:00 0 | 292277026596-12-04 15:30:06 CDT +00:00 0 | 292277026596-12-04 15:30:07 CDT +00:00 0 | 5687739000 5706484200 1796148000 {"tm_sec":0,"tm_min":0,"tm_hour":18,"tm_mday":31,"tm_mon":11,"tm_year":199,"tm_wday":4,"tm_yday":364,"tm_isdst":0}
+America/Chicago 292277026596-12-04 13:30:07 LMT +00:00 0 | 292277026596-12-04 15:30:06 LMT +00:00 0 | 292277026596-12-04 15:30:07 LMT +00:00 0 | 5687739000 5706484200 1796148000 {"tm_sec":0,"tm_min":0,"tm_hour":18,"tm_mday":31,"tm_mon":11,"tm_year":199,"tm_wday":4,"tm_yday":364,"tm_isdst":0}
+UTC 292277026596-12-04 13:30:07 UTC +00:00 0 | 292277026596-12-04 15:30:06 UTC +00:00 0 | 292277026596-12-04 15:30:07 UTC +00:00 0 | 5687721000 5706466200 1796126400 {"tm_sec":0,"tm_min":0,"tm_hour":0,"tm_mday":1,"tm_mon":0,"tm_year":200,"tm_wday":5,"tm_yday":0,"tm_isdst":0}

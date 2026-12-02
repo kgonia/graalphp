@@ -37,6 +37,7 @@ final class B1Dump {
                     var info = fn.debugInfo(ctx);
                     try { object("Closure",fn.id,info,depth); } finally { info.release(ctx); }
                 }
+                case pl.codeloom.php.core.PhpResource r -> ctx.echo(B1Resources.dump(r));
                 default -> {
                     ctx.echo("string(" + B1Bytes.bytes(value).length + ") \"");
                     ctx.echo(value);

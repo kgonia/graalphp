@@ -1,0 +1,31 @@
+-- a method callback whose object's variable is cleared
+Cmp destructed after 7 calls
+udiff: [3,1]
+Cmp destructed after 3 calls
+diff_ukey: {"b":1}
+Cmp destructed after 2 calls
+uintersect_assoc: {"x":1}
+Cmp destructed after 3 calls
+walked: [1,[2,3]]
+-- a callback that changes the arrays it compares
+result: {"0":5,"2":3}
+first now: [5,4,3,100,100,100,100,100,100]
+second now: "gone"
+-- __toString in the internal comparisons
+[str b][str c]
+diff_uassoc: ["k2","k3"]
+[str b][str c][str b][str b][str b][str c]
+uintersect: {"1":"b","2":"c"}
+[str a]
+udiff_uassoc: ["k1","k3"]
+[str b][str a][str c][str a][str b][str c]
+[str a][str b][str c]multisorted: ["a","b","c"]
+
+-- exceptions
+Exception: compare failed
+Exception: compare failed
+Exception: compare failed
+Exception: at c
+walk stopped: {"a":{"b":"seen 1","c":2},"d":3}
+ValueError: Array sizes are inconsistent
+done: true

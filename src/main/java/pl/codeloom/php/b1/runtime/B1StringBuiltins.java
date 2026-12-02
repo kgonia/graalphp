@@ -440,11 +440,20 @@ final class B1StringBuiltins extends B1Module {
         try {
             for (; i < array.size(); i++) {
                 if (i > 0) out.writeBytes(sep);
-                out.writeBytes(ctx.stringBytes(array.valueAt(i)));
+                out.writeBytes(element(ctx, array.valueAt(i)));
             }
         } catch (Throwable ex) { pending = ex; }
         B1Thrown.propagate(B1Thrown.released(ctx, array, pending));
         return B1Bytes.wrap(out.toByteArray());
+    }
+    /**
+     * zval_get_tmp_string of an array element: while an argument's destructor throw is pending, zend_call_function
+     * calls no __toString, so an object converts to "" without running PHP code (and without the "could not be
+     * converted" Error); the builtin goes on (a later array still warns) and ends with that throw.
+     */
+    private static byte[] element(B1RequestContext ctx, Object value) {
+        if (value instanceof B1Object && host(ctx).exceptionPending()) return EMPTY;
+        return ctx.stringBytes(value);
     }
 
     // ------------------------------------------------------------------ str_replace
@@ -470,7 +479,7 @@ final class B1StringBuiltins extends B1Module {
                 B1Array out = new B1Array(subjects.size());
                 result = out;
                 for (int i = 0; i < subjects.size(); i++) {
-                    B1Bytes item = B1Bytes.of(ctx.stringBytes(subjects.valueAt(i)));
+                    B1Bytes item = B1Bytes.of(element(ctx, subjects.valueAt(i)));
                     out.put(ctx, subjects.keyAt(i), replaceOne(ctx, item, search, replacement, ignoreCase, count));
                 }
             } else result = replaceOne(ctx, (B1Bytes) subject, search, replacement, ignoreCase, count);
@@ -512,10 +521,10 @@ final class B1StringBuiltins extends B1Module {
         B1Array replacements = replacement instanceof B1Array array ? array : null;
         int r = 0;
         for (int p = 0; p < searches.size(); p++) {
-            byte[] what = ctx.stringBytes(searches.valueAt(p));
+            byte[] what = element(ctx, searches.valueAt(p));
             byte[] with;
             if (replacements == null) with = B1Bytes.bytes(replacement);
-            else if (r < replacements.size()) with = ctx.stringBytes(replacements.valueAt(r++));
+            else if (r < replacements.size()) with = element(ctx, replacements.valueAt(r++));
             else with = EMPTY;
             if (what.length == 0) continue;
             byte[] s = result.raw();

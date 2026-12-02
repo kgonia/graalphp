@@ -1,0 +1,680 @@
+-- strtotime in America/New_York at 1710000000
+"now" 1710000000 2024-03-09 11:00:00 EST
+"today" 1709960400 2024-03-09 00:00:00 EST
+"tomorrow" 1710046800 2024-03-10 00:00:00 EST
+"yesterday" 1709874000 2024-03-08 00:00:00 EST
+"midnight" 1709960400 2024-03-09 00:00:00 EST
+"noon" 1710003600 2024-03-09 12:00:00 EST
+"tomorrow noon" 1710086400 2024-03-10 12:00:00 EDT
+"2024-01-15" 1705294800 2024-01-15 00:00:00 EST
+"2024-01-15 10:30:00" 1705332600 2024-01-15 10:30:00 EST
+"2024-01-15T10:30:00Z" 1705314600 2024-01-15 05:30:00 EST
+"2024-01-15T10:30:00+02:00" 1705307400 2024-01-15 03:30:00 EST
+"2024-01-15 10:30:00.5" 1705332600 2024-01-15 10:30:00 EST
+"@1700000000" 1700000000 2023-11-14 17:13:20 EST
+"@-5" -5 1969-12-31 18:59:55 EST
+"@1.5" 1 1969-12-31 19:00:01 EST
+"@-1.25" -2 1969-12-31 18:59:58 EST
+"+1 day" 1710082800 2024-03-10 11:00:00 EDT
+"+1 week 2 days" 1710774000 2024-03-18 11:00:00 EDT
+"-3 months" 1702137600 2023-12-09 11:00:00 EST
+"+1 year -2 months" 1736438400 2025-01-09 11:00:00 EST
+"1 year ago 2 days" 1678550400 2023-03-11 11:00:00 EST
+"3 days ago" 1709740800 2024-03-06 11:00:00 EST
+"next monday" 1710129600 2024-03-11 00:00:00 EDT
+"last friday" 1709874000 2024-03-08 00:00:00 EST
+"monday next week" 1710129600 2024-03-11 00:00:00 EDT
+"saturday this week" 1709960400 2024-03-09 00:00:00 EST
+"sunday this week" 1710046800 2024-03-10 00:00:00 EST
+"next sat" 1710561600 2024-03-16 00:00:00 EDT
+"sat" 1709960400 2024-03-09 00:00:00 EST
+"Monday 8am" 1710158400 2024-03-11 08:00:00 EDT
+"next monday 10:00" 1710165600 2024-03-11 10:00:00 EDT
+"10:00 next monday" 1710129600 2024-03-11 00:00:00 EDT
+"first day of next month" 1711983600 2024-04-01 11:00:00 EDT
+"last day of this month" 1711897200 2024-03-31 11:00:00 EDT
+"last day of february" 1709182800 2024-02-29 00:00:00 EST
+"first day of" 1709308800 2024-03-01 11:00:00 EST
+"first monday of january 2025" 1736139600 2025-01-06 00:00:00 EST
+"last sunday of march 2024" 1711857600 2024-03-31 00:00:00 EDT
+"third wednesday of 2024-05" 1715745600 2024-05-15 00:00:00 EDT
+"last day of next month noon" 1714492800 2024-04-30 12:00:00 EDT
+"+2 weekdays" 1710255600 2024-03-12 11:00:00 EDT
+"-3 weekdays" 1709740800 2024-03-06 11:00:00 EST
+"+5 weekdays" 1710514800 2024-03-15 11:00:00 EDT
+"1 fortnight" 1711206000 2024-03-23 11:00:00 EDT
+"eighth day" 1710687600 2024-03-17 11:00:00 EDT
+"twelfth month" 1741532400 2025-03-09 11:00:00 EDT
+"next year" 1741532400 2025-03-09 11:00:00 EDT
+"last week" 1708963200 2024-02-26 11:00:00 EST
+"this week" 1709568000 2024-03-04 11:00:00 EST
+"next week" 1710169200 2024-03-11 11:00:00 EDT
+"10am" 1709996400 2024-03-09 10:00:00 EST
+"10:30pm" 1710041400 2024-03-09 22:30:00 EST
+"12am" 1709960400 2024-03-09 00:00:00 EST
+"12:15 a.m." 1709961300 2024-03-09 00:15:00 EST
+"back of 7pm" 1710029700 2024-03-09 19:15:00 EST
+"front of 7" 1709984700 2024-03-09 06:45:00 EST
+"midnight +1 hour" 1709964000 2024-03-09 01:00:00 EST
+"+1 hour +30 minutes" 1710005400 2024-03-09 12:30:00 EST
+"+90 minutes" 1710005400 2024-03-09 12:30:00 EST
+"1 hour ago" 1709996400 2024-03-09 10:00:00 EST
+"+500 ms" 1710000000 2024-03-09 11:00:00 EST
+"+1 usec" 1710000000 2024-03-09 11:00:00 EST
+"+1 msec" 1710000000 2024-03-09 11:00:00 EST
+"1 January 2024" 1704085200 2024-01-01 00:00:00 EST
+"Jan 1 2024" 1704085200 2024-01-01 00:00:00 EST
+"January 1st, 2024 5pm" 1704146400 2024-01-01 17:00:00 EST
+"May" 1715227200 2024-05-09 00:00:00 EDT
+"May 2024" 1714536000 2024-05-01 00:00:00 EDT
+"2024 May" 1714536000 2024-05-01 00:00:00 EDT
+"12 May" 1715486400 2024-05-12 00:00:00 EDT
+"May 12" 1715486400 2024-05-12 00:00:00 EDT
+"June 2008" 1212292800 2008-06-01 00:00:00 EDT
+"II" false
+"XII 2024" 1733029200 2024-12-01 00:00:00 EST
+"1\/2\/2024" 1704171600 2024-01-02 00:00:00 EST
+"1\/2" 1704171600 2024-01-02 00:00:00 EST
+"2024\/01\/02" 1704171600 2024-01-02 00:00:00 EST
+"15.01.2024" 1705294800 2024-01-15 00:00:00 EST
+"15-01-2024" 1705294800 2024-01-15 00:00:00 EST
+"1.5.24" 1709964324 2024-03-09 01:05:24 EST
+"5.1.2024 10:00" 1704466800 2024-01-05 10:00:00 EST
+"2024-1-5" 1704430800 2024-01-05 00:00:00 EST
+"24-1-5" 1704430800 2024-01-05 00:00:00 EST
+"Mon, 15 Jan 2024 10:30:00 +0000" 1705314600 2024-01-15 05:30:00 EST
+"Mon, 15 Jan 2024 10:30:00 GMT" 1705314600 2024-01-15 05:30:00 EST
+"Sat, 13 Mar 2010 00:00:00 +0100" 1268434800 2010-03-12 18:00:00 EST
+"2010-03-13 00:00:00 CET" 1268434800 2010-03-12 18:00:00 EST
+"2010-03-13T00:00:00.123456Z" 1268438400 2010-03-12 19:00:00 EST
+"2024-01-15 10:30 Europe\/London" 1705314600 2024-01-15 05:30:00 EST
+"2024-01-15 10:30 America\/New_York" 1705332600 2024-01-15 10:30:00 EST
+"2024-01-15 10:30 EST" 1705332600 2024-01-15 10:30:00 EST
+"2024-07-15 10:30 EDT" 1721053800 2024-07-15 10:30:00 EDT
+"2024-01-15 10:30 PST" 1705343400 2024-01-15 13:30:00 EST
+"2024-01-15 10:30 (UTC)" 1705314600 2024-01-15 05:30:00 EST
+"2024-01-15 10:30 GMT+2" 1705307400 2024-01-15 03:30:00 EST
+"2024W03" 1705294800 2024-01-15 00:00:00 EST
+"2024-W03-2" 1705381200 2024-01-16 00:00:00 EST
+"2024.123" 1714622400 2024-05-02 00:00:00 EDT
+"2024-123" 1714622400 2024-05-02 00:00:00 EDT
+"20240115" 1705294800 2024-01-15 00:00:00 EST
+"20240115T103000" 1705332600 2024-01-15 10:30:00 EST
+"10\/Oct\/2000:13:55:36 -0700" 971211336 2000-10-10 16:55:36 EDT
+"T10:30" 1709998200 2024-03-09 10:30:00 EST
+"t1030" 1709998200 2024-03-09 10:30:00 EST
+"1030" 1709998200 2024-03-09 10:30:00 EST
+"103000" 1709998200 2024-03-09 10:30:00 EST
+"0000-00-00" -62169966238 -0001-11-30 00:00:00 LMT
+"0000-00-00 00:00:00" -62169966238 -0001-11-30 00:00:00 LMT
+"1970-01-01 00:00:00 UTC" 0 1969-12-31 19:00:00 EST
+"9999-12-31 23:59:59" 253402318799 9999-12-31 23:59:59 EST
+"-0001-01-01" -62198737438 -0001-01-01 00:00:00 LMT
+"+10000-01-01" 253402318800 10000-01-01 00:00:00 EST
+"2024-03-31 02:30:00" 1711866600 2024-03-31 02:30:00 EDT
+"2024-10-27 02:30:00" 1730010600 2024-10-27 02:30:00 EDT
+"2024-03-10 02:30:00" 1710055800 2024-03-10 03:30:00 EDT
+"2024-11-03 01:30:00" 1730611800 2024-11-03 01:30:00 EDT
+"2024-01-15\t10:30" 1705332600 2024-01-15 10:30:00 EST
+"  2024-01-15  " 1705294800 2024-01-15 00:00:00 EST
+"@1700000000 +1 day" 1700086400 2023-11-15 17:13:20 EST
+"2024-01-15 +1 day" 1705381200 2024-01-16 00:00:00 EST
+"UTC" 1709982000 2024-03-09 06:00:00 EST
+"utc" 1709982000 2024-03-09 06:00:00 EST
+"Europe\/Warsaw" 1709978400 2024-03-09 05:00:00 EST
+"GMT+2" 1709974800 2024-03-09 04:00:00 EST
+"" false
+" " false
+"garbage" false
+"2024-02-30" 1709269200 2024-03-01 00:00:00 EST
+"25:00" false
+"2024-01-15 25:61:61" false
+"2024-01-15 10:30:00 +01:00 +02:00 +03:00" false
+"10:30 11:30" false
+"2024-01-01 2024-01-02" false
+"1e5" false
+"next" false
+"+" false
+"Mars\/Olympus" false
+"@" false
+"@1." false
+"tomorrow tomorrow" 1710046800 2024-03-10 00:00:00 EST
+"2024-01-15\u0000" 1705294800 2024-01-15 00:00:00 EST
+"+99999999999999999999 days" 864253376150400 27389069-03-29 04:00:00 EDT
+"99999999999999999999" 253376611200 9999-03-09 11:00:00 EST
+-- strtotime in Europe/Warsaw at 1711846000
+"now" 1711846000 2024-03-31 01:46:40 CET
+"today" 1711839600 2024-03-31 00:00:00 CET
+"tomorrow" 1711922400 2024-04-01 00:00:00 CEST
+"yesterday" 1711753200 2024-03-30 00:00:00 CET
+"midnight" 1711839600 2024-03-31 00:00:00 CET
+"noon" 1711879200 2024-03-31 12:00:00 CEST
+"tomorrow noon" 1711965600 2024-04-01 12:00:00 CEST
+"2024-01-15" 1705273200 2024-01-15 00:00:00 CET
+"2024-01-15 10:30:00" 1705311000 2024-01-15 10:30:00 CET
+"2024-01-15T10:30:00Z" 1705314600 2024-01-15 11:30:00 CET
+"2024-01-15T10:30:00+02:00" 1705307400 2024-01-15 09:30:00 CET
+"2024-01-15 10:30:00.5" 1705311000 2024-01-15 10:30:00 CET
+"@1700000000" 1700000000 2023-11-14 23:13:20 CET
+"@-5" -5 1970-01-01 00:59:55 CET
+"@1.5" 1 1970-01-01 01:00:01 CET
+"@-1.25" -2 1970-01-01 00:59:58 CET
+"+1 day" 1711928800 2024-04-01 01:46:40 CEST
+"+1 week 2 days" 1712620000 2024-04-09 01:46:40 CEST
+"-3 months" 1703983600 2023-12-31 01:46:40 CET
+"+1 year -2 months" 1738284400 2025-01-31 01:46:40 CET
+"1 year ago 2 days" 1680392800 2023-04-02 01:46:40 CEST
+"3 days ago" 1711586800 2024-03-28 01:46:40 CET
+"next monday" 1711922400 2024-04-01 00:00:00 CEST
+"last friday" 1711666800 2024-03-29 00:00:00 CET
+"monday next week" 1711922400 2024-04-01 00:00:00 CEST
+"saturday this week" 1711753200 2024-03-30 00:00:00 CET
+"sunday this week" 1711839600 2024-03-31 00:00:00 CET
+"next sat" 1712354400 2024-04-06 00:00:00 CEST
+"sat" 1712354400 2024-04-06 00:00:00 CEST
+"Monday 8am" 1711951200 2024-04-01 08:00:00 CEST
+"next monday 10:00" 1711958400 2024-04-01 10:00:00 CEST
+"10:00 next monday" 1711922400 2024-04-01 00:00:00 CEST
+"first day of next month" 1711928800 2024-04-01 01:46:40 CEST
+"last day of this month" 1711846000 2024-03-31 01:46:40 CET
+"last day of february" 1709161200 2024-02-29 00:00:00 CET
+"first day of" 1709254000 2024-03-01 01:46:40 CET
+"first monday of january 2025" 1736118000 2025-01-06 00:00:00 CET
+"last sunday of march 2024" 1711839600 2024-03-31 00:00:00 CET
+"third wednesday of 2024-05" 1715724000 2024-05-15 00:00:00 CEST
+"last day of next month noon" 1714471200 2024-04-30 12:00:00 CEST
+"+2 weekdays" 1712015200 2024-04-02 01:46:40 CEST
+"-3 weekdays" 1711500400 2024-03-27 01:46:40 CET
+"+5 weekdays" 1712274400 2024-04-05 01:46:40 CEST
+"1 fortnight" 1713052000 2024-04-14 01:46:40 CEST
+"eighth day" 1712533600 2024-04-08 01:46:40 CEST
+"twelfth month" 1743378400 2025-03-31 01:46:40 CEST
+"next year" 1743378400 2025-03-31 01:46:40 CEST
+"last week" 1710722800 2024-03-18 01:46:40 CET
+"this week" 1711327600 2024-03-25 01:46:40 CET
+"next week" 1711928800 2024-04-01 01:46:40 CEST
+"10am" 1711872000 2024-03-31 10:00:00 CEST
+"10:30pm" 1711917000 2024-03-31 22:30:00 CEST
+"12am" 1711839600 2024-03-31 00:00:00 CET
+"12:15 a.m." 1711840500 2024-03-31 00:15:00 CET
+"back of 7pm" 1711905300 2024-03-31 19:15:00 CEST
+"front of 7" 1711860300 2024-03-31 06:45:00 CEST
+"midnight +1 hour" 1711843200 2024-03-31 01:00:00 CET
+"+1 hour +30 minutes" 1711847800 2024-03-31 03:16:40 CEST
+"+90 minutes" 1711847800 2024-03-31 03:16:40 CEST
+"1 hour ago" 1711842400 2024-03-31 00:46:40 CET
+"+500 ms" 1711846000 2024-03-31 01:46:40 CET
+"+1 usec" 1711846000 2024-03-31 01:46:40 CET
+"+1 msec" 1711846000 2024-03-31 01:46:40 CET
+"1 January 2024" 1704063600 2024-01-01 00:00:00 CET
+"Jan 1 2024" 1704063600 2024-01-01 00:00:00 CET
+"January 1st, 2024 5pm" 1704124800 2024-01-01 17:00:00 CET
+"May" 1717106400 2024-05-31 00:00:00 CEST
+"May 2024" 1714514400 2024-05-01 00:00:00 CEST
+"2024 May" 1714514400 2024-05-01 00:00:00 CEST
+"12 May" 1715464800 2024-05-12 00:00:00 CEST
+"May 12" 1715464800 2024-05-12 00:00:00 CEST
+"June 2008" 1212271200 2008-06-01 00:00:00 CEST
+"II" false
+"XII 2024" 1733007600 2024-12-01 00:00:00 CET
+"1\/2\/2024" 1704150000 2024-01-02 00:00:00 CET
+"1\/2" 1704150000 2024-01-02 00:00:00 CET
+"2024\/01\/02" 1704150000 2024-01-02 00:00:00 CET
+"15.01.2024" 1705273200 2024-01-15 00:00:00 CET
+"15-01-2024" 1705273200 2024-01-15 00:00:00 CET
+"1.5.24" 1711843524 2024-03-31 01:05:24 CET
+"5.1.2024 10:00" 1704445200 2024-01-05 10:00:00 CET
+"2024-1-5" 1704409200 2024-01-05 00:00:00 CET
+"24-1-5" 1704409200 2024-01-05 00:00:00 CET
+"Mon, 15 Jan 2024 10:30:00 +0000" 1705314600 2024-01-15 11:30:00 CET
+"Mon, 15 Jan 2024 10:30:00 GMT" 1705314600 2024-01-15 11:30:00 CET
+"Sat, 13 Mar 2010 00:00:00 +0100" 1268434800 2010-03-13 00:00:00 CET
+"2010-03-13 00:00:00 CET" 1268434800 2010-03-13 00:00:00 CET
+"2010-03-13T00:00:00.123456Z" 1268438400 2010-03-13 01:00:00 CET
+"2024-01-15 10:30 Europe\/London" 1705314600 2024-01-15 11:30:00 CET
+"2024-01-15 10:30 America\/New_York" 1705332600 2024-01-15 16:30:00 CET
+"2024-01-15 10:30 EST" 1705332600 2024-01-15 16:30:00 CET
+"2024-07-15 10:30 EDT" 1721053800 2024-07-15 16:30:00 CEST
+"2024-01-15 10:30 PST" 1705343400 2024-01-15 19:30:00 CET
+"2024-01-15 10:30 (UTC)" 1705314600 2024-01-15 11:30:00 CET
+"2024-01-15 10:30 GMT+2" 1705307400 2024-01-15 09:30:00 CET
+"2024W03" 1705273200 2024-01-15 00:00:00 CET
+"2024-W03-2" 1705359600 2024-01-16 00:00:00 CET
+"2024.123" 1714600800 2024-05-02 00:00:00 CEST
+"2024-123" 1714600800 2024-05-02 00:00:00 CEST
+"20240115" 1705273200 2024-01-15 00:00:00 CET
+"20240115T103000" 1705311000 2024-01-15 10:30:00 CET
+"10\/Oct\/2000:13:55:36 -0700" 971211336 2000-10-10 22:55:36 CEST
+"T10:30" 1711873800 2024-03-31 10:30:00 CEST
+"t1030" 1711873800 2024-03-31 10:30:00 CEST
+"1030" 1711873800 2024-03-31 10:30:00 CEST
+"103000" 1711873800 2024-03-31 10:30:00 CEST
+"0000-00-00" -62169989040 -0001-11-30 00:00:00 LMT
+"0000-00-00 00:00:00" -62169989040 -0001-11-30 00:00:00 LMT
+"1970-01-01 00:00:00 UTC" 0 1970-01-01 01:00:00 CET
+"9999-12-31 23:59:59" 253402297199 9999-12-31 23:59:59 CET
+"-0001-01-01" -62198760240 -0001-01-01 00:00:00 LMT
+"+10000-01-01" 253402297200 10000-01-01 00:00:00 CET
+"2024-03-31 02:30:00" 1711848600 2024-03-31 03:30:00 CEST
+"2024-10-27 02:30:00" 1729992600 2024-10-27 02:30:00 CET
+"2024-03-10 02:30:00" 1710034200 2024-03-10 02:30:00 CET
+"2024-11-03 01:30:00" 1730593800 2024-11-03 01:30:00 CET
+"2024-01-15\t10:30" 1705311000 2024-01-15 10:30:00 CET
+"  2024-01-15  " 1705273200 2024-01-15 00:00:00 CET
+"@1700000000 +1 day" 1700086400 2023-11-15 23:13:20 CET
+"2024-01-15 +1 day" 1705359600 2024-01-16 00:00:00 CET
+"UTC" 1711849600 2024-03-31 03:46:40 CEST
+"utc" 1711849600 2024-03-31 03:46:40 CEST
+"Europe\/Warsaw" 1711846000 2024-03-31 01:46:40 CET
+"GMT+2" 1711842400 2024-03-31 00:46:40 CET
+"" false
+" " false
+"garbage" false
+"2024-02-30" 1709247600 2024-03-01 00:00:00 CET
+"25:00" false
+"2024-01-15 25:61:61" false
+"2024-01-15 10:30:00 +01:00 +02:00 +03:00" false
+"10:30 11:30" false
+"2024-01-01 2024-01-02" false
+"1e5" false
+"next" false
+"+" false
+"Mars\/Olympus" false
+"@" false
+"@1." false
+"tomorrow tomorrow" 1711922400 2024-04-01 00:00:00 CEST
+"2024-01-15\u0000" 1705273200 2024-01-15 00:00:00 CET
+"+99999999999999999999 days" 864253378018000 27389069-04-20 00:46:40 CEST
+"99999999999999999999" 253378453600 9999-03-31 01:46:40 CEST
+-- strtotime in Asia/Kolkata at 1720000000
+"now" 1720000000 2024-07-03 15:16:40 IST
+"today" 1719945000 2024-07-03 00:00:00 IST
+"tomorrow" 1720031400 2024-07-04 00:00:00 IST
+"yesterday" 1719858600 2024-07-02 00:00:00 IST
+"midnight" 1719945000 2024-07-03 00:00:00 IST
+"noon" 1719988200 2024-07-03 12:00:00 IST
+"tomorrow noon" 1720074600 2024-07-04 12:00:00 IST
+"2024-01-15" 1705257000 2024-01-15 00:00:00 IST
+"2024-01-15 10:30:00" 1705294800 2024-01-15 10:30:00 IST
+"2024-01-15T10:30:00Z" 1705314600 2024-01-15 16:00:00 IST
+"2024-01-15T10:30:00+02:00" 1705307400 2024-01-15 14:00:00 IST
+"2024-01-15 10:30:00.5" 1705294800 2024-01-15 10:30:00 IST
+"@1700000000" 1700000000 2023-11-15 03:43:20 IST
+"@-5" -5 1970-01-01 05:29:55 IST
+"@1.5" 1 1970-01-01 05:30:01 IST
+"@-1.25" -2 1970-01-01 05:29:58 IST
+"+1 day" 1720086400 2024-07-04 15:16:40 IST
+"+1 week 2 days" 1720777600 2024-07-12 15:16:40 IST
+"-3 months" 1712137600 2024-04-03 15:16:40 IST
+"+1 year -2 months" 1746265600 2025-05-03 15:16:40 IST
+"1 year ago 2 days" 1688550400 2023-07-05 15:16:40 IST
+"3 days ago" 1719740800 2024-06-30 15:16:40 IST
+"next monday" 1720377000 2024-07-08 00:00:00 IST
+"last friday" 1719513000 2024-06-28 00:00:00 IST
+"monday next week" 1720377000 2024-07-08 00:00:00 IST
+"saturday this week" 1720204200 2024-07-06 00:00:00 IST
+"sunday this week" 1720290600 2024-07-07 00:00:00 IST
+"next sat" 1720204200 2024-07-06 00:00:00 IST
+"sat" 1720204200 2024-07-06 00:00:00 IST
+"Monday 8am" 1720405800 2024-07-08 08:00:00 IST
+"next monday 10:00" 1720413000 2024-07-08 10:00:00 IST
+"10:00 next monday" 1720377000 2024-07-08 00:00:00 IST
+"first day of next month" 1722505600 2024-08-01 15:16:40 IST
+"last day of this month" 1722419200 2024-07-31 15:16:40 IST
+"last day of february" 1709145000 2024-02-29 00:00:00 IST
+"first day of" 1719827200 2024-07-01 15:16:40 IST
+"first monday of january 2025" 1736101800 2025-01-06 00:00:00 IST
+"last sunday of march 2024" 1711823400 2024-03-31 00:00:00 IST
+"third wednesday of 2024-05" 1715711400 2024-05-15 00:00:00 IST
+"last day of next month noon" 1725085800 2024-08-31 12:00:00 IST
+"+2 weekdays" 1720172800 2024-07-05 15:16:40 IST
+"-3 weekdays" 1719568000 2024-06-28 15:16:40 IST
+"+5 weekdays" 1720604800 2024-07-10 15:16:40 IST
+"1 fortnight" 1721209600 2024-07-17 15:16:40 IST
+"eighth day" 1720691200 2024-07-11 15:16:40 IST
+"twelfth month" 1751536000 2025-07-03 15:16:40 IST
+"next year" 1751536000 2025-07-03 15:16:40 IST
+"last week" 1719222400 2024-06-24 15:16:40 IST
+"this week" 1719827200 2024-07-01 15:16:40 IST
+"next week" 1720432000 2024-07-08 15:16:40 IST
+"10am" 1719981000 2024-07-03 10:00:00 IST
+"10:30pm" 1720026000 2024-07-03 22:30:00 IST
+"12am" 1719945000 2024-07-03 00:00:00 IST
+"12:15 a.m." 1719945900 2024-07-03 00:15:00 IST
+"back of 7pm" 1720014300 2024-07-03 19:15:00 IST
+"front of 7" 1719969300 2024-07-03 06:45:00 IST
+"midnight +1 hour" 1719948600 2024-07-03 01:00:00 IST
+"+1 hour +30 minutes" 1720005400 2024-07-03 16:46:40 IST
+"+90 minutes" 1720005400 2024-07-03 16:46:40 IST
+"1 hour ago" 1719996400 2024-07-03 14:16:40 IST
+"+500 ms" 1720000000 2024-07-03 15:16:40 IST
+"+1 usec" 1720000000 2024-07-03 15:16:40 IST
+"+1 msec" 1720000000 2024-07-03 15:16:40 IST
+"1 January 2024" 1704047400 2024-01-01 00:00:00 IST
+"Jan 1 2024" 1704047400 2024-01-01 00:00:00 IST
+"January 1st, 2024 5pm" 1704108600 2024-01-01 17:00:00 IST
+"May" 1714674600 2024-05-03 00:00:00 IST
+"May 2024" 1714501800 2024-05-01 00:00:00 IST
+"2024 May" 1714501800 2024-05-01 00:00:00 IST
+"12 May" 1715452200 2024-05-12 00:00:00 IST
+"May 12" 1715452200 2024-05-12 00:00:00 IST
+"June 2008" 1212258600 2008-06-01 00:00:00 IST
+"II" false
+"XII 2024" 1732991400 2024-12-01 00:00:00 IST
+"1\/2\/2024" 1704133800 2024-01-02 00:00:00 IST
+"1\/2" 1704133800 2024-01-02 00:00:00 IST
+"2024\/01\/02" 1704133800 2024-01-02 00:00:00 IST
+"15.01.2024" 1705257000 2024-01-15 00:00:00 IST
+"15-01-2024" 1705257000 2024-01-15 00:00:00 IST
+"1.5.24" 1719948924 2024-07-03 01:05:24 IST
+"5.1.2024 10:00" 1704429000 2024-01-05 10:00:00 IST
+"2024-1-5" 1704393000 2024-01-05 00:00:00 IST
+"24-1-5" 1704393000 2024-01-05 00:00:00 IST
+"Mon, 15 Jan 2024 10:30:00 +0000" 1705314600 2024-01-15 16:00:00 IST
+"Mon, 15 Jan 2024 10:30:00 GMT" 1705314600 2024-01-15 16:00:00 IST
+"Sat, 13 Mar 2010 00:00:00 +0100" 1268434800 2010-03-13 04:30:00 IST
+"2010-03-13 00:00:00 CET" 1268434800 2010-03-13 04:30:00 IST
+"2010-03-13T00:00:00.123456Z" 1268438400 2010-03-13 05:30:00 IST
+"2024-01-15 10:30 Europe\/London" 1705314600 2024-01-15 16:00:00 IST
+"2024-01-15 10:30 America\/New_York" 1705332600 2024-01-15 21:00:00 IST
+"2024-01-15 10:30 EST" 1705332600 2024-01-15 21:00:00 IST
+"2024-07-15 10:30 EDT" 1721053800 2024-07-15 20:00:00 IST
+"2024-01-15 10:30 PST" 1705343400 2024-01-16 00:00:00 IST
+"2024-01-15 10:30 (UTC)" 1705314600 2024-01-15 16:00:00 IST
+"2024-01-15 10:30 GMT+2" 1705307400 2024-01-15 14:00:00 IST
+"2024W03" 1705257000 2024-01-15 00:00:00 IST
+"2024-W03-2" 1705343400 2024-01-16 00:00:00 IST
+"2024.123" 1714588200 2024-05-02 00:00:00 IST
+"2024-123" 1714588200 2024-05-02 00:00:00 IST
+"20240115" 1705257000 2024-01-15 00:00:00 IST
+"20240115T103000" 1705294800 2024-01-15 10:30:00 IST
+"10\/Oct\/2000:13:55:36 -0700" 971211336 2000-10-11 02:25:36 IST
+"T10:30" 1719982800 2024-07-03 10:30:00 IST
+"t1030" 1719982800 2024-07-03 10:30:00 IST
+"1030" 1719982800 2024-07-03 10:30:00 IST
+"103000" 1719982800 2024-07-03 10:30:00 IST
+"0000-00-00" -62170005208 -0001-11-30 00:00:00 LMT
+"0000-00-00 00:00:00" -62170005208 -0001-11-30 00:00:00 LMT
+"1970-01-01 00:00:00 UTC" 0 1970-01-01 05:30:00 IST
+"9999-12-31 23:59:59" 253402280999 9999-12-31 23:59:59 IST
+"-0001-01-01" -62198776408 -0001-01-01 00:00:00 LMT
+"+10000-01-01" 253402281000 10000-01-01 00:00:00 IST
+"2024-03-31 02:30:00" 1711832400 2024-03-31 02:30:00 IST
+"2024-10-27 02:30:00" 1729976400 2024-10-27 02:30:00 IST
+"2024-03-10 02:30:00" 1710018000 2024-03-10 02:30:00 IST
+"2024-11-03 01:30:00" 1730577600 2024-11-03 01:30:00 IST
+"2024-01-15\t10:30" 1705294800 2024-01-15 10:30:00 IST
+"  2024-01-15  " 1705257000 2024-01-15 00:00:00 IST
+"@1700000000 +1 day" 1700086400 2023-11-16 03:43:20 IST
+"2024-01-15 +1 day" 1705343400 2024-01-16 00:00:00 IST
+"UTC" 1720019800 2024-07-03 20:46:40 IST
+"utc" 1720019800 2024-07-03 20:46:40 IST
+"Europe\/Warsaw" 1720012600 2024-07-03 18:46:40 IST
+"GMT+2" 1720012600 2024-07-03 18:46:40 IST
+"" false
+" " false
+"garbage" false
+"2024-02-30" 1709231400 2024-03-01 00:00:00 IST
+"25:00" false
+"2024-01-15 25:61:61" false
+"2024-01-15 10:30:00 +01:00 +02:00 +03:00" false
+"10:30 11:30" false
+"2024-01-01 2024-01-02" false
+"1e5" false
+"next" false
+"+" false
+"Mars\/Olympus" false
+"@" false
+"@1." false
+"tomorrow tomorrow" 1720031400 2024-07-04 00:00:00 IST
+"2024-01-15\u0000" 1705257000 2024-01-15 00:00:00 IST
+"+99999999999999999999 days" 864253386188200 27389069-07-23 17:46:40 IST
+"99999999999999999999" 253386611200 9999-07-03 15:16:40 IST
+bool(true)
+bool(true)
+-- date_parse
+"now" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"today" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"tomorrow" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":1,"hour":0,"minute":0,"second":0}}
+"yesterday" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":-1,"hour":0,"minute":0,"second":0}}
+"midnight" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"noon" {"year":false,"month":false,"day":false,"hour":12,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"tomorrow noon" {"year":false,"month":false,"day":false,"hour":12,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":1,"hour":0,"minute":0,"second":0}}
+"2024-01-15" {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-01-15 10:30:00" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-01-15T10:30:00Z" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":0,"is_dst":false,"tz_abbr":"Z"}
+"2024-01-15T10:30:00+02:00" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":7200,"is_dst":false}
+"2024-01-15 10:30:00.5" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0.5,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"@1700000000" {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":1700000000}}
+"@-5" {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":-5}}
+"@1.5" {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":1}}
+"@-1.25" {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":-1}}
+"+1 day" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":1,"hour":0,"minute":0,"second":0}}
+"+1 week 2 days" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":9,"hour":0,"minute":0,"second":0}}
+"-3 months" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":-3,"day":0,"hour":0,"minute":0,"second":0}}
+"+1 year -2 months" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":1,"month":-2,"day":0,"hour":0,"minute":0,"second":0}}
+"1 year ago 2 days" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":-1,"month":0,"day":2,"hour":0,"minute":0,"second":0}}
+"3 days ago" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":-3,"hour":0,"minute":0,"second":0}}
+"next monday" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"last friday" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":-7,"hour":0,"minute":0,"second":0,"weekday":5}}
+"monday next week" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":7,"hour":0,"minute":0,"second":0,"weekday":1}}
+"saturday this week" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":6}}
+"sunday this week" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":0}}
+"next sat" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":6}}
+"sat" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":6}}
+"Monday 8am" {"year":false,"month":false,"day":false,"hour":8,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"next monday 10:00" {"year":false,"month":false,"day":false,"hour":10,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"10:00 next monday" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"first day of next month" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":1,"day":0,"hour":0,"minute":0,"second":0,"first_day_of_month":true}}
+"last day of this month" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"last_day_of_month":true}}
+"last day of february" {"year":false,"month":2,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"21":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"last_day_of_month":true}}
+"first day of" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"first_day_of_month":true}}
+"first monday of january 2025" {"year":2025,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"last sunday of march 2024" {"year":2024,"month":3,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":-7,"hour":0,"minute":0,"second":0,"weekday":0}}
+"third wednesday of 2024-05" {"year":2024,"month":5,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":14,"hour":0,"minute":0,"second":0,"weekday":3}}
+"last day of next month noon" {"year":false,"month":false,"day":false,"hour":12,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":1,"day":0,"hour":0,"minute":0,"second":0,"last_day_of_month":true}}
+"+2 weekdays" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekdays":2}}
+"-3 weekdays" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekdays":-3}}
+"+5 weekdays" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekdays":5}}
+"1 fortnight" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":14,"hour":0,"minute":0,"second":0}}
+"eighth day" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":8,"hour":0,"minute":0,"second":0}}
+"twelfth month" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":12,"day":0,"hour":0,"minute":0,"second":0}}
+"next year" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":1,"month":0,"day":0,"hour":0,"minute":0,"second":0}}
+"last week" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":-7,"hour":0,"minute":0,"second":0,"weekday":1}}
+"this week" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"next week" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":7,"hour":0,"minute":0,"second":0,"weekday":1}}
+"10am" {"year":false,"month":false,"day":false,"hour":10,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"10:30pm" {"year":false,"month":false,"day":false,"hour":22,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"12am" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"12:15 a.m." {"year":false,"month":false,"day":false,"hour":0,"minute":15,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"back of 7pm" {"year":false,"month":false,"day":false,"hour":19,"minute":15,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"front of 7" {"year":false,"month":false,"day":false,"hour":6,"minute":45,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"midnight +1 hour" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":1,"minute":0,"second":0}}
+"+1 hour +30 minutes" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":1,"minute":30,"second":0}}
+"+90 minutes" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":90,"second":0}}
+"1 hour ago" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":-1,"minute":0,"second":0}}
+"+500 ms" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0}}
+"+1 usec" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0}}
+"+1 msec" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0}}
+"1 January 2024" {"year":2024,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"Jan 1 2024" {"year":2024,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"January 1st, 2024 5pm" {"year":2024,"month":1,"day":1,"hour":17,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"May" {"year":false,"month":5,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"4":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+"May 2024" {"year":2024,"month":5,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024 May" {"year":2024,"month":5,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"12 May" {"year":false,"month":5,"day":12,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"May 12" {"year":false,"month":5,"day":12,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"June 2008" {"year":2008,"month":6,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"II" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["The timezone could not be found in the database"],"is_localtime":true,"zone_type":0}
+"XII 2024" {"year":2024,"month":12,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"1\/2\/2024" {"year":2024,"month":1,"day":2,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"1\/2" {"year":false,"month":1,"day":2,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024\/01\/02" {"year":2024,"month":1,"day":2,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"15.01.2024" {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"15-01-2024" {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"1.5.24" {"year":false,"month":false,"day":false,"hour":1,"minute":5,"second":24,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"5.1.2024 10:00" {"year":2024,"month":1,"day":5,"hour":10,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-1-5" {"year":2024,"month":1,"day":5,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"24-1-5" {"year":2024,"month":1,"day":5,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"Mon, 15 Jan 2024 10:30:00 +0000" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"Mon, 15 Jan 2024 10:30:00 GMT" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":0,"is_dst":false,"tz_abbr":"GMT","relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+"Sat, 13 Mar 2010 00:00:00 +0100" {"year":2010,"month":3,"day":13,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":3600,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":6}}
+"2010-03-13 00:00:00 CET" {"year":2010,"month":3,"day":13,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":3600,"is_dst":false,"tz_abbr":"CET"}
+"2010-03-13T00:00:00.123456Z" {"year":2010,"month":3,"day":13,"hour":0,"minute":0,"second":0,"fraction":0.123456,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":0,"is_dst":false,"tz_abbr":"Z"}
+"2024-01-15 10:30 Europe\/London" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_id":"Europe\/London"}
+"2024-01-15 10:30 America\/New_York" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_id":"America\/New_York"}
+"2024-01-15 10:30 EST" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":-18000,"is_dst":false,"tz_abbr":"EST"}
+"2024-07-15 10:30 EDT" {"year":2024,"month":7,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":-18000,"is_dst":true,"tz_abbr":"EDT"}
+"2024-01-15 10:30 PST" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":-28800,"is_dst":false,"tz_abbr":"PST"}
+"2024-01-15 10:30 (UTC)" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_abbr":"UTC","tz_id":"UTC"}
+"2024-01-15 10:30 GMT+2" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":7200,"is_dst":false}
+"2024W03" {"year":2024,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":14,"hour":0,"minute":0,"second":0}}
+"2024-W03-2" {"year":2024,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":15,"hour":0,"minute":0,"second":0}}
+"2024.123" {"year":2024,"month":1,"day":123,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"9":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+"2024-123" {"year":2024,"month":1,"day":123,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"9":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+"20240115" {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"20240115T103000" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"10\/Oct\/2000:13:55:36 -0700" {"year":2000,"month":10,"day":10,"hour":13,"minute":55,"second":36,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":-25200,"is_dst":false}
+"T10:30" {"year":false,"month":false,"day":false,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"t1030" {"year":false,"month":false,"day":false,"hour":10,"minute":30,"second":0,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"1030" {"year":false,"month":false,"day":false,"hour":10,"minute":30,"second":0,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"103000" {"year":false,"month":false,"day":false,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"0000-00-00" {"year":0,"month":0,"day":0,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"11":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+"0000-00-00 00:00:00" {"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":1,"warnings":{"20":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+"1970-01-01 00:00:00 UTC" {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_abbr":"UTC","tz_id":"UTC"}
+"9999-12-31 23:59:59" {"year":9999,"month":12,"day":31,"hour":23,"minute":59,"second":59,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"-0001-01-01" {"year":-1,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"+10000-01-01" {"year":10000,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-03-31 02:30:00" {"year":2024,"month":3,"day":31,"hour":2,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-10-27 02:30:00" {"year":2024,"month":10,"day":27,"hour":2,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-03-10 02:30:00" {"year":2024,"month":3,"day":10,"hour":2,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-11-03 01:30:00" {"year":2024,"month":11,"day":3,"hour":1,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"2024-01-15\t10:30" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"  2024-01-15  " {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"@1700000000 +1 day" {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false,"relative":{"year":0,"month":0,"day":1,"hour":0,"minute":0,"second":1700000000}}
+"2024-01-15 +1 day" {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":1,"hour":0,"minute":0,"second":0}}
+"UTC" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_abbr":"UTC","tz_id":"UTC"}
+"utc" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":0,"is_dst":false,"tz_abbr":"UTC"}
+"Europe\/Warsaw" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_id":"Europe\/Warsaw"}
+"GMT+2" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":7200,"is_dst":false}
+"" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["Empty string"],"is_localtime":false}
+" " {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["Empty string"],"is_localtime":false}
+"garbage" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"6":"Double timezone specification"},"error_count":1,"errors":["The timezone could not be found in the database"],"is_localtime":true,"zone_type":0}
+"2024-02-30" {"year":2024,"month":2,"day":30,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"11":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+"25:00" {"year":false,"month":false,"day":false,"hour":5,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":1,"errors":["Unexpected character"],"is_localtime":false}
+"2024-01-15 25:61:61" {"year":2024,"month":1,"day":15,"hour":5,"minute":6,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":3,"errors":{"11":"Unexpected character","15":"Double time specification","18":"Unexpected character"},"is_localtime":false}
+"2024-01-15 10:30:00 +01:00 +02:00 +03:00" {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":1,"warnings":{"27":"Double timezone specification"},"error_count":1,"errors":{"34":"Double timezone specification"},"is_localtime":true,"zone_type":1,"zone":3600,"is_dst":false}
+"10:30 11:30" {"year":false,"month":false,"day":false,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":1,"errors":{"6":"Double time specification"},"is_localtime":false}
+"2024-01-01 2024-01-02" {"year":2024,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":{"11":"Double date specification"},"is_localtime":false}
+"1e5" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":2,"errors":{"0":"Unexpected character","2":"Unexpected character"},"is_localtime":true,"zone_type":2,"zone":18000,"is_dst":false,"tz_abbr":"E"}
+"next" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["The timezone could not be found in the database"],"is_localtime":true,"zone_type":0}
+"+" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["Unexpected character"],"is_localtime":false}
+"Mars\/Olympus" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["The timezone could not be found in the database"],"is_localtime":true,"zone_type":0}
+"@" {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["Unexpected character"],"is_localtime":false}
+"@1." {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":1,"errors":["Found unexpected data"],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":1}}
+"tomorrow tomorrow" {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":1,"hour":0,"minute":0,"second":0}}
+"2024-01-15\u0000" {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+"+99999999999999999999 days" {"year":9999,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":356400,"is_dst":false,"relative":{"year":0,"month":0,"day":9999999999,"hour":0,"minute":0,"second":0}}
+"99999999999999999999" {"year":9999,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+array(13) {
+  ["year"]=>
+  int(2006)
+  ["month"]=>
+  int(12)
+  ["day"]=>
+  int(12)
+  ["hour"]=>
+  int(10)
+  ["minute"]=>
+  int(0)
+  ["second"]=>
+  int(0)
+  ["fraction"]=>
+  float(0.5)
+  ["warning_count"]=>
+  int(0)
+  ["warnings"]=>
+  array(0) {
+  }
+  ["error_count"]=>
+  int(0)
+  ["errors"]=>
+  array(0) {
+  }
+  ["is_localtime"]=>
+  bool(false)
+  ["relative"]=>
+  array(6) {
+    ["year"]=>
+    int(0)
+    ["month"]=>
+    int(0)
+    ["day"]=>
+    int(7)
+    ["hour"]=>
+    int(1)
+    ["minute"]=>
+    int(0)
+    ["second"]=>
+    int(0)
+  }
+}
+-- date_parse_from_format
+["Y-m-d","2024-01-15"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d H:i:s","2024-01-15 10:30:45"] {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":45,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["d\/m\/Y","15\/01\/2024"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["!d\/m\/Y","15\/01\/2024"] {"year":2024,"month":1,"day":15,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d|","2024-01-15"] {"year":2024,"month":1,"day":15,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["U","1700000000"] {"year":2023,"month":11,"day":14,"hour":22,"minute":13,"second":20,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false}
+["U.u","1700000000.123456"] {"year":2023,"month":11,"day":14,"hour":22,"minute":13,"second":20,"fraction":0.123456,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":0,"is_dst":false}
+["D, d M Y H:i:s O","Mon, 15 Jan 2024 10:30:00 +0100"] {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":3600,"is_dst":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+["Y-m-d H:i:s T","2024-01-15 10:30:00 EST"] {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":-18000,"is_dst":false,"tz_abbr":"EST"}
+["Y-m-d e","2024-01-15 Europe\/Warsaw"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_id":"Europe\/Warsaw"}
+["Y-m-d","2024-02-30"] {"year":2024,"month":2,"day":30,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"10":"The parsed date was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d","2024-1-5"] {"year":2024,"month":1,"day":5,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["H:i","25:61"] {"year":false,"month":false,"day":false,"hour":25,"minute":61,"second":0,"fraction":0,"warning_count":1,"warnings":{"5":"The parsed time was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d","garbage"] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":3,"errors":{"0":"A four digit year could not be found","7":"Not enough data available to satisfy format"},"is_localtime":false}
+["Y-m-d","2024-01-15 extra"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":{"10":"Trailing data"},"is_localtime":false}
+["Y-m-d+","2024-01-15 extra"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":1,"warnings":{"10":"Trailing data"},"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d H:i","2024-01-15"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":{"10":"Not enough data available to satisfy format"},"is_localtime":false}
+["z Y","45 2024"] {"year":2024,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["A 'day of year' can only come after a year has been found"],"is_localtime":false}
+["Y z","2024 45"] {"year":2024,"month":2,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["g:i A","3:05 PM"] {"year":false,"month":false,"day":false,"hour":15,"minute":5,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["g:i a","12:00 am"] {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["h:i A","13:00 PM"] {"year":false,"month":false,"day":false,"hour":25,"minute":0,"second":0,"fraction":0,"warning_count":1,"warnings":{"8":"The parsed time was invalid"},"error_count":1,"errors":["Hour cannot be higher than 12"],"is_localtime":false}
+["A g","PM 3"] {"year":false,"month":false,"day":false,"hour":3,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":1,"errors":["Meridian can only come after an hour has been found"],"is_localtime":false}
+["Y-m-d \\T H","2024-01-15 T 10"] {"year":2024,"month":1,"day":15,"hour":10,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y#m#d","2024\/01;15"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y?m?d","2024x01y15"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d *","2024-01-15 garbage"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["y-m-d","24-01-15"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["y-m-d","70-01-01"] {"year":1970,"month":1,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["j.n.Y","5.1.2024"] {"year":2024,"month":1,"day":5,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["l jS F Y","Monday 15th January 2024"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+["D","Mon"] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false,"relative":{"year":0,"month":0,"day":0,"hour":0,"minute":0,"second":0,"weekday":1}}
+["F","Jan"] {"year":false,"month":1,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["M","January"] {"year":false,"month":1,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d v","2024-01-15 123"] {"year":2024,"month":1,"day":15,"hour":0,"minute":0,"second":0,"fraction":0.123,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d u","2024-01-15 12"] {"year":2024,"month":1,"day":15,"hour":0,"minute":0,"second":0,"fraction":0.12,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["G:i:s","9:05:07"] {"year":false,"month":false,"day":false,"hour":9,"minute":5,"second":7,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["X-m-d","+12024-01-15"] {"year":12024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["x-m-d","-0044-03-15"] {"year":-44,"month":3,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d P","2024-01-15 +05:30"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":1,"zone":19800,"is_dst":false}
+["Y-m-d p","2024-01-15 Z"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":2,"zone":0,"is_dst":false,"tz_abbr":"Z"}
+["",""] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y",""] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["Not enough data available to satisfy format"],"is_localtime":false}
+["","x"] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["Trailing data"],"is_localtime":false}
+["\\","x"] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":2,"errors":["Trailing data"],"is_localtime":false}
+["Y\\","2024"] {"year":2024,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":{"4":"Not enough data available to satisfy format"},"is_localtime":false}
+["Y-m-d H:i:s.u","2024-01-15 10:30:45.5"] {"year":2024,"month":1,"day":15,"hour":10,"minute":30,"second":45,"fraction":0.5,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d (T)","2024-01-15 (UTC)"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":true,"zone_type":3,"tz_abbr":"UTC","tz_id":"UTC"}
+["S","th"] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["d S","01 st"] {"year":false,"month":false,"day":1,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+["H","24"] {"year":false,"month":false,"day":false,"hour":24,"minute":0,"second":0,"fraction":0,"warning_count":1,"warnings":{"2":"The parsed time was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+["i","5"] {"year":false,"month":false,"day":false,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":["A two digit minute could not be found"],"is_localtime":false}
+["s","60"] {"year":false,"month":false,"day":false,"hour":0,"minute":0,"second":60,"fraction":0,"warning_count":1,"warnings":{"2":"The parsed time was invalid"},"error_count":0,"errors":[],"is_localtime":false}
+["Y-m-d","2024-01-15\n"] {"year":2024,"month":1,"day":15,"hour":false,"minute":false,"second":false,"fraction":false,"warning_count":0,"warnings":[],"error_count":1,"errors":{"10":"Trailing data"},"is_localtime":false}
+["Y!","2024"] {"year":1970,"month":1,"day":1,"hour":0,"minute":0,"second":0,"fraction":0,"warning_count":0,"warnings":[],"error_count":0,"errors":[],"is_localtime":false}
+date_parse_from_format(): Argument #2 ($datetime) must not contain any null bytes
+date_parse(): Argument #1 ($datetime) must be of type string, array given
+strtotime(): Argument #2 ($baseTimestamp) must be of type ?int, string given

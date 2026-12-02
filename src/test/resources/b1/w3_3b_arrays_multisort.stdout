@@ -1,0 +1,26 @@
+bool(true)
+array(3) {
+  [0]=>
+  string(1) "p"
+  [1]=>
+  string(1) "q"
+  [2]=>
+  string(1) "r"
+}
+bool(true)
+array(3) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+  [2]=>
+  string(1) "c"
+}
+array(3) {
+  [0]=>
+  string(1) "x"
+  [1]=>
+  string(1) "y"
+  [2]=>
+  string(1) "z"
+}

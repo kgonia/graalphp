@@ -1,0 +1,333 @@
+bool(true)
+bool(true)
+int(0)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+--- file_put_contents, file_get_contents, file, readfile
+int(18)
+int(6)
+int(7)
+string(7) "a12.51z"
+int(13)
+string(13) "from a stream"
+int(0)
+int(0)
+string(0) ""
+array(0) {
+}
+string(21) "beta<CR>
+
+gamma
+delta"
+string(4) "beta"
+string(5) "delta"
+string(0) ""
+array(5) {
+  [0]=>
+  string(6) "alpha
+"
+  [1]=>
+  string(9) "beta<CR>
+"
+  [2]=>
+  string(1) "
+"
+  [3]=>
+  string(6) "gamma
+"
+  [4]=>
+  string(5) "delta"
+}
+array(5) {
+  [0]=>
+  string(5) "alpha"
+  [1]=>
+  string(4) "beta"
+  [2]=>
+  string(0) ""
+  [3]=>
+  string(5) "gamma"
+  [4]=>
+  string(5) "delta"
+}
+array(4) {
+  [0]=>
+  string(5) "alpha"
+  [1]=>
+  string(4) "beta"
+  [2]=>
+  string(5) "gamma"
+  [3]=>
+  string(5) "delta"
+}
+array(5) {
+  [0]=>
+  string(6) "alpha
+"
+  [1]=>
+  string(9) "beta<CR>
+"
+  [2]=>
+  string(1) "
+"
+  [3]=>
+  string(6) "gamma
+"
+  [4]=>
+  string(5) "delta"
+}
+from a streamint(13)
+
+bool(true)
+bool(true)
+--- stat and the tests
+int(24)
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+string(4) "file"
+string(3) "dir"
+int(32768)
+int(16384)
+bool(true)
+bool(true)
+bool(true)
+int(26)
+int(24)
+int(24)
+int(32768)
+int(1)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+--- touch
+bool(true)
+bool(true)
+int(0)
+bool(true)
+int(1000000000)
+int(1000000000)
+bool(true)
+int(1200000000)
+int(1100000000)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+--- mkdir, rmdir, rename, copy, unlink
+
+Warning: mkdir(): File exists in /fixtures/w3_3b_files_fs.php on line 51
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+int(5)
+bool(true)
+string(5) "inner"
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+int(24)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+--- scandir, opendir, readdir, glob
+array(9) {
+  [0]=>
+  string(1) "."
+  [1]=>
+  string(2) ".."
+  [2]=>
+  string(7) ".hidden"
+  [3]=>
+  string(4) "B.md"
+  [4]=>
+  string(5) "a.txt"
+  [5]=>
+  string(5) "b.php"
+  [6]=>
+  string(5) "c.txt"
+  [7]=>
+  string(3) "sub"
+  [8]=>
+  string(4) "sub2"
+}
+array(9) {
+  [0]=>
+  string(4) "sub2"
+  [1]=>
+  string(3) "sub"
+  [2]=>
+  string(5) "c.txt"
+  [3]=>
+  string(5) "b.php"
+  [4]=>
+  string(5) "a.txt"
+  [5]=>
+  string(4) "B.md"
+  [6]=>
+  string(7) ".hidden"
+  [7]=>
+  string(2) ".."
+  [8]=>
+  string(1) "."
+}
+int(9)
+string(6) "stream"
+array(9) {
+  [0]=>
+  string(1) "."
+  [1]=>
+  string(2) ".."
+  [2]=>
+  string(7) ".hidden"
+  [3]=>
+  string(4) "B.md"
+  [4]=>
+  string(5) "a.txt"
+  [5]=>
+  string(5) "b.php"
+  [6]=>
+  string(5) "c.txt"
+  [7]=>
+  string(3) "sub"
+  [8]=>
+  string(4) "sub2"
+}
+bool(false)
+bool(true)
+bool(false)
+string(7) "Unknown"
+array(6) {
+  [0]=>
+  string(6) "g/B.md"
+  [1]=>
+  string(7) "g/a.txt"
+  [2]=>
+  string(7) "g/b.php"
+  [3]=>
+  string(7) "g/c.txt"
+  [4]=>
+  string(5) "g/sub"
+  [5]=>
+  string(6) "g/sub2"
+}
+array(2) {
+  [0]=>
+  string(7) "g/a.txt"
+  [1]=>
+  string(7) "g/c.txt"
+}
+array(2) {
+  [0]=>
+  string(7) "g/a.txt"
+  [1]=>
+  string(7) "g/b.php"
+}
+array(1) {
+  [0]=>
+  string(7) "g/b.php"
+}
+array(2) {
+  [0]=>
+  string(5) "g/sub"
+  [1]=>
+  string(6) "g/sub2"
+}
+array(6) {
+  [0]=>
+  string(6) "g/B.md"
+  [1]=>
+  string(7) "g/a.txt"
+  [2]=>
+  string(7) "g/b.php"
+  [3]=>
+  string(7) "g/c.txt"
+  [4]=>
+  string(6) "g/sub/"
+  [5]=>
+  string(7) "g/sub2/"
+}
+array(2) {
+  [0]=>
+  string(7) "g/c.txt"
+  [1]=>
+  string(7) "g/a.txt"
+}
+array(1) {
+  [0]=>
+  string(11) "g/sub/x.txt"
+}
+array(0) {
+}
+array(1) {
+  [0]=>
+  string(10) "g/nomatch*"
+}
+array(1) {
+  [0]=>
+  string(9) "g/.hidden"
+}
+int(6)
+array(1) {
+  [0]=>
+  string(7) "g/b.php"
+}
+array(0) {
+}
+--- path helpers
+string(4) "/a/b"
+string(2) "/a"
+string(1) "."
+string(1) "/"
+string(1) "c"
+array(4) {
+  ["dirname"]=>
+  string(4) "/a/b"
+  ["basename"]=>
+  string(8) "c.tar.gz"
+  ["extension"]=>
+  string(2) "gz"
+  ["filename"]=>
+  string(5) "c.tar"
+}
+string(3) "txt"
+string(5) "noext"
+bool(true)
+bool(true)
+--- cleanup
+array(2) {
+  [0]=>
+  string(1) "."
+  [1]=>
+  string(2) ".."
+}
+bool(true)
+bool(false)

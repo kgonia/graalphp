@@ -165,7 +165,7 @@ class W3CoverageTest {
     @Test void scansAWordPressStyleTree(@TempDir Path dir) throws Exception {
         Path wp = dir.resolve("wp");
         write(wp, "index.php", "<?php echo wp_helper(); echo strlen('x'); echo soundex('a');");
-        write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return metaphone('a', 3); } function wp_other() { return array_walk_recursive([], []); }");
+        write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return metaphone('a', 3); } function wp_other() { return acosh(1); }");
         write(wp, "wp-includes/ns.php", "<?php namespace Foo; function bar() { return metaphone('b', 2); } echo bar(); echo \\soundex('c'); echo Baz\\qux();");
         write(wp, "wp-includes/class-a.php", "<?php class A extends B { function f() { return compact('x'); } }");
         write(wp, "wp-includes/class-c.php", "<?php class C extends D {}");
@@ -190,7 +190,7 @@ class W3CoverageTest {
                 // Sorted by files, then call sites, then name. wp_helper and bar are declared by the corpus.
                 "| 1 | `metaphone()` | 2 | 2 | 1 |",
                 "| 2 | `soundex()` | 2 | 2 | 1 |",
-                "| 3 | `array_walk_recursive()` | 1 | 1 | 1 |",
+                "| 3 | `acosh()` | 1 | 1 | 1 |",
                 "| 4 | `compact()` (frame-sensitive: declined as `AST_CALL(compact)`) | 1 | 1 | 0 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
         assertFalse(report.contains("wp_helper()"), report);

@@ -22,7 +22,7 @@ final class B1ArrayBuiltins extends B1Module {
             ARRAY_COUNT_VALUES = 39, ARRAY_CHANGE_KEY_CASE = 40, RANGE = 41, ARRAY_SPLICE = 42, SORT = 43,
             RSORT = 44, ASORT = 45, ARSORT = 46, KSORT = 47, KRSORT = 48, USORT = 49, UASORT = 50, UKSORT = 51,
             NATSORT = 52, NATCASESORT = 53, CURRENT = 54, POS = 55, KEY = 56, NEXT = 57, PREV = 58, RESET = 59,
-            END = 60, ARRAY_MERGE_RECURSIVE = 61, ARRAY_REPLACE_RECURSIVE = 62, ARRAY_FIND = 63, ARRAY_ANY = 64,
+            END = 60, ARRAY_FIND = 63, ARRAY_ANY = 64,
             ARRAY_ALL = 65, ARRAY_FIND_KEY = 66;
 
     static void register(B1BuiltinRegistry.Builder b) {
@@ -36,9 +36,7 @@ final class B1ArrayBuiltins extends B1Module {
         b.add("array_keys", m, ARRAY_KEYS);
         b.add("array_values", m, ARRAY_VALUES);
         b.add("array_merge", m, ARRAY_MERGE);
-        b.add("array_merge_recursive", m, ARRAY_MERGE_RECURSIVE);
         b.add("array_replace", m, ARRAY_REPLACE);
-        b.add("array_replace_recursive", m, ARRAY_REPLACE_RECURSIVE);
         b.add("array_map", m, ARRAY_MAP);
         b.add("array_filter", m, ARRAY_FILTER);
         b.add("array_reduce", m, ARRAY_REDUCE);
@@ -177,10 +175,12 @@ final class B1ArrayBuiltins extends B1Module {
                         if (fn.id == ARRAY_MERGE && key instanceof Long) result.append(ctx, value);
                         else result.put(ctx, key, value);
                     }
+                    // php-src's array_replace duplicates the first array, and array_merge of two returns the other
+                    // when one is empty: their layout (array_rand) is that array's
+                    if (fn.id == ARRAY_REPLACE ? each == a : args.length == 2) result.inheritHoles(array.mayHaveHoles());
                 }
                 return result;
             }
-            case ARRAY_MERGE_RECURSIVE, ARRAY_REPLACE_RECURSIVE: throw ctx.unsupported(fn.name + "()");
             case ARRAY_MAP: {
                 if (args.length == 2) return map(ctx, fn, a, args[1], null);
                 return map(ctx, fn, a, args[1], args);
@@ -425,6 +425,8 @@ final class B1ArrayBuiltins extends B1Module {
             if (key instanceof Long) result.append(ctx, array.rawAt(i));
             else result.put(ctx, key, array.rawAt(i));
         }
+        // php-src deletes a hash's first bucket in place (a hole unless renumbering rehashes it)
+        result.inheritHoles(!array.packed() || array.mayHaveHoles());
         Throwable pending = null;
         try { place.set(ctx, result); } catch (Throwable ex) { pending = ex; }
         pending = B1Thrown.released(ctx, result, pending);
@@ -805,6 +807,9 @@ final class B1ArrayBuiltins extends B1Module {
             }
             if (intersect ? inAll : !inAny) result.put(ctx, key, first.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value);
         }
+        // php-src's array_intersect deletes from a duplicate of the first array, and array_diff of one element
+        // returns it as is: the result's layout (array_rand) may keep the first's holes or have new ones
+        result.inheritHoles(first.mayHaveHoles() || intersect && kind == 0 && result.size() < first.size());
         return result;
     }
 
@@ -841,6 +846,8 @@ final class B1ArrayBuiltins extends B1Module {
             else last = i;
         }
         for (int i = 0; i < array.size(); i++) if (!drop[i]) result.put(ctx, array.keyAt(i), array.valueAt(i));
+        // php-src deletes the duplicates from a duplicate of the array (holes, for array_rand)
+        result.inheritHoles(array.mayHaveHoles() || result.size() < array.size());
         return result;
     }
 
@@ -906,12 +913,13 @@ final class B1ArrayBuiltins extends B1Module {
             boolean[] deprecated = {false};
             Checked comparison = target;
             compare = (x, y) -> {
-                Object first = byKey ? x.key() : deref(x.value()), second = byKey ? y.key() : deref(y.value());
-                Object result = comparison.call(ctx, first, second);
+                Object result = comparison.call(ctx, byKey ? x.key() : deref(x.value()), byKey ? y.key() : deref(y.value()));
                 int order = 0;
                 Throwable pending = null;
                 try {
-                    order = SortCore.userResult(host(ctx), fn.name, result, deprecated, () -> comparison.call(ctx, second, first));
+                    // the retry reads the buckets again: the first call may have assigned what a reference binds
+                    order = SortCore.userResult(host(ctx), fn.name, result, deprecated, () -> comparison.call(ctx,
+                            byKey ? y.key() : deref(y.value()), byKey ? x.key() : deref(x.value())));
                 } catch (Throwable ex) { pending = ex; }
                 B1Thrown.propagate(B1Thrown.released(ctx, result, pending));
                 return order;

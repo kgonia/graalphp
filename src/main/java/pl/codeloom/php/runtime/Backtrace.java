@@ -1,5 +1,7 @@
 package pl.codeloom.php.runtime;
 
+import pl.codeloom.php.core.PhpResource;
+
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;

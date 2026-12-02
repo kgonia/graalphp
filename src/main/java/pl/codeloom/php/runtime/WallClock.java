@@ -2,8 +2,6 @@ package pl.codeloom.php.runtime;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
-import java.time.Instant;
-
 /** The wall clock to the microsecond, as gettimeofday() gives it to php-src (microtime, uniqid, REQUEST_TIME_FLOAT). */
 public final class WallClock {
     private static long lastUniqid;
@@ -14,8 +12,7 @@ public final class WallClock {
     /** Microseconds since the epoch. */
     @TruffleBoundary
     public static long micros() {
-        Instant now = Instant.now();
-        return now.getEpochSecond() * 1_000_000L + now.getNano() / 1000;
+        return pl.codeloom.php.core.DateCore.micros();
     }
 
     /**

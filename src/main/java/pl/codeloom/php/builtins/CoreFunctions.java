@@ -5,6 +5,8 @@ import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
 import pl.codeloom.php.core.EncodingCore;
 import pl.codeloom.php.core.MathCore;
+import pl.codeloom.php.core.RandomCore;
+import pl.codeloom.php.core.SystemCore;
 import pl.codeloom.php.core.VersionCompare;
 import pl.codeloom.php.nodes.expr.UnaryNodes;
 import pl.codeloom.php.parser.zend.CompilerGlobals;
@@ -31,7 +33,6 @@ import pl.codeloom.php.runtime.Str;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.zip.CRC32;
 
@@ -105,21 +106,22 @@ final class CoreFunctions {
         r.fn("doubleval", a -> Convert.toDouble(Args.get(a, 0)));
         r.fn("strval", a -> Convert.toStr(Args.get(a, 0)));
         r.fn("boolval", a -> Convert.toBool(Args.get(a, 0)));
-        r.fn("settype", "1", a -> {
+        // settype(): the type names and their errors are the shared core's (SystemCore), the casts the language's
+        r.fn("settype", "1", (context, a) -> {
+            Args.arity(a, "settype", 2, 2);
             PhpRef ref = Args.ref(a, 0);
-            String type = Str.lower(Str.java(Args.str(a, 1)));
+            int type = SystemCore.settypeTarget(TruffleCoreHost.of(context),
+                    Str.bytes(Args.string(context, a, 1, "settype", "type", false)));
             Object v = ref.get();
             switch (type) {
-                case "int", "integer" -> ref.set(Convert.toLong(v));
-                case "float", "double" -> ref.set(Convert.toDouble(v));
-                case "string" -> ref.set(Convert.toStr(v));
-                case "bool", "boolean" -> ref.set(Convert.toBool(v));
-                case "array" -> ref.set(v instanceof PhpArray ? v : UnaryNodes.ToOtherNode.toArray(null, v));
-                case "object" -> ref.set(v instanceof PhpObject || v instanceof PhpClosure ? v
+                case SystemCore.INT -> ref.set(Convert.toLong(v));
+                case SystemCore.FLOAT -> ref.set(Convert.toDouble(v));
+                case SystemCore.STRING -> ref.set(Convert.toStr(v));
+                case SystemCore.BOOL -> ref.set(Convert.toBool(v));
+                case SystemCore.ARRAY -> ref.set(v instanceof PhpArray ? v : UnaryNodes.ToOtherNode.toArray(null, v));
+                case SystemCore.OBJECT -> ref.set(v instanceof PhpObject || v instanceof PhpClosure ? v
                         : UnaryNodes.ToOtherNode.toObject(null, v));
-                case "null" -> ref.set(PhpNull.NULL);
-                case "resource" -> throw new PhpError("ValueError", "Cannot convert to resource type");
-                default -> throw new PhpError("ValueError", "settype(): Argument #2 ($type) must be a valid type");
+                default -> ref.set(PhpNull.NULL);
             }
             return true;
         });
@@ -411,22 +413,7 @@ final class CoreFunctions {
             return VersionCompare.test(TruffleCoreHost.of(context), c, Str.java(Args.str(a, 2)));
         });
 
-        // ---- time ----
-        r.fn("hrtime", a -> {
-            long nanos = System.nanoTime();
-            if (Args.bool(a, 0, false)) {
-                return nanos;
-            }
-            return PhpArray.list(nanos / 1_000_000_000L, nanos % 1_000_000_000L);
-        });
-        r.fn("time", a -> System.currentTimeMillis() / 1000);
-        r.fn("microtime", a -> {
-            long micros = pl.codeloom.php.runtime.WallClock.micros();
-            if (Args.bool(a, 0, false)) {
-                return micros / 1e6;
-            }
-            return Str.of(String.format(Locale.ROOT, "%.8f %d", (micros % 1_000_000) / 1e6, micros / 1_000_000));
-        });
+        // ---- time (time(), microtime() and hrtime() are DateFunctions') ----
         // ext/standard/basic_functions.c: the request's thread sleeps (php_sleep, usleep, nanosleep)
         r.fn("sleep", a -> {
             long seconds = Args.lng(a, 0, 0);
@@ -569,9 +556,28 @@ final class CoreFunctions {
         });
         r.fn("bindec", (context, a) -> baseToNumber(context, Args.string(context, a, 0, "bindec", "binary_string",
                 false), 2));
-        r.fn("mt_getrandmax", a -> 2147483647L);
-        r.fn("getrandmax", a -> 2147483647L);
-        r.fn("lcg_value", a -> Math.random());
+        // ext/random's default engine and combined LCG: the shared core's RandomCore
+        for (String max : new String[] {"mt_getrandmax", "getrandmax"}) {
+            r.fn(max, (context, a) -> {
+                Args.arity(a, max, 0, 0);
+                return RandomCore.MT_RAND_MAX;
+            });
+        }
+        r.fn("lcg_value", (context, a) -> {
+            Args.arity(a, "lcg_value", 0, 0);
+            return RandomCore.lcgValue(TruffleCoreHost.of(context));
+        });
+        for (String seed : new String[] {"mt_srand", "srand"}) {
+            r.fn(seed, (context, a) -> {
+                Args.arity(a, seed, 0, 2);
+                Long value = Args.get(a, 0, PhpNull.NULL) == PhpNull.NULL ? null
+                        : Args.integer(context, a, 0, seed, "seed", "?int");
+                long mode = Args.has(a, 1) ? Args.integer(context, a, 1, seed, "mode", "int")
+                        : RandomCore.MT_RAND_MT19937;
+                RandomCore.seed(TruffleCoreHost.of(context), value, mode);
+                return PhpNull.NULL;
+            });
+        }
         r.fn("pow", a -> {
             Args.arity(a, "pow", 2, 2);
             return pl.codeloom.php.runtime.Operators.pow(null, Args.get(a, 0), Args.get(a, 1));
@@ -601,14 +607,16 @@ final class CoreFunctions {
         r.fn("octdec", (context, a) -> baseToNumber(context, Args.string(context, a, 0, "octdec", "octal_string",
                 false), 8));
         for (String rand : new String[] {"mt_rand", "rand"}) {
-            r.fn(rand, a -> {
-                if (Args.count(a) != 0) {
-                    // php-src takes no arguments or both bounds, though the arginfo allows one
-                    Args.arity(a, rand, 2, 2);
+            r.fn(rand, (context, a) -> {
+                if (Args.count(a) == 0) {
+                    return RandomCore.next(TruffleCoreHost.of(context));
                 }
-                return Args.has(a, 1)
-                        ? Args.lng(a, 0, 0) + (long) (Math.random() * (Args.lng(a, 1, 0) - Args.lng(a, 0, 0) + 1))
-                        : (long) (Math.random() * Integer.MAX_VALUE);
+                // php-src takes no arguments or both bounds, though the arginfo allows one
+                Args.arity(a, rand, 2, 2);
+                long min = Args.integer(context, a, 0, rand, "min", "int");
+                long max = Args.integer(context, a, 1, rand, "max", "int");
+                return rand.equals("mt_rand") ? RandomCore.mtRand(TruffleCoreHost.of(context), min, max)
+                        : RandomCore.rand(TruffleCoreHost.of(context), min, max);
             });
         }
 

@@ -1,0 +1,46 @@
+-- close: both bindings go
+bool(true)
+bool(true)
+[param destructed]
+[result destructed]
+caught: param threw
+after close
+-- rebinding keeps the new binding
+bool(true)
+[old destructed]
+caught: old threw
+bool(true)
+bool(true)
+bool(true)
+string(9) "new value"
+unset x
+[result old destructed]
+caught: result old threw
+-- fetch assigns every column
+bool(true)
+bool(true)
+[a destructed]
+[b destructed]
+caught: a threw
+string(3) "one"
+string(3) "two"
+-- ValueError and the strict report
+bool(false)
+int(2014)
+mysqli_sql_exception: Commands out of sync; you can't run this command now
+previous: ValueError: mysqli_stmt_bind_param(): Argument #2 ($types) must only contain the "b", "d", "i", "s" type specifiers
+-- savepoint names end at NUL
+bool(true)
+bool(true)
+bool(true)
+int(0)
+bool(true)
+int(0)
+bool(true)
+-- mysqli_fetch_all with an error after some rows
+caught: 1242 Subquery returns more than 1 row
+array(1) {
+  [0]=>
+  string(1) "1"
+}
+done

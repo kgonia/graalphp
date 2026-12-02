@@ -126,6 +126,8 @@ public final class PhpContext {
     private final java.util.ArrayDeque<OutputBuffer> buffers = new java.util.ArrayDeque<>();
     /** OG(running): the buffer whose handler is running, or null; an output-buffer operation meanwhile is fatal. */
     private OutputBuffer running;
+    /** How many builtins hold a pending throw (PhpHost#exceptionPending): no output handler is called meanwhile. */
+    private int pendingExceptions;
     /** The next object id: ids start at 1 in each context, as in each php process. */
     private int nextObjectId = 1;
     private final BuiltinState builtinState;
@@ -837,9 +839,9 @@ public final class PhpContext {
         globalsVersion++;
     }
 
-    /** date_default_timezone_set()'s zone: the shared core's request state (DateCore), UTC until set. */
+    /** The default timezone (the shared core's DateCore: date_default_timezone_set()'s, date.timezone, UTC). */
     public java.time.ZoneId timezone() {
-        return builtinState().core().timezone;
+        return pl.codeloom.php.core.DateCore.defaultZoneId(pl.codeloom.php.builtins.TruffleCoreHost.of(this));
     }
 
     // ---- lifecycle ----
@@ -1431,6 +1433,11 @@ public final class PhpContext {
         return !buffers.isEmpty() && (buffers.peek().flags & flag) != 0;
     }
 
+    /** PhpHost#exceptionPending: a builtin holds a pending throw (true) or no longer does (false); calls nest. */
+    public void exceptionPending(boolean pending) {
+        pendingExceptions += pending ? 1 : -1;
+    }
+
     /**
      * php_output_handler_op: the buffer's contents through its handler in a phase, the buffer then empty. A disabled
      * handler isn't called and passes nothing. The handler gets START with its first phase; false or an exception
@@ -1457,8 +1464,9 @@ public final class PhpContext {
         Object result;
         PhpThrowable thrown = null;
         try {
-            result = PhpRef.deref(pl.codeloom.php.runtime.Refcount.done(Callables.call(this, buffer.handler,
-                    contents, (long) mode)));
+            // zend_call_function calls nothing while an exception is pending: the call failed
+            result = pendingExceptions > 0 ? Boolean.FALSE : PhpRef.deref(pl.codeloom.php.runtime.Refcount.done(
+                    Callables.call(this, buffer.handler, contents, (long) mode)));
         } catch (PhpThrowable e) {
             thrown = e;
             result = Boolean.FALSE;

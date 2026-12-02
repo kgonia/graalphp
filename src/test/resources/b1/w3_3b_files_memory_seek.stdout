@@ -1,0 +1,100 @@
+-- php://memory
+int(-1)
+bool(false)
+string(3) "abc"
+int(2)
+int(-1)
+int(2)
+int(1)
+string(6) "XYcdef"
+int(-1)
+string(6) "abcdef"
+int(5)
+bool(true)
+int(-1)
+int(0)
+int(9223372036854775807)
+string(0) ""
+int(-1)
+int(6)
+string(0) ""
+int(0)
+int(0)
+int(-1)
+bool(false)
+string(6) "abcdef"
+-- php://temp
+int(-1)
+int(6)
+string(0) ""
+int(6)
+int(-1)
+int(2)
+int(8)
+string(8) "abcdefXY"
+int(-1)
+string(0) ""
+int(6)
+bool(true)
+int(-1)
+int(0)
+int(8)
+string(0) ""
+int(-1)
+int(6)
+string(0) ""
+int(0)
+int(0)
+int(-1)
+int(0)
+string(6) "abcdef"
+-- php://temp/maxmemory:2
+int(-1)
+int(6)
+string(0) ""
+int(6)
+int(-1)
+int(2)
+int(8)
+string(8) "abcdefXY"
+int(-1)
+string(0) ""
+int(6)
+bool(true)
+int(-1)
+int(0)
+int(8)
+string(0) ""
+int(-1)
+int(6)
+string(0) ""
+int(0)
+int(0)
+int(-1)
+int(0)
+string(6) "abcdef"
+-- plain file
+int(-1)
+int(6)
+string(0) ""
+int(6)
+int(-1)
+int(2)
+int(8)
+string(8) "abcdefXY"
+int(-1)
+string(0) ""
+int(6)
+bool(true)
+int(-1)
+int(0)
+int(8)
+string(0) ""
+int(-1)
+int(6)
+string(0) ""
+int(0)
+int(0)
+int(-1)
+int(0)
+string(6) "abcdef"

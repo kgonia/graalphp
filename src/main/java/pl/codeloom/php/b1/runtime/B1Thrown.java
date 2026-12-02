@@ -17,7 +17,8 @@ public final class B1Thrown extends RuntimeException {
     }
 
     static boolean throwable(String type) { return switch (type) {
-        case "exception", "closedgeneratorexception", "jsonexception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror" -> true;
+        case "exception", "closedgeneratorexception", "jsonexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror",
+             "random\\randomerror", "random\\brokenrandomengineerror" -> true;
         default -> false;
     }; }
 
@@ -26,13 +27,17 @@ public final class B1Thrown extends RuntimeException {
     }
     /** The built-in Throwable hierarchy: whether instances of the folded class {@code type} are {@code target}s. */
     static boolean subtype(String type, String target) {
+        if (type.equals("mysqli_sql_exception"))
+            return target.equals(type) || target.equals("runtimeexception") || target.equals("exception")
+                    || target.equals("throwable");
         return type.equals(target) || target.equals("throwable")
                 || target.equals("exception") && (type.equals("closedgeneratorexception") || type.equals("jsonexception"))
                 || target.equals("error") && !type.equals("exception") && !type.equals("closedgeneratorexception")
                         && !type.equals("jsonexception")
                 || target.equals("compileerror") && type.equals("parseerror")
                 || target.equals("arithmeticerror") && type.equals("divisionbyzeroerror")
-                || target.equals("typeerror") && type.equals("argumentcounterror");
+                || target.equals("typeerror") && type.equals("argumentcounterror")
+                || target.equals("random\\randomerror") && type.equals("random\\brokenrandomengineerror");
     }
 
     public static Throwable chain(B1RequestContext ctx, Throwable next, Throwable previous) {

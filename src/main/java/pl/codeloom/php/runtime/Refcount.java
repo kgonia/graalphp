@@ -450,6 +450,7 @@ public final class Refcount {
             }
         }
         if (!object.markFreed()) {
+            thrown = closeInternal(object, thrown);
             try { freeProperties(object); }
             catch (PhpThrowable next) {
                 if (thrown instanceof PhpThrowable previous) next.duringUnwind(previous);
@@ -462,6 +463,35 @@ public final class Refcount {
         if (thrown != null) {
             throw rethrown(thrown);
         }
+    }
+
+    /**
+     * free_obj for the mysqli classes (mysqli_stmt_free_storage, mysqli_result_free_storage,
+     * mysqli_link_free_storage), before the properties as php-src's free handlers end in zend_object_std_dtor: a
+     * statement closes on the server and gives up its bound variables, an unbuffered result is read off the wire, a
+     * link's connection closes, so the connection is usable again. A destructor that releasing a binding runs may
+     * throw: that goes on chained onto the pending throw. The cURL handles stay with their cleaner (Truffle PHP
+     * counts no holders of their callbacks, so closing them at a count of zero would give up values never taken).
+     */
+    @TruffleBoundary
+    private static Throwable closeInternal(PhpObject object, Throwable thrown) {
+        Object internal = object.getInternal();
+        if (internal instanceof pl.codeloom.php.core.MysqlStatement.Stmt
+                || internal instanceof pl.codeloom.php.core.MysqlResult.Result
+                || internal instanceof pl.codeloom.php.core.MysqlCore.Link) {
+            try { ((AutoCloseable) internal).close(); }
+            catch (PhpThrowable next) {
+                if (thrown instanceof PhpThrowable previous) next.duringUnwind(previous);
+                return next;
+            }
+            catch (RuntimeException | Error e) {
+                return thrown != null ? thrown : e;
+            }
+            catch (Exception ignored) {
+                // the close methods declare none; php-src's free handlers never throw
+            }
+        }
+        return thrown;
     }
 
     /** What destroy caught, thrown on: a RuntimeException or an Error. */

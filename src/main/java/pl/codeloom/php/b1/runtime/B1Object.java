@@ -215,7 +215,8 @@ public non-sealed class B1Object implements B1GcNode {
             if (!defined(slots[i])) continue;
             String name = new String(layout.keys[i].raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
             int visibility = layout.visibility[i];
-            table[n++] = visibility == 1 ? name : visibility == 2 ? "\0*\0" + name : "\0" + definition.name() + "\0" + name;
+            table[n++] = visibility == 1 ? name : visibility == 2 ? "\0*\0" + name : "\0" + new String(
+                    definition.name().getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
             table[n++] = slots[i];
         }
         for (int i = 0; i < dynCount; i++) {
@@ -224,6 +225,122 @@ public non-sealed class B1Object implements B1GcNode {
             table[n++] = dynValues[i];
         }
         return n == table.length ? table : java.util.Arrays.copyOf(table, n);
+    }
+
+    // ---- serialize()'s and unserialize()'s properties by property-table key (B1CoreHost, W3-3b serialize) ----
+
+    /** The declared slot whose property-table key (propertyTable's mangled name) is key, or -1. */
+    private int declaredSlot(String key) {
+        for (int i = 0; i < slots.length; i++) {
+            String name = new String(layout.keys[i].raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            int visibility = layout.visibility[i];
+            String own = visibility == 1 ? name : visibility == 2 ? "\0*\0" + name
+                    : "\0" + new String(definition.name().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                            java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
+            if (own.equals(key)) return i;
+        }
+        return -1;
+    }
+    /** A dynamic property's name for a property-table key (its bytes, as $obj->$name names it). */
+    private static String dynamicName(String key) {
+        return B1Bytes.of(key.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)).toString();
+    }
+    /** The dynamic property a property-table key names, or -1 (a declared property's name is none). */
+    private int dynamicSlot(String key) {
+        String name = dynamicName(key);
+        return slot(name) >= 0 ? -1 : dynamic(name);
+    }
+    /** SerializeCore's SLOT_* bits of a property-table key. */
+    int serialSlot(String key) {
+        int i = declaredSlot(key);
+        if (i >= 0) {
+            B1RequestContext.Property declaration = layout.declarations[i];
+            return pl.codeloom.php.core.SerializeCore.SLOT_DECLARED
+                    | (declaration != null && declaration.type() != null ? pl.codeloom.php.core.SerializeCore.SLOT_TYPED : 0)
+                    | (defined(slots[i]) ? pl.codeloom.php.core.SerializeCore.SLOT_DEFINED : 0);
+        }
+        int d = dynamicSlot(key);
+        return d >= 0 && defined(dynValues[d]) ? pl.codeloom.php.core.SerializeCore.SLOT_DEFINED : 0;
+    }
+    /** A property's value (dereferenced) by property-table key, or MISSING. */
+    Object serialValue(String key) {
+        int i = declaredSlot(key);
+        Object slot = i >= 0 ? slots[i] : null;
+        if (i < 0) {
+            int d = dynamicSlot(key);
+            if (d < 0) return pl.codeloom.php.core.PhpHost.MISSING;
+            slot = dynValues[d];
+        }
+        return defined(slot) ? value(slot) : pl.codeloom.php.core.PhpHost.MISSING;
+    }
+    /**
+     * Stores a borrowed value under a property-table key as unserialize() fills a property: the slot takes it (a
+     * reference stored becomes the slot's), not the reference it held. A typed property checks it in strict mode
+     * (php-src's TypeError leaves it uninitialized); a new key adds a dynamic property, unchecked (the core checked).
+     * Returns the old value when the caller now owns it, else MISSING.
+     */
+    Object serialReplace(B1RequestContext ctx, String key, Object value) {
+        int i = declaredSlot(key);
+        if (i >= 0) {
+            B1RequestContext.Property declaration = layout.declarations[i];
+            Object old = slots[i];
+            if (declaration != null && declaration.type() != null) {
+                B1Ref slot = (B1Ref) old;
+                if (value instanceof B1Ref || slot.reference() && slot.shared())
+                    throw ctx.unsupported("unserialize() of a reference into a typed property");
+                String type = declaration.type();
+                boolean nullable = type.startsWith("?");
+                if (!(type.equals("mixed") || value == null && nullable
+                        || B1Frame.scalar(ctx, value, nullable ? type.substring(1) : type, true) != null)) {
+                    slot.clear(ctx);
+                    throw ctx.error("TypeError", "Cannot assign " + ctx.argumentType(value) + " to property "
+                            + definition.name() + "::$" + layout.names[i] + " of type " + type);
+                }
+                Object previous = slot.defined() ? retain(slot.get()) : null;
+                slot.setProperty(ctx, value);
+                return displaced(previous);
+            }
+            slots[i] = retain(value);
+            return displaced(old);
+        }
+        int d = dynamicSlot(key);
+        if (d >= 0) {
+            Object old = dynValues[d];
+            dynValues[d] = retain(value);
+            return displaced(old);
+        }
+        addDynamic(dynamicName(key), B1Bytes.of(key.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)), retain(value));
+        return pl.codeloom.php.core.PhpHost.MISSING;
+    }
+    /** An old value the caller now owns: MISSING for one that holds no count. */
+    private static Object displaced(Object old) {
+        return uncounted(old) || old instanceof String ? pl.codeloom.php.core.PhpHost.MISSING : old;
+    }
+    /** ZVAL_MAKE_REF of a property by property-table key (a new dynamic one when there is none); borrowed. */
+    B1Ref serialReference(B1RequestContext ctx, String key) {
+        int i = declaredSlot(key);
+        B1Ref ref;
+        if (i >= 0) ref = box(slots, i);
+        else {
+            int d = dynamicSlot(key);
+            if (d >= 0) ref = box(dynValues, d);
+            else {
+                ref = new B1Ref();
+                addDynamic(dynamicName(key), B1Bytes.of(key.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)), ref);
+            }
+        }
+        ref.markReference(ctx);
+        return ref;
+    }
+    /** GC_ADD_FLAGS(obj, IS_OBJ_DESTRUCTOR_CALLED): the destructor won't run. */
+    void suppressDestructor(B1RequestContext ctx) {
+        if (destructed) return;
+        destructed = true;
+        ctx.forget(this);
+    }
+    /** The Error a call of a method the object's class lacks raises (an incomplete object's says why). */
+    B1Thrown undefinedMethod(B1RequestContext ctx, String name) {
+        return ctx.error("Error", "Call to undefined method " + ctx.typeName(this) + "::" + name + "()");
     }
 
     B1Array publicProperties(B1RequestContext ctx) {
@@ -244,6 +361,15 @@ public non-sealed class B1Object implements B1GcNode {
             result.put(ctx,dynamicKey(i),v);
         }
         return result;
+    }
+    /**
+     * foreach's properties (get_object_vars'). A dynamic property unserialize() named with a mangled key
+     * ("\0*\0name") foreach would give as its unmangled name, which this table doesn't: B1 declines.
+     */
+    B1Array foreachProperties(B1RequestContext ctx) {
+        for (int i = 0; i < dynCount; i++)
+            if (dynNames[i].startsWith("\0")) throw ctx.unsupported("foreach over a property unserialize() named with a mangled key");
+        return publicProperties(ctx);
     }
     private B1Array distinctProperties(B1RequestContext ctx) {
         B1Array result = B1Array.unindexed(slots.length + dynCount);
@@ -292,10 +418,37 @@ public non-sealed class B1Object implements B1GcNode {
         }
         for (int i = 0; i < dynCount; i++) {
             if (!defined(dynValues[i])) continue;
-            ctx.echo(indent + "[\"" + dynNames[i] + "\"]=>\n");
+            ctx.echo(indent + "[");
+            dumpName(ctx, dynamicKey(i).raw());
+            ctx.echo("]=>\n");
             dump.value(dynValues[i],depth+1);
         }
         ctx.echo("  ".repeat(depth) + "}\n");
+    }
+    /**
+     * php_object_property_dump's name of a dynamic property: a mangled one (unserialize() makes them) unmangled,
+     * as "name":protected or "name":"Class":private; zend_unmangle_property_name's notice for a broken one.
+     */
+    private static void dumpName(B1RequestContext ctx, byte[] key) {
+        if (key.length == 0 || key[0] != 0) { ctx.echo("\""); ctx.echo(B1Bytes.of(key)); ctx.echo("\""); return; }
+        int end = 1;
+        while (end < key.length && key[end] != 0) end++;
+        if (key.length < 3 || key[1] == 0 || end >= key.length - 1) {
+            ctx.diagnostic("Notice", key.length < 3 || key[1] == 0 ? "Illegal member variable name" : "Corrupt member variable name");
+            ctx.echo("\""); ctx.echo(B1Bytes.of(key)); ctx.echo("\"");
+            return;
+        }
+        int nameStart = end + 1;
+        int anonymous = nameStart;
+        while (anonymous < key.length && key[anonymous] != 0) anonymous++;
+        // an anonymous class's name holds a NUL: the property's name follows the second one
+        if (anonymous < key.length) nameStart = anonymous + 1;
+        byte[] name = java.util.Arrays.copyOfRange(key, nameStart, key.length);
+        int nul = 0;
+        while (nul < name.length && name[nul] != 0) nul++;
+        ctx.echo("\""); ctx.echo(B1Bytes.of(java.util.Arrays.copyOf(name, nul))); ctx.echo("\"");
+        if (key[1] == '*') ctx.echo(":protected");
+        else { ctx.echo(":\""); ctx.echo(B1Bytes.of(java.util.Arrays.copyOfRange(key, 1, end))); ctx.echo("\":private"); }
     }
     public void write(B1RequestContext ctx, String name, Object value) {
         int i = slot(name);
@@ -360,6 +513,7 @@ public non-sealed class B1Object implements B1GcNode {
         else if (value instanceof B1Object obj) obj.count++;
         else if (value instanceof B1Ref ref) ref.bind();
         else if (value instanceof B1Closure c) c.retain();
+        else if (value instanceof pl.codeloom.php.core.PhpResource r) r.retain();
     }
 
     public static void release(B1RequestContext ctx, Object value) {
@@ -374,7 +528,9 @@ public non-sealed class B1Object implements B1GcNode {
         else if (!(value instanceof Double || value instanceof String)) releaseOther(ctx, value);
     }
     private static void releaseOther(B1RequestContext ctx, Object value) {
-        if (value instanceof B1Generator.Cursor it) release(ctx,it.generator);
+        // zend_list_free at a resource's last reference: its stream closes (B1Resources)
+        if (value instanceof pl.codeloom.php.core.PhpResource r) B1Resources.released(ctx, r);
+        else if (value instanceof B1Generator.Cursor it) release(ctx,it.generator);
         else if (value instanceof B1Array.Cursor it) it.array.release(ctx);
         else if (value instanceof B1Array.RefCursor it) it.source.unbind(ctx);
         else if (value instanceof java.util.Map<?, ?> map) releaseElements(ctx, map.values());
@@ -479,6 +635,7 @@ public non-sealed class B1Object implements B1GcNode {
     private Throwable free(B1RequestContext ctx, Throwable pending) {
         try { clear(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
+        if (this instanceof B1InternalObject internal) pending = internal.freeInternal(ctx, pending);
         ctx.releaseObjectId(id);
         return pending;
     }
@@ -507,7 +664,10 @@ public non-sealed class B1Object implements B1GcNode {
         var destructor = method(ctx,"__destruct");
         if (destructor != null) {
             count++;
-            try { release(ctx, destructor.invoke0(ctx, this)); } finally { count--; }
+            // zend_objects_destroy_object saves and clears EG(exception) around __destruct: a builtin call's
+            // pending throw (its frame's) is not the destructor's, whose PHP code and builtins run as without one
+            B1ArgFrame outer = ctx.swapArgFrame(null);
+            try { release(ctx, destructor.invoke0(ctx, this)); } finally { ctx.argFrame = outer; count--; }
         }
     }
 }

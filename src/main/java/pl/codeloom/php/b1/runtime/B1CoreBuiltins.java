@@ -58,13 +58,27 @@ final class B1CoreBuiltins extends B1Module {
      * registers: extension_loaded() is true and phpversion() names the release.
      */
     private static final java.util.Set<String> EXTENSIONS = java.util.Set.of("core", "standard", "pcre", "json",
-            "ctype", "date", "hash", "spl", "mbstring");
+            "ctype", "date", "hash", "spl", "mbstring"
+            // W3-3b: an extension B1 now registers is added below its marker (and removed from UNMODELED)
+            // W3-3b serialize
+            // W3-3b date
+            // W3-3b files
+            // W3-3b mysqli
+            , "mysqli"
+            // W3-3b curl
+            , "curl"
+            // W3-3b misc
+            // W3-3b random
+            , "random"
+            );
     /**
      * The reference's other extensions: B1 registers none of their functions, so it stops rather than answer
      * (true would be PHP's answer, and the script would go on to call what B1 doesn't have).
      */
-    private static final java.util.Set<String> UNMODELED = java.util.Set.of("curl", "dom", "fileinfo", "filter",
-            "iconv", "lexbor", "libxml", "mysqlnd", "openssl", "pdo", "pdo_sqlite", "phar", "posix", "random",
+    private static final java.util.Set<String> UNMODELED = java.util.Set.of(
+            "dom", "fileinfo", "filter", "iconv", "lexbor", "libxml",
+            "mysqlnd",
+            "openssl", "pdo", "pdo_sqlite", "phar", "posix",
             "readline", "reflection", "session", "simplexml", "sodium", "sqlite3", "tokenizer", "uri", "xml",
             "xmlreader", "xmlwriter", "zend opcache", "zlib");
 
@@ -177,6 +191,7 @@ final class B1CoreBuiltins extends B1Module {
             case PROPERTY_EXISTS -> {
                 Object target = args[0];
                 String property = B1Bytes.of(str(ctx, fn, args[1], 1)).toString();
+                if (target instanceof B1IncompleteObject incomplete) yield incomplete.exists(ctx);
                 if (target instanceof B1Object obj) yield obj.has(property);
                 if (target instanceof B1Bytes || target instanceof String) {
                     String cls = target.toString();

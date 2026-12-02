@@ -106,7 +106,10 @@ public final class CoreArgs {
         }
         if (host.isObject(value)) {
             if (host.hasToString(value)) {
-                return host.toBytes(value);
+                // OBJ_RELEASE: the frame keeps the string and lets the object go
+                byte[] converted = host.toBytes(value);
+                host.argumentConverted(value, function, index);
+                return converted;
             }
             throw typeError(host, function, index, name, type, value);
         }

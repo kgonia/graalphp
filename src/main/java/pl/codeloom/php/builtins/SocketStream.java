@@ -3,6 +3,8 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.PhpHost;
+import pl.codeloom.php.core.PhpStream;
 import pl.codeloom.php.runtime.PhpArray;
 
 import java.io.IOException;
@@ -23,7 +25,7 @@ import java.nio.channels.SocketChannel;
  * timeouts both work as there. recv(MSG_PEEK) (feof()'s liveness check) has no JDK counterpart: the byte is read
  * ahead into this stream and given to the next read, which is what the kernel would have kept.
  */
-class SocketStream extends FileFunctions.Stream {
+class SocketStream extends PhpStream {
     /** The stream's ops label (stream_type): "tcp_socket/ssl" (as ext/openssl registers tcp), "unix_socket". */
     private final String label;
     /** The PHP context, for warnings and the ini. */
@@ -58,29 +60,29 @@ class SocketStream extends FileFunctions.Stream {
     }
 
     @Override
-    String wrapperType() {
+    public String wrapperType() {
         return null;
     }
 
     @Override
-    String streamType() {
+    public String streamType() {
         return label;
     }
 
     @Override
-    boolean greedy() {
+    protected boolean greedy() {
         return false;
     }
 
     // ---- php_sockop_read / php_sockop_write ----
 
     @Override
-    int rawRead(byte[] into, int offset, int length) {
+    protected int rawRead(byte[] into, int offset, int length) {
         return socketRead(into, offset, length);
     }
 
     @Override
-    int rawWrite(byte[] bytes, int offset, int length) {
+    protected int rawWrite(byte[] bytes, int offset, int length) {
         return socketWrite(bytes, offset, length);
     }
 
@@ -258,7 +260,7 @@ class SocketStream extends FileFunctions.Stream {
      */
     @Override
     @TruffleBoundary
-    boolean alive() {
+    protected boolean alive() {
         if (channel == null) {
             return false;
         }
@@ -295,8 +297,10 @@ class SocketStream extends FileFunctions.Stream {
         return rest;
     }
 
+    /** The socket's own timed_out, blocked and eof (meta is Truffle PHP's array). */
     @Override
-    boolean populateMeta(PhpArray meta) {
+    protected boolean populateMeta(PhpHost host, Object metaArray) {
+        PhpArray meta = (PhpArray) metaArray;
         meta.put(FileFunctions.key("timed_out"), timeoutEvent);
         meta.put(FileFunctions.key("blocked"), blocked);
         meta.put(FileFunctions.key("eof"), eof);
@@ -305,7 +309,7 @@ class SocketStream extends FileFunctions.Stream {
 
     /** PHP_STREAM_OPTION_BLOCKING: php_set_sock_blocking; the socket itself stays non-blocking (see above). */
     @Override
-    int setBlocking(boolean block) {
+    public int setBlocking(boolean block) {
         int old = blocked ? 1 : 0;
         blocked = block;
         return old;
@@ -313,7 +317,7 @@ class SocketStream extends FileFunctions.Stream {
 
     /** PHP_STREAM_OPTION_READ_TIMEOUT. */
     @Override
-    boolean setReadTimeout(long seconds, long microseconds) {
+    public boolean setReadTimeout(long seconds, long microseconds) {
         timeout = new Network.Timeval(seconds, microseconds);
         timeoutEvent = false;
         return true;
@@ -334,13 +338,18 @@ class SocketStream extends FileFunctions.Stream {
     }
 
     @Override
-    void rawClose() throws IOException {
-        if (selector != null) {
-            selector.close();
-        }
-        if (channel != null) {
-            channel.close();
-            channel = null;
+    protected void rawClose() throws IOException {
+        // the socket closes whatever closing its selector throws
+        try {
+            if (selector != null) {
+                selector.close();
+            }
+        } finally {
+            if (channel != null) {
+                SocketChannel open = channel;
+                channel = null;
+                open.close();
+            }
         }
     }
 }

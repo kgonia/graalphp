@@ -40,7 +40,7 @@ final class B1BytecodeEmit {
      * resume body and every outlined region and fragment; JVM_LOCAL for a fast function's run; LEAF for runLeaf. */
     enum Mode { FRAME, JVM_LOCAL, LEAF }
 
-    private static final ClassDesc GENERATOR = runtime("B1Generator"), BUILTINS = runtime("B1Builtins"),
+    private static final ClassDesc GENERATOR = runtime("B1Generator"), BUILTINS = runtime("B1Builtins"), BUILTIN = runtime("B1Builtin"),
             BYTES = runtime("B1Bytes"), OBJECTS = ClassDesc.of("java.util.Objects");
 
     // run(ctx, self, callable, argv, arg0, arg1); fixed-arity entry points leave argv null. A region or fragment
@@ -688,9 +688,16 @@ final class B1BytecodeEmit {
             }
             case Forward(Expr fn, Expr args, Expr offset, Expr length) -> {
                 c.aload(0); expr(fn); expr(args);
-                if (offset == null) c.aconst_null(); else expr(offset);
-                if (length == null) c.aconst_null(); else expr(length);
-                c.loadConstant(offset == null ? 0 : 1).invokevirtual(CTX,"forward",sig(CD_Object,CD_Object,CD_Object,CD_Object,CD_Object,CD_boolean));
+                if (offset == null && args instanceof StoreTemp temp && B1Analysis.owned(temp.value())) {
+                    // call_user_func_array over a temporary array: ZEND_SEND_ARRAY frees it once its elements are
+                    // the call's arguments, so the forward takes the temporary over (B1RequestContext.forwardOwned)
+                    slots.forgetTemp(temp.id());
+                    c.invokevirtual(CTX,"forwardOwned",sig(CD_Object,CD_Object,CD_Object));
+                } else {
+                    if (offset == null) c.aconst_null(); else expr(offset);
+                    if (length == null) c.aconst_null(); else expr(length);
+                    c.loadConstant(offset == null ? 0 : 1).invokevirtual(CTX,"forward",sig(CD_Object,CD_Object,CD_Object,CD_Object,CD_Object,CD_boolean));
+                }
             }
             case Eval(Expr code, IrSourceSpan at) -> {
                 line(at.line()); c.aload(0); expr(code); c.aload(1).aload(2).getfield(CALLABLE,"methodBudget",CD_int)
@@ -1027,7 +1034,7 @@ final class B1BytecodeEmit {
         c.aload(callee).aload(0).aload(receiver);
         if (sent.length <= 3) for (int slot : sent) slots.loadTemp(slot);
         else slots.arguments(sent);
-        slots.moveArguments(callee, sent);
+        slots.moveArguments(callee, sent, B1Analysis.framelessCall(call));
         if (sent.length <= 3) {
             boolean frameless = t.kind() == Dispatch.FUNCTION && sent.length > 0 && sent.length < 3 && t.name().equalsIgnoreCase("implode");
             c.invokevirtual(CALLABLE,(frameless ? "invokeFrameless" : "invoke") + sent.length,fixed(sent.length));
@@ -1094,6 +1101,8 @@ final class B1BytecodeEmit {
         /** The new array on the stack is temporary id's own value while its items are added; stays on the stack. */
         abstract void holdArray(int id);
         abstract void loadTemp(int id);
+        /** Temporary id's value was handed over (it stays on the stack): the slot forgets it unreleased. */
+        abstract void forgetTemp(int id);
         /** Releases the temporaries (unwind: on an exceptional exit, chaining what they throw to pending). */
         abstract void release(ReleaseTemps temps, boolean unwind);
 
@@ -1111,8 +1120,9 @@ final class B1BytecodeEmit {
         abstract void registerOutgoing(int callee, int[] sent);
         /** Pushes the arguments of a call with more than three as an array. */
         abstract void arguments(int[] sent);
-        /** After the arguments are pushed: the callee may take them over. */
-        abstract void moveArguments(int callee, int[] sent);
+        /** After the arguments are pushed: the callee may take them over (a generated one, or a builtin unless php-src
+         * compiles the call frameless, B1Analysis.framelessCall). */
+        abstract void moveArguments(int callee, int[] sent, boolean frameless);
         /** Before a constructor call: the leading operands of constructed's protocol (the receiver follows). */
         abstract void constructing(int receiverTemp);
         /** After a constructor call (the receiver and the call's result or null are on the stack). */
@@ -1257,6 +1267,7 @@ final class B1BytecodeEmit {
             c.checkcast(ARRAY);
         }
         @Override void loadTemp(int id) { c.aload(frame).loadConstant(id).invokevirtual(FRAME,"temp",sig(CD_Object,CD_int)); }
+        @Override void forgetTemp(int id) { c.aload(frame).loadConstant(id).invokevirtual(FRAME,"forgetTemp",sig(CD_void,CD_int)); }
         @Override void release(ReleaseTemps temps, boolean unwind) {
             if (temps.slots().size() > 6) {
                 frameCtx();
@@ -1311,7 +1322,11 @@ final class B1BytecodeEmit {
             c.aload(frame); indices(sent);
             c.invokevirtual(FRAME,"arguments",sig(ARGS,INTS));
         }
-        @Override void moveArguments(int callee, int[] sent) {} // the frame keeps owning its sent temporaries
+        @Override void moveArguments(int callee, int[] sent, boolean frameless) {
+            // A generated callee takes the registered sends at its entry (B1Frame.bound); a builtin takes them now.
+            if (frameless || sent.length == 0) return;
+            frameCtx(); c.aload(callee).loadConstant(sent.length).invokevirtual(FRAME,"handOver",sig(CD_void,CTX,CALLABLE,CD_int));
+        }
         @Override void constructing(int receiverTemp) { frameCtx(); c.loadConstant(receiverTemp); }
         @Override void constructed(int receiverTemp) {
             c.invokevirtual(FRAME,"constructed",sig(CD_Object,CTX,CD_int,OBJ,CD_Object));
@@ -1556,6 +1571,7 @@ final class B1BytecodeEmit {
         }
         @Override void holdArray(int id) { c.dup().astore(temps[id]); }
         @Override void loadTemp(int id) { c.aload(temps[id]); }
+        @Override void forgetTemp(int id) { if (counted.contains(id)) c.aconst_null().astore(temps[id]); }
         @Override void release(ReleaseTemps released, boolean unwind) {
             for (ReleaseTemp t : released.slots()) {
                 int id = t.id();
@@ -1611,11 +1627,13 @@ final class B1BytecodeEmit {
             c.loadConstant(sent.length).anewarray(CD_Object);
             for (int i = 0; i < sent.length; i++) { c.dup().loadConstant(i); loadTemp(sent[i]); c.aastore(); }
         }
-        @Override void moveArguments(int callee, int[] sent) {
+        @Override void moveArguments(int callee, int[] sent, boolean frameless) {
             if (sent.length == 0) return;
-            // Move: a generated callee owns the sent values from its entry on; a builtin borrows them.
+            // Move: the callee (generated, or a builtin as php-src's frame) owns the sent values from its entry on;
+            // a builtin called frameless borrows them, as ZEND_FRAMELESS_ICALL's operands stay the caller's.
             Label borrowed = c.newLabel();
             c.aload(callee).getfield(CALLABLE,"consumes",CD_boolean).ifeq(borrowed);
+            if (frameless) c.aload(callee).instanceOf(BUILTIN).ifne(borrowed);
             for (int slot : sent) c.aconst_null().astore(temps[slot]);
             c.aload(0).aload(callee).putfield(CTX,"moved",CALLABLE);
             c.labelBinding(borrowed);

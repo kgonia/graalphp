@@ -1,0 +1,93 @@
+-- a later object is not converted
+D::toString
+D::destruct
+caught: Exception(d)
+-- a later string still is
+D::toString
+D::destruct
+caught: Exception(d)
+-- argument error dropped
+D::toString
+D::destruct
+caught: Exception(d)
+-- argument error dropped (str_pad)
+D::toString
+D::destruct
+caught: Exception(d)
+-- str_pad: no __toString after
+D::toString
+D::destruct
+caught: Exception(d)
+-- explode: argument error dropped
+D::toString
+D::destruct
+caught: Exception(d)
+-- htmlspecialchars
+D::toString
+D::destruct
+caught: Exception(d)
+-- a warning still prints
+D::toString
+D::destruct
+
+Warning: hex2bin(): Hexadecimal input string must have an even length in /fixtures/w3_3b_args_release_throw.php on line 22
+caught: Exception(d)
+-- unserialize skips its warning
+D::toString
+D::destruct
+caught: Exception(d)
+-- str_split
+D::toString
+D::destruct
+caught: Exception(d)
+-- date
+D::toString
+D::destruct
+caught: Exception(d)
+-- no callback runs
+D::toString
+D::destruct
+caught: Exception(d)
+-- dynamic call
+D::toString
+D::destruct
+caught: Exception(d)
+-- call_user_func_array
+D::toString
+D::destruct
+caught: Exception(d)
+-- call_user_func_array with names
+D::toString
+D::destruct
+caught: Exception(d)
+-- call_user_func_array over a variable
+D::toString
+call done
+D::destruct
+caught: Exception(d)
+-- frameless: after the call
+D::toString
+B::toString
+D::destruct
+caught: Exception(d)
+-- pack A*N, temporary
+D::toString
+D::destruct
+caught: ValueError(Type N: too few arguments) <- Exception(d)
+-- pack A*N, variable
+D::toString
+D::destruct
+caught: Exception(d) <- ValueError(Type N: too few arguments)
+-- pack A*A*
+D::toString
+D::destruct
+caught: Exception(d)
+BEFORE
+D::TOSTRING
+D::DESTRUCT
+
+Warning: hex2bin(): Hexadecimal input string must have an even length in /fixtures/w3_3b_args_release_throw.php on line 40
+caught d
+after
+seen 3
+end

@@ -1,0 +1,135 @@
+-- multi
+bool(true)
+bool(true)
+int(0)
+int(0)
+int(0)
+int(7)
+int(7)
+string(50) "The easy handle is already added to a multi handle"
+int(2)
+bool(true)
+add string: TypeError: curl_multi_add_handle(): Argument #2 ($handle) must be of type CurlHandle, string given
+add multi: TypeError: curl_multi_add_handle(): Argument #2 ($handle) must be of type CurlHandle, CurlMultiHandle given
+exec string: TypeError: curl_multi_exec(): Argument #1 ($multi_handle) must be of type CurlMultiHandle, string given
+setopt pipelining: true
+setopt maxconnects: true
+setopt unknown: ValueError: curl_multi_setopt(): Argument #2 ($option) is not a valid cURL multi option
+push missing: TypeError: curl_multi_setopt(): Argument #2 ($option) must be a valid callback for option CURLMOPT_PUSHFUNCTION, function "no_such_function" not found or invalid function name
+push method: true
+push closure: true
+push null: TypeError: curl_multi_setopt(): Argument #2 ($option) must be a valid callback for option CURLMOPT_PUSHFUNCTION, no array or string given
+int(0)
+int(0)
+array(2) {
+  ["one"]=>
+  array(4) {
+    [0]=>
+    bool(true)
+    [1]=>
+    int(7)
+    [2]=>
+    int(7)
+    [3]=>
+    bool(true)
+  }
+  ["two"]=>
+  array(4) {
+    [0]=>
+    bool(true)
+    [1]=>
+    int(7)
+    [2]=>
+    int(7)
+    [3]=>
+    bool(true)
+  }
+}
+bool(false)
+int(0)
+string(0) ""
+NULL
+int(0)
+int(1)
+h1 kept by the multi handle
+string(3) "one"
+remove string: TypeError: curl_multi_remove_handle(): Argument #2 ($handle) must be of type CurlHandle, string given
+NULL
+multi closed
+multi freed
+multi strerror 0: No error
+multi strerror 1: Invalid multi handle
+multi strerror 2: Invalid easy handle
+multi strerror 7: The easy handle is already added to a multi handle
+multi strerror 8: API function called from within callback
+multi strerror 99: Unknown error
+-- share
+bool(true)
+int(0)
+share dns: true
+share cookie: true
+unshare cookie: true
+share unknown: ValueError: curl_share_setopt(): Argument #2 ($option) is not a valid cURL share option
+share string: TypeError: curl_share_setopt(): Argument #1 ($share_handle) must be of type CurlShareHandle, string given
+share bad value: false
+int(1)
+string(20) "Unknown share option"
+bool(true)
+
+Deprecated: Function curl_share_close() is deprecated since 8.5, as it has no effect since PHP 8.0 in /fixtures/w3_3b_curl_multi.php on line 92
+share close: NULL
+share kept by the easy handle
+bool(false)
+int(7)
+easy freed
+new CurlSharePersistentHandle: Error: Cannot directly construct CurlSharePersistentHandle, use curl_share_init_persistent() instead
+-- CURLFile
+CURLFile {"name":"a.txt","mime":"","postname":""}
+string(5) "a.txt"
+string(0) ""
+string(0) ""
+string(10) "text/plain"
+string(5) "b.txt"
+string(5) "a.txt"
+string(10) "text/plain"
+string(5) "b.txt"
+string(11) "changed.txt"
+CURLFile {"name":"c.txt","mime":"image\/png","postname":"d.png"}
+CURLFile {"name":"e.txt","mime":"","postname":"f.txt"}
+CURLFile {"name":"from-object.txt","mime":"","postname":""}
+new CURLFile(): ArgumentCountError: CURLFile::__construct() expects at least 1 argument, 0 given
+new CURLFile nul: ValueError: CURLFile::__construct(): Argument #1 ($filename) must not contain any null bytes
+new CURLFile array: TypeError: CURLFile::__construct(): Argument #1 ($filename) must be of type string, array given
+new CURLFile mime array: TypeError: CURLFile::__construct(): Argument #2 ($mime_type) must be of type ?string, array given
+new CURLFile too many: ArgumentCountError: CURLFile::__construct() expects at most 3 arguments, 4 given
+curl_file_create(): ArgumentCountError: curl_file_create() expects at least 1 argument, 0 given
+curl_file_create nul: ValueError: curl_file_create(): Argument #1 ($filename) must not contain any null bytes
+setMimeType array: TypeError: CURLFile::setMimeType(): Argument #1 ($mime_type) must be of type string, array given
+setMimeType none: ArgumentCountError: CURLFile::setMimeType() expects exactly 1 argument, 0 given
+getFilename extra: ArgumentCountError: CURLFile::getFilename() expects exactly 0 arguments, 1 given
+NULL
+string(15) "from-object.txt"
+CURLStringFile {"data":"contents","postname":"name.txt","mime":"application\/octet-stream"}
+CURLStringFile {"data":"a","postname":"b","mime":"text\/csv"}
+new CURLStringFile one: ArgumentCountError: CURLStringFile::__construct() expects at least 2 arguments, 1 given
+new CURLStringFile array: TypeError: CURLStringFile::__construct(): Argument #2 ($postname) must be of type string, array given
+bool(true)
+bool(true)
+bool(true)
+-- version
+version_number: integer
+age: integer
+features: integer
+ssl_version_number: integer
+version: string
+host: string
+ssl_version: string
+libz_version: string
+protocols: array
+feature_list: array
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+done

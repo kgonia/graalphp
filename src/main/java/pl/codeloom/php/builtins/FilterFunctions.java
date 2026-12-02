@@ -1740,7 +1740,7 @@ final class FilterFunctions {
         }
         encodeFlags(encode, flags);
         // the tags stripped, as php_strip_tags_ex with tag spaces allowed does, and NUL bytes with them
-        TruffleString stripped = StripTags.strip(encodeHtml(s, encode), PhpNull.NULL, true);
+        TruffleString stripped = StripTags.stripForFilter(encodeHtml(s, encode));
         if (Str.length(stripped) == 0) {
             return (flags & FLAG_EMPTY_STRING_NULL) != 0 ? PhpNull.NULL : Str.EMPTY;
         }

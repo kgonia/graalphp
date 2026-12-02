@@ -1,0 +1,60 @@
+-- shuffle
+bool(true)
+list: [2,4,10,8,7,1,9,5,6,3]
+again: [3,6,10,1,4,2,5,9,7,8]
+hash becomes a list: ["e","a","b","d","c"]
+next key: [0,1,2,3,4,5]
+reference kept: [3,2,99,4]
+bool(true)
+array(0) {
+}
+after unset: [6,3,1,4]
+copy: ["h","b","d","e","c","a","f","g"]
+original: ["a","b","c","d","e","f","g","h"]
+pointer reset: 10
+one: ["only"]
+
+Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated in /fixtures/w3_3b_random_shuffle.php on line 48
+MT_RAND_PHP: [3,4,2,9,10,1,8,5,6,7]
+TypeError: shuffle(): Argument #1 ($array) must be of type array, string given
+-- str_shuffle
+abc: "bdjhgaiefc"
+again: "jicfbahged"
+string(0) ""
+string(1) "a"
+000062ff8061
+int(300)
+bool(true)
+string(40) "9747116935180201246555529626626367849548"
+int: "32514"
+-- array_rand
+one of a hash: "c"
+three of ten: [4,6,7]
+eight of ten: [0,1,2,3,4,7,8,9]
+all of five: ["p","q","r","s","t"]
+after all: 1285609310
+picks: [48,87,1,44,58,79,42,15,60,11,50,21]
+half: ["first",8,9]
+two: ["first","third"]
+four: [7,"third","fifth",9]
+
+Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated in /fixtures/w3_3b_random_shuffle.php on line 89
+MT_RAND_PHP: [340,358,544,649,803]
+single: 5
+ValueError: array_rand(): Argument #2 ($num) must be between 1 and the number of elements in argument #1 ($array)
+ValueError: array_rand(): Argument #2 ($num) must be between 1 and the number of elements in argument #1 ($array)
+ValueError: array_rand(): Argument #2 ($num) must be between 1 and the number of elements in argument #1 ($array)
+ValueError: array_rand(): Argument #1 ($array) must not be empty
+ValueError: array_rand(): Argument #1 ($array) must not be empty
+TypeError: array_rand(): Argument #1 ($array) must be of type array, string given
+-- uniqid
+int(13)
+int(1)
+bool(true)
+bool(true)
+int(26)
+int(1)
+int(23)
+bool(false)
+int(15)
+TypeError: uniqid(): Argument #1 ($prefix) must be of type string, array given

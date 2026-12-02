@@ -1,0 +1,232 @@
+-- corrupt data
+"x" => 
+Warning: unserialize(): Error at offset 0 of 1 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"i:1" => 
+Warning: unserialize(): Error at offset 0 of 3 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"i:1;junk" => 
+Warning: unserialize(): Extra data starting at offset 4 of 8 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+1
+"s:3:\"ab\";" => 
+Warning: unserialize(): Error at offset 8 of 9 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"s:5:\"abc\";" => 
+Warning: unserialize(): Error at offset 10 of 10 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{i:0;i:1;" => 
+Warning: unserialize(): Error at offset 13 of 13 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{i:0;i:1;}}" => 
+Warning: unserialize(): Extra data starting at offset 14 of 15 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+array (
+  0 => 1,
+)
+"N;N;" => 
+Warning: unserialize(): Extra data starting at offset 2 of 4 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+NULL
+"N" => 
+Warning: unserialize(): Error at offset 0 of 1 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"b:2;" => 
+Warning: unserialize(): Error at offset 0 of 4 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"b:1" => 
+Warning: unserialize(): Error at offset 0 of 3 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"d:x;" => 
+Warning: unserialize(): Error at offset 0 of 4 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"r:1;" => 
+Warning: unserialize(): Error at offset 4 of 4 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"R:1;" => 
+Warning: unserialize(): Error at offset 4 of 4 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"R:0;" => 
+Warning: unserialize(): Error at offset 4 of 4 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{i:0;r:1;}" => 
+Warning: unserialize(): Error at offset 13 of 14 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{i:0;r:5;}" => 
+Warning: unserialize(): Error at offset 13 of 14 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:-1:{}" => 
+Warning: unserialize(): Error at offset 0 of 7 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{s:1:\"a\";}" => 
+Warning: unserialize(): Unexpected end of serialized data in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 13 of 14 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:2:{i:0;i:1;i:1;i:2;" => 
+Warning: unserialize(): Error at offset 21 of 21 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{N;i:1;}" => 
+Warning: unserialize(): Error at offset 7 of 12 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{a:0:{}i:1;}" => 
+Warning: unserialize(): Error at offset 10 of 16 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{d:1.5;i:1;}" => 
+Warning: unserialize(): Error at offset 11 of 16 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{O:8:\"stdClass\":0:{}i:1;}" => 
+Warning: unserialize(): Error at offset 5 of 29 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"a:1:{i:0;}" => 
+Warning: unserialize(): Unexpected end of serialized data in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 9 of 10 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:8:\"stdClass\"" => 
+Warning: unserialize(): Error at offset 14 of 14 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:8:\"stdClass\":" => 
+Warning: Bad unserialize data in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 13 of 15 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:8:\"stdClass\":1" => 
+Warning: unserialize(): Error at offset 16 of 16 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:8:\"stdClass\":1:{s:1:\"a\";" => 
+Warning: unserialize(): Error at offset 26 of 26 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:8:\"stdClass\":-1:{}" => 
+Warning: unserialize(): Error at offset 17 of 20 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:8:\"stdClass\":1:{N;i:1;}" => 
+Warning: unserialize(): Error at offset 20 of 25 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:0:\"\":0:{}" => 
+Warning: unserialize(): Error at offset 2 of 11 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:1:\"\\\":0:{}" => 
+Warning: unserialize(): Error at offset 0 of 12 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:4:\"a\\b\":0:{}" => 
+Warning: unserialize(): Error at offset 9 of 14 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"O:9:\"stdClass\":0:{}" => 
+Warning: unserialize(): Error at offset 14 of 19 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"C:8:\"stdClass\":5:{abc}" => 
+Warning: Insufficient data for unserializing - 5 required, 4 present in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 18 of 22 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"C:8:\"stdClass\":-1:{}" => 
+Warning: Insufficient data for unserializing - -1 required, 1 present in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 19 of 20 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"C:8:\"stdClass\":2:{ab" => 
+Warning: Insufficient data for unserializing - 2 required, 2 present in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 18 of 20 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"C:8:\"stdClass\":1:{ab}" => 
+Warning: unserialize(): Error at offset 19 of 21 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"C:4:\"Leaf\":0:{}" => 
+Warning: Class Leaf has no unserializer in /fixtures/w3_3b_serialize_errors.php on line 41
+\Leaf::__set_state(array(
+   'v' => 'leaf',
+))
+"E:3:\"Foo\";" => 
+Warning: unserialize(): Invalid enum name 'Foo' (missing colon) in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 0 of 10 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"E:11:\"Missing:Foo\";" => 
+Warning: unserialize(): Class 'Missing' not found in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 0 of 19 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"E:8:\"Leaf:Foo\";" => 
+Warning: unserialize(): Class 'Leaf' is not an enum in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 0 of 15 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"E:6:\"1A:Foo\";" => 
+Warning: unserialize(): Class '1A' not found in /fixtures/w3_3b_serialize_errors.php on line 41
+
+Warning: unserialize(): Error at offset 0 of 13 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"S:3:\"\\61bc\";" => 
+Deprecated: unserialize(): Unserializing the 'S' format is deprecated in /fixtures/w3_3b_serialize_errors.php on line 41
+'abc'
+"S:2:\"\\zz\";" => 
+Warning: unserialize(): Error at offset 0 of 10 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+"i:1;\u0000" => 
+Warning: unserialize(): Extra data starting at offset 4 of 5 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+1
+"a:0:{}" => array (
+)
+"a:0:{}}" => 
+Warning: unserialize(): Extra data starting at offset 6 of 7 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+array (
+)
+bool(false)
+-- refused classes
+Exception: Serialization of 'Closure' is not allowed
+Exception: Serialization of 'Generator' is not allowed
+Exception: Unserialization of 'Closure' is not allowed
+Exception: Unserialization of 'Closure' is not allowed
+Exception: Unserialization of 'Generator' is not allowed
+Exception: Unserialization of 'Closure' is not allowed
+-- exceptions from magic methods
+Exception: sleep failed
+Exception: serialize failed
+TypeError: BadSerialize::__serialize() must return an array
+-- delayed calls
+
+Warning: unserialize(): Error at offset 49 of 54 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+  __wakeup w1
+false
+
+Warning: unserialize(): Error at offset 46 of 51 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+false
+
+Warning: unserialize(): Error at offset 49 of 54 bytes in /fixtures/w3_3b_serialize_errors.php on line 41
+  __unserialize u1
+false
+  __wakeup bad
+Exception: wakeup failed
+  __unserialize ok
+  __unserialize bad
+Exception: unserialize failed
+Exception: Unserialization of 'Closure' is not allowed
+  __wakeup w4
+  __unserialize u4
+array (
+  0 => 
+  \Waker::__set_state(array(
+     'name' => 'w4',
+  )),
+  1 => 
+  \Unser::__set_state(array(
+     'name' => 'u4',
+  )),
+)
+-- nested calls
+O:5:"Outer":1:{s:6:"nested";s:52:"a:2:{i:0;O:4:"Leaf":1:{s:1:"v";s:4:"leaf";}i:1;r:2;}";}
+bool(true)
+-- unserialize_callback_func
+  loader(Late)
+
+Warning: unserialize(): Function loader() hasn't defined the class it was called for in /fixtures/w3_3b_serialize_errors.php on line 41
+\__PHP_Incomplete_Class::__set_state(array(
+   '__PHP_Incomplete_Class_Name' => 'Late',
+))
+\Leaf::__set_state(array(
+   'v' => 'leaf',
+))
+Error: Invalid callback nope, function "nope" not found or invalid function name
+\__PHP_Incomplete_Class::__set_state(array(
+   '__PHP_Incomplete_Class_Name' => 'Late',
+))
+done

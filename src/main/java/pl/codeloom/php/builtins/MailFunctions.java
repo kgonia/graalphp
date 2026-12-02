@@ -506,7 +506,7 @@ final class MailFunctions {
      */
     private static void logToFile(PhpContext context, String name, byte[] entry, boolean exceptionPending) {
         if (name.regionMatches(true, 0, "php://", 0, 6)) {
-            FileFunctions.Stream stream = FileFunctions.openStream(context, name, "a");
+            pl.codeloom.php.core.PhpStream stream = FileFunctions.openStream(context, name, "a");
             if (stream != null) {
                 stream.write(entry);
                 FileFunctions.closeStream(stream);

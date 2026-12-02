@@ -125,7 +125,8 @@ class W3SharedBuiltinsTest {
                 "date_default_timezone_set", "number_format", "version_compare", "ctype_punct")) {
             assertTrue(names.contains(name), name);
         }
-        assertTrue(names.size() >= 290, "B1 links " + names.size() + " builtins");
+        // the W3-3b floor (295 at W3-3a)
+        assertTrue(names.size() >= 568, "B1 links " + names.size() + " builtins");
         for (String name : names) {
             B1Builtin fn = B1BuiltinRegistry.builtin(name);
             assertEquals(name, fn.name, "folded names");
@@ -240,7 +241,7 @@ class W3SharedBuiltinsTest {
 
     /** The reference's extensions B1 registers nothing of: PHP's answer (true) would send the script into them. */
     @Test void unmodeledExtensionsAreDeclined() {
-        for (String name : List.of("random", "curl", "Reflection", "Zend OPcache")) {
+        for (String name : List.of("Reflection", "Zend OPcache")) {
             assertTrue(declined("ext.php", "<?php var_dump(extension_loaded('" + name + "'));").contains(name));
             assertTrue(declined("ext.php", "<?php var_dump(phpversion('" + name + "'));").contains(name));
         }
@@ -906,7 +907,8 @@ class W3SharedBuiltinsTest {
     }
 
     @Test void coreResourcesAreBundledNextToTheCore() throws IOException {
-        for (String name : List.of("arity.txt", "params.txt", "named-params.txt", "html-tables.txt", "tz-tables.txt")) {
+        for (String name : List.of("arity.txt", "params.txt", "named-params.txt", "html-tables.txt", "tz-tables.txt",
+                "php-classes.txt")) {
             try (InputStream in = pl.codeloom.php.core.Resources.class.getResourceAsStream(name)) {
                 assertNotNull(in, name);
             }

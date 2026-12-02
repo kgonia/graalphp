@@ -4,6 +4,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.object.DynamicObjectLibrary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.SystemCore;
 import pl.codeloom.php.bytecode.NamedExtras;
 import pl.codeloom.php.bytecode.SpreadArguments;
 import pl.codeloom.php.nodes.vars.PropNode;
@@ -26,7 +27,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * The script's lifecycle and the CLI environment: exit, shutdown functions, clone, assert, the HTTP header
@@ -47,30 +47,6 @@ final class RuntimeFunctions {
             new Callables.Parameter("forward_static_call", 1, false);
     private static final Callables.Parameter FORWARD_STATIC_CALL_ARRAY =
             new Callables.Parameter("forward_static_call_array", 1, false);
-
-    /** php_get_uname on Linux: uname(2)'s fields, as /proc/sys/kernel gives them. */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    private static String uname(char mode) {
-        String[] fields = new String[5];
-        String[] files = {"ostype", "hostname", "osrelease", "version"};
-        for (int i = 0; i < 4; i++) {
-            try {
-                fields[i] = java.nio.file.Files.readString(java.nio.file.Path.of("/proc/sys/kernel/" + files[i])).strip();
-            } catch (java.io.IOException | RuntimeException e) {
-                fields[i] = i == 0 ? "Linux" : "";
-            }
-        }
-        String arch = System.getProperty("os.arch");
-        fields[4] = arch.equals("amd64") ? "x86_64" : arch.equals("aarch64") ? "aarch64" : arch;
-        return switch (mode) {
-            case 's' -> fields[0];
-            case 'n' -> fields[1];
-            case 'r' -> fields[2];
-            case 'v' -> fields[3];
-            case 'm' -> fields[4];
-            default -> String.join(" ", fields);
-        };
-    }
 
     static void register(Registry r) {
         // ---- lifecycle ----
@@ -187,19 +163,21 @@ final class RuntimeFunctions {
         r.fn("setrawcookie", (context, a) -> cookie(context, a, true));
 
         // ---- environment and self-description ----
-        r.fn("getenv", (context, a) -> getenv(context, a));
+        r.fn("getenv", (context, a) -> {
+            Args.arity(a, "getenv", 0, 2);
+            TruffleString name = Args.has(a, 0) ? Args.string(context, a, 0, "getenv", "name", true) : null;
+            if (Args.has(a, 1)) {
+                Args.bool(context, a, 1, "getenv", "local_only");
+            }
+            return SystemCore.getenv(TruffleCoreHost.of(context), name == null ? null : Str.bytes(name));
+        });
         r.fn("putenv", (context, a) -> putenv(context, a));
         r.fn("phpversion", a -> Args.has(a, 0) ? (Object) Boolean.FALSE : Str.of("8.5.12"));
         r.fn("php_uname", (context, a) -> {
-            String mode = Args.has(a, 0) ? Str.java(Args.string(context, a, 0, "php_uname", "mode", false)) : "a";
-            if (mode.length() != 1) {
-                throw new PhpError("ValueError", "php_uname(): Argument #1 ($mode) must be a single character");
-            }
-            if ("amnrsv".indexOf(mode.charAt(0)) < 0) {
-                throw new PhpError("ValueError", "php_uname(): Argument #1 ($mode) must be one of \"a\", \"m\", "
-                        + "\"n\", \"r\", \"s\", or \"v\"");
-            }
-            return Str.of(uname(mode.charAt(0)));
+            Args.arity(a, "php_uname", 0, 1);
+            byte[] mode = Args.has(a, 0) ? Str.bytes(Args.string(context, a, 0, "php_uname", "mode", false))
+                    : new byte[] {'a'};
+            return Str.of(SystemCore.uname(TruffleCoreHost.of(context), mode));
         });
         r.fn("get_loaded_extensions", a -> PhpArray.ofStrings(EXTENSIONS.toArray(new String[0])));
         r.fn("error_log", (context, a) -> errorLog(context, Str.bytes(Args.str(a, 0))));
@@ -430,19 +408,6 @@ final class RuntimeFunctions {
             state.environment.put(setting.substring(0, equals), setting.substring(equals + 1));
         }
         return Boolean.TRUE;
-    }
-
-    private static Object getenv(PhpContext context, Object[] a) {
-        Map<String, String> environment = environment(context);
-        if (!Args.has(a, 0) || Args.get(a, 0) == PhpNull.NULL) {
-            PhpArray all = new PhpArray();
-            for (Map.Entry<String, String> variable : new TreeMap<>(environment).entrySet()) {
-                all.put(ArrayKey.of(Str.of(variable.getKey())), Str.of(variable.getValue()));
-            }
-            return all;
-        }
-        String value = environment.get(Str.java(Args.str(a, 0)));
-        return value == null ? (Object) Boolean.FALSE : Str.of(value);
     }
 
     /**

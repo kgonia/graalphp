@@ -37,11 +37,37 @@ public final class Upcall {
         }
     }
 
+    /**
+     * Static method {@code method} of {@code owner} whose first parameter is a receiver ({@code receiver}'s type),
+     * then the descriptor's: each {@link #stub(Object, Arena)} binds one. A bound stub is an upcall registered by its
+     * descriptor alone, the slow generic kind in a native image, so this is for the JVM only (B1): a native image
+     * declares direct upcalls with {@link #of}.
+     */
+    public static Upcall bound(MethodHandles.Lookup lookup, Class<?> owner, String method, Class<?> receiver,
+                               FunctionDescriptor descriptor) {
+        if (ImageCode.buildtime() || ImageCode.runtime()) {
+            throw new IllegalStateException("bound upcall " + owner.getName() + "." + method + " in a native image, "
+                    + "where it would be a generic one: declare a direct upcall (Upcall.of)");
+        }
+        try {
+            MethodHandle target = lookup.findStatic(owner, method,
+                    descriptor.toMethodType().insertParameterTypes(0, receiver));
+            return new Upcall(target, descriptor);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** A new stub, alive for the process: a C function pointer to the method. Run time only. */
     public MemorySegment stub() {
         if (ImageCode.buildtime()) {
             throw new IllegalStateException("upcall stub made while the image is built: it is native memory");
         }
         return LINKER.upcallStub(target, descriptor, Arena.global());
+    }
+
+    /** A new stub of a {@link #bound} upcall calling it with the receiver, alive until the arena closes. */
+    public MemorySegment stub(Object receiver, Arena arena) {
+        return LINKER.upcallStub(MethodHandles.insertArguments(target, 0, receiver), descriptor, arena);
     }
 }

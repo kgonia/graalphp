@@ -6,6 +6,7 @@ import pl.codeloom.php.PhpContext;
 import pl.codeloom.php.core.EncodingCore;
 import pl.codeloom.php.core.Resources;
 import pl.codeloom.php.core.StringCore;
+import pl.codeloom.php.core.SystemCore;
 import pl.codeloom.php.runtime.ByteBuilder;
 import pl.codeloom.php.runtime.Convert;
 import pl.codeloom.php.runtime.ArrayKey;
@@ -65,24 +66,16 @@ public final class StringFunctions {
         });
         r.fn("str_getcsv", (context, a) -> {
             Args.arity(a, "str_getcsv", 1, 4);
+            TruffleCoreHost host = TruffleCoreHost.of(context);
             byte[] string = Str.readBytes(Args.string(context, a, 0, "str_getcsv", "string", false));
-            int delimiter = csvChar(context, a, 1, "separator", ',');
-            int enclosure = csvChar(context, a, 2, "enclosure", '"');
-            int escape;
-            if (Args.has(a, 3)) {
-                byte[] e = Str.readBytes(Args.string(context, a, 3, "str_getcsv", "escape", false));
-                if (e.length > 1) {
-                    throw new PhpError("ValueError", "str_getcsv(): Argument #4 ($escape) must be empty or a single "
-                            + "character");
-                }
-                escape = e.length == 0 ? -1 : e[0] & 0xFF;
-            } else {
-                ErrorFunctions.raise(context, ErrorFunctions.E_DEPRECATED, Str.of("str_getcsv(): the $escape "
-                        + "parameter must be provided as its default value will change"), SourceLocation.current());
-                escape = '\\';
-            }
-            PhpArray values = csv(string, (byte) delimiter, (byte) enclosure, escape,
-                    !context.builtinState().locales[0].equals("C"));
+            byte delimiter = pl.codeloom.php.core.CsvCore.character(host, csvArgument(context, a, 1, "separator"),
+                    "str_getcsv", 2, "separator", (byte) ',');
+            byte enclosure = pl.codeloom.php.core.CsvCore.character(host, csvArgument(context, a, 2, "enclosure"),
+                    "str_getcsv", 3, "enclosure", (byte) '"');
+            int escape = pl.codeloom.php.core.CsvCore.escape(host, csvArgument(context, a, 3, "escape"), "str_getcsv",
+                    4);
+            Object values = pl.codeloom.php.core.CsvCore.parse(host, null, string, delimiter, enclosure, escape,
+                    host.multibyteCtype());
             return values != null ? values : PhpArray.list(PhpNull.NULL);
         });
         r.fn("hebrev", (context, a) -> {
@@ -134,16 +127,8 @@ public final class StringFunctions {
             }
             return Str.of(s);
         });
-        string(r, "str_shuffle", s -> {
-            java.util.Random random = java.util.concurrent.ThreadLocalRandom.current();
-            for (int left = s.length - 1; left > 0; left--) {
-                int j = random.nextInt(left + 1);
-                byte t = s[left];
-                s[left] = s[j];
-                s[j] = t;
-            }
-            return Str.of(s);
-        });
+        // php_binary_string_shuffle on the default engine: the shared core's RandomCore
+        string(r, "str_shuffle", s -> Str.of(pl.codeloom.php.core.RandomCore.shuffle(TruffleCoreHost.AMBIENT, s)));
         r.fn("utf8_encode", (context, a) -> {
             deprecated(context, "utf8_encode", "8.2, visit the php.net documentation for various alternatives");
             Args.arity(a, "utf8_encode", 1, 1);
@@ -229,7 +214,14 @@ public final class StringFunctions {
         r.fn("strnatcmp", a -> (long) naturalCompare(Str.bytes(Args.str(a, 0)), Str.bytes(Args.str(a, 1)), false));
         r.fn("strnatcasecmp", a -> (long) naturalCompare(Str.bytes(Args.str(a, 0)), Str.bytes(Args.str(a, 1)),
                 true));
-        r.fn("strtok", (context, a) -> strtok(context.builtinState(), a));
+        // strtok's state is the request's (the shared core's SystemCore)
+        r.fn("strtok", (context, a) -> {
+            Args.arity(a, "strtok", 1, 2);
+            byte[] string = Str.bytes(Args.string(context, a, 0, "strtok", "string", false));
+            TruffleString token = Args.has(a, 1) ? Args.string(context, a, 1, "strtok", "token", true) : null;
+            return token == null ? SystemCore.strtok(TruffleCoreHost.of(context), null, string)
+                    : SystemCore.strtok(TruffleCoreHost.of(context), string, Str.bytes(token));
+        });
         r.fn("strpbrk", a -> {
             byte[] haystack = Str.readBytes(Args.str(a, 0));
             int i = StringCore.strpbrk(haystack, Str.readBytes(Args.str(a, 1)));
@@ -263,7 +255,7 @@ public final class StringFunctions {
                 charsetArg(a, 2), Args.bool(a, 3, true)));
         r.fn("get_html_translation_table", a -> Html.translationTable(Args.lng(a, 0, 0),
                 Args.lng(a, 1, Html.DEFAULT_FLAGS), charsetArg(a, 2)));
-        r.fn("strip_tags", a -> StripTags.strip(Args.str(a, 0), Args.get(a, 1)));
+        r.fn("strip_tags", StripTags::stripTags);
         r.fn("nl2br", a -> nl2br(Args.str(a, 0), Args.bool(a, 1, true)));
         r.fn("str_increment", a -> strStep(Args.str(a, 0), true));
         r.fn("str_decrement", a -> strStep(Args.str(a, 0), false));
@@ -285,27 +277,11 @@ public final class StringFunctions {
         r.fn("setlocale", (context, a) -> {
             Args.arity(a, "setlocale", 2, Integer.MAX_VALUE);
             long category = Args.integer(context, a, 0, "setlocale", "category", "int");
-            for (int i = 1; i < Args.count(a); i++) {
-                Object locale = Args.get(a, i);
-                if (!(locale instanceof PhpArray || locale == PhpNull.NULL || locale instanceof TruffleString
-                        || locale instanceof Long || locale instanceof Double || locale instanceof Boolean)) {
-                    throw new PhpError("TypeError", "setlocale(): Argument #" + (i + 1) + (i == 1 ? " ($locales)" : "")
-                            + " must be of type array|string|null, " + Args.valueName(locale) + " given");
-                }
+            Object[] locales = new Object[Args.count(a) - 1];
+            for (int i = 0; i < locales.length; i++) {
+                locales[i] = Args.get(a, i + 1);
             }
-            String[] locales = context.builtinState().locales;
-            for (int i = 1; i < Args.count(a); i++) {
-                Object locale = Args.get(a, i);
-                Object[] tries = locale instanceof PhpArray list ? list.entries() : new Object[]{null, locale};
-                for (int j = 1; j < tries.length; j += 2) {
-                    Object name = tries[j] == PhpNull.NULL ? Str.EMPTY : tries[j];
-                    String result = setlocale(context, locales, category, Str.java(Convert.toStr(name)));
-                    if (result != null) {
-                        return Str.of(result);
-                    }
-                }
-            }
-            return Boolean.FALSE;
+            return SystemCore.setlocale(TruffleCoreHost.of(context), category, locales);
         });
         r.fn("nl_langinfo", (context, a) -> {
             Args.arity(a, "nl_langinfo", 1, 1);
@@ -316,8 +292,7 @@ public final class StringFunctions {
                         + "' is not valid"), SourceLocation.current());
                 return Boolean.FALSE;
             }
-            String[] locales = context.builtinState().locales;
-            boolean utf8 = !locales[(int) (item >> 16)].equals("C");
+            boolean utf8 = !context.builtinState().core.system.locale((int) (item >> 16)).equals("C");
             if (item == 14) {
                 value = utf8 ? "UTF-8" : value;
             } else if (utf8 && item >= 262151 && item <= 262158) {
@@ -365,11 +340,8 @@ public final class StringFunctions {
         });
         r.fn("wordwrap", a -> wordwrap(Args.str(a, 0), Args.lng(a, 1, 75), Args.str(a, 2, Str.of("\n")),
                 Args.bool(a, 3, false)));
-        r.fn("parse_str", "01", (context, a) -> {
-            FilterFunctions.parsedString(context, UrlFunctions.parseQuery(Args.str(a, 0)), Args.ref(a, 1));
-            return PhpNull.NULL;
-        });
-        r.fn("parse_url", a -> UrlFunctions.parseUrl(Args.str(a, 0), Args.lng(a, 1, -1)));
+        r.fn("parse_str", "01", UrlFunctions::parseStr);
+        r.fn("parse_url", UrlFunctions::parseUrl);
         r.fn("http_build_query", UrlFunctions::httpBuildQuery);
         r.fn("pack", (context, a) -> Pack.pack(context, a));
         r.fn("unpack", (context, a) -> Pack.unpack(context, a));
@@ -996,46 +968,6 @@ public final class StringFunctions {
         return b >= '0' && b <= '9';
     }
 
-    /** strtok($string, $token) starts over; strtok($token) continues the context's last string. */
-    @TruffleBoundary
-    private static Object strtok(BuiltinState state, Object[] a) {
-        byte[] token;
-        if (Args.has(a, 1)) {
-            state.strtok = Str.bytes(Args.str(a, 0));
-            state.strtokPosition = 0;
-            token = Str.bytes(Args.str(a, 1));
-        } else {
-            token = Str.bytes(Args.str(a, 0));
-        }
-        byte[] input = state.strtok;
-        if (input == null) {
-            return Boolean.FALSE;
-        }
-        int start = state.strtokPosition;
-        while (start < input.length && contains(token, input[start])) {
-            start++;
-        }
-        if (start >= input.length) {
-            state.strtok = null;
-            return Boolean.FALSE;
-        }
-        int end = start;
-        while (end < input.length && !contains(token, input[end])) {
-            end++;
-        }
-        state.strtokPosition = end + 1;
-        return Str.of(input, start, end - start);
-    }
-
-    private static boolean contains(byte[] set, byte b) {
-        for (byte c : set) {
-            if (c == b) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** A function of one string, $string (Z_PARAM_STR), given its bytes (a copy the function may change). */
     private static void string(Registry r, String name, java.util.function.Function<byte[], Object> body) {
         r.fn(name, (context, a) -> {
@@ -1285,71 +1217,6 @@ public final class StringFunctions {
         return format == 0 ? (Object) count : words;
     }
 
-    private static final String[] LOCALE_CATEGORIES = {"LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE",
-        "LC_MONETARY", "LC_MESSAGES", null, "LC_PAPER", "LC_NAME", "LC_ADDRESS", "LC_TELEPHONE", "LC_MEASUREMENT",
-        "LC_IDENTIFICATION"};
-
-    /**
-     * try_setlocale_str on glibc with the locales the reference image has (C, POSIX, C.UTF-8): the locale's name,
-     * "0" querying it; null if the category or the locale doesn't exist.
-     */
-    private static String setlocale(PhpContext context, String[] locales, long category, String name) {
-        if (!name.equals("0") && name.length() >= 255) {
-            ErrorFunctions.raise(context, ErrorFunctions.E_WARNING,
-                    Str.of("setlocale(): Specified locale name is too long"), SourceLocation.current());
-            return null;
-        }
-        if (category < 0 || category >= locales.length) {
-            return null;
-        }
-        int cat = (int) category;
-        if (!name.equals("0")) {
-            String[] chosen = new String[locales.length];
-            for (int c = 0; c < locales.length; c++) {
-                if (c == 6 || cat != 6 && c != cat) {
-                    continue;
-                }
-                String wanted = name;
-                if (wanted.isEmpty()) {
-                    // the environment: LC_ALL, then the category's variable, then LANG
-                    Map<String, String> environment = RuntimeFunctions.environment(context);
-                    for (String variable : new String[]{"LC_ALL", LOCALE_CATEGORIES[c], "LANG"}) {
-                        String value = environment.get(variable);
-                        if (value != null && !value.isEmpty()) {
-                            wanted = value;
-                            break;
-                        }
-                    }
-                    wanted = wanted.isEmpty() ? "C" : wanted;
-                }
-                if (wanted.equals("POSIX") || wanted.equals("C")) {
-                    chosen[c] = "C";
-                } else if (wanted.matches("C\\.(?i:utf-?8)")) {
-                    chosen[c] = wanted;
-                } else {
-                    return null;
-                }
-            }
-            for (int c = 0; c < locales.length; c++) {
-                if (chosen[c] != null) {
-                    locales[c] = chosen[c];
-                }
-            }
-        }
-        if (cat != 6) {
-            return locales[cat];
-        }
-        boolean same = true;
-        StringBuilder composite = new StringBuilder();
-        for (int c = 0; c < locales.length; c++) {
-            if (c != 6) {
-                same &= locales[c].equals(locales[0]);
-                composite.append(c == 0 ? "" : ";").append(LOCALE_CATEGORIES[c]).append('=').append(locales[c]);
-            }
-        }
-        return same ? locales[0] : composite.toString();
-    }
-
     /** nl_langinfo()'s items (glibc's: the category in the high 16 bits) and their values in the C locale. */
     private static final Map<Long, String> LANGINFO = new java.util.HashMap<>();
     private static final Map<String, Long> LANGINFO_NAMES = new java.util.LinkedHashMap<>();
@@ -1573,179 +1440,9 @@ public final class StringFunctions {
         return upper(w[from + i]);
     }
 
-    /** str_getcsv's separator and enclosure: one byte. */
-    private static int csvChar(PhpContext context, Object[] a, int index, String name, int missing) {
-        if (!Args.has(a, index)) {
-            return missing;
-        }
-        byte[] c = Str.readBytes(Args.string(context, a, index, "str_getcsv", name, false));
-        if (c.length != 1) {
-            throw new PhpError("ValueError", "str_getcsv(): Argument #" + (index + 1) + " ($" + name
-                    + ") must be a single character");
-        }
-        return c[0] & 0xFF;
-    }
-
-    /** php_mblen as php_fgetcsv calls it: 1 for a NUL, the character's length in a UTF-8 LC_CTYPE. */
-    private static int csvLength(byte[] s, int i, int limit, boolean utf8) {
-        return i >= limit ? 0 : s[i] == 0 || !utf8 ? 1 : ExecFunctions.mblen(s, i, limit);
-    }
-
-    /** php_fgetcsv_lookup_trailing_spaces: where a final \r\n, \r or \n of s[from, from + length) begins. */
-    private static int csvTrailing(byte[] s, int from, int length, boolean utf8) {
-        int last0 = 0;
-        int last1 = 0;
-        int p = from;
-        int end = from + length;
-        while (p < end) {
-            int n = csvLength(s, p, end, utf8);
-            if (n == 0) {
-                break;
-            }
-            if (n < 0) {
-                n = 1;
-            } else {
-                last0 = last1;
-                last1 = s[p] & 0xFF;
-            }
-            p += n;
-        }
-        if (last1 == '\n' && last0 == '\r') {
-            return p - 2;
-        }
-        return last1 == '\n' || last1 == '\r' ? p - 1 : p;
-    }
-
-    /** php_fgetcsv on a string (str_getcsv: no stream to read more lines from); null for a blank line. */
-    private static PhpArray csv(byte[] string, byte delimiter, byte enclosure, int escape, boolean utf8) {
-        byte[] buf = Arrays.copyOf(string, string.length + 1); // the NUL after the string, which C reads
-        int limit = csvTrailing(buf, 0, string.length, utf8);
-        int lineEnd = limit;
-        int lineEndLength = string.length - limit;
-        PhpArray values = new PhpArray();
-        boolean firstField = true;
-        int bptr = 0;
-        int inc;
-        do {
-            ByteBuilder temp = new ByteBuilder();
-            inc = csvLength(buf, bptr, limit, utf8);
-            if (inc == 1) {
-                int tmp = bptr;
-                while (at(buf, tmp) != (delimiter & 0xFF) && isSpace(at(buf, tmp))) {
-                    tmp++;
-                }
-                if (at(buf, tmp) == (enclosure & 0xFF) && tmp < limit) {
-                    bptr = tmp;
-                }
-            }
-            if (firstField && bptr == lineEnd) {
-                return null;
-            }
-            firstField = false;
-            int hunk;
-            int compEnd;
-            if (inc != 0 && at(buf, bptr) == (enclosure & 0xFF)) {
-                int state = 0;
-                bptr++;
-                hunk = bptr;
-                enclosed:
-                while (true) {
-                    if (inc == 0) {
-                        if (state == 2) {
-                            temp.write(buf, hunk, bptr - hunk - 1);
-                            hunk = bptr;
-                            break;
-                        }
-                        if (state == 1) {
-                            temp.write(buf, hunk, bptr - hunk);
-                            hunk = bptr;
-                        }
-                        if (hunk != lineEnd) {
-                            temp.write(buf, hunk, bptr - hunk);
-                            hunk = bptr;
-                        }
-                        temp.write(buf, lineEnd, lineEndLength);
-                        if (bptr > limit) {
-                            if (hunk == bptr) {
-                                hunk--;
-                            }
-                            bptr--;
-                        }
-                        break;
-                    } else if (inc < 0 || inc == 1) {
-                        if (state == 1) {
-                            bptr++;
-                            state = 0;
-                        } else if (state == 2) {
-                            if (at(buf, bptr) != (enclosure & 0xFF)) {
-                                temp.write(buf, hunk, bptr - hunk - 1);
-                                hunk = bptr;
-                                break enclosed;
-                            }
-                            temp.write(buf, hunk, bptr - hunk);
-                            bptr++;
-                            hunk = bptr;
-                            state = 0;
-                        } else {
-                            if (at(buf, bptr) == (enclosure & 0xFF)) {
-                                state = 2;
-                            } else if (escape >= 0 && at(buf, bptr) == escape) {
-                                state = 1;
-                            }
-                            bptr++;
-                        }
-                    } else {
-                        if (state == 2) {
-                            temp.write(buf, hunk, bptr - hunk - 1);
-                            hunk = bptr;
-                            break;
-                        } else if (state == 1) {
-                            bptr += inc;
-                            temp.write(buf, hunk, bptr - hunk);
-                            hunk = bptr;
-                            state = 0;
-                        } else {
-                            bptr += inc;
-                        }
-                    }
-                    inc = csvLength(buf, bptr, limit, utf8);
-                }
-                // the delimiter
-                while (inc != 0) {
-                    if (inc < 0) {
-                        inc = 1;
-                    }
-                    if (inc == 1 && at(buf, bptr) == (delimiter & 0xFF)) {
-                        break;
-                    }
-                    bptr += inc;
-                    inc = csvLength(buf, bptr, limit, utf8);
-                }
-                temp.write(buf, hunk, bptr - hunk);
-                bptr += inc;
-                compEnd = temp.size();
-            } else {
-                hunk = bptr;
-                while (inc != 0) {
-                    if (inc < 0) {
-                        inc = 1;
-                    }
-                    if (inc == 1 && at(buf, bptr) == (delimiter & 0xFF)) {
-                        break;
-                    }
-                    bptr += inc;
-                    inc = csvLength(buf, bptr, limit, utf8);
-                }
-                temp.write(buf, hunk, bptr - hunk);
-                byte[] field = temp.toByteArray();
-                compEnd = csvTrailing(field, 0, field.length, utf8);
-                if (at(buf, bptr) == (delimiter & 0xFF)) {
-                    bptr++;
-                }
-            }
-            values.append(Str.of(Arrays.copyOf(temp.toByteArray(), compEnd)));
-        } while (inc > 0);
-        return values;
+    /** str_getcsv's separator, enclosure or escape argument: its bytes, or null when not passed. */
+    private static byte[] csvArgument(PhpContext context, Object[] a, int index, String name) {
+        return Args.has(a, index) ? Str.readBytes(Args.string(context, a, index, "str_getcsv", name, false)) : null;
     }
 
     private static boolean isHebrew(int c) {

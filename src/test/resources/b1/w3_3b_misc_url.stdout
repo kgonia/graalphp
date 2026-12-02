@@ -1,0 +1,167 @@
+-- parse_url
+"http:\/\/user:pass@www.example.com:8080\/path\/to?x=1&y=2#frag" => {"scheme":"http","host":"www.example.com","port":8080,"user":"user","pass":"pass","path":"\/path\/to","query":"x=1&y=2","fragment":"frag"}
+"\/\/example.com\/p" => {"host":"example.com","path":"\/p"}
+"\/just\/path?q" => {"path":"\/just\/path","query":"q"}
+"mailto:a@b.c" => {"scheme":"mailto","path":"a@b.c"}
+"a.com:80" => {"host":"a.com","port":80}
+"a.com:80\/x" => {"host":"a.com","port":80,"path":"\/x"}
+"http:\/\/[::1]:80\/x" => {"scheme":"http","host":"[::1]","port":80,"path":"\/x"}
+"http:\/\/[::1]\/x" => {"scheme":"http","host":"[::1]","path":"\/x"}
+"http:\/\/:80" => false
+"http:\/\/\/x" => false
+"http:\/\/a:65536\/" => false
+"http:\/\/a:-1\/" => false
+"file:\/\/\/c:\/x" => {"scheme":"file","path":"c:\/x"}
+"FILE:\/\/\/d:\/y" => {"scheme":"FILE","path":"d:\/y"}
+"file:\/\/\/etc\/passwd" => {"scheme":"file","path":"\/etc\/passwd"}
+"x:" => {"scheme":"x"}
+":80" => false
+"?q#f" => {"query":"q","fragment":"f"}
+"#" => {"fragment":""}
+"" => {"path":""}
+"http:\/\/a b\/c" => {"scheme":"http","host":"a b","path":"\/c"}
+"http:\/\/a\u0001b\/" => {"scheme":"http","host":"a_b","path":"\/_"}
+"http:\/\/h:8a\/" => {"scheme":"http","host":"h","port":8,"path":"\/"}
+"h:123456" => {"scheme":"h","path":"123456"}
+"http:\/\/user@:80" => false
+"http:\/\/@h" => {"scheme":"http","host":"h","user":""}
+"http:\/\/h?" => {"scheme":"http","host":"h","query":""}
+"http:\/\/h#" => {"scheme":"http","host":"h","fragment":""}
+"http:\/\/h\/?#" => {"scheme":"http","host":"h","path":"\/","query":"","fragment":""}
+"urn:isbn:0451450523" => {"scheme":"urn","path":"isbn:0451450523"}
+"http:\/\/h:0\/" => {"scheme":"http","host":"h","port":0,"path":"\/"}
+"http:\/\/h:\/p" => {"scheme":"http","host":"h","path":"\/p"}
+"javascript:alert(1)" => {"scheme":"javascript","path":"alert(1)"}
+"http:a" => {"scheme":"http","path":"a"}
+"http:\/a" => {"scheme":"http","path":"\/a"}
+"https:\/\/a.b\/c:d" => {"scheme":"https","host":"a.b","path":"\/c:d"}
+"\/a:b" => {"path":"\/a:b"}
+"a:\/b" => {"scheme":"a","path":"\/b"}
+"a:1\/b" => {"host":"a","port":1,"path":"\/b"}
+"\/\/:80" => false
+"http:\/\/h:12345678\/" => false
+"http:\/\/u:p:q@h\/" => {"scheme":"http","host":"h","user":"u","pass":"p:q","path":"\/"}
+"http:\/\/a@b@c\/" => {"scheme":"http","host":"c","user":"a@b","path":"\/"}
+"http:\/\/h:80:90\/" => {"scheme":"http","host":"h:80","port":90,"path":"\/"}
+"ht~tp:\/\/h\/" => {"path":"ht~tp:\/\/h\/"}
+"http:\/\/h\/a#b?c" => {"scheme":"http","host":"h","path":"\/a","fragment":"b?c"}
+"http:\/\/h\/a?b#c?d" => {"scheme":"http","host":"h","path":"\/a","query":"b","fragment":"c?d"}
+"\/\/h:99" => {"host":"h","port":99}
+"x:\/\/h:099999" => false
+"\u0000http:\/\/h\/" => {"path":"_http:\/\/h\/"}
+"http:\/\/h\/xxxxxxxxxxxxxxxxxxxx" => {"scheme":"http","host":"h","path":"\/xxxxxxxxxxxxxxxxxxxx"}
+"C:\\dir\\file" => {"scheme":"C","path":"\\dir\\file"}
+"h:65535" => {"host":"h","port":65535}
+"h:00080" => {"host":"h","port":80}
+"http:\/\/h: 80\/" => {"scheme":"http","host":"h","port":80,"path":"\/"}
+"a:b@c" => {"scheme":"a","path":"b@c"}
+-1: {"scheme":"http","host":"h","port":9,"user":"u","pass":"p","path":"\/p","query":"q","fragment":"f"} {"path":"\/p"}
+0: "http" null
+1: "h" null
+2: 9 null
+3: "u" null
+4: "p" null
+5: "\/p" "\/p"
+6: "q" null
+7: "f" null
+-5: {"scheme":"http","host":"h","port":9,"user":"u","pass":"p","path":"\/p","query":"q","fragment":"f"} {"path":"\/p"}
+1: "h" null
+ValueError: parse_url(): Argument #2 ($component) must be a valid URL component identifier, 8 given
+bool(false)
+array(1) {
+  ["path"]=>
+  string(3) "123"
+}
+NULL
+TypeError: parse_url(): Argument #1 ($url) must be of type string, array given
+TypeError: parse_url(): Argument #2 ($component) must be of type int, string given
+-- parse_str
+"a=1&b[]=2&b[]=3&c[x][y]=4&d[=5&e]=6&f.g=7&h g=8& i=9&j[k=10&l[m]n=11&o[ p]=12&p[]q=13" => {"a":"1","b":["2","3"],"c":{"x":{"y":"4"}},"d_":"5","e]":"6","f_g":"7","h_g":"8","i":"9","j_k":"10","l":{"m":"11"},"o":{" p":"12"},"p":["13"]}
+"a=1&a=2&b[0]=x&b[]=y&1=one&01=zero1&-1=neg&x[1]=a&x[01]=b&x[-0]=c&x[-5]=d&x[]=e" => {"a":"2","b":["x","y"],"1":"one","01":"zero1","-1":"neg","x":{"1":"a","01":"b","-0":"c","-5":"d","2":"e"}}
+"" => []
+"&&&=&a&=b&c=" => {"a":"","c":""}
+"a%5Bb%5D=1&%20x=2&y%00z=3&v=a%00b&w=%41%42" => {"a":{"b":"1"},"x":"2","y":"3","v":"a\u0000b","w":"AB"}
+"a=1;b=2" => {"a":"1;b=2"}
+"arr[a][b][c][d]=1&arr[a][]=2&arr[a][b][e]=3" => {"arr":{"a":{"b":{"c":{"d":"1"},"e":"3"},"0":"2"}}}
+"s=1&s[]=2&t[]=1&t=2" => {"s":["2"],"t":"2"}
+"q=a+b%2Bc&w=%zz%4&e=%" => {"q":"a b+c","w":"%zz%4","e":"%"}
+"a[b][c=1&x[ ]=2&y[ ] =3&z[[a]]=4&m[a]]=5&n[a][b=6" => {"a":{"b":"1"},"x":["2"],"y":["3"],"z":{"[a":"4"},"m":{"a":"5"},"n":{"a":"6"}}
+"a b.c[d e.f]=1&.x=2&[y]=3&_=4" => {"a_b_c":{"d e.f":"1"},"_x":"2","_":"4"}
+"a[9223372036854775807]=1&a[]=2&b[]=3&b[9223372036854775807]=4&b[]=5" => {"a":{"9223372036854775807":"1"},"b":{"0":"3","9223372036854775807":"4"}}
+"a[9223372036854775808]=1&a[-9223372036854775808]=2&a[-9223372036854775809]=3&a[]=4" => {"a":{"9223372036854775808":"1","-9223372036854775808":"2","-9223372036854775809":"3","-9223372036854775807":"4"}}
+"k[]=1&k[2]=2&k[]=3&k[x]=4&k[]=5" => {"k":{"0":"1","2":"2","3":"3","x":"4","4":"5"}}
+"x=1&x[y]=2&x[y][z]=3&x[y]=4" => {"x":{"y":"4"}}
+"a=%C3%A9+%26+%C3%BC" => {"a":"\u00e9 & \u00fc"}
+"first\u0000ignored=1" => {"first":""}
+"this=1&GLOBALS=2&_GET=3" => {"this":"1","GLOBALS":"2","_GET":"3"}
+"a[]=1&a[][]=2&a[][x]=3" => {"a":["1",["2"],{"x":"3"}]}
+401 kept 2
+{"e":"1","f":"2"}
+{"f":"2"}
+
+Warning: parse_str(): Input variables exceeded 1000. To increase the limit change max_input_vars in php.ini. in /fixtures/w3_3b_misc_url.php on line 70
+1000 1000 unset
+1000
+array(1) {
+  ["n"]=>
+  string(1) "1"
+}
+ArgumentCountError: parse_str() expects exactly 2 arguments, 1 given
+TypeError: parse_str(): Argument #1 ($string) must be of type string, array given
+array(1) {
+  [12]=>
+  string(0) ""
+}
+-- http_build_query
+a=1&b%5B0%5D=1&b%5B1%5D=2&b%5Bx%5D%5B0%5D=3&5=five&c+d=e+f&t=1&f=0
+a=1&p_7=2&b%5B8%5D=9&p_9%5B10%5D%5B11%5D=12
+a=1;b=2
+a=1&amp;b%5B0%5D=2&amp;b%5B1%5D=3
+a=1b=2
+a%20b=c~d%20e%2Bf%2Fg
+a+b=c%7Ed+e%2Bf%2Fg
+a+b=c%7Ed+e
+""""""
+f=1.5&g=-0.25&h=1.0E%2B100&i=0.1&j=1.0E%2B15&k=-0&l=100&m=0.3
+e=INF&f=-INF&g=1.0E-10&h=1.2345678901235E%2B17
+k%5B-3%5D=neg&k%5B%C3%A9%5D=%C3%BC
+00=1&01=2
+a%5Bb%5D%5Bc%5D%5Bd%5D=1
+a=1
+n0%5B0%5D=x
+a%00b=c%00d&key=%80%FF
+pub=1&arr%5Bk%5D=v
+pub=1&pro=2&pri=3&arr%5Bk%5D=v
+o%5Bpub%5D=1&o%5Bpro%5D=2&o%5Bpri%5D=3&o%5Barr%5D%5Bk%5D=v
+0=zero&1x=y&sub%5Bpub%5D=1&sub%5Barr%5D%5Bk%5D=v&list%5B0%5D=1&list%5B1%5D%5B0%5D=2
+n_0%5Bpub%5D=1&n_0%5Barr%5D%5Bk%5D=v&n_1%5B0%5D=1
+0=zero&1x=y&sub%5Bpub%5D=1&sub%5Barr%5D%5Bk%5D=v&list%5B0%5D=1&list%5B1%5D%5B0%5D=2
+""
+d=1
+""
+TypeError: http_build_query(): Argument #1 ($data) must be of type array, string given
+TypeError: http_build_query(): Argument #1 ($data) must be of type array, int given
+TypeError: http_build_query(): Argument #2 ($numeric_prefix) must be of type string, array given
+TypeError: http_build_query(): Argument #3 ($arg_separator) must be of type ?string, array given
+TypeError: http_build_query(): Argument #4 ($encoding_type) must be of type int, string given
+
+Deprecated: http_build_query(): Passing null to parameter #2 ($numeric_prefix) of type string is deprecated in /fixtures/w3_3b_misc_url.php on line 133
+a=1-b=2
+-- url(en|de)code
+%00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F+%21%22%23%24%25%26%27%28%29%2A%2B%2C-.%2F0123456789%3A%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D%7E%7F%80%81%82%83%84%85%86%87%88%89%8A%8B%8C%8D%8E%8F%90%91%92%93%94%95%96%97%98%99%9A%9B%9C%9D%9E%9F%A0%A1%A2%A3%A4%A5%A6%A7%A8%A9%AA%AB%AC%AD%AE%AF%B0%B1%B2%B3%B4%B5%B6%B7%B8%B9%BA%BB%BC%BD%BE%BF%C0%C1%C2%C3%C4%C5%C6%C7%C8%C9%CA%CB%CC%CD%CE%CF%D0%D1%D2%D3%D4%D5%D6%D7%D8%D9%DA%DB%DC%DD%DE%DF%E0%E1%E2%E3%E4%E5%E6%E7%E8%E9%EA%EB%EC%ED%EE%EF%F0%F1%F2%F3%F4%F5%F6%F7%F8%F9%FA%FB%FC%FD%FE%FF
+%00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20%21%22%23%24%25%26%27%28%29%2A%2B%2C-.%2F0123456789%3A%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F%80%81%82%83%84%85%86%87%88%89%8A%8B%8C%8D%8E%8F%90%91%92%93%94%95%96%97%98%99%9A%9B%9C%9D%9E%9F%A0%A1%A2%A3%A4%A5%A6%A7%A8%A9%AA%AB%AC%AD%AE%AF%B0%B1%B2%B3%B4%B5%B6%B7%B8%B9%BA%BB%BC%BD%BE%BF%C0%C1%C2%C3%C4%C5%C6%C7%C8%C9%CA%CB%CC%CD%CE%CF%D0%D1%D2%D3%D4%D5%D6%D7%D8%D9%DA%DB%DC%DD%DE%DF%E0%E1%E2%E3%E4%E5%E6%E7%E8%E9%EA%EB%EC%ED%EE%EF%F0%F1%F2%F3%F4%F5%F6%F7%F8%F9%FA%FB%FC%FD%FE%FF
+bool(true)
+bool(true)
+"a+b": "a b" "a+b"
+"a%20b": "a b" "a b"
+"%": "%" "%"
+"%2": "%2" "%2"
+"%zz": "%zz" "%zz"
+"%2g": "%2g" "%2g"
+"%41%4a%4A": "AJJ" "AJJ"
+"\u00e9": "\u00e9" "\u00e9"
+"+%2B+": " + " "+++"
+"%00": "\u0000" "\u0000"
+"%%41": "%A" "%A"
+12.5 1 7
+done

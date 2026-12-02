@@ -1,0 +1,171 @@
+--- fputcsv
+int(38)
+int(33)
+int(1)
+int(15)
+
+Deprecated: fputcsv(): the $escape parameter must be provided as its default value will change in /fixtures/w3_3b_files_csv.php on line 11
+int(4)
+ValueError: fputcsv(): Argument #3 ($separator) must be a single character
+ValueError: fputcsv(): Argument #4 ($enclosure) must be a single character
+ValueError: fputcsv(): Argument #5 ($escape) must be empty or a single character
+
+Warning: Array to string conversion in /fixtures/w3_3b_files_csv.php on line 15
+int(6)
+string(103) "a,"b c","d,e","f""g","h
+i",,,1,2.5,1,
+x;'y\"z';' lead';'tab	x';'cr<CR>x'<CR>
+
+no,"escape\"""
+dep
+Array
+"
+--- fgetcsv
+array(3) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+  [2]=>
+  string(1) "c"
+}
+array(3) {
+  [0]=>
+  string(3) "q,1"
+  [1]=>
+  string(9) "two
+lines"
+  [2]=>
+  string(8) "say "hi""
+}
+array(1) {
+  [0]=>
+  NULL
+}
+array(3) {
+  [0]=>
+  string(2) "  "
+  [1]=>
+  string(9) "  spaced "
+  [2]=>
+  string(0) ""
+}
+array(2) {
+  [0]=>
+  string(12) "esc \" quote"
+  [1]=>
+  string(1) "x"
+}
+array(2) {
+  [0]=>
+  string(4) "last"
+  [1]=>
+  string(10) "no newline"
+}
+bool(true)
+array(2) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+}
+array(2) {
+  [0]=>
+  string(0) ""
+  [1]=>
+  string(1) "c"
+}
+
+Deprecated: fgetcsv(): the $escape parameter must be provided as its default value will change in /fixtures/w3_3b_files_csv.php on line 28
+array(3) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+  [2]=>
+  string(1) "c"
+}
+ValueError: fgetcsv(): Argument #2 ($length) must be between 0 and 9223372036854775806
+ValueError: fgetcsv(): Argument #3 ($separator) must be a single character
+array(1) {
+  [0]=>
+  string(33) "open quote never closes,
+and more"
+}
+bool(false)
+array(3) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(3) "b;c"
+  [2]=>
+  string(1) "d"
+}
+array(2) {
+  [0]=>
+  string(1) "e"
+  [1]=>
+  string(1) "f"
+}
+bool(false)
+--- str_getcsv
+array(3) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(5) "b "c""
+  [2]=>
+  string(1) "d"
+}
+array(1) {
+  [0]=>
+  NULL
+}
+array(1) {
+  [0]=>
+  string(1) " "
+}
+array(3) {
+  [0]=>
+  string(1) "x"
+  [1]=>
+  string(3) "y|z"
+  [2]=>
+  string(3) ""w""
+}
+array(3) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(4) "b\"c"
+  [2]=>
+  string(4) "d\"e"
+}
+array(1) {
+  [0]=>
+  string(7) "one
+two"
+}
+array(1) {
+  [0]=>
+  string(12) "unterminated"
+}
+array(3) {
+  [0]=>
+  string(1) "a"
+  [1]=>
+  string(1) "b"
+  [2]=>
+  string(0) ""
+}
+
+Deprecated: str_getcsv(): the $escape parameter must be provided as its default value will change in /fixtures/w3_3b_files_csv.php on line 44
+array(2) {
+  [0]=>
+  string(3) "dep"
+  [1]=>
+  string(7) "recated"
+}
+ValueError: str_getcsv(): Argument #2 ($separator) must be a single character
+--- round trip
+bool(true)

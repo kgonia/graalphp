@@ -1,0 +1,71 @@
+-- seeded sequences
+804318771 1710563033 2041643438 393923207 1571945013
+804318771 68 -5839597450370612388 3143890026 5
+1178568022 1 117 192 2
+209663185 -22 -3992582769147924007 80909195086498431
+804318771 1710563033
+209663185 2626830625 8213621772 -3572658067
+1178568022 3 9223372036854775807 -9223372036854775808
+804318771 1710563033
+804318771 1710563033
+NULL
+-- MT_RAND_PHP (1)
+
+Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated in /fixtures/w3_3b_random.php on line 30
+1354439493 80 8768791796303003648 5792332679391215616 -5
+
+Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated in /fixtures/w3_3b_random.php on line 32
+7863032345182339072 6 6 1470095757
+-- past one reload of the state (624 words)
+1 0 1009417 69139525 343166 7191045217259371432
+
+Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated in /fixtures/w3_3b_random.php on line 38
+1 1 987012 1306820262 262225 1518228788326957057
+3 0 1007110 286764899 683060 -3035919749204671560
+
+Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated in /fixtures/w3_3b_random.php on line 38
+3 1 1002463 1280856724 284225 -4565953378458271743
+-- rand and srand
+804318771 8 7 -3 0
+804318771 1710563033
+
+Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated in /fixtures/w3_3b_random.php on line 54
+1663152327 1 1
+4 4 1 6 6 4 6 1 2 6 5 1 6 5 1 4 3 4 5 2
+2147483647 2147483647
+-- errors
+ArgumentCountError: mt_rand() expects exactly 2 arguments, 1 given
+ArgumentCountError: rand() expects exactly 2 arguments, 1 given
+ArgumentCountError: mt_rand() expects exactly 2 arguments, 3 given
+ValueError: mt_rand(): Argument #2 ($max) must be greater than or equal to argument #1 ($min)
+TypeError: mt_srand(): Argument #1 ($seed) must be of type ?int, string given
+TypeError: mt_srand(): Argument #2 ($mode) must be of type int, string given
+TypeError: mt_rand(): Argument #1 ($min) must be of type int, string given
+ArgumentCountError: mt_getrandmax() expects exactly 0 arguments, 1 given
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w3_3b_random.php on line 71
+895547922
+331062181 5
+-- random_int and random_bytes
+ValueError: random_int(): Argument #1 ($min) must be less than or equal to argument #2 ($max)
+ValueError: random_bytes(): Argument #1 ($length) must be greater than 0
+ValueError: random_bytes(): Argument #1 ($length) must be greater than 0
+ArgumentCountError: random_int() expects exactly 2 arguments, 1 given
+TypeError: random_bytes(): Argument #1 ($length) must be of type int, string given
+int(3)
+int(-9223372036854775808)
+int(9223372036854775807)
+bool(true)
+int(1)
+int(7)
+int(4096)
+bool(true)
+-- lcg_value
+
+Deprecated: Function lcg_value() is deprecated since 8.4, use \Random\Randomizer::getFloat() instead in /fixtures/w3_3b_random.php on line 96
+bool(true)
+bool(true)
+-- the extension
+bool(true)
+bool(true)
+bool(true)

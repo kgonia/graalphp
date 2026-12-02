@@ -1,0 +1,185 @@
+--- w, r, a, x, c
+int(18)
+int(2)
+int(0)
+int(4)
+int(24)
+bool(true)
+string(9) "line one
+"
+string(4) "line"
+string(5) " two
+"
+string(1) "a"
+string(1) "b"
+string(4) "
+end"
+bool(true)
+bool(false)
+bool(false)
+int(0)
+int(5)
+string(3) "one"
+int(0)
+string(3) "end"
+int(0)
+int(26)
+int(-1)
+bool(true)
+int(0)
+bool(false)
+
+Notice: fwrite(): Write of 2 bytes failed with errno=9 Bad file descriptor in /fixtures/w3_3b_files_streams.php on line 18
+bool(false)
+int(5)
+int(5)
+string(4) "line"
+int(5)
+string(34) "line one
+line two
+ab
+end|more|tail"
+
+Warning: fopen(a.txt): Failed to open stream: File exists in /fixtures/w3_3b_files_streams.php on line 27
+bool(false)
+int(3)
+bool(true)
+string(3) "new"
+string(3) "new"
+int(2)
+bool(true)
+string(2) "ne"
+bool(true)
+string(10) "6e65000000"
+int(1)
+string(1) "e"
+int(5)
+int(32768)
+bool(true)
+bool(false)
+--- stream_get_contents, fpassthru, meta data
+string(4) "line"
+string(4) "line"
+bool(true)
+line one
+line two
+ab
+end|more|tailint(34)
+
+array(9) {
+  ["timed_out"]=>
+  bool(false)
+  ["blocked"]=>
+  bool(true)
+  ["eof"]=>
+  bool(false)
+  ["wrapper_type"]=>
+  string(9) "plainfile"
+  ["stream_type"]=>
+  string(5) "STDIO"
+  ["mode"]=>
+  string(1) "r"
+  ["unread_bytes"]=>
+  int(0)
+  ["seekable"]=>
+  bool(true)
+  ["uri"]=>
+  string(5) "a.txt"
+}
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+--- php://memory, php://temp
+int(10)
+int(10)
+int(0)
+int(20)
+int(1)
+bool(true)
+string(42) "303132333435363738390000000000000000000021"
+bool(true)
+bool(true)
+string(3) "012"
+array(9) {
+  ["timed_out"]=>
+  bool(false)
+  ["blocked"]=>
+  bool(true)
+  ["eof"]=>
+  bool(true)
+  ["wrapper_type"]=>
+  string(3) "PHP"
+  ["stream_type"]=>
+  string(6) "MEMORY"
+  ["mode"]=>
+  string(3) "w+b"
+  ["unread_bytes"]=>
+  int(0)
+  ["seekable"]=>
+  bool(true)
+  ["uri"]=>
+  string(12) "php://memory"
+}
+int(3)
+int(33206)
+string(10) "temp data
+"
+array(6) {
+  ["wrapper_type"]=>
+  string(3) "PHP"
+  ["stream_type"]=>
+  string(4) "TEMP"
+  ["mode"]=>
+  string(3) "w+b"
+  ["unread_bytes"]=>
+  int(7)
+  ["seekable"]=>
+  bool(true)
+  ["uri"]=>
+  string(10) "php://temp"
+}
+int(17)
+bool(false)
+string(0) ""
+string(2) "rb"
+--- php://output and the output buffers
+string(33) "into the buffer
+int(16)
+pi=003.1
+"
+bool(false)
+string(6) "Output"
+straight out
+echo first, then stdout
+int(12)
+--- fprintf, vfprintf, readfile, fpassthru to the output
+int(5)
+int(8)
+int(0)
+string(13) "42-x|[****ab]"
+42-x|[****ab]int(13)
+
+--- flock
+bool(true)
+bool(true)
+bool(false)
+int(1)
+bool(true)
+bool(true)
+int(0)
+bool(false)
+int(1)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+int(12)
+string(12) "locked write"
+--- tmpfile
+string(6) "stream"
+int(7)
+int(0)
+string(7) "scratch"
+string(3) "r+b"
+bool(true)

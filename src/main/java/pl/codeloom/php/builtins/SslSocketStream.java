@@ -3,6 +3,8 @@ package pl.codeloom.php.builtins;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleFile;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.PhpStream;
+import pl.codeloom.php.core.StreamContextCore;
 import pl.codeloom.php.runtime.Convert;
 import pl.codeloom.php.runtime.PhpArray;
 import pl.codeloom.php.runtime.SourceLocation;
@@ -127,7 +129,7 @@ final class SslSocketStream extends SocketStream {
     // ---- php_openssl_ssl_socket_factory's helpers ----
 
     /** php_openssl_get_crypto_method: the context's ssl crypto_method (as a client's), or the default. */
-    static int cryptoMethod(StreamContext streamContext, int method) {
+    static int cryptoMethod(StreamContextCore streamContext, int method) {
         Object value = streamContext == null ? null : streamContext.option("ssl", "crypto_method");
         if (value != null) {
             return (int) Convert.toLong(value) | IS_CLIENT;
@@ -153,7 +155,7 @@ final class SslSocketStream extends SocketStream {
         return context() == null ? null : context().option("ssl", name);
     }
 
-    private StreamContext context() {
+    private StreamContextCore context() {
         return context;
     }
 
@@ -161,7 +163,7 @@ final class SslSocketStream extends SocketStream {
 
     /** STREAM_XPORT_CRYPTO_OP_SETUP: 0, or -1 on a failure (warned). */
     @TruffleBoundary
-    int setupCrypto(int cryptoMethod, FileFunctions.Stream session) {
+    int setupCrypto(int cryptoMethod, PhpStream session) {
         if (engine != null) {
             if (blocked) {
                 Network.warn(php, ErrorFunctions.E_WARNING, "SSL/TLS already set-up for this stream");
@@ -1001,12 +1003,12 @@ final class SslSocketStream extends SocketStream {
     // ---- php_openssl_sockop_io ----
 
     @Override
-    int rawRead(byte[] into, int offset, int length) {
+    protected int rawRead(byte[] into, int offset, int length) {
         return sockopIo(true, into, offset, length);
     }
 
     @Override
-    int rawWrite(byte[] bytes, int offset, int length) {
+    protected int rawWrite(byte[] bytes, int offset, int length) {
         return sockopIo(false, bytes, offset, length);
     }
 
@@ -1078,7 +1080,7 @@ final class SslSocketStream extends SocketStream {
      */
     @Override
     @TruffleBoundary
-    boolean alive() {
+    protected boolean alive() {
         if (channel == null) {
             return false;
         }
@@ -1420,7 +1422,8 @@ final class SslSocketStream extends SocketStream {
 
     /** The "crypto" entry while TLS is active (protocol, OpenSSL's cipher name, bits and version), then the rest. */
     @Override
-    boolean populateMeta(PhpArray meta) {
+    protected boolean populateMeta(pl.codeloom.php.core.PhpHost host, Object metaArray) {
+        PhpArray meta = (PhpArray) metaArray;
         if (sslActive) {
             PhpArray crypto = new PhpArray();
             String protocol = engine.getSession().getProtocol();
@@ -1438,11 +1441,11 @@ final class SslSocketStream extends SocketStream {
             }
             meta.put(FileFunctions.key("crypto"), crypto);
         }
-        return super.populateMeta(meta);
+        return super.populateMeta(host, meta);
     }
 
     @Override
-    void rawClose() throws IOException {
+    protected void rawClose() throws IOException {
         if (sslActive) {
             shutdown();
             sslActive = false;

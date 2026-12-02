@@ -7,7 +7,9 @@ import pl.codeloom.php.runtime.PhpArray;
 import pl.codeloom.php.runtime.PhpError;
 import pl.codeloom.php.runtime.PhpNull;
 import pl.codeloom.php.runtime.PhpRef;
-import pl.codeloom.php.runtime.PhpResource;
+import pl.codeloom.php.core.PhpResource;
+import pl.codeloom.php.core.PhpStream;
+import pl.codeloom.php.core.StreamContextCore;
 import pl.codeloom.php.runtime.Str;
 
 import java.io.IOException;
@@ -71,23 +73,8 @@ final class SocketFunctions {
     static void register(Registry r) {
         r.fn("fsockopen", "0011", (context, a) -> fsockopen(context, a));
         r.fn("stream_socket_client", "011", (context, a) -> streamSocketClient(context, a));
-        r.fn("stream_set_timeout", a -> {
-            FileFunctions.Stream stream = FileFunctions.stream(a, "stream_set_timeout");
-            long seconds = Args.lng(a, 1, 0);
-            long microseconds = 0;
-            if (Args.count(a) >= 3) {
-                long given = Args.lng(a, 2, 0);
-                microseconds = given % 1_000_000;
-                seconds += given / 1_000_000;
-            }
-            return stream.setReadTimeout(seconds, microseconds);
-        });
-        r.fn("stream_set_blocking", a -> {
-            FileFunctions.Stream stream = FileFunctions.stream(a, "stream_set_blocking");
-            return stream.setBlocking(Args.bool(a, 1, false)) != -1;
-        });
         r.fn("stream_socket_get_name", a -> {
-            FileFunctions.Stream stream = FileFunctions.stream(a, "stream_socket_get_name");
+            PhpStream stream = FileFunctions.stream(a, "stream_socket_get_name");
             String name = stream instanceof SocketStream socket ? socket.name(Args.bool(a, 1, false)) : null;
             return name == null || name.isEmpty() || name.charAt(0) == 0 ? (Object) Boolean.FALSE
                     : Str.of(name.getBytes(StandardCharsets.UTF_8));
@@ -158,7 +145,7 @@ final class SocketFunctions {
             }
         }
         long flags = Args.lng(a, 4, CLIENT_CONNECT);
-        StreamContext streamContext = StreamContext.fromArgument(context, a, 5, "stream_socket_client", "context",
+        StreamContextCore streamContext = StreamContext.fromArgument(context, a, 5, "stream_socket_client", "context",
                 (flags & 16) != 0);
         Network.Timeval tv = null;
         if (!(timeout < 0.0 || timeout >= TIMEOUT_MAX)) {
@@ -196,7 +183,7 @@ final class SocketFunctions {
      * error") and code[0] set as php-src's error_string and error_code.
      */
     static SocketStream xportCreate(PhpContext context, byte[] name, Network.Timeval timeout,
-                                    StreamContext streamContext, boolean connect, boolean asynchronous, String[] error,
+                                    StreamContextCore streamContext, boolean connect, boolean asynchronous, String[] error,
                                     int[] code) {
         Network.Timeval effective = timeout != null ? timeout
                 : new Network.Timeval(context.ini().defaultSocketTimeout(), 0);
@@ -419,14 +406,14 @@ final class SocketFunctions {
     /** stream_socket_enable_crypto(stream, enable, crypto_method = null, session_stream = null). */
     @TruffleBoundary
     private static Object enableCrypto(PhpContext context, Object[] a) {
-        FileFunctions.Stream stream = FileFunctions.stream(a, "stream_socket_enable_crypto");
+        PhpStream stream = FileFunctions.stream(a, "stream_socket_enable_crypto");
         boolean enable = Args.bool(a, 1, false);
         Object methodArgument = PhpRef.deref(Args.get(a, 2, PhpNull.NULL));
         Object sessionArgument = PhpRef.deref(Args.get(a, 3, PhpNull.NULL));
-        FileFunctions.Stream session = null;
+        PhpStream session = null;
         if (sessionArgument != PhpNull.NULL) {
             if (!(sessionArgument instanceof PhpResource resource)
-                    || !(resource.getHandle() instanceof FileFunctions.Stream sessionStream)) {
+                    || !(resource.getHandle() instanceof PhpStream sessionStream)) {
                 throw new PhpError("TypeError", "stream_socket_enable_crypto(): Argument #4 ($session_stream) must be "
                         + "of type resource or null, " + StreamContext.typeName(sessionArgument) + " given");
             }
@@ -457,7 +444,7 @@ final class SocketFunctions {
             result = ssl.enableCrypto(enable);
         } else {
             Network.warn(context, ErrorFunctions.E_WARNING, "This stream does not support SSL/crypto");
-            result = FileFunctions.OPTION_NOT_IMPLEMENTED;
+            result = PhpStream.OPTION_NOT_IMPLEMENTED;
         }
         return switch (result) {
             case -1 -> Boolean.FALSE;

@@ -364,7 +364,7 @@ public final class B1Frame {
         if (subject instanceof B1Generator gen) return new B1Generator.Cursor(ctx,gen);
         if (subject instanceof B1Object obj) {
             if (ctx.instanceOf(obj,"traversable")) throw ctx.unsupported("foreach over Traversable objects");
-            return obj.publicProperties(ctx);
+            return obj.foreachProperties(ctx);
         }
         ctx.diagnostic("Warning", "foreach() argument must be of type array|object, " + ctx.typeName(subject) + " given");
         return null;
@@ -509,7 +509,7 @@ public final class B1Frame {
         else if (subject instanceof B1Array a) temps[iterator] = new B1Array.Cursor(a);
         else if (subject instanceof B1Object obj) {
             if (ctx.instanceOf(obj,"traversable")) throw ctx.unsupported("foreach over Traversable objects");
-            B1Array properties = obj.publicProperties(ctx);
+            B1Array properties = obj.foreachProperties(ctx);
             temps[iterator] = new B1Array.Cursor(properties);
             properties.release(ctx);
         } else ctx.diagnostic("Warning", "foreach() argument must be of type array|object, " + ctx.typeName(subject) + " given");
@@ -670,7 +670,7 @@ public final class B1Frame {
     String callerLocation() { return caller == null ? "" : " in " + caller.file + " on line " + caller.line; }
 
     public Object sendValue(B1RequestContext ctx, B1Callable target, int index, Object value, boolean callResult) {
-        if (target != null && target.byRef(index)) {
+        if (target != null && target.byRef(index) && !(target instanceof B1Builtin builtin && builtin.preferRef)) {
             if (!callResult) throw ctx.error("Error", target.display + "(): Argument #" + (index + 1)
                     + " ($" + target.paramName(index) + ") could not be passed by reference");
             ctx.diagnostic("Notice", "Only variables should be passed by reference");
@@ -678,11 +678,29 @@ public final class B1Frame {
         return value;
     }
 
-    /** Published only after the last send. Builtins borrow their slots through their invocation. */
+    /**
+     * Published only after the last send: a generated callee takes the slots at its entry, a builtin at the call
+     * ({@link #handOver}) unless the site is frameless, where it borrows them as php-src's frameless call does.
+     */
     public void outgoing(B1Callable target, int index, int slot) {
         if (target == null || target.display == null) return;
         if (index >= outgoing.length) outgoing = java.util.Arrays.copyOf(outgoing, Math.max(index + 1,outgoing.length * 2));
         outgoing[index] = slot + 1;
+    }
+
+    /**
+     * After the arguments of a call that is not frameless are pushed: a builtin callee takes the count sent
+     * temporaries over (php-src's frame owns its arguments; B1Builtin releases them), the frame forgetting them
+     * unreleased. A generated callee takes them at its entry instead (bound).
+     */
+    public void handOver(B1RequestContext ctx, B1Callable callee, int count) {
+        if (!(callee instanceof B1Builtin)) return;
+        for (int i = 0; i < count && i < outgoing.length; i++) {
+            int slot = outgoing[i] - 1;
+            outgoing[i] = 0;
+            if (slot >= 0) temps[slot] = null;
+        }
+        ctx.moved = callee;
     }
 
     private void takeSend(B1RequestContext ctx, int index) {
@@ -789,6 +807,8 @@ public final class B1Frame {
     }
 
     public Object temp(int id) { return temps[id]; }
+    /** Temporary id's value was handed over: the slot forgets it unreleased. */
+    public void forgetTemp(int id) { temps[id] = null; }
     public Object[] arguments(int[] slots) {
         var args = new Object[slots.length];
         for (int i = 0; i < args.length; i++) args[i] = temps[slots[i]];

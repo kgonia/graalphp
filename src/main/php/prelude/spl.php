@@ -942,9 +942,11 @@ class DirectoryIterator extends SplFileInfo implements SeekableIterator
         if ($directory === '') {
             throw new ValueError("DirectoryIterator::__construct(): Argument #1 (\$directory) cannot be empty");
         }
-        $handle = @opendir($directory);
+        // php-src opens it with EH_THROW: the warning is the exception, no error handler sees it
+        $handle = is_dir($directory) ? @opendir($directory) : false;
         if ($handle === false) {
-            throw new UnexpectedValueException("DirectoryIterator::__construct($directory): Failed to open directory: No such file or directory");
+            $reason = file_exists($directory) && !is_dir($directory) ? 'Not a directory' : 'No such file or directory';
+            throw new UnexpectedValueException("DirectoryIterator::__construct($directory): Failed to open directory: $reason");
         }
         while (($entry = readdir($handle)) !== false) {
             $this->entries[] = $entry;

@@ -24,10 +24,41 @@ public final class CoreState implements AutoCloseable {
     public int mbSubstitute = '?';
     /** mb_internal_encoding(): one of MbCore's normalized names, UTF-8 until set (php.ini's default_charset). */
     public String mbInternalEncoding = MbCore.UTF_8;
-    /** date_default_timezone_set()'s zone: UTC until set, as php.ini's date.timezone default. */
-    public java.time.ZoneId timezone = DateCore.DEFAULT_ZONE;
+    /** date_default_timezone_set()'s zone as given (DATEG(timezone)); null until set (date.timezone, else UTC). */
+    public String timezone;
     /** preg_last_error() for the engine made on first use (a restored request's, see {@link #restore}). */
     private int pcreLastError;
+
+    // W3-3b: each extension's per-request state below its marker, e.g. `public final FileCore.State files = ...`
+    // (keep the markers; insert directly after one). close() must release every OS/native handle it holds.
+    // W3-3b serialize
+    /** serialize()'s and unserialize()'s BG(serialize_lock), BG(serialize) and BG(unserialize). */
+    public final SerializeCore.State serialize = new SerializeCore.State();
+
+    // W3-3b date
+    /** ext/date's per-request state: the default zone last looked up. */
+    public final DateCore.State date = new DateCore.State();
+
+    // W3-3b files
+    /** The request's open streams, directory handles, default stream context and (B1's) current directory. */
+    public final StreamCore.State files = new StreamCore.State();
+
+    // W3-3b mysqli
+    /** mysqli's globals (the report mode, the last connection error) and the request's open connections. */
+    public final MysqlCore.State mysqli = new MysqlCore.State();
+
+    // W3-3b curl
+    /** ext/curl's handles, the exception a callback left pending, and the request's upcall stubs. */
+    public final CurlState curl = new CurlState();
+
+    // W3-3b misc
+
+    // W3-3b random
+    /** ext/random's default engine, the combined LCG and the CSPRNG (RandomCore): unseeded again by restore(). */
+    public final RandomCore.State random = new RandomCore.State();
+    /** strtok()'s position and setlocale()'s locales (SystemCore): a new request's again after restore(). */
+    public final SystemCore.State system = new SystemCore.State();
+
 
     /** The state of a request on a host whose frozen (immutable, unmarked) arrays {@code frozen} tells. */
     public CoreState(Predicate<Object> frozen) {
@@ -49,7 +80,7 @@ public final class CoreState implements AutoCloseable {
      * What a script set in a request's state: json_last_error(), preg_last_error(), the default timezone and
      * mbstring's settings. A request restored from a snapshot starts from the seed's.
      */
-    public record Settings(int jsonLastError, int pcreLastError, java.time.ZoneId timezone, int mbSubstitute,
+    public record Settings(int jsonLastError, int pcreLastError, String timezone, int mbSubstitute,
                            String mbInternalEncoding) {
     }
 
@@ -66,6 +97,8 @@ public final class CoreState implements AutoCloseable {
     public void restore(Settings settings) {
         jsonLastError = settings.jsonLastError();
         jsonSerializing.clear();
+        // a mark array_walk_recursive left raised (leaveMarked) is the request's, as is the array it names
+        recursion.clear();
         timezone = settings.timezone();
         mbSubstitute = settings.mbSubstitute();
         mbInternalEncoding = settings.mbInternalEncoding();
@@ -73,6 +106,27 @@ public final class CoreState implements AutoCloseable {
         if (pcre != null) {
             pcre.restoreLastError(pcreLastError);
         }
+        // W3-3b: each extension resets what a request set (an unseeded RNG, no stat cache, ...) below its marker
+        // W3-3b restore serialize
+        serialize.reset();
+
+        // W3-3b restore date
+
+        // W3-3b restore files
+        files.restore();
+
+        // W3-3b restore mysqli
+        mysqli.restore();
+
+        // W3-3b restore curl
+        curl.restore();
+
+        // W3-3b restore misc
+
+        // W3-3b restore random
+        random.reset();
+        system.reset();
+
     }
 
     /** Whether the request holds native memory (a PCRE2 engine) that {@link #close} frees. */
@@ -80,9 +134,56 @@ public final class CoreState implements AutoCloseable {
         return pcre != null;
     }
 
-    /** Frees the native memory this request holds (idempotent). */
+    /**
+     * Whether the request holds an OS or native handle a snapshot must not outlive (an open stream, a connection, a
+     * cURL handle): B1's freezePureData refuses then.
+     */
+    public boolean holdsHandles() {
+        boolean open = false;
+        // W3-3b: each extension ORs its open handles below its marker (keep the markers)
+        // W3-3b holdsHandles serialize
+
+        // W3-3b holdsHandles date
+
+        // W3-3b holdsHandles files
+        open |= files.holdsHandles();
+
+        // W3-3b holdsHandles mysqli
+        open |= mysqli.holdsHandles();
+
+        // W3-3b holdsHandles curl
+        open |= curl.holdsHandles();
+
+        // W3-3b holdsHandles misc
+
+        // W3-3b holdsHandles random
+
+
+        return open;
+    }
+
+    /** Frees the native memory and closes the OS handles this request holds (idempotent). */
     @Override
     public void close() {
+        // W3-3b: each extension closes its handles below its marker (keep the markers)
+        // W3-3b close serialize
+
+        // W3-3b close date
+
+        // W3-3b close files
+        files.close();
+
+        // W3-3b close mysqli
+        mysqli.close();
+
+        // W3-3b close curl
+        curl.close();
+
+        // W3-3b close misc
+
+        // W3-3b close random
+
+
         PcreCore engine = pcre;
         if (engine != null) {
             pcre = null;

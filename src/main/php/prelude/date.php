@@ -1,7 +1,7 @@
 <?php
 // ext/date's classes, written in PHP: Truffle PHP's prelude (see spl.php). A date is an instant in whole seconds
-// plus microseconds and a timezone name; the calendar work is java.time's, behind the internal functions in
-// namespace Truffle (builtins/DateFunctions.java).
+// plus microseconds and a timezone name; the calendar work is the shared core's timelib port (core/DateTimeCore),
+// behind the internal functions in namespace Truffle (builtins/DateFunctions.java).
 
 interface DateTimeInterface
 {
@@ -52,16 +52,20 @@ class DateTimeZone
 
     public function __construct(string $timezone)
     {
+        if (str_contains($timezone, "\0")) {
+            // Z_PARAM_PATH
+            throw new ValueError('DateTimeZone::__construct(): Argument #1 ($timezone) must not contain any null bytes');
+        }
         $name = \Truffle\timezone_name($timezone);
-        if ($name === false) {
-            throw new Exception("DateTimeZone::__construct(): Unknown or bad timezone ($timezone)");
+        if (is_array($name)) {
+            throw new DateInvalidTimeZoneException('DateTimeZone::__construct(): ' . $name[0]);
         }
         $this->name = $name;
     }
 
     public function getName(): string
     {
-        return $this->name;
+        return \Truffle\timezone_display($this->name);
     }
 
     public function getOffset(DateTimeInterface $datetime): int
@@ -71,7 +75,7 @@ class DateTimeZone
 
     public static function listIdentifiers(int $timezoneGroup = DateTimeZone::ALL, ?string $countryCode = null): array
     {
-        return timezone_identifiers_list();
+        return \Truffle\timezone_identifiers($timezoneGroup, $countryCode);
     }
 }
 
@@ -84,32 +88,11 @@ trait TruffleDateTime
 
     public function __construct(string $datetime = "now", ?DateTimeZone $timezone = null)
     {
-        $zone = $timezone !== null ? $timezone->getName() : date_default_timezone_get();
-        $trimmed = trim($datetime);
-        if (preg_match('/(?:\d|\s)(Z|[+-]\d\d:?\d\d)$/', $trimmed, $match)) {
-            $zone = \Truffle\timezone_name($match[1]);
-        } elseif (preg_match('/^@-?\d+$/', $trimmed)) {
-            $zone = '+00:00';
+        $date = \Truffle\date_initialize($datetime, null, $timezone !== null ? self::zoneOf($timezone) : null);
+        if (is_string($date)) {
+            throw new DateMalformedStringException($date);
         }
-        $micro = 0;
-        if ($trimmed === '' || strtolower($trimmed) === 'now') {
-            $now = microtime(true);
-            $timestamp = (int) floor($now);
-            $micro = (int) round(($now - $timestamp) * 1000000);
-        } else {
-            if (preg_match('/\.(\d{1,6})(?=\D*$|Z|[+-]\d)/', $trimmed, $fraction)) {
-                $micro = (int) str_pad($fraction[1], 6, '0');
-                $trimmed = str_replace($fraction[0], '', $trimmed);
-            }
-            $timestamp = \Truffle\date_parse($trimmed, time(), $zone);
-            if ($timestamp === false) {
-                throw new Exception("Failed to parse time string ($datetime) at position 0 (" . substr($datetime, 0, 1)
-                    . "): The timezone could not be found in the database");
-            }
-        }
-        $this->timestamp = $timestamp;
-        $this->microseconds = $micro;
-        $this->zone = $zone;
+        [$this->timestamp, $this->microseconds, $this->zone] = $date;
     }
 
     public function format(string $format): string
@@ -139,7 +122,7 @@ trait TruffleDateTime
 
     public function setTimezone(DateTimeZone $timezone): static
     {
-        return $this->with($this->timestamp, $this->microseconds, $timezone->getName());
+        return $this->with($this->timestamp, $this->microseconds, self::zoneOf($timezone));
     }
 
     public function setTimestamp(int $timestamp): static
@@ -149,74 +132,80 @@ trait TruffleDateTime
 
     public function setDate(int $year, int $month, int $day): static
     {
-        return $this->with(\Truffle\date_set($this->timestamp, $this->zone, $year, $month, $day), $this->microseconds,
-            $this->zone);
+        return $this->with(...\Truffle\date_set($this->timestamp, $this->microseconds, $this->zone, $year, $month,
+            $day));
     }
 
     public function setTime(int $hour, int $minute, int $second = 0, int $microsecond = 0): static
     {
-        return $this->with(\Truffle\date_set($this->timestamp, $this->zone, null, null, null, $hour, $minute, $second),
-            $microsecond, $this->zone);
+        return $this->with(...\Truffle\time_set($this->timestamp, $this->microseconds, $this->zone, $hour, $minute,
+            $second, $microsecond));
     }
 
     public function modify(string $modifier): static
     {
-        // [timestamp, whether the time of day was set]: a set time has no microseconds (TIMELIB_HAVE_TIME)
-        $parsed = \Truffle\date_modify($modifier, $this->timestamp, $this->zone);
-        if ($parsed === false) {
-            // PHP 8.3's exception; the position and reason are timelib's for a word, not modelled for the rest
-            throw new DateMalformedStringException(static::class . "::modify(): Failed to parse time string ($modifier)"
-                . " at position 0 (" . substr($modifier, 0, 1) . "): The timezone could not be found in the database");
+        $date = \Truffle\date_modify($modifier, $this->timestamp, $this->microseconds, $this->zone);
+        if (is_string($date)) {
+            throw new DateMalformedStringException(self::class . '::modify(): ' . $date);
         }
-        return $this->with($parsed[0], $parsed[1] ? 0 : $this->microseconds, $this->zone);
+        return $this->with(...$date);
     }
 
     public function add(DateInterval $interval): static
     {
-        return $this->shift($interval, $interval->invert ? -1 : 1);
+        return $this->shift($interval, 1);
     }
 
     public function sub(DateInterval $interval): static
     {
-        return $this->shift($interval, $interval->invert ? 1 : -1);
+        return $this->shift($interval, -1);
     }
 
+    /** A constructed interval is added on the wall clock, a diff() result (with its days) as relative parts. */
     private function shift(DateInterval $interval, int $sign): static
     {
-        return $this->with(\Truffle\date_add($this->timestamp, $this->zone, $interval->y, $interval->m, $interval->d,
-            $interval->h, $interval->i, $interval->s, $sign), $this->microseconds, $this->zone);
+        return $this->with(...\Truffle\date_add($this->timestamp, $this->microseconds, $this->zone, $interval->y,
+            $interval->m, $interval->d, $interval->h, $interval->i, $interval->s, (int) round($interval->f * 1000000),
+            (bool) $interval->invert, $interval->days !== false, $sign));
     }
 
     public function diff(DateTimeInterface $targetObject, bool $absolute = false): DateInterval
     {
-        $parts = \Truffle\date_diff($this->timestamp, $targetObject->getTimestamp(), $this->zone);
+        $parts = \Truffle\date_diff($this->timestamp, $this->microseconds, $this->zone, $targetObject->getTimestamp(),
+            $targetObject->getMicrosecond(), self::zoneOf($targetObject->getTimezone()));
         $interval = new DateInterval('PT0S');
         [$interval->y, $interval->m, $interval->d, $interval->h, $interval->i, $interval->s] = $parts;
-        $interval->invert = $absolute ? 0 : $parts[6];
-        $interval->days = $parts[7];
+        $interval->f = $parts[6] / 1000000;
+        $interval->invert = $absolute ? 0 : $parts[7];
+        $interval->days = $parts[8];
         return $interval;
     }
 
     public static function createFromFormat(string $format, string $datetime, ?DateTimeZone $timezone = null): static|false
     {
-        $zone = $timezone !== null ? $timezone->getName() : date_default_timezone_get();
-        $timestamp = \Truffle\date_from_format($format, $datetime, $zone);
-        if ($timestamp === false) {
+        $date = \Truffle\date_initialize($datetime, $format, $timezone !== null ? self::zoneOf($timezone) : null);
+        if ($date === false) {
             return false;
         }
-        $date = new static('@' . $timestamp);
-        return $date->with($timestamp, 0, str_contains($format, 'U') ? '+00:00' : $zone);
+        return (new static('@0'))->with(...$date);
     }
 
     public static function createFromInterface(DateTimeInterface $object): static
     {
-        $date = new static('@' . $object->getTimestamp());
-        return $date->with($object->getTimestamp(), 0, $object->getTimezone()->getName());
+        return (new static('@0'))->with($object->getTimestamp(), $object->getMicrosecond(),
+            self::zoneOf($object->getTimezone()));
     }
 
     public function __serialize(): array
     {
-        return ['date' => $this->format('Y-m-d H:i:s.u'), 'timezone_type' => 3, 'timezone' => $this->zone];
+        return ['date' => $this->format('Y-m-d H:i:s.u'), 'timezone_type' => \Truffle\timezone_type($this->zone),
+            'timezone' => \Truffle\timezone_display($this->zone)];
+    }
+
+    /** The zone a DateTimeZone keeps, as ext/date reads its tzi (not through an overridable getName()). */
+    private static function zoneOf(DateTimeZone $timezone): string
+    {
+        return (fn () => $this->name)->call($timezone);
     }
 }
 
@@ -274,7 +263,7 @@ class DateInterval
     {
         if (!preg_match('/^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/',
             $duration, $m) || $duration === 'P' || $duration === 'PT') {
-            throw new Exception("DateInterval::__construct(): Unknown or bad format ($duration)");
+            throw new DateMalformedIntervalStringException("Unknown or bad format ($duration)");
         }
         $this->y = (int) ($m[1] ?? 0);
         $this->m = (int) ($m[2] ?? 0);
@@ -284,19 +273,41 @@ class DateInterval
         $this->s = (int) ($m[7] ?? 0);
     }
 
+    /**
+     * date_interval_format: the fields as C ints ("%02d", "%d"), the seconds and microseconds as longs; an unknown
+     * specifier stays as written and a '%' that ends the format is dropped.
+     */
     public function format(string $format): string
     {
-        $values = [
-            'Y' => sprintf('%04d', $this->y), 'y' => $this->y, 'M' => sprintf('%02d', $this->m), 'm' => $this->m,
-            'D' => sprintf('%02d', $this->d), 'd' => $this->d, 'H' => sprintf('%02d', $this->h), 'h' => $this->h,
-            'I' => sprintf('%02d', $this->i), 'i' => $this->i, 'S' => sprintf('%02d', $this->s), 's' => $this->s,
-            'F' => sprintf('%06d', $this->f * 1000000), 'f' => (int) ($this->f * 1000000),
-            'a' => $this->days === false ? '(unknown)' : $this->days,
-            'R' => $this->invert ? '-' : '+', 'r' => $this->invert ? '-' : '', '%' => '%',
-        ];
-        return preg_replace_callback('/%(.)/', function ($m) use ($values) {
-            return array_key_exists($m[1], $values) ? (string) $values[$m[1]] : $m[0];
-        }, $format);
+        $us = (int) ($this->f * 1000000);
+        $out = '';
+        $length = strlen($format);
+        for ($i = 0; $i < $length; $i++) {
+            if ($format[$i] !== '%') {
+                $out .= $format[$i];
+            } elseif (++$i < $length) {
+                $out .= match ($format[$i]) {
+                    'Y' => sprintf('%02d', self::int32($this->y)), 'y' => self::int32($this->y),
+                    'M' => sprintf('%02d', self::int32($this->m)), 'm' => self::int32($this->m),
+                    'D' => sprintf('%02d', self::int32($this->d)), 'd' => self::int32($this->d),
+                    'H' => sprintf('%02d', self::int32($this->h)), 'h' => self::int32($this->h),
+                    'I' => sprintf('%02d', self::int32($this->i)), 'i' => self::int32($this->i),
+                    'S' => sprintf('%02d', $this->s), 's' => $this->s,
+                    'F' => sprintf('%06d', $us), 'f' => $us,
+                    'a' => $this->days === false ? '(unknown)' : self::int32($this->days),
+                    'r' => $this->invert ? '-' : '', 'R' => $this->invert ? '-' : '+',
+                    '%' => '%',
+                    default => '%' . $format[$i],
+                };
+            }
+        }
+        return $out;
+    }
+
+    /** A C int cast of the value. */
+    private static function int32(int $value): int
+    {
+        return (($value & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000;
     }
 
     public static function createFromDateString(string $datetime): DateInterval|false

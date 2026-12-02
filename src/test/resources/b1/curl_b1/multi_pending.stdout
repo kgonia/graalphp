@@ -1,0 +1,20 @@
+-- curl_multi_exec
+
+Warning: Object of class D could not be converted to int in /fixtures/multi_pending.php on line 37
+[running destructed]
+caught: running threw <- callback
+int(0)
+write: contents
+bool(true)
+-- curl_multi_remove_handle
+int(0)
+removed
+[private destructed]
+caught: private threw
+-- curl_multi_close
+
+Warning: curl_multi_close(): CURLOPT_FILE resource has gone away, resetting to default in /fixtures/multi_pending.php on line 81
+
+closed
+int(0)
+done

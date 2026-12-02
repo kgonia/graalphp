@@ -1,0 +1,4 @@
+[toString] ValueError: timezone_open(): Argument #1 ($timezone) must not contain any null bytes
+[toString] Europe/Warsaw
+[toString] ValueError: timezone_open(): Argument #1 ($timezone) must not contain any null bytes
+TypeError: timezone_open(): Argument #1 ($timezone) must be of type string, array given

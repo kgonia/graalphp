@@ -1,0 +1,22 @@
+-- LC_CTYPE and the CSV parsers
+C.UTF-8 61c3a962
+C 61c37c62
+78c37c79
+C.UTF-8 61c3a962
+78c3a979
+-- settype() whose type's __toString unsets the variable
+[unset][value gone]bool(true)
+array(0) {
+}
+bool(true)
+int(12)
+-- strtok() whose string's __toString drops the token object
+[text][token][token gone]string(3) "one"
+string(3) "two"
+-- setlocale() whose category's deprecation runs a handler that drops the locale
+
+Deprecated: Implicit conversion from float 0.5 to int loses precision in /fixtures/w3_3b_system_holds.php on line 71
+[locale][locale gone]
+string(1) "C"
+C.UTF-8
+done

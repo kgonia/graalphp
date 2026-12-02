@@ -1,0 +1,160 @@
+--- ids: the default context is made by the first function that takes one
+resource(5) of type (stream)
+resource(6) of type (stream-context)
+resource(7) of type (stream)
+resource(4) of type (stream-context)
+int(5)
+int(6)
+int(1)
+int(10)
+string(1) "x"
+bool(true)
+int(13)
+--- types and conversions
+string(8) "resource"
+string(17) "resource (stream)"
+string(25) "resource (stream-context)"
+string(6) "stream"
+string(14) "stream-context"
+int(5)
+float(5)
+bool(true)
+string(14) "Resource id #5"
+int(5)
+float(5)
+string(14) "Resource id #5"
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+Resource id #5 Resource id #6
+concat: Resource id #5
+Resource id #5
+Array
+(
+    [0] => Resource id #5
+    [k] => Resource id #6
+)
+NULL
+array (
+  1 => NULL,
+)
+array(2) {
+  [0]=>
+  resource(5) of type (stream)
+  [1]=>
+  array(1) {
+    [0]=>
+    resource(6) of type (stream-context)
+  }
+}
+bool(false)
+string(21) "Type is not supported"
+bool(false)
+int(8)
+array(1) {
+  [0]=>
+  resource(5) of type (stream)
+}
+--- comparisons
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+int(1)
+--- array offsets
+
+Warning: Resource ID#5 used as offset, casting to integer (5) in /fixtures/w3_3b_files_resources.php on line 44
+
+Warning: Resource ID#7 used as offset, casting to integer (7) in /fixtures/w3_3b_files_resources.php on line 45
+
+Warning: Resource ID#5 used as offset, casting to integer (5) in /fixtures/w3_3b_files_resources.php on line 46
+
+Warning: Resource ID#5 used as offset, casting to integer (5) in /fixtures/w3_3b_files_resources.php on line 46
+array(2) {
+  [5]=>
+  string(11) "by resource"
+  [7]=>
+  string(4) "temp"
+}
+string(11) "by resource"
+bool(true)
+bool(true)
+
+Warning: Resource ID#5 used as offset, casting to integer (5) in /fixtures/w3_3b_files_resources.php on line 47
+array(1) {
+  [7]=>
+  string(4) "temp"
+}
+--- arithmetic
+TypeError: Unsupported operand types: resource + int
+TypeError: Unsupported operand types: resource * int
+TypeError: strlen(): Argument #1 ($string) must be of type string, resource given
+TypeError: str_repeat(): Argument #2 ($times) must be of type int, resource given
+--- closing
+bool(true)
+resource(5) of type (Unknown)
+resource(5) of type (Unknown)
+string(17) "resource (closed)"
+string(17) "resource (closed)"
+string(7) "Unknown"
+bool(false)
+int(5)
+string(14) "Resource id #5"
+bool(true)
+bool(true)
+int(5)
+TypeError: fclose(): Argument #1 ($stream) must be an open stream resource
+TypeError: fwrite(): Argument #1 ($stream) must be an open stream resource
+TypeError: fread(): Argument #1 ($stream) must be an open stream resource
+TypeError: fread(): Argument #1 ($stream) must be of type resource, string given
+TypeError: feof(): Argument #1 ($stream) must be of type resource, null given
+TypeError: get_resource_type(): Argument #1 ($resource) must be of type resource, int given
+bool(false)
+bool(false)
+
+Warning: fclose(): cannot close the provided stream, as it must not be manually closed in /fixtures/w3_3b_files_resources.php on line 68
+bool(false)
+bool(true)
+TypeError: readdir(): Argument #1 ($dir_handle) must be a valid Directory resource
+TypeError: closedir(): Argument #1 ($dir_handle) must be an open stream resource
+--- the last reference closes the stream
+bool(true)
+bool(true)
+bool(false)
+int(1)
+bool(false)
+string(6) "stream"
+bool(true)
+int(0)
+bool(false)
+bool(true)
+string(6) "stream"
+string(4) "kept"
+bool(true)

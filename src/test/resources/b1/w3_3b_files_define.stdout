@@ -1,0 +1,9 @@
+resource(5) of type (stream)
+string(6) "stream"
+bool(true)
+string(4) "kept"
+bool(true)
+string(7) "Unknown"
+string(17) "resource (closed)"
+bool(false)
+done

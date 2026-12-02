@@ -1,0 +1,53 @@
+bool(true)
+string(3) "UTC"
+1970-01-01 UTC
+bool(true)
+string(13) "Europe/Warsaw"
+1970-01-01 01:00 Europe/Warsaw
+O:8:"DateTime":3:{s:4:"date";s:26:"2020-01-01 00:00:00.000000";s:13:"timezone_type";i:2;s:8:"timezone";s:3:"UTC";}
+O:8:"DateTime":3:{s:4:"date";s:26:"2020-01-01 00:00:00.000000";s:13:"timezone_type";i:2;s:8:"timezone";s:3:"UTC";}
+string(3) "UTC"
+string(3) "UTC"
+string(3) "UTC"
+O:17:"DateTimeImmutable":3:{s:4:"date";s:26:"2020-01-01 00:00:00.000000";s:13:"timezone_type";i:3;s:8:"timezone";s:3:"UTC";}
+O:17:"DateTimeImmutable":3:{s:4:"date";s:26:"2020-01-01 00:00:00.000000";s:13:"timezone_type";i:2;s:8:"timezone";s:3:"EST";}
+O:17:"DateTimeImmutable":3:{s:4:"date";s:26:"2020-01-01 00:00:00.000000";s:13:"timezone_type";i:2;s:8:"timezone";s:3:"EST";}
+O:8:"DateTime":3:{s:4:"date";s:26:"2019-12-31 23:00:00.000000";s:13:"timezone_type";i:2;s:8:"timezone";s:3:"UTC";}
+O:17:"DateTimeImmutable":3:{s:4:"date";s:26:"2020-01-01 00:00:00.000000";s:13:"timezone_type";i:2;s:8:"timezone";s:3:"UTC";}
+O:8:"DateTime":3:{s:4:"date";s:26:"2020-02-02 10:11:12.000000";s:13:"timezone_type";i:2;s:8:"timezone";s:3:"UTC";}
+UTC UTC +00:00 +0000
+string(3) "UTC"
+int(1)
+ValueError: DateTimeZone::__construct(): Argument #1 ($timezone) must not contain any null bytes
+ValueError: DateTimeZone::__construct(): Argument #1 ($timezone) must not contain any null bytes
+ValueError: DateTimeZone::__construct(): Argument #1 ($timezone) must not contain any null bytes
+ValueError: timezone_open(): Argument #1 ($timezone) must not contain any null bytes
+DateMalformedIntervalStringException: Unknown or bad format (P)
+DateMalformedIntervalStringException: Unknown or bad format (Px)
+DateMalformedIntervalStringException: Unknown or bad format (PT)
+DateMalformedIntervalStringException: Unknown or bad format (P1Y2)
+DateMalformedIntervalStringException: Unknown or bad format ()
+string(45) "04 4 05 5 06 6 07 7 08 8 09 9 (unknown) +  % "
+string(0) ""
+string(3) "abc"
+string(6) "04-%x-"
+string(0) ""
+string(7) "123|123"
+string(26) "00|00|00|00|00|00|000000|0"
+string(7) "7 - - 7"
+int(419)
+bool(true)
+int(598)
+array(1) {
+  [0]=>
+  string(13) "Europe/Warsaw"
+}
+array(1) {
+  [0]=>
+  string(3) "UTC"
+}
+array(0) {
+}
+int(145)
+ValueError: DateTimeZone::listIdentifiers(): Argument #2 ($countryCode) must be a two-letter ISO 3166-1 compatible country code when argument #1 ($timezoneGroup) is DateTimeZone::PER_COUNTRY
+ValueError: DateTimeZone::listIdentifiers(): Argument #2 ($countryCode) must be a two-letter ISO 3166-1 compatible country code when argument #1 ($timezoneGroup) is DateTimeZone::PER_COUNTRY

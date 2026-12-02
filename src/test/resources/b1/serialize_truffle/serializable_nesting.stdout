@@ -1,0 +1,13 @@
+-- a shared Serializable object met again from its own serialize()
+
+Deprecated: Again implements the Serializable interface, which is deprecated. Implement __serialize() and __unserialize() instead (or in addition, if support for old PHP versions is necessary) in /fixtures/serializable_nesting.php on line 9
+a:2:{i:0;C:5:"Again":4:{r:2;}i:1;r:2;}
+-- a nested unserialize() from unserialize_callback_func
+
+Deprecated: Outer implements the Serializable interface, which is deprecated. Implement __serialize() and __unserialize() instead (or in addition, if support for old PHP versions is necessary) in /fixtures/serializable_nesting.php on line 27
+[loader Unknown][__unserialize]string(25) "assigned by __unserialize"
+
+Warning: unserialize(): Function loader() hasn't defined the class it was called for in /fixtures/serializable_nesting.php on line 31
+Outer __PHP_Incomplete_Class
+[__unserialize]string(25) "assigned by __unserialize"
+done

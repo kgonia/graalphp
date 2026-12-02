@@ -29,11 +29,11 @@ public final class CgiSapi {
     /** Fills $_GET, $_POST, $_COOKIE and $_REQUEST (request_order "GP") from the request. */
     @TruffleBoundary
     public static void installRequest(PhpContext context, Map<String, String> environment, byte[] body) {
-        PhpArray get = UrlFunctions.parseQuery(Str.of(environment.getOrDefault("QUERY_STRING", "")));
+        PhpArray get = UrlFunctions.parseQuery(context, Str.readBytes(Str.of(environment.getOrDefault("QUERY_STRING", ""))));
         PhpArray post = new PhpArray();
         String contentType = Str.lower(environment.getOrDefault("CONTENT_TYPE", ""));
         if (contentType.startsWith("application/x-www-form-urlencoded")) {
-            post = UrlFunctions.parseQuery(Str.of(body));
+            post = UrlFunctions.parseQuery(context, body);
         }
         PhpArray cookies = new PhpArray();
         for (String cookie : environment.getOrDefault("HTTP_COOKIE", "").split(";")) {

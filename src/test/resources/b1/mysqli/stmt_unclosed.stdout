@@ -1,0 +1,89 @@
+-- fetch one row, return without closing, twice
+string(5) "first"
+string(6) "second"
+int(0)
+-- unbuffered result dropped without mysqli_free_result
+array(1) {
+  [0]=>
+  string(1) "1"
+}
+array(1) {
+  [0]=>
+  string(1) "3"
+}
+string(1) "4"
+string(1) "4"
+-- array elements bound, statement closed
+string(1) "x"
+-- array elements bound, statement unset (never closed, never executed)
+array(2) {
+  [0]=>
+  string(1) "x"
+  [1]=>
+  string(1) "y"
+}
+string(1) "x"
+-- an INSERT helper that returns its parameters
+string(1) "p"
+array(1) {
+  [0]=>
+  array(2) {
+    [0]=>
+    string(1) "p"
+    [1]=>
+    string(1) "q"
+  }
+}
+-- unset while bound, then closed
+before unset
+after unset
+[param destructed]
+[result destructed]
+after close
+-- statement dropped at function exit, never closed
+f ends
+[f-param destructed]
+after f
+-- statement unset, never closed, variables unset first
+variables unset
+[u-param destructed]
+[u-result destructed]
+statement unset
+-- statement unset first, then the variables
+statement unset
+[v-param destructed]
+p unset
+[v-result destructed]
+r unset
+-- statement variable overwritten by a new statement
+p unset
+[o-param destructed]
+s overwritten
+-- execute, fetch, dropped in a function
+[g-out destructed]
+bool(true)
+string(4) "g-in"
+g ends
+[g-in destructed]
+after g
+-- a throwing binding given up when the statement is unset
+[t-param destructed]
+caught: t-param threw
+array(1) {
+  [0]=>
+  string(1) "7"
+}
+-- throwing bindings given up at a function's end
+h ends
+[h-param destructed]
+[h-result destructed]
+caught: h-result threw <- h-param threw
+array(1) {
+  [0]=>
+  string(1) "8"
+}
+-- a link freed without mysqli_close
+string(1) "0"
+-- left bound at the script's end
+end
+[end-param destructed]

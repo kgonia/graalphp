@@ -710,9 +710,9 @@ public final class PhpIrLowerer {
                     check(handler.node("var") != null, handler, "no variable");
                     String type = className(node(types.child(0)));
                     // ArithmeticError (B1 raises it for negative shifts) and JsonException (the shared JsonCore's) are
-                    // caught at the B1 level only.
+                    // caught at the B1 level only, as is mysqli_sql_exception (the shared MysqlCore's).
                     if (!(Set.of("exception", "throwable", "error", "typeerror", "argumentcounterror","divisionbyzeroerror","parseerror","compileerror","valueerror","fibererror","closedgeneratorexception").contains(AsciiCase.lower(type))
-                            || extended && Set.of("arithmeticerror", "jsonexception").contains(AsciiCase.lower(type)))) throw unsupported(handler, "class", type);
+                            || extended && Set.of("arithmeticerror", "jsonexception", "mysqli_sql_exception").contains(AsciiCase.lower(type)))) throw unsupported(handler, "class", type);
                     protectedBody = List.of(new TryCatch(labels++, at(n), protectedBody, type,
                             local(name(handler.node("var"))), statements(handler.node("stmts"))));
                 }
@@ -1172,7 +1172,7 @@ public final class PhpIrLowerer {
 
     /** Builtins that read or write the caller's frame; the legacy frontend lowers them specially. */
     private static final Set<String> FRAME_SENSITIVE = Set.of("compact", "extract", "get_defined_vars", "func_get_args",
-            "func_num_args", "func_get_arg", "parse_str", "mb_parse_str", "get_called_class", "get_class",
+            "func_num_args", "func_get_arg", "mb_parse_str", "get_called_class", "get_class",
             "get_parent_class", "assert", "call_user_func", "forward_static_call", "forward_static_call_array");
 
     /** The engine constants {@link #scalar} folds. Constant names are case-sensitive except true, false and null. */

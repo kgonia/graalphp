@@ -14,6 +14,8 @@ public final class B1Fiber extends B1Object {
     private Throwable error;
     private boolean threw, closing;
     private B1Frame parked;
+    /** The builtin call frame of the fiber's stack while it is suspended (a builtin's callback suspended it). */
+    private B1ArgFrame parkedArgs;
 
     B1Fiber(B1RequestContext ctx,B1RequestContext.ClassDef cls) {
         super(ctx,ctx.acquireObjectId(),"fiber",cls);
@@ -57,12 +59,15 @@ public final class B1Fiber extends B1Object {
     private Object transfer(B1FiberThread start) {
         B1Fiber previous = context.currentFiber;
         B1Frame caller = context.swapFrame(parked);
+        B1ArgFrame callerArgs = context.swapArgFrame(parkedArgs);
         parked = null;
+        parkedArgs = null;
         context.currentFiber = this;
         state = Status.RUNNING;
         if (start == null) toFiber.open(); else start.assign(this);
         toCaller.await();
         parked = context.swapFrame(caller);
+        parkedArgs = context.swapArgFrame(callerArgs);
         context.currentFiber = previous;
         return receive();
     }

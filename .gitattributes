@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+# PHP output fixtures are compared byte for byte: git never converts their line endings (a CR is output)
+*.stdout -text

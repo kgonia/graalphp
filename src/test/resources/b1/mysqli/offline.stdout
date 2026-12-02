@@ -1,0 +1,98 @@
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+int(0)
+int(1)
+int(2)
+int(4)
+int(255)
+int(1)
+int(2)
+int(3)
+int(0)
+int(1)
+int(8)
+int(2)
+int(2048)
+int(0)
+int(3)
+int(3)
+int(253)
+int(246)
+int(1)
+int(2)
+int(4)
+int(1)
+int(201)
+-- mysqli_init
+bool(true)
+int(0)
+NULL
+int(0)
+string(0) ""
+int(0)
+NULL
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+mysqli_query: mysqli object is not fully initialized
+mysqli_real_escape_string: mysqli object is not fully initialized
+mysqli_errno: mysqli object is not fully initialized
+mysqli_stmt_init: mysqli object is not fully initialized
+
+Deprecated: Function mysqli_ping() is deprecated since 8.4, because the reconnect feature has been removed in PHP 8.2 and this function is now redundant in /fixtures/offline.php on line 22
+mysqli_ping: mysqli object is not fully initialized
+-- refused, MYSQLI_REPORT_OFF
+bool(true)
+
+Warning: mysqli_real_connect(): (HY000/2002): Connection refused in /fixtures/offline.php on line 30
+bool(false)
+int(2002)
+string(18) "Connection refused"
+int(2002)
+string(18) "Connection refused"
+int(2002)
+
+Warning: mysqli_connect(): (HY000/2002): Connection refused in /fixtures/offline.php on line 33
+bool(false)
+int(2002)
+-- refused, MYSQLI_REPORT_ERROR
+
+Warning: mysqli_connect(): (HY000/2002): Connection refused in /fixtures/offline.php on line 38
+bool(false)
+-- refused, MYSQLI_REPORT_STRICT
+mysqli_sql_exception: Connection refused / 2002 / HY000
+bool(true)
+bool(true)
+bool(true)
+int(43)
+Exception: Connection refused / 2002
+int(2002)
+string(18) "Connection refused"
+-- no such host, no such socket
+
+Warning: mysqli_connect(): php_network_getaddresses: getaddrinfo for nonexistent.invalid failed: Name or service not known in /fixtures/offline.php on line 58
+
+Warning: mysqli_connect(): (HY000/2002): php_network_getaddresses: getaddrinfo for nonexistent.invalid failed: Name or service not known in /fixtures/offline.php on line 58
+bool(false)
+int(2002)
+string(95) "php_network_getaddresses: getaddrinfo for nonexistent.invalid failed: Name or service not known"
+
+Warning: mysqli_connect(): (HY000/2002): No such file or directory in /fixtures/offline.php on line 60
+bool(false)
+int(2002)
+string(25) "No such file or directory"
+-- argument errors
+mysqli_query(): Argument #1 ($mysql) must be of type mysqli, string given
+mysqli_query(): Argument #2 ($query) must not be empty
+mysqli_fetch_assoc(): Argument #1 ($result) must be of type mysqli_result, mysqli given
+mysqli_stmt_execute(): Argument #1 ($statement) must be of type mysqli_stmt, null given
+-- close
+bool(true)
+mysqli object is already closed
+mysqli object is already closed
+int(2002)
+done

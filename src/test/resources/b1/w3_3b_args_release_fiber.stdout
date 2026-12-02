@@ -1,0 +1,21 @@
+A(/x/)::toString
+A(/x/)::destruct
+A(x)::toString
+A(x)::destruct
+callback suspends
+main: suspended
+A(m1)::toString
+A(m1)::destruct
+A(m2)::toString
+A(m2)::destruct
+main: strcmp done
+A(/q/)::toString
+A(/q/)::destruct
+A(q)::toString
+A(q)::destruct
+main callback
+main: second done z
+callback resumed
+fiber call done: y
+main: fiber returned 5
+end

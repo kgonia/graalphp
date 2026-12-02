@@ -264,6 +264,33 @@ final class B1Analysis {
             Map.entry("str_replace",new int[]{3,0}), Map.entry("next",new int[]{1,1}), Map.entry("reset",new int[]{1,1}),
             Map.entry("array_pop",new int[]{1,1}), Map.entry("array_unshift",new int[]{2,1}));
 
+    /**
+     * php-src 8.5.13's frameless functions (ZEND_FRAMELESS_FUNCTION_NAME in its *_arginfo.h headers, bar dl_test's)
+     * and their largest frameless arity. A direct call with no more arguments compiles to ZEND_FRAMELESS_ICALL_n
+     * (zend_compile_frameless_icall): its operands stay the caller's temporaries, so a converted object argument
+     * outlives the call instead of going at its conversion.
+     */
+    static final Map<String,Integer> FRAMELESS = Map.ofEntries(
+            Map.entry("class_exists",2), Map.entry("dechex",1), Map.entry("dirname",2), Map.entry("implode",2),
+            Map.entry("in_array",3), Map.entry("is_numeric",1), Map.entry("max",2), Map.entry("min",2),
+            Map.entry("preg_match",2), Map.entry("preg_replace",3), Map.entry("property_exists",2),
+            Map.entry("str_contains",2), Map.entry("str_replace",3), Map.entry("str_starts_with",2),
+            Map.entry("strpos",3), Map.entry("strstr",3), Map.entry("strtr",3), Map.entry("substr",3),
+            Map.entry("trim",2));
+
+    /**
+     * A call php-src compiles frameless: a function called by name with at most its frameless arity. (php-src also
+     * needs the required arguments, and for a variadic one the exact arity; a call short of them fails before any
+     * conversion, so it releases nothing either way.)
+     */
+    static boolean framelessCall(Call call) {
+        Target t = call.target();
+        if (t.kind() != Dispatch.FUNCTION) return false;
+        String name = lower(t.name());
+        Integer arity = FRAMELESS.get(name.startsWith("\\") ? name.substring(1) : name);
+        return arity != null && call.args().size() <= arity;
+    }
+
     /** A global builtin call bound statically (INTRINSICS). */
     static boolean intrinsicCall(Call call) {
         Target t = call.target();

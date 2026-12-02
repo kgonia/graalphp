@@ -93,6 +93,16 @@ public final class RecursionGuard {
         return depth;
     }
 
+    /**
+     * Forgets every mark, those {@link #leaveMarked} kept included (with the values they hold): a new request starts
+     * with none.
+     */
+    public void clear() {
+        marks.clear();
+        Arrays.fill(values, 0, depth, null);
+        depth = 0;
+    }
+
     /** Leaves the values entered beyond depth: what a walk that ended by an exception left marked. */
     public void unwind(int depth) {
         while (this.depth > depth) {

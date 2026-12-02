@@ -1,0 +1,34 @@
+-- array_walk_recursive on cycles
+visit 0=1
+visit 0=1
+Recursion detected
+visit 0=1
+visit 0=2
+visit 0=1
+Recursion detected
+walked copy: [10,[20,[30]]]
+its alias: [1,[2,[3]]]
+-- array_merge_recursive with shared references
+merge ref to scalar: {"k":[1,1]}
+merge ref, aliased: {"k":[1,1]}
+merge ref and value: {"k":[1,2]}
+merge ref to array: {"k":{"x":[1,1]}}
+merge cycle: Recursion detected
+-- array_replace_recursive with shared references
+replace odd count: Recursion detected
+replace even count: {"k":[1]}
+replace ref and value: {"k":{"x":1,"y":2}}
+replace cycle: Recursion detected
+-- comparisons that assign a reference's variable
+[str b][gone b][str a][str a]
+[str a]multisort: ["a","c","z"]
+[gone a]
+[str m][gone m]
+udiff: ["n","k"]
+[str p][gone p]
+udiff_assoc: {"k":"n"}
+[str s][gone s]
+uintersect_assoc: []
+
+ids: [gone t]1 [gone u]1
+done

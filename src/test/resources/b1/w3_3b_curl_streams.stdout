@@ -1,0 +1,31 @@
+-- curl_copy_handle
+bool(true)
+[trace arg destructed]
+
+Warning: curl_copy_handle(): Cannot duplicate cURL handle in /fixtures/w3_3b_curl_streams.php on line 25
+bool(false)
+after copy
+-- curl_close and curl_getinfo hold the handle
+
+Deprecated: Function curl_close() is deprecated since 8.5, as it has no effect since PHP 8.0 in /fixtures/w3_3b_curl_streams.php on line 33
+[private destructed]
+after close
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w3_3b_curl_streams.php on line 39
+[private 2 destructed]
+bool(false)
+after getinfo
+-- streams
+bool(true)
+bool(true)
+int(0)
+string(18) "hello from a file
+"
+bool(true)
+bool(true)
+bool(true)
+string(18) "hello from a file
+"
+bool(true)
+bool(true)
+done

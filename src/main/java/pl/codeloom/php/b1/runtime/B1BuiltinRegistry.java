@@ -1,12 +1,15 @@
 package pl.codeloom.php.b1.runtime;
 
+import pl.codeloom.php.core.Ascii;
 import pl.codeloom.php.core.BuiltinMetadata;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 
 /**
  * The builtin functions B1 links, one immutable table for every request (no request state: B1-04, B1-11). Each
@@ -71,9 +74,18 @@ public final class B1BuiltinRegistry {
         }
     }
 
-    /** Collects a module's builtins while the table is built. */
+    /** Collects a module's builtins (and the internal classes they create) while the table is built. */
     static final class Builder {
         private final Map<String, B1Builtin> table = new LinkedHashMap<>();
+        private final Map<String, Supplier<B1RequestContext.ClassDef>> classes = new LinkedHashMap<>();
+
+        /**
+         * Adds an internal class the module's builtins create (CurlHandle, mysqli, ...): every request gets a fresh
+         * definition from the factory (a definition's method sites are request-local).
+         */
+        void addClass(String name, Supplier<B1RequestContext.ClassDef> factory) {
+            if (classes.put(Ascii.lower(name), factory) != null) throw new IllegalStateException("class registered twice: " + name);
+        }
 
         /** Adds a builtin by its folded name; its signature is php-src's. */
         void add(String name, Module module, int id) {
@@ -88,9 +100,16 @@ public final class B1BuiltinRegistry {
         }
     }
 
-    private static final Map<String, B1Builtin> TABLE = build();
+    private static final Map<String, B1Builtin> TABLE;
+    private static final Map<String, Supplier<B1RequestContext.ClassDef>> CLASSES;
 
-    private static Map<String, B1Builtin> build() {
+    static {
+        Builder built = build();
+        TABLE = Collections.unmodifiableMap(built.table);
+        CLASSES = Collections.unmodifiableMap(built.classes);
+    }
+
+    private static Builder build() {
         Builder builder = new Builder();
         B1CoreBuiltins.register(builder);
         B1StringBuiltins.register(builder);
@@ -103,7 +122,56 @@ public final class B1BuiltinRegistry {
         B1MbBuiltins.register(builder);
         B1HtmlBuiltins.register(builder);
         B1DateBuiltins.register(builder);
-        return Collections.unmodifiableMap(builder.table);
+        // W3-3b modules register below (keep the markers; insert directly after one)
+        // W3-3b serialize
+        B1SerializeBuiltins.register(builder);
+
+        // W3-3b date
+
+        // W3-3b files
+        B1FileBuiltins.register(builder);
+        B1StreamBuiltins.register(builder);
+
+        // W3-3b mysqli
+        B1MysqliBuiltins.register(builder);
+
+        // W3-3b curl
+        B1CurlBuiltins.register(builder);
+
+        // W3-3b misc
+        B1TextBuiltins.register(builder);
+        B1UrlBuiltins.register(builder);
+        B1BinaryBuiltins.register(builder);
+        B1PasswordBuiltins.register(builder);
+
+        // W3-3b random
+        B1RandomBuiltins.register(builder);
+        B1ArrayExtraBuiltins.register(builder);
+        B1SystemBuiltins.register(builder);
+
+        return builder;
+    }
+
+    /** Installs the internal classes the builtins create into a new request's class table (fresh definitions). */
+    static void installClasses(Map<String, B1RequestContext.ClassDef> into) {
+        CLASSES.forEach((lower, factory) -> into.put(lower, factory.get()));
+    }
+
+    /**
+     * A final internal class whose objects only builtins make (zend_class_entry with a get_constructor that refuses
+     * {@code new}): {@code new Name()} throws Error with php-src's message ("Cannot directly construct CurlHandle,
+     * use curl_init() instead"). Its objects are {@link B1InternalObject}s with the declared properties given.
+     */
+    static B1RequestContext.ClassDef internalClass(String name, String constructError, List<String> properties) {
+        B1Callable refuse = new B1Callable(new boolean[0], new String[0]) {
+            private B1Thrown refuse(B1RequestContext ctx) { return ctx.error("Error", constructError); }
+            @Override public Object invoke0(B1RequestContext ctx, B1Object self) { throw refuse(ctx); }
+            @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) { throw refuse(ctx); }
+            @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) { throw refuse(ctx); }
+            @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) { throw refuse(ctx); }
+        };
+        refuse.display = name + "::__construct";
+        return new B1RequestContext.ClassDef(name, properties, Map.of("__construct", refuse));
     }
 
     /** Every builtin by folded name, in registration order. */

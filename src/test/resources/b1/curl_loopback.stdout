@@ -1,0 +1,113 @@
+-- GET
+string(11) "hello world"
+int(0)
+string(0) ""
+int(200)
+string(10) "text/plain"
+float(11)
+int(200)
+int(200)
+bool(true)
+string(11) "HELLO WORLD"
+string(15) "HTTP/1.1 200 OK"
+string(11) "hello world"
+string(19) "GET /hello HTTP/1.1"
+bool(true)
+-- status and redirects
+string(7) "missing"
+int(404)
+bool(false)
+int(22)
+int(404)
+string(0) ""
+int(302)
+string(11) "hello world"
+int(200)
+int(1)
+string(6) "/hello"
+-- POST and headers out
+POST
+X-Custom: abc
+UA: fixture/1.0
+CT: application/x-www-form-urlencoded
+
+a=1&b=2
+bool(true)
+bool(true)
+bool(true)
+PUT
+X-Custom: null
+UA: fixture/1.0
+CT: application/x-www-form-urlencoded
+
+
+read NULL room
+PUT
+X-Custom: null
+UA: null
+CT: null
+
+payload
+int(0)
+-- callbacks
+bool(true)
+bool(true)
+string(11) "hello world"
+bool(true)
+[sink destructed]
+header callback cleared
+bool(false)
+int(42)
+bool(false)
+int(23)
+array(3) {
+  [0]=>
+  string(15) "HTTP/1.1 200 OK"
+  [1]=>
+  string(24) "Content-type: text/plain"
+  [2]=>
+  string(11) "X-test: yes"
+}
+[printer destructed]
+callback handle freed
+-- a callback that throws
+caught stop at 11
+int(1)
+bool(true)
+int(0)
+int(200)
+caught curl_reset(): Attempt to reset cURL handle from a callback
+self-clearing set
+write returning 11
+[self-clearing destructed]
+bool(true)
+after self-clearing
+-- multi
+int(0)
+int(0)
+array(2) {
+  ["one"]=>
+  array(2) {
+    [0]=>
+    int(0)
+    [1]=>
+    int(200)
+  }
+  ["two"]=>
+  array(2) {
+    [0]=>
+    int(0)
+    [1]=>
+    int(200)
+  }
+}
+string(11) "hello world"
+string(38) "GET
+X-Custom: null
+UA: null
+CT: null
+
+"
+-- left open
+end
+[kept to the end destructed]
