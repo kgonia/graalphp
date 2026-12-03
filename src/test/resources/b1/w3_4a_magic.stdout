@@ -1,0 +1,69 @@
+get a
+1
+set b
+get b
+5
+isset a
+isset zz
+isset a
+get a
+isset zz
+bool(true)
+bool(false)
+bool(false)
+string(4) "dflt"
+get a
+set a
+get a
+11
+get a
+set a
+get a
+12
+get c
+set c
+unset a
+isset a
+bool(false)
+r
+isset real
+gone
+set real
+get real
+back
+doIt(1,2)
+static stat(3)
+42
+bool(true)
+bool(true)
+2,4
+set dyn
+get dyn
+7
+isset dyn
+bool(true)
+unset dyn
+set arr
+get arr
+
+Notice: Indirect modification of overloaded property Bag::$arr has no effect in /fixtures/w3_4a_magic.php on line 41
+get arr
+array(1) {
+  [0]=>
+  int(1)
+}
+G get missing
+
+Warning: Undefined property: G::$missing in /fixtures/w3_4a_magic.php on line 44
+NULL
+magic hidden
+Typed property T::$t must not be accessed before initialization
+Value of type string returned from T::__get() must be compatible with unset property T::$t of type int
+3
+W set q
+
+Deprecated: Creation of dynamic property W::$q is deprecated in /fixtures/w3_4a_magic.php on line 57
+object(W)#5 (1) {
+  ["q"]=>
+  int(1)
+}

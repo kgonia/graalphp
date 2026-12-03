@@ -29,19 +29,21 @@ class W3CoverageTest {
             return "lowered";
         } catch (PhpIrLowerer.UnsupportedIr declined) {
             return declined.category();
+        } catch (pl.codeloom.php.ir.PhpCompileFatal fatal) {
+            return "compile_fatal";
         }
     }
 
     @Test void categoriesNameTheDeclinedFormWithoutIdentifiers() {
         // php, B1-level category, Truffle-level category
         String[][] cases = {
-            {"<?php class A extends B {}", "AST_CLASS(extends)", "AST_CLASS(extends)"},
-            {"<?php interface I {}", "AST_CLASS(interface)", "AST_CLASS(interface)"},
-            {"<?php trait T {}", "AST_CLASS(trait)", "AST_CLASS(trait)"},
+            {"<?php class A extends B {}", "lowered", "AST_CLASS(extends)"},
+            {"<?php interface I {}", "lowered", "AST_CLASS(interface)"},
+            {"<?php trait T {}", "lowered", "AST_CLASS(trait)"},
             {"<?php enum E {}", "AST_CLASS(enum)", "AST_CLASS(enum)"},
-            {"<?php abstract class A {}", "AST_CLASS(abstract)", "AST_CLASS(abstract)"},
+            {"<?php abstract class A {}", "lowered", "AST_CLASS(abstract)"},
             {"<?php $x = new class {};", "AST_CLASS(anonymous)", "AST_CLASS(anonymous)"},
-            {"<?php class A implements Countable {}", "AST_CLASS(implements)", "AST_CLASS(implements)"},
+            {"<?php class A implements Countable {}", "lowered", "AST_CLASS(implements)"},
             {"<?php namespace Foo; echo 1;", "AST_NAMESPACE", "AST_NAMESPACE"},
             {"<?php use Foo\\Bar;", "AST_USE", "AST_USE"},
             {"<?php echo $_SERVER['x'];", "special variable $_SERVER", "special variable $_SERVER"},
@@ -49,39 +51,39 @@ class W3CoverageTest {
             {"<?php $a = 5 - 3;", "lowered", "AST_BINARY_OP(-)"},
             {"<?php $a = $b <=> $c;", "AST_BINARY_OP(<=>)", "AST_BINARY_OP(<=>)"},
             {"<?php echo @$x;", "AST_UNARY_OP(@)", "AST_UNARY_OP(@)"},
-            {"<?php $x = (object)[];", "AST_CAST(object)", "AST_CAST(object)"},
+            {"<?php $x = (object)[];", "lowered", "AST_CAST(object)"},
             {"<?php function f() { return compact('a'); }", "AST_CALL(compact)", "AST_CALL(unknown function)"},
-            {"<?php function f($x = PHP_EOL) {}", "AST_CONST(default value)", "AST_CONST(default value)"},
-            {"<?php class A { public $x = [1, M_PI]; }", "AST_CONST(default value)", "AST_CONST(default value)"},
+            {"<?php function f($x = PHP_EOL) {}", "lowered", "AST_CONST(default value)"},
+            {"<?php class A { public $x = [1, M_PI]; }", "lowered", "AST_CONST(default value)"},
             {"<?php switch (1) { case $x: }", "AST_VAR(case label)", "AST_VAR(case label)"},
             {"<?php echo STDIN;", "AST_CONST(engine constant)", "AST_CONST"},
             {"<?php echo \\Foo\\BAR;", "AST_CONST(namespaced)", "AST_CONST"},
             {"<?php [$a, $b] = [1, 2];", "AST_ASSIGN(destructuring)", "AST_ASSIGN(destructuring)"},
             {"<?php if (true) { function f() {} }", "AST_FUNC_DECL(nested)", "AST_FUNC_DECL(nested)"},
             {"<?php function &f() { static $a; return $a; }", "AST_FUNC_DECL(return by reference)", "AST_FUNC_DECL(return by reference)"},
-            {"<?php try {} catch (A | B $e) {}", "AST_CATCH(several types)", "AST_CATCH(several types)"},
-            {"<?php try {} catch (InvalidArgumentException $e) {}", "AST_CATCH(class)", "AST_CATCH(class)"},
+            {"<?php try {} catch (A | B $e) {}", "lowered", "AST_CATCH(several types)"},
+            {"<?php try {} catch (InvalidArgumentException $e) {}", "lowered", "AST_CATCH(class)"},
             {"<?php echo match(1) { 1 => 2 };", "AST_MATCH", "AST_MATCH"},
             {"<?php $f = strlen(...);", "AST_CALLABLE_CONVERT", "AST_CALLABLE_CONVERT"},
-            {"<?php class A { const X = 1; }", "AST_CLASS_CONST_GROUP", "AST_CLASS_CONST_GROUP"},
-            {"<?php class A { use T; }", "AST_USE_TRAIT", "AST_USE_TRAIT"},
-            {"<?php class A { function __construct(private $x) {} }", "AST_PARAM(promoted)", "AST_PARAM(promoted)"},
+            {"<?php class A { const X = 1; }", "lowered", "AST_CLASS_CONST_GROUP"},
+            {"<?php class A { use T; }", "lowered", "AST_USE_TRAIT"},
+            {"<?php class A { function __construct(private $x) {} }", "lowered", "AST_PARAM(promoted)"},
             {"<?php class A { public readonly int $x; }", "AST_PROP_GROUP(readonly)", "AST_PROP_GROUP(readonly)"},
             {"<?php class A { public int $x { get => 1; } }", "AST_PROP_ELEM(hooks)", "AST_PROP_ELEM(hooks)"},
-            {"<?php class A { function __call($n, $a) {} }", "AST_METHOD(__call)", "AST_METHOD(__call)"},
-            {"<?php function f(): bool { return true; }", "AST_TYPE(bool)", "AST_TYPE(bool)"},
-            {"<?php function f(Foo $x) {}", "AST_NAME(type)", "AST_NAME(type)"},
-            {"<?php $x = parent::foo();", "AST_NAME(parent)", "AST_NAME(parent)"},
-            {"<?php $x = static::foo();", "AST_NAME(static)", "AST_NAME(static)"},
+            {"<?php class A { function __call($n, $a) {} }", "lowered", "AST_METHOD(__call)"},
+            {"<?php function f(): bool { return true; }", "lowered", "AST_TYPE(bool)"},
+            {"<?php function f(Foo $x) {}", "lowered", "AST_NAME(type)"},
+            {"<?php $x = parent::foo();", "lowered", "AST_NAME(parent)"},
+            {"<?php $x = static::foo();", "lowered", "AST_NAME(static)"},
             {"<?php $o->$m();", "AST_METHOD_CALL(dynamic method)", "AST_METHOD_CALL(dynamic method)"},
             {"<?php echo $$x;", "AST_VAR(dynamic name)", "AST_VAR(dynamic name)"},
             {"<?php function f() { return $this; }", "AST_VAR($this outside class)", "AST_VAR($this outside class)"},
             {"<?php $y = function() { static $z; };", "AST_STATIC(in closure)", "AST_STATIC"},
             {"<?php echo __NAMESPACE__;", "AST_MAGIC_CONST(__NAMESPACE__)", "AST_MAGIC_CONST(__NAMESPACE__)"},
-            // Only the constants B1 lowers outside closures are declined "in closure"; __TRAIT__ is declined everywhere.
+            // Only the constants B1 lowers outside closures are declined "in closure"; the Truffle level declines __TRAIT__.
             {"<?php $f = function() { return __CLASS__; };", "AST_MAGIC_CONST(__CLASS__ in closure)", "AST_MAGIC_CONST(__CLASS__)"},
-            {"<?php $f = function() { return __TRAIT__; };", "AST_MAGIC_CONST(__TRAIT__)", "AST_MAGIC_CONST(__TRAIT__)"},
-            {"<?php $x = isset(A::$b);", "AST_STATIC_PROP(isset)", "AST_STATIC_PROP(isset)"},
+            {"<?php $f = function() { return __TRAIT__; };", "lowered", "AST_MAGIC_CONST(__TRAIT__)"},
+            {"<?php $x = isset(A::$b);", "lowered", "AST_STATIC_PROP(isset)"},
             {"<?php $b->c **= 2;", "AST_ASSIGN_OP(**=)", "AST_ASSIGN_OP(**= on AST_PROP)"},
             {"<?php $a = ['x' => 1, ...$b];", "AST_UNPACK", "AST_UNPACK"},
             {"<?php declare(ticks=1);", "AST_DECLARE(ticks)", "AST_DECLARE(ticks)"},
@@ -104,13 +106,17 @@ class W3CoverageTest {
         var plain = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
                 "<?php\necho match(1) { 1 => 2 };".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
         assertEquals("AST_MATCH@2", plain.getMessage());
-        // The first method in the interface's declaration order, in every JVM.
-        var iterator = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
-                "<?php class A implements Iterator {}".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
-        assertEquals("AST_CLASS@1 (implements signature): Iterator::current", iterator.getMessage());
-        var offsets = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
-                "<?php class A implements ArrayAccess {}".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
-        assertEquals("AST_CLASS@1 (implements signature): ArrayAccess::offsetExists", offsets.getMessage());
+        // W3-4a lowers a class implementing an internal interface; linking it names the missing methods in the
+        // interface's declaration order (php-src's), in every JVM.
+        for (String[] c : new String[][]{{"Iterator", "5", "Iterator::current, Iterator::next, Iterator::key"},
+                {"ArrayAccess", "4", "ArrayAccess::offsetExists, ArrayAccess::offsetGet, ArrayAccess::offsetSet"}}) {
+            var ctx = new B1RequestContext(new ByteArrayOutputStream(), false);
+            var fatal = assertThrows(pl.codeloom.php.ir.PhpCompileFatal.class, () -> ctx.runScript(B1Compiler.compileB1(
+                    PhpIrLowerer.lowerB1File("t.php", ("<?php class A implements " + c[0] + " {}").getBytes(StandardCharsets.UTF_8),
+                            name -> false, name -> false), ctx, 7500).entry()));
+            assertEquals("Class A contains " + c[1] + " abstract methods and must therefore be declared abstract or implement"
+                    + " the remaining methods (" + c[2] + ", ...)", fatal.getMessage());
+        }
     }
 
     @Test void loweredCallsAreTheOnesTheLowererHandlesItself() {
@@ -118,7 +124,9 @@ class W3CoverageTest {
         assertEquals("lowered", category(true, "<?php function f() { return func_get_args(); }"));
         assertEquals("AST_CALL(func_get_args)", category(true, "<?php function f() { return func_get_args(1); }"));
         assertEquals("lowered", category(true, "<?php call_user_func('f');"));
-        assertEquals("AST_CALL(call_user_func)", category(true, "<?php call_user_func('f', 1);"));
+        // W3-4a: call_user_func with arguments forwards them; an unpacked or named argument is still declined.
+        assertEquals("lowered", category(true, "<?php call_user_func('f', 1);"));
+        assertEquals("AST_CALL(call_user_func)", category(true, "<?php call_user_func('f', ...$a);"));
         // Not in the Truffle-level builtin list: only its own lowering accepts it.
         assertEquals("lowered", category(false, "<?php function f() {} call_user_func_array('f', []);"));
         for (String name : List.of("func_get_args", "call_user_func", "call_user_func_array"))
@@ -167,8 +175,8 @@ class W3CoverageTest {
         write(wp, "index.php", "<?php echo wp_helper(); echo strlen('x'); echo soundex('a');");
         write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return metaphone('a', 3); } function wp_other() { return acosh(1); }");
         write(wp, "wp-includes/ns.php", "<?php namespace Foo; function bar() { return metaphone('b', 2); } echo bar(); echo \\soundex('c'); echo Baz\\qux();");
-        write(wp, "wp-includes/class-a.php", "<?php class A extends B { function f() { return compact('x'); } }");
-        write(wp, "wp-includes/class-c.php", "<?php class C extends D {}");
+        write(wp, "wp-includes/class-a.php", "<?php enum A { case X; function f() { return compact('x'); } }");
+        write(wp, "wp-includes/class-c.php", "<?php enum C {}");
         write(wp, "wp-admin/broken.php", "<?php function (");
         write(wp, "wp-admin/fatal.php", "<?php function f() {} function F() {}");
         write(wp, "wp-content/plain.php", "<?php echo count([1]);");
@@ -185,7 +193,7 @@ class W3CoverageTest {
                 "| lowered and `compileB1` clean | 3 | 37.5% |",
                 "| lowered, compiled, no missing builtin call | 1 | 12.5% |",
                 "| `wp-includes/` | 4 | 1 | 3 | 0 | 0 | 0 |",
-                "| 1 | `AST_CLASS(extends)` | 2 | 66.7% | AST_CLASS@1 (extends) | `wp-includes/class-a.php` |",
+                "| 1 | `AST_CLASS(enum)` | 2 | 66.7% | AST_CLASS@1 (enum) | `wp-includes/class-a.php` |",
                 "| 2 | `AST_NAMESPACE` | 1 | 33.3% | AST_NAMESPACE@1 | `wp-includes/ns.php` |",
                 // Sorted by files, then call sites, then name. wp_helper and bar are declared by the corpus.
                 "| 1 | `metaphone()` | 2 | 2 | 1 |",
@@ -258,14 +266,14 @@ class W3CoverageTest {
         write(root, "cases/Zend/tests/a.php", "<?php require __DIR__ . '/a.inc'; echo helper(); echo soundex('x');");
         write(root, "cases/Zend/tests/a.inc", "<?php function helper() { return str_word_count('A'); }");
         write(root, "cases/Zend/tests/b.php", "<?php echo skipped_function();");
-        write(root, "cases/Zend/tests/c.php", "<?php class X extends Y {}");
+        write(root, "cases/Zend/tests/c.php", "<?php enum X {}");
         write(root, "cases/ext/standard/tests/d.php", "<?php echo metaphone('a', 2); echo helper();");
         String report = scan(dir.resolve("phpt.md"), "--phpt=" + root);
         for (String row : List.of(
                 "| manifest cases | 4 | |", "| skipped (SKIPIF) | 1 | |", "| ran on PHP | 3 | |", "| scanned (runnable) | 3 | |",
                 "| `lowerB1File` lowered | 2 | 66.7% |", "| `lowerB1File` unsupported | 1 | 33.3% |",
                 "| `Zend/tests` | 2 | 1 | 1 | 0 | 0 | 0 |", "| `ext/standard/tests` | 1 | 1 | 0 | 0 | 0 | 0 |",
-                "| 1 | `AST_CLASS(extends)` | 1 | 100.0% | AST_CLASS@1 (extends) | `Zend/tests/c.php` |",
+                "| 1 | `AST_CLASS(enum)` | 1 | 100.0% | AST_CLASS@1 (enum) | `Zend/tests/c.php` |",
                 // helper() is declared for a.php by its include, not for d.php; a.inc's own calls are not a case's.
                 "| 1 | `helper()` | 1 | 1 | 1 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);

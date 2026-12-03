@@ -9,9 +9,10 @@ final class B1CoroutineMethod extends B1Callable {
     private final int min, max;
 
     static B1RequestContext.ClassDef definition(String owner,String... names) {
-        var methods = new HashMap<String,B1Callable>();
+        HashMap<String,B1Callable> methods = new HashMap<>();
         for (String name : names) methods.put(name,new B1CoroutineMethod(owner,name));
-        return new B1RequestContext.ClassDef(owner,List.of(),methods);
+        java.util.Set<String> interfaces = owner.equals("Generator") ? java.util.Set.of("iterator") : java.util.Set.of();
+        return new B1RequestContext.ClassDef(owner,List.of(),methods,java.util.Map.of(),java.util.Map.of(),null,interfaces,false);
     }
     private B1CoroutineMethod(String owner,String method) {
         super(new boolean[0],new String[0]);
@@ -31,7 +32,7 @@ final class B1CoroutineMethod extends B1Callable {
         if (count < min || count > max) throw ctx.error("ArgumentCountError",owner + "::" + method
                 + "() expects " + (min == max ? "exactly " + min : "at most " + max) + " argument" + (max == 1 ? "" : "s")
                 + ", " + count + " given");
-        if (method.equals("throw") && !(arg instanceof B1Object o && B1Thrown.throwable(o.type)))
+        if (method.equals("throw") && !(arg instanceof B1Object o && B1Thrown.throwable(o)))
             throw ctx.error("TypeError",owner + "::throw(): Argument #1 ($exception) must be of type Throwable, " + ctx.argumentType(arg) + " given");
         if (self instanceof B1Generator gen) return gen.invoke(ctx,method,arg);
         if (method.equals("suspend")) return B1Fiber.suspend(ctx,arg);

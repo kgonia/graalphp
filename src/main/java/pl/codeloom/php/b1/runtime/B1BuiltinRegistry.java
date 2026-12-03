@@ -112,6 +112,7 @@ public final class B1BuiltinRegistry {
     private static Builder build() {
         Builder builder = new Builder();
         B1CoreBuiltins.register(builder);
+        B1ClassBuiltins.register(builder);
         B1StringBuiltins.register(builder);
         B1ArrayBuiltins.register(builder);
         B1MathBuiltins.register(builder);

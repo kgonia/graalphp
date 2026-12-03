@@ -1,0 +1,16 @@
+a-defined-later 42 c,a-defined-later
+bool(true)
+string(1) "p"
+array(3) {
+  ["p"]=>
+  string(15) "a-defined-later"
+  ["n"]=>
+  int(42)
+  ["q"]=>
+  array(2) {
+    [0]=>
+    string(1) "c"
+    [1]=>
+    string(15) "a-defined-later"
+  }
+}

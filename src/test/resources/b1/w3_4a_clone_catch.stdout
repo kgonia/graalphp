@@ -1,0 +1,54 @@
+cloning
+23 99 12
+bool(false)
+bool(false)
+bool(true)
+
+Deprecated: Creation of dynamic property Box::$dyn is deprecated in /fixtures/w3_4a_clone_catch.php on line 14
+cloning
+object(Box)#5 (5) {
+  ["inner"]=>
+  object(Inner)#6 (1) {
+    ["v"]=>
+    int(2)
+  }
+  ["list"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    [1]=>
+    int(2)
+  }
+  ["ref"]=>
+  int(9)
+  ["secret":"Box":private]=>
+  string(1) "s"
+  ["dyn"]=>
+  int(1)
+}
+Inner 2 gone
+after unset
+Call to private method NoClone::__clone() from global scope
+bool(true)
+clone(): Argument #1 ($object) must be of type object, int given
+Trying to clone an uncloneable object of class Exception
+A|Tag BErr
+A|Tag CErr
+Logic l
+other
+NULL
+int(1)
+Inner 1 gone
+f(): Argument #1 ($b) must be of type ?Box, Inner given, called in /fixtures/w3_4a_clone_catch.php on line 34
+Fluent2
+Inner 1 gone
+BadRet::r(): Return value must be of type BadRet, Fluent returned
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(false)
+end
+Inner 1 gone
+Inner 2 gone
+Inner 1 gone

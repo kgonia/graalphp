@@ -1,0 +1,4 @@
+
+Fatal error: Declaration of C::f(): string must be compatible with I::f(): int in /fixtures/w3_4a_fatal_iface_return.php on line 4
+Stack trace:
+#0 {main}

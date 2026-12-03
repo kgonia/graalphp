@@ -1,0 +1,57 @@
+package pl.codeloom.php.b1.runtime;
+
+/**
+ * zend_get_call_trampoline_func: a call of a method the class lacks (or the scope cannot call) that runs __call or
+ * __callStatic with the method's name and its arguments as an array. Arguments are borrowed (it consumes none).
+ */
+final class B1MagicCall extends B1Callable {
+    private final B1Callable handler;
+    private final String name;
+
+    B1MagicCall(B1Callable handler, String name, boolean isStatic) {
+        super(new boolean[0], new String[]{"arguments"});
+        this.handler = handler;
+        this.name = name;
+        this.isStatic = isStatic;
+        this.scope = handler.scope;
+        this.display = handler.display == null ? name : handler.display.substring(0, Math.max(0, handler.display.indexOf("::") + 2)) + name;
+        this.variadic = true;
+        this.usesCalled = handler.usesCalled;
+        this.strictTypes = handler.strictTypes;
+    }
+
+    /** Runs the handler with the arguments' array, which it owns and releases. */
+    private Object dispatch(B1RequestContext ctx, B1Object self, B1Array list) {
+        Throwable pending = null;
+        Object result = null;
+        try { result = handler.invoke2(ctx, self, B1Bytes.ofUtf8(name), list); }
+        catch (Throwable ex) { pending = ex; }
+        pending = B1Thrown.released(ctx, list, pending);
+        B1Thrown.propagate(pending);
+        return result;
+    }
+    @Override public Object invoke0(B1RequestContext ctx, B1Object self) { return dispatch(ctx, self, new B1Array(0)); }
+    @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) {
+        B1Array list = new B1Array(1);
+        list.append(ctx, a);
+        return dispatch(ctx, self, list);
+    }
+    @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) {
+        B1Array list = new B1Array(2);
+        list.append(ctx, a);
+        list.append(ctx, b);
+        return dispatch(ctx, self, list);
+    }
+    @Override public Object invoke3(B1RequestContext ctx, B1Object self, Object a, Object b, Object c) {
+        B1Array list = new B1Array(3);
+        list.append(ctx, a);
+        list.append(ctx, b);
+        list.append(ctx, c);
+        return dispatch(ctx, self, list);
+    }
+    @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
+        B1Array list = new B1Array(args.length);
+        for (Object arg : args) list.append(ctx, arg);
+        return dispatch(ctx, self, list);
+    }
+}

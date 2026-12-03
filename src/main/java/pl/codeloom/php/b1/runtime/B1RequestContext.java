@@ -33,6 +33,10 @@ public final class B1RequestContext {
     public long collectCycles() { return cycles.collect(this); }
 
     private Map<String,B1Ref> staticProperties = new LinkedHashMap<>();
+    /** Per declaring class (folded), its static properties whose default is a constant expression not evaluated
+     * yet: php-src evaluates them when it first updates the class's constants (zend_update_class_constants, on its
+     * first instantiation or static property access), not when it declares the class. */
+    private Map<String,List<String>> pendingStatics = new HashMap<>();
     private boolean abortDestructors;
     boolean destructorsAborted() { return abortDestructors; }
     private final LinkedHashSet<B1Object> destructibles = new LinkedHashSet<>();
@@ -157,9 +161,27 @@ public final class B1RequestContext {
 
     private String exceptionHandler;
 
-    public record Property(String type, boolean isStatic, boolean initialized, Object initial) {}
+    /**
+     * A declared property. owner: the folded name of the declaring class (null: the class itself, for the classes
+     * built without inheritance); visibility: 1 public, 2 protected, 4 private. An initial value of
+     * {@link B1Linkage.Deferred} is a constant expression the request evaluates.
+     */
+    public record Property(String type, boolean isStatic, boolean initialized, Object initial, String owner, int visibility) {
+        public Property(String type, boolean isStatic, boolean initialized, Object initial) {
+            this(type, isStatic, initialized, initial, null, 1);
+        }
+    }
+    /**
+     * A linked class. methods: every method callable on it (its own, its traits', the inherited ones), each
+     * B1Callable's scope its declaring class; props, visibility and properties describe the instance layout (sites)
+     * and the static properties by name; link: the inheritance facts (parent, flags, ancestors, constants, magic).
+     */
     public record ClassDef(String name, List<String> props, Map<String, B1Callable> methods, Map<String,Integer> visibility, Map<String,Property> properties, pl.codeloom.php.ir.IrSourceSpan declaration,
-                           Set<String> interfaces, boolean allowDynamicProperties, MethodSites sites) {
+                           Set<String> interfaces, boolean allowDynamicProperties, MethodSites sites, B1Linkage link) {
+        public ClassDef(String name, List<String> props, Map<String, B1Callable> methods, Map<String,Integer> visibility, Map<String,Property> properties, pl.codeloom.php.ir.IrSourceSpan declaration,
+                        Set<String> interfaces, boolean allowDynamicProperties, MethodSites sites) {
+            this(name, props, methods, visibility, properties, declaration, interfaces, allowDynamicProperties, sites, null);
+        }
         public ClassDef(String name, List<String> props, Map<String, B1Callable> methods, Map<String,Integer> visibility, Map<String,Property> properties, pl.codeloom.php.ir.IrSourceSpan declaration,
                         Set<String> interfaces, boolean allowDynamicProperties) {
             this(name, props, methods, visibility, properties, declaration, interfaces, allowDynamicProperties, null);
@@ -178,7 +200,20 @@ public final class B1RequestContext {
             properties = Map.copyOf(properties);
             interfaces = Set.copyOf(interfaces);
             if (sites == null) sites = new MethodSites(props, visibility, properties);
+            if (link == null) link = B1Linkage.plain(name, interfaces, methods);
         }
+        /** The folded name. */
+        public String lower() { return link.lower; }
+        public ClassDef parent() { return link.parent; }
+        Map<String, B1ClassDecl.Sig> signatures() { return link.signatures; }
+        /** instanceof: the class itself, a parent class or an implemented interface (folded name). */
+        public boolean isA(String lowerTarget) { return link.ancestors.contains(lowerTarget); }
+        public boolean isA(ClassDef other) { return this == other || link.ancestors.contains(other.link.lower); }
+        public boolean isInterface() { return (link.flags & B1Linkage.INTERFACE) != 0; }
+        public boolean isTrait() { return (link.flags & B1Linkage.TRAIT) != 0; }
+        public boolean isAbstract() { return (link.flags & B1Linkage.ABSTRACT) != 0; }
+        /** Whether the class has one of the B1Linkage.MAGIC_* hooks. */
+        boolean magic(int bits) { return (link.magic & bits) != 0; }
         /** A method by its folded name and process-wide symbol id. Only found methods are cached. */
         @HotPath
         B1Callable methodAt(B1RequestContext ctx, String lower, int symbol) {
@@ -189,26 +224,35 @@ public final class B1RequestContext {
             }
             return sites.link(methods, lower, symbol);
         }
-        boolean magicAccess() { return methods.containsKey("__get") || methods.containsKey("__isset"); }
+        boolean magicAccess() { return (link.magic & (B1Linkage.MAGIC_GET | B1Linkage.MAGIC_ISSET)) != 0; }
         @HotPath(lookup = true)
         B1Callable method(B1RequestContext ctx,String lower) { return methods.get(lower); }
     }
 
     public B1RequestContext(OutputStream output) { this(output,true); }
-    public B1RequestContext(OutputStream output,boolean displayErrors) {
-        this.displayErrors = displayErrors;
-        this.output = output;
-        var methods = new HashMap<String, B1Callable>();
+    /** The Throwable hierarchy (Exception, Error and SPL's), stdClass and the builtin interfaces. Built per request:
+     * a definition's method and property caches are keyed by the symbol ids of the request's registry. */
+    private static Map<String, ClassDef> builtinClasses() {
+        Map<String, B1Callable> methods = new HashMap<>();
         for (String method : List.of("__construct", "getMessage", "getLine", "getPrevious", "getFile", "getCode", "getTrace", "getTraceAsString", "__toString")) {
             methods.put(pl.codeloom.php.ir.AsciiCase.lower(method), new ExceptionMethod(method));
         }
-        for (String type : List.of("Exception", "Error", "TypeError", "ArgumentCountError", "ArithmeticError", "DivisionByZeroError", "ValueError", "ParseError", "CompileError", "FiberError", "ClosedGeneratorException", "JsonException",
-                "Random\\RandomError", "Random\\BrokenRandomEngineError")) {
-            classes.put(pl.codeloom.php.ir.AsciiCase.lower(type), new ClassDef(type,
-                    List.of("message", "file", "line", "code", "trace", "previous"), methods));
+        Map<String, ClassDef> shared = new HashMap<>();
+        for (String lower : B1Linkage.builtinThrowables()) {
+            if (lower.equals("mysqli_sql_exception")) continue;
+            String name = B1Linkage.BUILTIN_NAMES.get(lower);
+            shared.put(lower, new ClassDef(name, List.of("message", "file", "line", "code", "trace", "previous"), methods));
         }
-        classes.put("stdclass", new ClassDef("stdClass", List.of(), Map.of()));
-        classes.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
+        shared.put("stdclass", new ClassDef("stdClass", List.of(), Map.of()));
+        shared.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
+        for (ClassDef iface : B1Linkage.builtinInterfaces()) shared.put(iface.lower(), iface);
+        return Map.copyOf(shared);
+    }
+    public B1RequestContext(OutputStream output,boolean displayErrors) {
+        this.displayErrors = displayErrors;
+        this.output = output;
+        // the builtin classes and interfaces (their definitions hold no request state beyond symbol-keyed caches)
+        classes.putAll(builtinClasses());
         generatorClass = B1CoroutineMethod.definition("Generator","current","key","valid","rewind","next","send","throw","getreturn");
         classes.put("generator",generatorClass);
         classes.put("fiber",B1CoroutineMethod.definition("Fiber","__construct","start","resume","throw","getreturn","isstarted",
@@ -292,13 +336,14 @@ public final class B1RequestContext {
 
     /** A class definition by folded name, or null. */
     ClassDef classDefinition(String lower) { return findClass(this, lower); }
-    /** Whether the class (folded) implements the interface or is the class (B1 has no inheritance yet). */
+    /** Whether the class (folded) is the target class, extends it or implements it. */
     boolean classImplements(String lowerClass, String lowerTarget) {
         if (lowerClass.equals(lowerTarget)) return true;
-        if (B1Thrown.throwable(lowerClass)) return B1Thrown.subtype(lowerClass, lowerTarget);
         ClassDef def = findClass(this, lowerClass);
-        return def != null && def.interfaces().contains(lowerTarget);
+        return def != null && def.isA(lowerTarget);
     }
+    /** This request's class runtime (autoloaders, evaluated constants, late static binding). */
+    final B1ClassRuntime classRuntime = new B1ClassRuntime(this);
     /** The php-cli defaults (main.c's INI entries, php_cli.c's overrides) of the settings B1 answers ini_get for. */
     private static final Map<String, String> INI_DEFAULTS = iniDefaults();
     private static Map<String, String> iniDefaults() {
@@ -423,7 +468,7 @@ public final class B1RequestContext {
                 start = args.sliceStart((Long) offsetValue);
                 count = args.sliceLength(start, lengthValue == null ? Long.MAX_VALUE : (Long) lengthValue);
             }
-            if (value instanceof B1Bytes name) return function(this, name.symbolKey(), name.symbol(this)).callSlice(this, null, args, start, count);
+            if (value instanceof B1Bytes name && !scopedName(name)) return function(this, name.symbolKey(), name.symbol(this)).callSlice(this, null, args, start, count);
             if (value instanceof B1Closure closure) {
                 frame().nextClosure = closure;
                 return closure.body.callSlice(this, closure.self, args, start, count);
@@ -517,25 +562,60 @@ public final class B1RequestContext {
 
     boolean isCallable(Object value) {
         if (value instanceof B1Closure) return true;
-        if (value instanceof B1Bytes s) return functions.containsKey(s.symbolKey());
+        if (value instanceof B1Bytes s) {
+            String text = s.toString();
+            int separator = text.indexOf("::");
+            if (separator > 0) return staticCallableFromScope(text.substring(0, separator), text.substring(separator + 2));
+            return functions.containsKey(s.symbolKey());
+        }
         if (value instanceof String s) return functions.containsKey(folded(s));
         if (value instanceof B1Object obj) return obj.method(this,"__invoke") != null;
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object recv = pair.get(0L);
             if (recv instanceof B1Object obj) {
-                B1Callable fn = obj.method(this,name.symbolKey());
-                return fn != null && callableFromScope(fn);
+                String lowerName = name.symbolKey();
+                B1Callable fn = obj.method(this, lowerName);
+                if (fn != null && callableFromScope(fn)) return true;
+                String scope = scope();
+                if (scope != null && (fn == null || !scope.equals(fn.scope)) && !scope.equals(obj.type)) {
+                    ClassDef scopeDef = findClass(this, scope);
+                    if (scopeDef != null && obj.definition().isA(scopeDef)) {
+                        B1Callable own = scopeDef.method(this, lowerName);
+                        if (own != null && own.visibility == 4 && scope.equals(own.scope)) return true;
+                    }
+                }
+                return obj.method(this, "__call") != null;
             }
-            if (recv instanceof B1Bytes cls) {
-                B1Callable fn = method(cls.symbolKey(),name.symbolKey());
-                return fn != null && fn.isStatic && callableFromScope(fn);
-            }
+            if (recv instanceof B1Bytes cls) return staticCallableFromScope(cls.toString(), name.toString());
         }
         return false;
     }
+    private boolean staticCallableFromScope(String cls, String method) {
+        ClassDef def = classRuntime.lookup(cls, true);
+        if (def == null) return false;
+        String foldedMethod = folded(method);
+        B1Callable fn = def.method(this, foldedMethod);
+        if (fn != null) {
+            if (callableFromScope(fn)) return fn.isStatic;
+            return def.method(this, "__callstatic") != null;
+        }
+        if (def.link().abstracts.containsKey(foldedMethod)) return false;
+        return def.method(this, "__callstatic") != null;
+    }
+    /** A callable string naming a method ('Class::method'). */
+    static boolean scopedName(B1Bytes name) { return name.isScoped(); }
     public B1Callable callable(Object value) {
         if (value instanceof B1Object obj) return resolve(obj,"__invoke","__invoke");
         if (value instanceof B1Closure closure) return closure.body;
+        if (value instanceof B1Bytes name && scopedName(name)) {
+            int separator = name.toString().indexOf("::");
+            if (separator > 0) {
+                B1Callable fn = staticCallable(name.toString().substring(0, separator), name.toString().substring(separator + 2));
+                if (fn != null) return fn;
+                throw error("Error", "Value is not callable");
+            }
+            throw error("Error", "Value is not callable");
+        }
         if (value instanceof B1Bytes name) return function(this, name.symbolKey(), name.symbol(this));
         if (value instanceof String name) return function(this, folded(name));
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
@@ -544,10 +624,32 @@ public final class B1RequestContext {
             if (receiver instanceof B1Bytes cls) {
                 ClassDef def = classAt(cls.symbolKey(), cls.symbol(this));
                 B1Callable fn = def == null ? null : def.methodAt(this, name.symbolKey(), name.symbol(this));
-                if (fn != null && fn.isStatic) { visible(fn); return fn; }
+                if (fn != null && fn.isStatic && callableFromScope(fn)) return B1CalledCallable.of(fn, def);
+                fn = staticCallable(cls.toString(), name.toString());
+                if (fn != null) return fn;
             }
         }
         throw error("Error", "Value is not callable");
+    }
+    /** 'Class::method' or [Class, 'method'] of a static method (the class autoloads): zend_is_callable's errors. */
+    private B1Callable staticCallable(String cls, String method) {
+        ClassDef def = classRuntime.reference(cls, true);
+        String foldedMethod = folded(method);
+        B1Callable fn = def.method(this, foldedMethod);
+        if (fn == null) {
+            B1Linkage.Abstract abs = def.link().abstracts.get(foldedMethod);
+            if (abs != null) throw error("Error", "Cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()");
+            B1Callable magic = def.method(this, "__callstatic");
+            if (magic != null) return B1CalledCallable.of(new B1MagicCall(magic, method, true), def);
+            throw error("Error", "Call to undefined method " + def.name() + "::" + method + "()");
+        }
+        if (!callableFromScope(fn)) {
+            B1Callable magic = def.method(this, "__callstatic");
+            if (magic != null) return B1CalledCallable.of(new B1MagicCall(magic, method, true), def);
+            visible(fn);
+        }
+        if (!fn.isStatic) throw error("Error", "Non-static method " + fn.display + "() cannot be called statically");
+        return B1CalledCallable.of(fn, def);
     }
     public B1Object receiver(Object value) {
         if (value instanceof B1Closure closure) return closure.self;
@@ -583,9 +685,7 @@ public final class B1RequestContext {
             diagnostic("Deprecated","Automatic conversion of false to array is deprecated");
             return new B1Array(0);
         }
-        if (old instanceof B1Object obj && findClass(this,obj.type).interfaces().contains("arrayaccess"))
-            throw unsupported("ArrayAccess dimension writes");
-        if (old instanceof B1Object) throw error("Error","Cannot use object of type " + typeName(old) + " as array");
+        if (old instanceof B1Object || old instanceof B1Closure) throw error("Error","Cannot use object of type " + typeName(old) + " as array");
         if (old instanceof B1Bytes || old instanceof String) throw error("Error","[] operator not supported for strings");
         throw error("Error","Cannot use a scalar value as an array");
     }
@@ -628,10 +728,84 @@ public final class B1RequestContext {
             diagnostic("Warning","Uninitialized string offset " + offset);
             return B1Bytes.ofUtf8("");
         }
-        if (base instanceof B1Object obj && findClass(this,obj.type).interfaces().contains("arrayaccess"))
-            throw unsupported("ArrayAccess dimension reads");
+        if (base instanceof B1Object || base instanceof B1Closure) {
+            // zend_std_read_dimension: BP_VAR_IS asks offsetExists first
+            B1Object obj = arrayAccess(base);
+            return !quiet || offsetExists(obj, key) ? offsetGet(obj, key) : null;
+        }
         if (!quiet) diagnostic("Warning", "Trying to access array offset on " + typeName(base));
         return null;
+    }
+    /** ZEND_ISSET_ISEMPTY_DIM_OBJ for isset(): arrays check the table directly; ArrayAccess asks offsetExists. */
+    public boolean issetDim(Object base, Object key) {
+        if (base instanceof B1Array a) return issetArray(a, key);
+        return issetDimSlow(base, key);
+    }
+    private boolean issetArray(B1Array a, Object key) {
+        Object canonical = key instanceof Long ? key : key instanceof B1Bytes text ? text.arrayKey() : arrayKey(key);
+        Object v = a.getOrMissing(canonical);
+        return v != B1Array.MISSING && v != null;
+    }
+    private boolean issetDimSlow(Object base, Object key) {
+        if (base instanceof B1Object || base instanceof B1Closure) return offsetExists(arrayAccess(base), key);
+        return dimSlow(base, key, true) != null;
+    }
+
+    // ================================================================ ArrayAccess (zend_std_*_dimension)
+
+    /** The ArrayAccess object behind a dimension; any other object cannot be used as an array. */
+    B1Object arrayAccess(Object base) {
+        if (base instanceof B1Object obj && instanceOf(obj, "arrayaccess")) return obj;
+        throw error("Error", "Cannot use object of type " + typeName(base) + " as array");
+    }
+    /** Calls one ArrayAccess method with the object held for the call. Returns the owned result. */
+    private Object offsetCall(B1Object obj, String method, Object key, Object value, boolean withValue) {
+        B1Callable fn = obj.method(this, method);
+        B1Object.retain(obj);
+        Throwable pending = null;
+        Object result = null;
+        try { result = withValue ? fn.invoke2(this, obj, key, value) : fn.invoke1(this, obj, key); }
+        catch (Throwable ex) { pending = ex; }
+        try { B1Object.release(this, obj); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+        if (pending != null) {
+            try { B1Object.release(this, result); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+            B1Thrown.propagate(pending);
+        }
+        return result;
+    }
+    /** offsetGet's result, borrowed (the frame keeps it). */
+    Object offsetGet(B1Object obj, Object key) {
+        Object got = keep(offsetCall(obj, "offsetget", key, null, false));
+        return got instanceof B1Ref ref ? ref.get() : got;
+    }
+    boolean offsetExists(B1Object obj, Object key) {
+        Object result = offsetCall(obj, "offsetexists", key, null, false);
+        try { return truth(result instanceof B1Ref ref ? ref.get() : result); } finally { B1Object.release(this, result); }
+    }
+    void offsetSet(Object base, Object key, Object value) {
+        B1Object.release(this, offsetCall(arrayAccess(base), "offsetset", key, value, true));
+    }
+    void offsetUnset(Object base, Object key) {
+        B1Object.release(this, offsetCall(arrayAccess(base), "offsetunset", key, null, false));
+    }
+    /** FETCH_DIM_W/RW/UNSET of an ArrayAccess element: offsetGet's result in a temporary place, so a write
+     * through it changes nothing unless offsetGet returned a reference or an object. */
+    B1Ref offsetPlace(Object base, Object key) {
+        B1Object obj = arrayAccess(base);
+        Object got = offsetCall(obj, "offsetget", key, null, false);
+        if (got instanceof B1Ref ref) return keep(ref);
+        if (!(got instanceof B1Object)) diagnostic("Notice", "Indirect modification of overloaded element of "
+                + obj.definition().name() + " has no effect");
+        B1Ref temp = new B1Ref();
+        temp.adopt(got);
+        return keep(temp);
+    }
+    /** zend_binary_assign_op_obj_dim: offsetGet, the operator, offsetSet. The result is borrowed. */
+    Object offsetCompound(Object base, Object key, int opcode, Object value) {
+        B1Object obj = arrayAccess(base);
+        Object result = keep(arithmetic(opcode, offsetGet(obj, key), value));
+        offsetSet(obj, key, result);
+        return result;
     }
     Long stringOffset(Object key,boolean quiet) {
         if (key instanceof Long index) return index;
@@ -752,8 +926,32 @@ public final class B1RequestContext {
         };
     }
 
+    /** zend_std_compare_objects: against a non-object the object casts to its type (a failed cast is greater);
+     * objects of one class compare their properties in order; other pairs are uncomparable (1). */
+    private int compareObjects(Object a, Object b) {
+        boolean lhs = a instanceof B1Object || a instanceof B1Closure;
+        Object object = lhs ? a : b, value = lhs ? b : a;
+        if (!(value instanceof B1Object || value instanceof B1Closure)) {
+            Object casted;
+            if (value instanceof Boolean) casted = Boolean.TRUE;
+            else if (value instanceof B1Bytes || value instanceof String) {
+                if (!(object instanceof B1Object obj) || obj.method(this, "__tostring") == null) return lhs ? 1 : -1;
+                casted = B1Bytes.of(stringBytes(object));
+            } else if (value instanceof Long || value instanceof Double) {
+                diagnostic("Notice", "Object of class " + typeName(object) + " could not be converted to "
+                        + (value instanceof Long ? "int" : "float"));
+                casted = value instanceof Long ? (Object) 1L : (Object) 1.0;
+            } else return lhs ? 1 : -1;
+            return lhs ? order(casted, value) : order(value, casted);
+        }
+        if (a == b) return 0;
+        if (!(a instanceof B1Object x) || !(b instanceof B1Object y) || x.definition() != y.definition()) return 1;
+        return x.compareMembers(this, y);
+    }
+
     int order(Object a, Object b) {
         if (a == b && !(a instanceof Double d && d.isNaN())) return 0;
+        if (a instanceof B1Object || b instanceof B1Object || a instanceof B1Closure || b instanceof B1Closure) return compareObjects(a, b);
         if (a instanceof Boolean || b instanceof Boolean) return Boolean.compare(truth(a),truth(b));
         if (a == null || b == null) {
             Object other = a == null ? b : a;
@@ -785,37 +983,168 @@ public final class B1RequestContext {
         return Arrays.compareUnsigned(stringBytes(a),stringBytes(b));
     }
 
+    /** instanceof against a class name, or "self", "parent", "static" (never autoloads: an unknown class matches nothing). */
     public boolean instanceOf(Object value, String lower) {
         if (value instanceof B1Closure) return lower.equals("closure");
         if (!(value instanceof B1Object obj)) return false;
         if (obj.type.equals(lower)) return true;
-        if (B1Thrown.throwable(obj.type)) return B1Thrown.subtype(obj.type,lower) || lower.equals("stringable");
         if (obj instanceof B1Generator) return lower.equals("iterator") || lower.equals("traversable");
-        ClassDef def = findClass(this,obj.type);
-        return def != null && def.interfaces().contains(lower);
+        if (lower.equals("self") || lower.equals("parent") || lower.equals("static"))
+            return obj.definition().isA(classRuntime.reference(lower, false));
+        return obj.definition().isA(lower);
+    }
+    /** $value instanceof $class: the class an object or a name string. */
+    public boolean instanceOfDynamic(Object value, Object cls) {
+        if (cls instanceof B1Object target) return value instanceof B1Object obj && obj.definition().isA(target.definition());
+        if (cls instanceof B1Closure) return value instanceof B1Closure;
+        if (!(cls instanceof B1Bytes || cls instanceof String)) throw error("Error", "Class name must be a valid object or a string");
+        ClassDef def = classRuntime.lookup(cls.toString(), false);
+        if (def == null) return false;
+        if (value instanceof B1Closure) return def.lower().equals("closure");
+        return value instanceof B1Object obj && obj.definition().isA(def);
     }
 
-    /** A static call: Class::method() or self::method(). */
+    /** Class::NAME, Class::class (cls a name, or self, parent, static) and get_called_class(), get_class(),
+     * get_parent_class() without arguments ("#called", "#scope", "#parent"). Borrowed. */
+    public Object classConstant(String cls, String name) {
+        switch (name) {
+            case "#called": {
+                ClassDef called = classRuntime.calledOrNull();
+                if (called == null) {
+                    diagnostic("Warning", "get_called_class() called from outside a class");
+                    return Boolean.FALSE;
+                }
+                return B1Bytes.ofUtf8(called.name());
+            }
+            case "#getclass":
+                diagnostic("Deprecated", "Calling get_class() without arguments is deprecated");
+            case "#scope": {
+                String scope = scope();
+                if (scope == null) throw error("Error", "get_class() without arguments must be called from within a class");
+                return B1Bytes.ofUtf8(findClass(this, scope).name());
+            }
+            case "#getparent":
+                diagnostic("Deprecated", "Calling get_parent_class() without arguments is deprecated");
+            case "#parent": {
+                String scope = scope();
+                ClassDef parent = scope == null ? null : findClass(this, scope).parent();
+                return parent == null ? Boolean.FALSE : B1Bytes.ofUtf8(parent.name());
+            }
+            default: break;
+        }
+        if (name.equals("class")) return B1Bytes.ofUtf8(className(cls));
+        return classRuntime.constant(classRuntime.reference(cls, true), name);
+    }
+    /** ZEND_FETCH_CLASS_NAME: Class::class, self::class, parent::class, static::class (no autoloading). */
+    private String className(String cls) {
+        switch (cls) {
+            case "self", "parent" -> {
+                String scope = scope();
+                if (scope == null) throw error("Error", "Cannot use \"" + cls + "\" in the global scope");
+                ClassDef def = findClass(this, scope);
+                if (cls.equals("self")) return def.name();
+                if (def.parent() == null) throw error("Error", "Cannot use \"parent\" when current class scope has no parent");
+                return def.parent().name();
+            }
+            case "static" -> {
+                ClassDef called = classRuntime.calledOrNull();
+                if (called == null) throw error("Error", "Cannot use \"static\" in the global scope");
+                return called.name();
+            }
+            default -> { return classRuntime.reference(cls, true).name(); }
+        }
+    }
+    /** $obj::NAME and $obj::class (a name string names the class for a constant). */
+    public Object objectClassConstant(Object value, String name) {
+        if (value instanceof B1Object obj) {
+            if (name.equals("class")) return B1Bytes.ofUtf8(obj.definition().name());
+            return classRuntime.constant(obj.definition(), name);
+        }
+        if (name.equals("class")) throw error("TypeError", "Cannot use \"::class\" on " + typeName(value));
+        if (value instanceof B1Bytes || value instanceof String) return classConstant(value.toString(), name);
+        throw error("Error", "Cannot fetch a constant from a value of type " + typeName(value));
+    }
+
+    /** A static call: Class::method(), self::, parent::, static:: (with __callStatic, or __call with a compatible
+     * $this, for a method the scope cannot call or the class lacks). */
     public B1Callable staticMethod(String lowerClass, String lowerMethod, String cls, String method) {
-        ClassDef def = findClass(this,lowerClass);
-        if (def == null) throw error("Error","Class \"" + cls + "\" not found");
+        return staticMethodOf(classRuntime.reference(cls, true), lowerMethod, method, null);
+    }
+    public B1Callable staticMethod(String lowerClass, String lowerMethod, String cls, String method, B1Object self) {
+        return staticMethodOf(classRuntime.reference(cls, true), lowerMethod, method, self);
+    }
+    private B1Callable staticMethodOf(ClassDef def, String lowerMethod, String method, B1Object self) {
         B1Callable fn = def.method(this,lowerMethod);
+        if (fn != null && (fn.visibility == 1 || callableFromScope(fn))) return fn;
+        if (fn == null) {
+            B1Linkage.Abstract abs = def.link().abstracts.get(lowerMethod);
+            if (abs != null) throw error("Error", "Cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()");
+        }
+        B1Callable fallback = staticFallback(def, method, self);
+        if (fallback != null) return fallback;
         if (fn == null) throw error("Error","Call to undefined method " + def.name() + "::" + method + "()");
         visible(fn);
         return fn;
     }
+    /** get_static_method_fallback: __call when $this is an instance of the class, else __callStatic. */
+    private B1Callable staticFallback(ClassDef def, String method, B1Object self) {
+        B1Callable call = def.method(this, "__call");
+        if (call != null && self != null && self.definition().isA(def))
+            return new B1MagicCall(call, method, false);
+        B1Callable callStatic = def.method(this, "__callstatic");
+        return callStatic == null ? null : new B1MagicCall(callStatic, method, true);
+    }
+    /** $class::method(): the class an object (its class) or a name string. */
+    public B1Callable dynamicStaticMethod(Object cls, String lowerMethod, String method, B1Object self) {
+        return staticMethodOf(dynamicClass(cls), lowerMethod, method, self);
+    }
+    private ClassDef dynamicClass(Object cls) {
+        if (cls instanceof B1Object obj) return obj.definition();
+        if (cls instanceof B1Bytes || cls instanceof String) return classRuntime.reference(cls.toString(), true);
+        throw error("Error", "Class name must be a valid object or a string");
+    }
     /** A non-static method called statically keeps a compatible $this; PHP 8 rejects every other case. */
     public B1Object staticReceiver(B1Callable fn, B1Object self) {
         if (fn.isStatic) return null;
-        if (self != null && self.type.equals(fn.scope)) return self;
+        if (self != null && (fn.scope == null || self.definition().isA(fn.scope))) return self;
         throw error("Error","Non-static method " + fn.display + "() cannot be called statically");
     }
+    /** ZEND_INIT_STATIC_METHOD_CALL's object: $this when the method is not static and $this is an instance of the
+     * class the call names. */
+    public B1Object staticReceiver(B1Callable fn, B1Object self, String cls) {
+        if (fn.isStatic) return null;
+        if (self != null && self.definition().isA(classRuntime.reference(cls, false))) return self;
+        throw error("Error","Non-static method " + fn.display + "() cannot be called statically");
+    }
+    public B1Object dynamicStaticReceiver(B1Callable fn, B1Object self, Object cls) {
+        if (fn.isStatic) return null;
+        if (self != null && self.definition().isA(dynamicClass(cls))) return self;
+        throw error("Error","Non-static method " + fn.display + "() cannot be called statically");
+    }
+    /** Before a static call's invocation: the callee's called class (late static binding). */
+    public void prepareStatic(B1Callable fn, String cls, B1Object receiver, B1Object self) {
+        if (fn.usesCalled) classRuntime.prepare(fn, classRuntime.reference(cls, false), cls, receiver, self);
+    }
+    public void prepareDynamicStatic(B1Callable fn, Object cls, B1Object receiver) {
+        if (fn.usesCalled) classRuntime.prepare(fn, dynamicClass(cls), "", receiver, null);
+    }
+    /** The prologue of a function that reads its called class (static::, new static, get_called_class()). */
+    public void takeCalled(B1Frame frame, B1Object self) { classRuntime.takeCalled(frame, self); }
+    /** The running call's called class, or null outside a class. */
+    ClassDef calledClassOrNull() { return classRuntime.calledOrNull(); }
+
     private void visible(B1Callable fn) {
         if (callableFromScope(fn)) return;
         throw error("Error","Call to " + (fn.visibility == 2 ? "protected" : "private") + " method " + fn.display + "() from " + scopeName());
     }
-    /** Without inheritance a protected method is callable from its own class only, like a private one. */
-    private boolean callableFromScope(B1Callable fn) { return fn.visibility == 1 || fn.scope.equals(scope()); }
+    /** zend_check_protected: a protected method is callable from its prototype root's hierarchy, a private one from its class. */
+    private boolean callableFromScope(B1Callable fn) {
+        if (fn.visibility == 1) return true;
+        String scope = scope();
+        if (scope == null || fn.scope == null) return false;
+        if (fn.scope.equals(scope)) return true;
+        return fn.visibility == 2 && classRuntime.visibleFrom(2, fn.root(), scope);
+    }
     private String scopeName() { return scope() == null ? "global scope" : "scope " + findClass(this,scope()).name(); }
 
     public Object subtract(Object left, Object right) {
@@ -963,8 +1292,19 @@ public final class B1RequestContext {
         constants.put(name, stored);
         return true;
     }
-    /** defined(): a lookup strips one leading backslash, as zend_get_constant_ex does. */
+    /** defined(): supports Class::CONST (with autoloading and visibility) and global constants. */
     boolean defined(String name) {
+        int separator = name.indexOf("::");
+        if (separator >= 0) {
+            String cls = name.substring(0, separator), constant = name.substring(separator + 2);
+            if (constant.equals("class") || constant.startsWith("#")) return false;
+            String folded = pl.codeloom.php.ir.AsciiCase.lower(cls);
+            ClassDef def = folded.equals("self") || folded.equals("parent") || folded.equals("static")
+                    ? classRuntime.reference(folded, false) : classRuntime.lookup(cls, true);
+            if (def == null) return false;
+            B1Linkage.ConstDef c = def.link().constants.get(constant);
+            return c != null && (c.visibility() == 1 || classRuntime.visibleFrom(c.visibility(), c.owner(), scope()));
+        }
         if (name.startsWith("\\")) name = name.substring(1);
         if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
                 || pl.codeloom.php.core.CoreConstants.value(name) != null) return true;
@@ -973,6 +1313,7 @@ public final class B1RequestContext {
     }
     /** (array) and (float) casts. The result is owned by the caller. */
     public Object convert(Object value, String type) {
+        if (type.equals("object")) return toObject(value);
         if (type.equals("float")) {
             if (value instanceof Double || value == null) return value == null ? 0.0 : value;
             if (value instanceof Long n) return n.doubleValue();
@@ -987,7 +1328,8 @@ public final class B1RequestContext {
         }
         if (value instanceof B1Array array) { array.retain(); return array; }
         if (value == null) return new B1Array(0);
-        if (value instanceof B1Object || value instanceof B1Closure) throw unsupported("(array) casts of objects");
+        if (value instanceof B1Object obj) return objectToArray(obj);
+        if (value instanceof B1Closure) throw unsupported("(array) casts of closures");
         return new B1Array(1).append(this,value);
     }
     /** A constant this request defined. PHP's own constants are resolved when lowering, or not at all. */
@@ -1007,7 +1349,16 @@ public final class B1RequestContext {
     }
     /** constant(): a user constant, a predefined one, or the Error PHP throws for an undefined name. */
     Object constantByName(String name) {
-        if (name.contains("::")) throw unsupported("constant() of a class constant");
+        int separator = name.indexOf("::");
+        if (separator >= 0) {
+            // zend_get_class_constant_ex: the class (self, parent, static too) autoloads; visibility from the scope
+            String cls = name.substring(0, separator), constant = name.substring(separator + 2);
+            String folded = pl.codeloom.php.ir.AsciiCase.lower(cls);
+            if (folded.equals("self") || folded.equals("parent") || folded.equals("static")) cls = folded;
+            if (constant.equals("class") || constant.startsWith("#"))
+                throw error("Error", "Undefined constant " + classRuntime.reference(cls, true).name() + "::" + constant);
+            return B1Object.retain(classConstant(cls, constant));
+        }
         String lookup = name.startsWith("\\") ? name.substring(1) : name;
         Object value = constants.get(lookup);
         if (value != null || constants.containsKey(lookup)) return B1Object.retain(value);
@@ -1038,10 +1389,35 @@ public final class B1RequestContext {
         if (ownSymbols == null) ownSymbols = new pl.codeloom.php.b1.B1Symbols();
         return ownSymbols;
     }
+    /** Binds this request to the symbol registry a linked unit was emitted with, or rejects a mismatch. */
+    public void useSymbols(pl.codeloom.php.b1.B1Symbols symbols) {
+        if (symbols == null) return;
+        if (code != null) {
+            if (code.symbols() != symbols) throw new IllegalStateException("code linked with a different symbol registry");
+            return;
+        }
+        if (ownSymbols == null) { ownSymbols = symbols; return; }
+        if (ownSymbols != symbols) throw new IllegalStateException("code linked with a different symbol registry");
+    }
     public pl.codeloom.php.b1.B1CodeCache codeCache() { return code; }
     public boolean markIncluded(String realPath) { return included.add(realPath); }
+    /** A script run under a logical name (B1Main's "/fixtures/x.php" for the real file): include paths in its
+     * logical directory name the real one. */
+    private String logicalDirectory, realDirectory;
+    public void mapScriptDirectory(String logical, String real) { logicalDirectory = logical; realDirectory = real; }
+    /** An include path with the logical script directory replaced by the real one. */
+    public String realIncludePath(String path) {
+        if (logicalDirectory == null || !path.startsWith(logicalDirectory + "/")) return path;
+        return realDirectory + path.substring(logicalDirectory.length());
+    }
     public boolean wasIncluded(String realPath) { return included.contains(realPath); }
-    public boolean atTopLevel() { return frame() != null && current.isTop(); }
+    /** Global scope: every frame up the chain is a file top level (a class file an autoloader included is not). */
+    public boolean atTopLevel() {
+        B1Frame top = frame();
+        if (top == null) return false;
+        for (B1Frame f = top; f != null; f = f.caller) if (!f.isTop()) return false;
+        return true;
+    }
     public Object include(Object path, int kind, int budget) {
         return pl.codeloom.php.b1.B1Compiler.include(this, string(path), kind,
                 new pl.codeloom.php.ir.IrSourceSpan(frame().file, current.line), budget);
@@ -1091,7 +1467,7 @@ public final class B1RequestContext {
             String owner = self.type.equals("exception") ? "Exception" : "Error";
             if (name.equals("__construct")) {
                 if (count > 3) throw ctx.error("ArgumentCountError",owner + "::__construct() expects at most 3 arguments, " + count + " given");
-                if (previous != null && !(previous instanceof B1Object obj && B1Thrown.throwable(obj.type)))
+                if (previous != null && !(previous instanceof B1Object obj && B1Thrown.throwable(obj)))
                     throw ctx.error("TypeError",owner + "::__construct(): Argument #3 ($previous) must be of type ?Throwable, "
                             + ctx.typeName(previous) + " given");
                 self.write(ctx,"message",message == null || message == OMITTED ? "" : ctx.string(message));
@@ -1110,15 +1486,61 @@ public final class B1RequestContext {
     public boolean hasFunction(String lower) { return functions.containsKey(lower); }
     public boolean hasClass(String lower) { return classes.containsKey(lower); }
     public void declareClass(B1Callable entry, int id, String lowerName) {
-        ClassDef cls = entry.statementClasses.get(id);
-        ClassDef previous = classes.putIfAbsent(lowerName, cls);
-        if (previous != null) throw redeclared("class " + cls.name(), previous.declaration(), cls.declaration());
-        initializeStatics(lowerName,cls);
+        declare(entry.statementClasses.get(id));
+    }
+    /**
+     * ZEND_DECLARE_CLASS (and early binding at install): links the declaration against this request's classes,
+     * autoloading its parent, interfaces and traits, binds it and declares its own static properties.
+     */
+    ClassDef declare(B1ClassDecl decl) {
+        ClassDef previous = classes.get(decl.lower);
+        if (previous != null) throw redeclaredClass(decl, previous);
+        // zend_do_link_class's order: the parent, the traits, then the interfaces
+        ClassDef parent = decl.parent == null ? null : dependency(decl.parent, "Class");
+        List<ClassDef> traits = new ArrayList<>();
+        for (pl.codeloom.php.ir.IrUnit.TraitUse use : decl.traits)
+            for (String trait : use.traits()) {
+                ClassDef t = dependency(trait, "Trait");
+                if (!traits.contains(t)) traits.add(t);
+            }
+        List<ClassDef> ifaces = new ArrayList<>();
+        for (String iface : decl.interfaces) ifaces.add(dependency(iface, "Interface"));
+        ClassDef def = decl.linked(this, parent, ifaces, traits);
+        previous = classes.putIfAbsent(decl.lower, def);
+        if (previous != null) throw redeclaredClass(decl, previous);
+        initializeStatics(staticProperties, pendingStatics, decl.lower, def);
+        for (B1Linkage.Diagnostic d : def.link().diagnostics) diagnosticAt(d.level(), d.message(), d.at());
+        return def;
+    }
+    private ClassDef dependency(String name, String kind) {
+        ClassDef def = classRuntime.lookup(name, true);
+        if (def == null) throw error("Error", kind + " \"" + (name.startsWith("\\") ? name.substring(1) : name) + "\" not found");
+        return def;
+    }
+    private pl.codeloom.php.ir.PhpCompileFatal redeclaredClass(B1ClassDecl decl, ClassDef previous) {
+        // zend_class_redeclaration_error: the class already declared names the kind; a user one also its location
+        return redeclared((previous.isInterface() ? "interface " : previous.isTrait() ? "trait " : "class ") + previous.name(),
+                previous.declaration(), decl.at);
+    }
+    /** A diagnostic at a declaration's location (a linking deprecation). */
+    void diagnosticAt(String level, String message, pl.codeloom.php.ir.IrSourceSpan at) {
+        builtins.lastErrorLevel = level;
+        builtins.lastErrorMessage = message;
+        builtins.lastErrorFile = at.file();
+        builtins.lastErrorLine = at.line();
+        if (!displayErrors || (builtins.errorReporting & ErrorLevels.ofLabel(level)) == 0) return;
+        echo("\n" + level + ": " + message + " in " + at.file() + " on line " + at.line() + "\n");
     }
 
     /** Publish a fully linked unit to this request. PHP symbol keys have already been ASCII-folded. */
     public void install(String path, B1Callable entry, Map<String, B1Callable> declarations,
-                        Map<String, ClassDef> types) {
+                        List<B1ClassDecl> types) {
+        install(path, entry, declarations, types, List.of());
+    }
+    /** Publish a fully linked unit and replay its compile-time diagnostics. */
+    public void install(String path, B1Callable entry, Map<String, B1Callable> declarations,
+                        List<B1ClassDecl> types, List<pl.codeloom.php.ir.IrUnit.Diagnostic> diagnostics) {
+        for (pl.codeloom.php.ir.IrUnit.Diagnostic d : diagnostics) diagnosticAt(d.level(), d.message(), d.at());
         for (String key : declarations.keySet()) {
             if (functions.containsKey(key)) {
                 B1Callable old = functions.get(key), next = declarations.get(key);
@@ -1127,10 +1549,16 @@ public final class B1RequestContext {
                         new pl.codeloom.php.ir.IrSourceSpan(path,next.declaredLine));
             }
         }
-        classes.putAll(types);
-        types.forEach(this::initializeStatics);
+        for (B1ClassDecl type : types) declare(type);
         functions.putAll(declarations);
         files.put(path, entry);
+    }
+    /** A fatal error linking a class (the inheritance, interface and trait checks php-src reports as compile errors). */
+    pl.codeloom.php.ir.PhpCompileFatal linkFatal(String message,pl.codeloom.php.ir.IrSourceSpan at) {
+        B1Array trace = B1Exception.trace(this,frame());
+        try {
+            return new pl.codeloom.php.ir.PhpCompileFatal(message,at,B1Exception.traceString(this,trace));
+        } finally { trace.release(this); }
     }
     private pl.codeloom.php.ir.PhpCompileFatal redeclared(String name,pl.codeloom.php.ir.IrSourceSpan previous,
                                                            pl.codeloom.php.ir.IrSourceSpan at) {
@@ -1229,20 +1657,45 @@ public final class B1RequestContext {
             slotTable = next;
             return slot;
         }
+        /** Per slot: the declaring class (folded, interned; null for a class built without one, which then is
+         * the object's own class) and its name as declared, and the class that first declared the property
+         * (protected access checks compatibility with it). */
+        final String[] owners, ownerNames, roots;
+        /** Per slot: 1 for a public property any scope reaches through its name directly; otherwise its
+         * visibility, with 8 added when a parent's private property of the same name exists (ZEND_ACC_CHANGED):
+         * those take {@link B1Object}'s scope-aware lookup. */
+        final int[] access;
         MethodSites(List<String> props, Map<String,Integer> visibilities, Map<String,Property> properties) {
             this(props, visibilities, properties, java.util.function.UnaryOperator.identity());
         }
         /** A layout whose property-name keys come from {@code intern} (the compiler's literal strings). */
         public MethodSites(List<String> props, Map<String,Integer> visibilities, Map<String,Property> properties,
                            java.util.function.UnaryOperator<B1Bytes> intern) {
-            int n = props.size();
+            this(slots(props, visibilities, properties), intern);
+        }
+        private static List<B1Linkage.Slot> slots(List<String> props, Map<String,Integer> visibilities,
+                                                  Map<String,Property> properties) {
+            List<B1Linkage.Slot> slots = new ArrayList<>(props.size());
+            for (String name : props) slots.add(new B1Linkage.Slot(name, visibilities.getOrDefault(name, 1), null, null,
+                    null, properties.get(name), false));
+            return slots;
+        }
+        /** A layout of explicit slots (B1Linkage builds an inheriting class's): a name reaches its last slot. */
+        public MethodSites(List<B1Linkage.Slot> slots, java.util.function.UnaryOperator<B1Bytes> intern) {
+            int n = slots.size();
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
+            owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];
             for (int i = 0; i < n; i++) {
-                String name = props.get(i).intern();
+                B1Linkage.Slot slot = slots.get(i);
+                String name = slot.name().intern();
                 names[i] = name;
                 keys[i] = intern.apply(B1Bytes.ofUtf8(name));
-                declarations[i] = properties.get(name);
-                visibility[i] = visibilities.getOrDefault(name, 1);
+                declarations[i] = slot.declaration();
+                visibility[i] = slot.visibility();
+                owners[i] = slot.owner() == null ? null : slot.owner().intern();
+                ownerNames[i] = slot.ownerName();
+                roots[i] = slot.root() == null ? owners[i] : slot.root().intern();
+                access[i] = slot.visibility() | (slot.changed() ? 8 : 0);
                 index.put(name, i);
             }
             distinctNames = index.size() == n;
@@ -1276,18 +1729,34 @@ public final class B1RequestContext {
         }
     }
     public B1Callable resolve(B1Object recv, String lowerName, String name, int symbol) {
-        var target = recv.definition().methodAt(this, lowerName, symbol);
-        if (target == null) throw recv.undefinedMethod(this, name);
-        if (target.visibility != 1) visible(target);
+        B1Callable target = recv.definition().methodAt(this, lowerName, symbol);
+        if (target == null || target.access != 1) return methodAccess(recv, target, lowerName, name);
         return target;
     }
     public B1Callable resolve(B1Object recv, String lowerName, String name) {
-        var target = recv.method(this,lowerName);
-        if (target == null) throw recv.undefinedMethod(this, name);
-        if (target.visibility != 1) visible(target);
+        B1Callable target = recv.method(this,lowerName);
+        if (target == null || target.access != 1) return methodAccess(recv, target, lowerName, name);
         return target;
     }
-    /** zend_std_get_constructor: a non-public constructor is callable from its own class only. */
+    /** zend_std_get_method's slow path: the scope's own private method of that name (a parent's, which the class
+     * redeclared), the method when the scope may call it, else __call, else the error. */
+    private B1Callable methodAccess(B1Object recv, B1Callable target, String lowerName, String name) {
+        String scope = scope();
+        if (scope != null && (target == null || !scope.equals(target.scope)) && !scope.equals(recv.type)) {
+            ClassDef scopeDef = findClass(this, scope);
+            if (scopeDef != null && recv.definition().isA(scopeDef)) {
+                B1Callable own = scopeDef.method(this, lowerName);
+                if (own != null && own.visibility == 4 && scope.equals(own.scope)) return own;
+            }
+        }
+        if (target != null && callableFromScope(target)) return target;
+        B1Callable call = recv.method(this, "__call");
+        if (call != null) return new B1MagicCall(call, name, false);
+        if (target == null) throw recv.undefinedMethod(this, name);
+        visible(target);
+        return target;
+    }
+    /** zend_std_get_constructor: a non-public constructor is callable from its class (protected: its hierarchy). */
     public B1Callable constructor(B1Object recv) {
         B1Callable ctor = recv.method(this,"__construct");
         if (ctor != null && !callableFromScope(ctor))
@@ -1295,18 +1764,28 @@ public final class B1RequestContext {
         return ctor;
     }
 
+    /** new Class (lower its folded name, or self, parent, static): the class autoloads; an abstract class, an
+     * interface or a trait cannot be instantiated. */
     public B1Object allocate(String lower, String name) {
-        var cls = findClass(this, lower);
+        ClassDef cls = lower.equals("self") || lower.equals("parent") || lower.equals("static")
+                ? classRuntime.reference(lower, false) : findClass(this, lower);
+        if (cls == null) cls = classRuntime.lookup(name, true);
         if (cls == null) throw error("Error", "Class \"" + name + "\" not found");
+        lower = cls.lower();
+        int flags = cls.link().flags;
+        if ((flags & (B1Linkage.ABSTRACT | B1Linkage.INTERFACE | B1Linkage.TRAIT)) != 0)
+            throw error("Error", "Cannot instantiate " + ((flags & B1Linkage.INTERFACE) != 0 ? "interface "
+                    : (flags & B1Linkage.TRAIT) != 0 ? "trait " : "abstract class ") + cls.name());
+        updateStatics(cls);
         if (lower.equals("fiber")) return track(new B1Fiber(this,cls));
         if (lower.equals("generator")) throw error("Error","The \"Generator\" class is reserved for internal use and cannot be manually instantiated");
         var obj = new B1Object(this,acquireObjectId(), lower, cls);
         if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
-        if (B1Thrown.throwable(lower)) {
+        if (cls.link().throwable) {
             B1Frame at = frame();
             obj.write(this, "line", at == null ? 0L : (long) at.line);
             obj.write(this, "file", at == null ? "" : at.file);
-            obj.write(this, "code", 0L);
+            if (obj.read("code") == null) obj.write(this, "code", 0L);
             B1Array trace = B1Exception.trace(this,at);
             obj.write(this, "trace",trace);
             B1Object.release(this,trace);
@@ -1396,29 +1875,71 @@ public final class B1RequestContext {
     }
     public B1Ref findGlobal(String name) { return globals.get(name); }
 
-    private void initializeStatics(String owner,ClassDef cls) {
-        initializeStatics(staticProperties,owner,cls);
-    }
-
-    private void initializeStatics(Map<String,B1Ref> slots,String owner,ClassDef cls) {
+    /** Declares the class's own static properties (an inherited one is its declaring class's slot, shared); a
+     * constant-expression default waits in pending for {@link #updateStatics}. */
+    private void initializeStatics(Map<String,B1Ref> slots,Map<String,List<String>> pending,String owner,ClassDef cls) {
         cls.properties().forEach((name,p) -> {
-            if (p.isStatic()) {
+            if (p.isStatic() && (p.owner() == null || p.owner().equals(owner))) {
                 String key = owner + "::$" + name;
                 B1Ref slot = slots.computeIfAbsent(key,k -> new B1Ref());
-                slot.declare(this,cls.name(),name,p);
+                if (p.initialized() && p.initial() instanceof B1Linkage.Deferred) {
+                    slot.declareType(cls.name(),name,p);
+                    pending.computeIfAbsent(owner,k -> new ArrayList<>()).add(name);
+                } else slot.declare(this,cls.name(),name,p);
             }
         });
     }
+    /** zend_update_class_constants' static members: the pending defaults of the class and its parents, the root
+     * first. A default whose evaluation throws stays pending (PHP retries it on the next access). */
+    void updateStatics(ClassDef cls) {
+        if (pendingStatics.isEmpty()) return;
+        List<ClassDef> chain = new ArrayList<>();
+        for (ClassDef c = cls; c != null; c = c.parent()) chain.add(c);
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            ClassDef c = chain.get(i);
+            List<String> names = pendingStatics.get(c.lower());
+            if (names == null) continue;
+            for (String name : names) {
+                B1Ref slot = staticProperties.get(c.lower() + "::$" + name);
+                if (slot != null && !slot.defined())
+                    slot.setProperty(this, classRuntime.propertyDefault(c.properties().get(name).initial()));
+            }
+            pendingStatics.remove(c.lower());
+        }
+    }
+    /** Class::$name (owner a class name, or self, parent, static): the declaring class's slot. */
     public B1Ref staticProperty(String owner,String name) {
-        var cls = findClass(this,owner);
-        if (cls == null) throw error("Error","Class \"" + owner + "\" not found");
-        if (cls.visibility().containsKey(name) && !owner.equals(scope()))
-            throw error("Error","Cannot access " + (cls.visibility().get(name) == 2 ? "protected" : "private")
-                    + " property " + cls.name() + "::$" + name);
-        var slot = staticProperties.get(owner + "::$" + name);
+        ClassDef cls = classRuntime.reference(owner, true);
         Property declaration = cls.properties().get(name);
-        if (slot == null || declaration == null || !declaration.isStatic()) throw error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
+        if (declaration == null || !declaration.isStatic())
+            throw error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
+        String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
+        if (declaration.visibility() != 1 && !(declaring.equals(scope())
+                || declaration.visibility() == 2 && classRuntime.visibleFrom(2, declaring, scope())))
+            throw error("Error","Cannot access " + (declaration.visibility() == 2 ? "protected" : "private")
+                    + " property " + cls.name() + "::$" + name);
+        B1Ref slot = staticProperties.get(declaring + "::$" + name);
+        if (slot == null) throw error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
+        updateStatics(cls);
         return slot;
+    }
+    /** isset(Class::$name): a declared, accessible static property holding a non-null value. */
+    public boolean issetStaticProperty(String owner, String name) {
+        ClassDef cls = classRuntime.reference(owner, true);
+        Property declaration = cls.properties().get(name);
+        if (declaration == null || !declaration.isStatic()) return false;
+        String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
+        if (declaration.visibility() != 1 && !(declaring.equals(scope())
+                || declaration.visibility() == 2 && classRuntime.visibleFrom(2, declaring, scope()))) return false;
+        B1Ref slot = staticProperties.get(declaring + "::$" + name);
+        if (slot == null) return false;
+        updateStatics(cls);
+        return slot.get() != null;
+    }
+    /** unset(Class::$name). */
+    public void unsetStaticProperty(String owner, String name) {
+        ClassDef cls = classRuntime.reference(owner, true);
+        throw error("Error", "Attempt to unset static property " + cls.name() + "::$" + name);
     }
 
     /**
@@ -1428,6 +1949,11 @@ public final class B1RequestContext {
     public B1Snapshot freezePureData() {
         Map<String,String> iniValues = ini == null ? Map.of() : Map.copyOf(ini);
         B1Snapshot.Settings settings = new B1Snapshot.Settings(builtins.baseline(), iniValues, exceptionHandler);
+        // the image holds every static property's value: the defaults still pending are evaluated now
+        for (String lower : List.copyOf(pendingStatics.keySet())) {
+            ClassDef cls = classes.get(lower);
+            if (cls != null) updateStatics(cls);
+        }
         return B1Snapshot.capture(globals,staticProperties,staticVariables,unboundStatics,constants,included,settings);
     }
     /**
@@ -1444,11 +1970,13 @@ public final class B1RequestContext {
         globalSitesOff = false;
         LinkedHashMap<String,B1Ref> nextGlobals = new LinkedHashMap<>();
         LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();
-        classes.forEach((name,cls) -> initializeStatics(nextStatics,name,cls));
+        Map<String,List<String>> nextPending = new HashMap<>();
+        classes.forEach((name,cls) -> initializeStatics(nextStatics,nextPending,name,cls));
         snapshot.restore(this,nextGlobals,nextStatics);
         globals = nextGlobals;
         globalVersion++;
         staticProperties = nextStatics;
+        pendingStatics = nextPending;
         unboundStatics = new HashMap<>(snapshot.staticVariables());
         constants = new HashMap<>(snapshot.constants());
         included.clear();
@@ -1466,6 +1994,84 @@ public final class B1RequestContext {
         return current != null && !current.internalCall && current.strictTypes;
     }
 
+    /** Per-stack owned results of magic handlers (php-src's TMP_VARs), released at the end of the consuming expression/statement. */
+    static final class KeptStack {
+        Object[] items = new Object[8];
+        int size;
+        void push(Object v) {
+            if (size == items.length) items = Arrays.copyOf(items, size * 2);
+            items[size++] = v;
+        }
+        void gcEdges(java.util.function.Consumer<Object> visit) {
+            for (int i = 0; i < size; i++) visit.accept(items[i]);
+        }
+    }
+    private KeptStack kept;
+    private int keptSize;
+    KeptStack swapKept(KeptStack next) {
+        KeptStack previous = kept;
+        kept = next;
+        keptSize = next == null ? 0 : next.size;
+        return previous;
+    }
+    /** Records a magic handler's owned result so the consuming expression/statement releases it via {@link #drainKept}. */
+    <T> T keep(T owned) {
+        if (owned == null || owned instanceof Long || owned instanceof B1Bytes || owned instanceof Boolean
+                || owned instanceof Double || owned instanceof String) return owned;
+        if (kept == null) kept = new KeptStack();
+        kept.push(owned);
+        keptSize = kept.size;
+        return owned;
+    }
+    /** Current mark on the magic-temp stack; paired with {@link #drainKept} / {@link #unwindKept}. */
+    public int keptMark() { return keptSize; }
+    /** Releases any magic-handler results pushed since {@code mark} in FIFO order. */
+    public void drainKept(int mark) {
+        if (keptSize > mark) drainKeptSlow(mark);
+    }
+    private void drainKeptSlow(int mark) {
+        KeptStack stack = kept;
+        int end = stack.size;
+        stack.size = mark;
+        keptSize = mark;
+        if (end - mark == 1) {
+            Object v = stack.items[mark];
+            stack.items[mark] = null;
+            B1Object.release(this, v);
+            return;
+        }
+        Object[] batch = Arrays.copyOfRange(stack.items, mark, end);
+        Arrays.fill(stack.items, mark, end, null);
+        Throwable pending = null;
+        for (Object v : batch) {
+            try { B1Object.release(this, v); }
+            catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+        }
+        B1Thrown.propagate(pending);
+    }
+    /** Unwinds any magic-handler results pushed since {@code mark}, chaining destructor throws into {@code pending}. */
+    public Throwable unwindKept(int mark, Throwable pending) {
+        return keptSize > mark ? unwindKeptSlow(mark, pending) : pending;
+    }
+    private Throwable unwindKeptSlow(int mark, Throwable pending) {
+        KeptStack stack = kept;
+        int end = stack.size;
+        stack.size = mark;
+        keptSize = mark;
+        if (end - mark == 1) {
+            Object v = stack.items[mark];
+            stack.items[mark] = null;
+            try { B1Object.release(this, v); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+            return pending;
+        }
+        Object[] batch = Arrays.copyOfRange(stack.items, mark, end);
+        Arrays.fill(stack.items, mark, end, null);
+        for (Object v : batch) {
+            try { B1Object.release(this, v); }
+            catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+        }
+        return pending;
+    }
     String scope() {
         if (leaf != null) return leaf.scope;
         return current == null ? null : current.scope;
@@ -1543,9 +2149,7 @@ public final class B1RequestContext {
         return readPropertySlow(receiver, ctx, name);
     }
     public static Object quietProperty(Object receiver,B1RequestContext ctx,String name) {
-        if (receiver instanceof B1Object obj && !(obj.has(name) && obj.accessible(ctx,name)) && obj.magicAccess())
-            throw ctx.unsupported("__isset/__get dispatch");
-        return receiver instanceof B1Object obj && obj.has(name) && obj.accessible(ctx,name) ? obj.read(name) : null;
+        return receiver instanceof B1Object obj ? obj.readSlow(ctx, name, true) : null;
     }
     public static Object readProperty(Object receiver, B1RequestContext ctx, String name) {
         if (receiver instanceof B1Object obj) {
@@ -1555,12 +2159,114 @@ public final class B1RequestContext {
         return readPropertySlow(receiver, ctx, name);
     }
     private static Object readPropertySlow(Object receiver, B1RequestContext ctx, String name) {
-        if (receiver instanceof B1Object obj) {
-            if (!(obj.has(name) && obj.accessible(ctx,name)) && obj.magicAccess()) throw ctx.unsupported("__get dispatch");
-            if (obj.has(name)) return obj.property(ctx,name).readProperty(ctx);
-            ctx.diagnostic("Warning", "Undefined property: " + ctx.typeName(obj) + "::$" + name);
-        } else ctx.diagnostic("Warning", "Attempt to read property \"" + name + "\" on " + ctx.typeName(receiver));
+        if (receiver instanceof B1Object obj) return obj.readSlow(ctx, name, false);
+        ctx.diagnostic("Warning", "Attempt to read property \"" + name + "\" on " + ctx.typeName(receiver));
         return null;
+    }
+    /** isset($recv->name) at a call site (ZEND_ISSET_ISEMPTY_PROP_OBJ). */
+    public static boolean issetProperty(Object receiver, B1RequestContext ctx, String name, int symbol) {
+        if (!(receiver instanceof B1Object obj)) return false;
+        Object visible = obj.readAt(ctx, name, symbol);
+        if (visible != B1Array.MISSING) return visible != null;
+        return obj.hasProperty(ctx, name, false);
+    }
+    /** A property name given as a value ($obj->$name): its string. */
+    private String propertyName(Object name) {
+        return name instanceof B1Bytes bytes ? bytes.toString() : string(name);
+    }
+    /** $recv->$name (quiet: under isset/??). */
+    public Object readNamedProperty(Object receiver, Object name, boolean quiet) {
+        String key = propertyName(name);
+        if (receiver instanceof B1Object obj) {
+            Object visible = obj.readVisible(this, key);
+            return visible != B1Array.MISSING ? visible : obj.readSlow(this, key, quiet);
+        }
+        if (!quiet) diagnostic("Warning", "Attempt to read property \"" + key + "\" on " + typeName(receiver));
+        return null;
+    }
+    /** isset($recv->$name). */
+    public boolean issetNamedProperty(Object receiver, Object name) {
+        String key = propertyName(name);
+        if (!(receiver instanceof B1Object obj)) return false;
+        Object visible = obj.readVisible(this, key);
+        return visible != B1Array.MISSING ? visible != null : obj.hasProperty(this, key, false);
+    }
+    /** $recv->$name as a place (FETCH_OBJ_W). */
+    public B1Ref namedPropertyPlace(Object receiver, Object name) {
+        String key = propertyName(name);
+        if (receiver instanceof B1Object obj) return obj.property(this, key);
+        throw error("Error", "Attempt to modify property \"" + key + "\" on " + typeName(receiver));
+    }
+    /** $recv->$name op= value. */
+    public Object assignOpNamedProperty(Object receiver, Object name, int opcode, Object value) {
+        String key = propertyName(name);
+        if (receiver instanceof B1Object obj) return obj.assignOpProperty(this, key, opcode, value);
+        throw error("Error", "Attempt to assign property \"" + key + "\" on " + typeName(receiver));
+    }
+    /** unset($recv->name): nothing for a non-object. */
+    public void unsetProperty(Object receiver, String name) {
+        if (receiver instanceof B1Object obj) obj.unsetProperty(this, name);
+    }
+    public void unsetNamedProperty(Object receiver, Object name) {
+        String key = propertyName(name);
+        if (receiver instanceof B1Object obj) obj.unsetProperty(this, key);
+    }
+    /** clone $value (ZEND_CLONE): the visibility of __clone, a shallow copy, then __clone on it. Owned. */
+    public Object cloneValue(Object value) {
+        if (!(value instanceof B1Object obj)) {
+            if (value instanceof B1Closure) throw unsupported("cloning a closure");
+            throw error("TypeError", "clone(): Argument #1 ($object) must be of type object, " + typeName(value) + " given");
+        }
+        ClassDef cls = obj.definition();
+        if (obj.getClass() != B1Object.class || cls.link().throwable)
+            throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
+        B1Callable clone = obj.method(this, "__clone");
+        if (clone != null && !callableFromScope(clone)) {
+            String scope = scopeName();
+            throw error("Error", "Call to " + (clone.visibility == 2 ? "protected" : "private") + " method " + cls.name()
+                    + "::__clone() from " + scope);
+        }
+        B1Object copy = new B1Object(this, acquireObjectId(), obj.type, cls);
+        copy.constructing = false;
+        if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+        obj.copyMembers(this, copy);
+        if (clone != null) {
+            try { B1Object.release(this, clone.invoke0(this, copy)); }
+            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, copy, ex)); throw ex; }
+        }
+        return copy;
+    }
+    /** (object) $value: an object itself, an array's elements as an stdClass's properties, a scalar as its
+     * "scalar" property, null as an empty stdClass. Owned. */
+    private Object toObject(Object value) {
+        if (value instanceof B1Object obj) { B1Object.retain(obj); return obj; }
+        if (value instanceof B1Closure c) { c.retain(); return c; }
+        B1Object result = allocate("stdclass", "stdClass");
+        result.constructing = false;
+        if (value instanceof B1Array array) {
+            for (int i = 0; i < array.size(); i++) {
+                Object raw = array.rawAt(i);
+                if (raw == B1Array.MISSING) continue;
+                if (raw instanceof B1Ref ref && !ref.shared()) raw = ref.get();
+                Object key = array.keyAt(i);
+                String name = key instanceof Long n ? Long.toString(n)
+                        : new String(B1Bytes.bytes(key), java.nio.charset.StandardCharsets.ISO_8859_1);
+                Object displaced = result.serialReplace(this, name, raw);
+                if (displaced != pl.codeloom.php.core.PhpHost.MISSING) B1Object.release(this, displaced);
+            }
+        } else if (value != null) result.write(this, "scalar", value);
+        return result;
+    }
+    /** (array) $object: its property table, mangled names as keys (a numeric one an integer key). Owned. */
+    private B1Array objectToArray(B1Object obj) {
+        Object[] table = obj.propertyTable();
+        B1Array result = new B1Array(table.length / 2);
+        for (int i = 0; i < table.length; i += 2) {
+            Object raw = table[i + 1];
+            if (raw instanceof B1Ref ref && !(ref.reference() && ref.shared())) raw = ref.get();
+            result.put(this, B1Bytes.of(((String) table[i]).getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)), raw);
+        }
+        return result;
     }
 
     private Object convertObject(B1Object obj) {
@@ -1715,26 +2421,89 @@ public final class B1RequestContext {
         return a.doubleValue() + b.doubleValue();
     }
 
-    private void handleUncaught(B1Thrown thrown) {
+    /** Handles an uncaught exception via the installed user handler or PHP's fatal error. Returns true if it ended uncaught. */
+    private boolean handleUncaught(B1Thrown thrown) {
         String installed = exceptionHandler;
-        if (installed == null) throw thrown;
+        if (installed == null) {
+            if (!cli) throw thrown;
+            uncaught(thrown);
+            return true;
+        }
         exceptionHandler = null;
+        B1Thrown fromHandler = null;
         try {
-            var handler = function(this, pl.codeloom.php.ir.AsciiCase.lower(installed));
+            B1Callable handler = function(this, pl.codeloom.php.ir.AsciiCase.lower(installed));
             B1Object.release(this, handler.invoke1(this, null, thrown.exception));
             if (exceptionHandler == null) exceptionHandler = installed;
-        } finally { B1Object.release(this, thrown.exception); }
+        } catch (B1Thrown ex) {
+            fromHandler = ex;
+        } finally {
+            try { B1Object.release(this, thrown.exception); }
+            catch (B1Thrown releasing) {
+                if (fromHandler == null) fromHandler = releasing;
+                else B1Object.release(this, releasing.exception);
+            }
+        }
+        if (fromHandler != null) {
+            if (!cli) throw fromHandler;
+            uncaught(fromHandler);
+            return true;
+        }
+        return false;
     }
 
+    /** zend_exception_error: the "Uncaught" fatal error (its __toString, then where it was thrown). An uncaught
+     * exception is E_DONT_BAIL in php-src: release the exception first, then normal shutdown destructors still run. */
+    private void uncaught(B1Thrown thrown) {
+        B1Thrown next = thrown;
+        while (next != null) {
+            B1Object ex = next.exception;
+            next = null;
+            try {
+                byte[] text = B1Bytes.bytes(B1Exception.format(this, ex));
+                Object file = ex.read("file"), line = ex.read("line");
+                builtins.lastErrorLevel = "Fatal error";
+                if (displayErrors) {
+                    echo("\nFatal error: Uncaught ");
+                    echo(B1Bytes.of(text));
+                    echo("\n  thrown in ");
+                    echo(file == null ? "" : file);
+                    echo(" on line " + (line == null ? 0L : line) + "\n");
+                }
+            } catch (B1Thrown formatting) {
+                next = formatting;
+            } finally {
+                uncaughtFatal = true;
+                try { B1Object.release(this, ex); }
+                catch (B1Thrown releasing) {
+                    if (next == null) next = releasing;
+                    else B1Object.release(this, releasing.exception);
+                }
+            }
+        }
+    }
+    private boolean uncaughtFatal, cli;
+    /** The request ended with an uncaught exception (the CLI exits 255). */
+    public boolean endedUncaught() { return uncaughtFatal; }
+
+    /** Runs a script and shuts the request down; an exception no handler catches propagates. */
     public void runScript(B1Callable entry) {
         try { B1Object.release(this, entry.invoke0(this, null)); }
         catch (B1Thrown thrown) { handleUncaught(thrown); }
         finally { shutdown(); }
     }
+    /** Runs a script as php-cli does: an exception no handler catches is reported as PHP's "Uncaught" fatal
+     * error, its exception is released, and normal shutdown destructors run ({@link #endedUncaught}). */
+    public void runCliScript(B1Callable entry) {
+        cli = true;
+        runScript(entry);
+    }
 
     private void shutdownStep(Runnable release) {
         try { release.run(); }
-        catch (B1Thrown thrown) { handleUncaught(thrown); }
+        catch (B1Thrown thrown) {
+            if (handleUncaught(thrown)) abortDestructors = true;
+        }
     }
 
     public void shutdown() {
@@ -1776,6 +2545,9 @@ public final class B1RequestContext {
             try { slot.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
         }
         staticProperties.clear();
+        pendingStatics.clear();
+        pending = unwindKept(0, pending);
+        pending = classRuntime.release(pending);
         pending = dropStaticVariables(pending);
         unboundStatics = new HashMap<>();
         pending = dropConstants(constants,pending);

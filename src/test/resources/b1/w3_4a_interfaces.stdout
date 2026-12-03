@@ -1,0 +1,36 @@
+Array
+(
+    [A] => A
+    [B] => B
+    [C] => C
+)
+Array
+(
+    [D] => D
+    [C] => C
+    [A] => A
+    [B] => B
+)
+Array
+(
+    [A] => A
+    [B] => B
+    [C] => C
+    [D] => D
+    [Countable] => Countable
+)
+Array
+(
+    [B] => B
+    [A] => A
+    [C] => C
+)
+Array
+(
+    [Stringable] => Stringable
+)
+bool(true)
+B,D2,C,F,E
+D2,B,F,E,C
+G,C,E,F,B,D2
+B,D2,C,F,E|E,F,C,D2,B|E,F,C,D2,B|B,D2,C,F,E,H

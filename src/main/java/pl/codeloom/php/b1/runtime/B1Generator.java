@@ -37,12 +37,20 @@ public final class B1Generator extends B1Object {
         if (closing) throw ctx.error("Error",delegating ? "Cannot use \"yield from\" in a force-closed generator"
                 : "Cannot yield from finally in a force-closed generator");
         if (delegating) {
-            if (!(v instanceof B1Array || v instanceof B1Generator))
+            if (v instanceof B1Array) {
+                delegate = retain(v);
+                position = 0;
+            } else if (v instanceof B1Generator g) {
+                if (g.state == State.RUNNING || g.leaf() == this)
+                    throw ctx.error("Error","Impossible to yield from the Generator being currently run");
+                delegate = retain(g);
+                position = 0;
+            } else if (v instanceof B1Object obj && ctx.instanceOf(obj, "traversable")) {
+                delegate = B1IteratorCursor.of(ctx, obj);
+                position = 0;
+            } else {
                 throw ctx.error("Error","Can use \"yield from\" only with arrays and Traversables");
-            if (v instanceof B1Generator g && (g.state == State.RUNNING || g.leaf() == this))
-                throw ctx.error("Error","Impossible to yield from the Generator being currently run");
-            delegate = retain(v);
-            position = 0;
+            }
         } else {
             if (k == B1Callable.OMITTED) k = ++largestKey;
             else if (k instanceof Long n) largestKey = Math.max(n,largestKey);
@@ -88,11 +96,14 @@ public final class B1Generator extends B1Object {
     }
     static final class Cursor {
         final B1Generator generator;
+        /** The object handle php-src's zend_iterator_init takes for the iterator (freed after the generator). */
+        final long handle;
         boolean started;
         Cursor(B1RequestContext ctx,B1Generator gen) {
             if (gen.state == State.CLOSED) throw ctx.error("Exception","Cannot traverse an already closed generator");
             gen.rewind(ctx);
             generator = (B1Generator)retain(gen);
+            handle = ctx.acquireObjectId();
         }
         boolean advance(B1RequestContext ctx) {
             if (started) generator.advance(ctx,null,null);
@@ -162,6 +173,27 @@ public final class B1Generator extends B1Object {
                     } else if (active.delegate instanceof B1Array array && thrown == null && active.position < array.size()) {
                         active.publish(ctx,array.keyAt(active.position),array.valueAt(active.position++));
                         break;
+                    } else if (active.delegate instanceof B1IteratorCursor cursor && thrown == null) {
+                        boolean more = false;
+                        Object k = null;
+                        try {
+                            more = cursor.advance(ctx);
+                            if (more) k = cursor.key(ctx);
+                        } catch (Throwable ex) { thrown = ex; }
+                        if (thrown == null && more) {
+                            active.publish(ctx, k, cursor.value());
+                            break;
+                        }
+                        if (thrown == null) input = null;
+                    } else if (active.delegate instanceof B1Generator.Cursor cursor && thrown == null) {
+                        boolean more = false;
+                        try { more = cursor.advance(ctx); }
+                        catch (Throwable ex) { thrown = ex; }
+                        if (thrown == null && more) {
+                            active.publish(ctx, cursor.generator.key(), cursor.generator.value());
+                            break;
+                        }
+                        if (thrown == null) input = null;
                     } else if (active.delegate != null) input = null;
                     if (thrown == null) active.sent = retain(input);
                     try { active.dropDelegate(ctx); }
@@ -265,6 +297,11 @@ public final class B1Generator extends B1Object {
     @Override public void gcEdges(Consumer<Object> visit) {
         super.gcEdges(visit);
         if (frame != null && state != State.RUNNING) frame.gcEdges(visit);
-        visit.accept(self); visit.accept(key); visit.accept(value); visit.accept(result); visit.accept(delegate); visit.accept(sent);
+        visit.accept(self); visit.accept(key); visit.accept(value); visit.accept(result); visit.accept(sent);
+        if (delegate instanceof B1IteratorCursor cursor) {
+            visit.accept(cursor.iterator); visit.accept(cursor.current); visit.accept(cursor.key);
+        } else if (delegate instanceof B1Generator.Cursor cursor) {
+            visit.accept(cursor.generator);
+        } else visit.accept(delegate);
     }
 }

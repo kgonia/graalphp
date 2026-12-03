@@ -1,0 +1,6 @@
+
+Deprecated: P::f(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_fatal_implicit_override.php on line 3
+
+Fatal error: Declaration of Q::f(int $a = 0) must be compatible with P::f(?int $a = null) in /fixtures/w3_4a_fatal_implicit_override.php on line 6
+Stack trace:
+#0 {main}

@@ -1,0 +1,4 @@
+
+Fatal error: Cannot override final method F::m() in /fixtures/w3_4a_fatal_final_method.php on line 5
+Stack trace:
+#0 {main}

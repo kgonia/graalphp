@@ -16,6 +16,7 @@ public final class B1Fiber extends B1Object {
     private B1Frame parked;
     /** The builtin call frame of the fiber's stack while it is suspended (a builtin's callback suspended it). */
     private B1ArgFrame parkedArgs;
+    private B1RequestContext.KeptStack parkedKept;
 
     B1Fiber(B1RequestContext ctx,B1RequestContext.ClassDef cls) {
         super(ctx,ctx.acquireObjectId(),"fiber",cls);
@@ -60,14 +61,17 @@ public final class B1Fiber extends B1Object {
         B1Fiber previous = context.currentFiber;
         B1Frame caller = context.swapFrame(parked);
         B1ArgFrame callerArgs = context.swapArgFrame(parkedArgs);
+        B1RequestContext.KeptStack callerKept = context.swapKept(parkedKept);
         parked = null;
         parkedArgs = null;
+        parkedKept = null;
         context.currentFiber = this;
         state = Status.RUNNING;
         if (start == null) toFiber.open(); else start.assign(this);
         toCaller.await();
         parked = context.swapFrame(caller);
         parkedArgs = context.swapArgFrame(callerArgs);
+        parkedKept = context.swapKept(callerKept);
         context.currentFiber = previous;
         return receive();
     }
@@ -136,5 +140,6 @@ public final class B1Fiber extends B1Object {
         // A fiber's own frames are never fast; the first fast frame belongs to the stack that resumed it last
         // (pooled, possibly reused since).
         for (B1Frame f = parked; f != null && !f.fast; f = f.caller) f.gcEdges(visit);
+        if (parkedKept != null) parkedKept.gcEdges(visit);
     }
 }

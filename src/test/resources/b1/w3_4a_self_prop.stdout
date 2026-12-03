@@ -1,0 +1,7 @@
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+Cannot assign int to property Node::$next of type ?Node
+Cannot assign int to property Node::$up of type Base
+Cannot assign string to property Node::$next of type ?Node

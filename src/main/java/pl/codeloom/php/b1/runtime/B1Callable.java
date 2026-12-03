@@ -1,23 +1,30 @@
 package pl.codeloom.php.b1.runtime;
 
 /** Named vtable for cross-hidden-class calls. The receiver is separate from positional PHP parameters. */
-public abstract class B1Callable {
+public abstract class B1Callable implements Cloneable {
     public static final Object OMITTED = new Object();
     private final boolean[] byRef;
     public boolean strictTypes, isStatic, evalBody, variadic;
     public int methodBudget, requiredParams;
     /** 1 public, 2 protected, 4 private (ZEND_ACC_* bits). */
     public int visibility = 1;
+    /** visibility, with 8 added when a parent's private method of the same name exists (ZEND_ACC_CHANGED). */
+    public int access = 1;
     /** The unit was lowered at the B1 language level; its evals are too. */
     public boolean extendedLanguage;
-    public String declaredFile, scope;
+    public String declaredFile, scope, root;
+    /** The prototype's declaring root class (zend_get_function_root_class) for protected access checks. */
+    String root() { return root != null ? root : scope; }
     public int declaredLine;
     public B1Callable[] siblings;
-    public java.util.Map<Integer,B1RequestContext.ClassDef> statementClasses = java.util.Map.of();
+    public java.util.Map<Integer,B1ClassDecl> statementClasses = java.util.Map.of();
     public String display;
     /** Generated callables and builtins take ownership of arguments a moving caller passes (see
      * B1RequestContext.moved); a call site php-src compiles frameless does not hand them to a builtin. */
     public boolean consumes;
+    /** The function reads its called class (static::, new static, get_called_class(), forwarding self:: and
+     * parent:: calls): static calls hand it over ({@link B1RequestContext#prepareStatic}). */
+    public boolean usesCalled;
 
     @HotPath
     public final Object callSlice(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {
@@ -117,6 +124,34 @@ public abstract class B1Callable {
     public Object invokeFrameless2(B1RequestContext ctx,B1Object self,Object a,Object b) { return invoke2(ctx,self,a,b); }
 
     public int resumeFrame(B1RequestContext ctx,B1Object self,B1Frame frame) { throw new IllegalStateException("Not a generator"); }
+
+    /** A trait method bound into a class: the same code with the using class as its scope (zend_add_trait_method). */
+    public B1Callable copyFor(String scope, String display, int visibility, boolean isStatic) {
+        try {
+            B1Callable copy = (B1Callable) super.clone();
+            copy.scope = scope;
+            copy.root = scope;
+            copy.display = display;
+            copy.visibility = visibility;
+            copy.access = visibility;
+            copy.isStatic = isStatic;
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A copy with updated inheritance metadata (ZEND_ACC_CHANGED access bit and prototype root class). */
+    public B1Callable withInheritance(int access, String root) {
+        try {
+            B1Callable copy = (B1Callable) super.clone();
+            copy.access = access;
+            copy.root = root;
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     public abstract Object invoke0(B1RequestContext ctx, B1Object self);
     public abstract Object invoke1(B1RequestContext ctx, B1Object self, Object a);

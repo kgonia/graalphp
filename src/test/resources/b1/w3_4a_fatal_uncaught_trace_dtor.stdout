@@ -1,0 +1,14 @@
+
+Fatal error: Uncaught Exception: main in /fixtures/w3_4a_fatal_uncaught_trace_dtor.php:11
+Stack trace:
+#0 /fixtures/w3_4a_fatal_uncaught_trace_dtor.php(12): f(Object(T))
+#1 {main}
+  thrown in /fixtures/w3_4a_fatal_uncaught_trace_dtor.php on line 11
+T dtor
+
+Fatal error: Uncaught Exception: from dtor in /fixtures/w3_4a_fatal_uncaught_trace_dtor.php:8
+Stack trace:
+#0 [internal function]: T->__destruct()
+#1 {main}
+  thrown in /fixtures/w3_4a_fatal_uncaught_trace_dtor.php on line 8
+dtor a

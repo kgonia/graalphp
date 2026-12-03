@@ -13,6 +13,7 @@ public final class B1Bytes {
     private final int hash;
     private String name, lower;
     private Object arrayKey;
+    private byte scoped;
 
     static final B1Bytes EMPTY = new B1Bytes(new byte[0]);
     private static final B1Bytes[] SMALL_INTS = new B1Bytes[256];
@@ -63,6 +64,15 @@ public final class B1Bytes {
         String key = lower;
         if (key == null) lower = key = AsciiCase.lower(toString()).intern();
         return key;
+    }
+    /** Whether these bytes contain "::" (a static callable name like "Class::method"), cached lazily. */
+    boolean isScoped() {
+        byte s = scoped;
+        if (s != 0) return s == 2;
+        byte found = 1;
+        for (int i = 1; i < bytes.length; i++) if (bytes[i] == ':' && bytes[i - 1] == ':') { found = 2; break; }
+        scoped = found;
+        return found == 2;
     }
     /** PHP accepts only the canonical decimal spelling of a signed zend_long. */
     Object arrayKey() {

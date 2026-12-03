@@ -94,11 +94,18 @@ final class B1ArrayBuiltins extends B1Module {
         b.add("end", m, END);
     }
 
+    /** count() of a Countable object: its count() method's result as an int (the mode is ignored). */
+    private static Object countObject(B1RequestContext ctx, B1Builtin fn, Object a) {
+        if (!(a instanceof B1Object obj && ctx.instanceOf(obj, "countable"))) throw typeError(ctx, fn, 0, "Countable|array", a);
+        Object result = obj.method(ctx, "count").invoke0(ctx, obj);
+        try { return ctx.castLong(result instanceof B1Ref ref ? ref.get() : result); } finally { B1Object.release(ctx, result); }
+    }
+
     @Override protected Object run1(B1RequestContext ctx, B1Builtin fn, Object a) {
         switch (fn.id) {
             case COUNT, SIZEOF:
                 if (a instanceof B1Array array) return (long) array.size();
-                throw typeError(ctx, fn, 0, "Countable|array", a);
+                return countObject(ctx, fn, a);
             case ARRAY_VALUES: {
                 B1Array array = arr(ctx, fn, a, 0);
                 if (array.packed()) return out(array);
@@ -137,7 +144,7 @@ final class B1ArrayBuiltins extends B1Module {
         switch (fn.id) {
             case COUNT, SIZEOF: {
                 if (args.length == 1) return run1(ctx, fn, a);
-                if (!(a instanceof B1Array array)) throw typeError(ctx, fn, 0, "Countable|array", a);
+                if (!(a instanceof B1Array array)) return countObject(ctx, fn, a);
                 long mode = lng(ctx, fn, args[1], 1);
                 if (mode == 0) return (long) array.size();
                 if (mode == 1) return recursiveSize(array);
@@ -382,7 +389,7 @@ final class B1ArrayBuiltins extends B1Module {
     // ------------------------------------------------------------------ helpers
 
     /** An element as array functions copy it: a reference held by this array alone is its value. */
-    private static Object elementValue(B1Array array, int i) {
+    static Object elementValue(B1Array array, int i) {
         return array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : array.valueAt(i);
     }
 

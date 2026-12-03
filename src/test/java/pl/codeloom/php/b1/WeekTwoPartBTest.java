@@ -110,7 +110,7 @@ class WeekTwoPartBTest {
         var out = new ByteArrayOutputStream();
         var ctx = new B1RequestContext(out);
         var sort = new NativeSort();
-        ctx.install("native",sort,Map.of("native_sort",sort),Map.of());
+        ctx.install("native",sort,Map.of("native_sort",sort),java.util.List.of());
         String php = """
                 <?php function nested() { return native_sort(); }
                 foreach ([1,2] as $i) {

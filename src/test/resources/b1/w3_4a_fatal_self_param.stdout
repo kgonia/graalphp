@@ -1,0 +1,4 @@
+
+Fatal error: Declaration of Q::f(Q $a) must be compatible with P::f(P $a) in /fixtures/w3_4a_fatal_self_param.php on line 4
+Stack trace:
+#0 {main}

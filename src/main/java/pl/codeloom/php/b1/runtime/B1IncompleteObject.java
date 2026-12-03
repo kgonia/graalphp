@@ -44,7 +44,15 @@ final class B1IncompleteObject extends B1Object {
     @Override boolean has(String name) {
         throw new B1RequestContext.Unsupported("B1 runtime does not implement reading a property of an incomplete object");
     }
-    @Override boolean magicAccess() { return true; }
+    @Override Object readSlow(B1RequestContext ctx, String name, boolean quiet) {
+        throw new B1RequestContext.Unsupported("B1 runtime does not implement reading a property of an incomplete object");
+    }
+    @Override boolean hasProperty(B1RequestContext ctx, String name, boolean empty) {
+        throw new B1RequestContext.Unsupported("B1 runtime does not implement reading a property of an incomplete object");
+    }
+    @Override void writeSlow(B1RequestContext ctx, String name, B1Bytes key, Object value) { throw refused(ctx, "modify a property"); }
+    @Override B1Ref placeOrNull(B1RequestContext ctx, String name, boolean rw) { throw refused(ctx, "modify a property"); }
+    @Override public void unsetProperty(B1RequestContext ctx, String name) { throw refused(ctx, "modify a property"); }
     @Override public void write(B1RequestContext ctx, String name, Object value) { throw refused(ctx, "modify a property"); }
     @Override public void writeNamed(B1RequestContext ctx, Object nameValue, Object value) { throw refused(ctx, "modify a property"); }
     @Override public B1Ref property(B1RequestContext ctx, String name) { throw refused(ctx, "modify a property"); }

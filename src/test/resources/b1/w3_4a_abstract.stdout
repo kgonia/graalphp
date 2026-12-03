@@ -1,0 +1,10 @@
+Cannot instantiate abstract class Ab
+Cannot instantiate interface If1
+Cannot instantiate trait Tr
+Cannot instantiate abstract class Ab
+Cannot instantiate abstract class Ab
+fgh
+bool(true)
+bool(true)
+bool(false)
+end

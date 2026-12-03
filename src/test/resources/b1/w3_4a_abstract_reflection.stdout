@@ -1,0 +1,30 @@
+bool(true)
+bool(true)
+bool(true)
+array(2) {
+  [0]=>
+  string(4) "area"
+  [1]=>
+  string(4) "make"
+}
+array(3) {
+  [0]=>
+  string(10) "ownMethods"
+  [1]=>
+  string(4) "area"
+  [2]=>
+  string(4) "make"
+}
+array(4) {
+  [0]=>
+  string(6) "secret"
+  [1]=>
+  string(10) "ownMethods"
+  [2]=>
+  string(4) "area"
+  [3]=>
+  string(4) "make"
+}
+bool(false)
+Cannot call abstract method Shape::make()
+Cannot call abstract method Shape::make()

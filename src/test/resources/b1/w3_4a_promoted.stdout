@@ -1,0 +1,26 @@
+ctor
+object(Point)#1 (4) {
+  ["z"]=>
+  int(0)
+  ["x"]=>
+  int(1)
+  ["y":protected]=>
+  int(2)
+  ["tag":"Point":private]=>
+  string(1) "t"
+}
+t
+ctor
+object(P3)#2 (5) {
+  ["z"]=>
+  int(0)
+  ["x"]=>
+  int(5)
+  ["y":protected]=>
+  NULL
+  ["tag":"Point":private]=>
+  string(1) "t"
+  ["name"]=>
+  string(1) "n"
+}
+Point::__construct(): Argument #1 ($x) must be of type int, string given, called in /fixtures/w3_4a_promoted.php on line 12

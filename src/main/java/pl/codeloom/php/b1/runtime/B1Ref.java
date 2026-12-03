@@ -25,11 +25,16 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
     int gcSlot = -1;
     private int bindings = 1;
 
-    private String type, property;
+    private String type, property, scope;
     void declare(B1RequestContext ctx,String owner,String name,B1RequestContext.Property declaration) {
+        declareType(owner,name,declaration);
+        if (!defined && declaration.initialized()) setProperty(ctx,ctx.classRuntime.propertyDefault(declaration.initial()));
+    }
+    /** The declaration's type, name and declaring class scope, the default left for later. */
+    void declareType(String owner,String name,B1RequestContext.Property declaration) {
         type = declaration.type();
         property = owner + "::$" + name;
-        if (!defined && declaration.initialized()) setProperty(ctx,declaration.initial());
+        scope = declaration.owner() != null ? declaration.owner() : pl.codeloom.php.ir.AsciiCase.lower(owner);
     }
     public Object readProperty(B1RequestContext ctx) {
         if (type != null && !defined) throw ctx.error("Error","Typed property " + property + " must not be accessed before initialization");
@@ -43,16 +48,32 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
     }
     private void assign(B1RequestContext ctx, Object next, boolean throughReference) {
         if (type != null && !type.equals("mixed") && !(next == null && nullable())) {
-            String required = type.startsWith("?") ? type.substring(1) : type;
-            Object coerced = B1Frame.scalar(ctx,next,required,ctx.strict());
-            if (coerced == null) throw ctx.error("TypeError","Cannot assign " + ctx.typeName(next)
-                    + (throughReference ? " to reference held by property " : " to property ") + property + " of type " + type);
+            Object coerced = B1Types.accept(ctx,next,type,ctx.strict(),scope);
+            if (coerced == B1Types.REJECT) throw ctx.error("TypeError","Cannot assign " + ctx.typeName(next)
+                    + (throughReference ? " to reference held by property " : " to property ") + property + " of type "
+                    + B1Types.display(ctx,type,scope));
             next = coerced;
         }
         defined = true;
         replace(ctx, next);
     }
-    void detachProperty() { property = type = null; }
+    void detachProperty() { property = type = scope = null; }
+    /** unset() cleared this property slot (php-src's IS_PROP_UNINIT is gone): __get and __set now apply to it. */
+    private boolean unset;
+    boolean wasUnset() { return unset; }
+    boolean typed() { return type != null; }
+    /** An undefined typed property never unset (IS_PROP_UNINIT): reads error, writes and isset bypass magic. */
+    boolean uninitialized() { return !defined && !unset; }
+    void markUnset() { unset = true; }
+    /** The slot unset() leaves for a property: undefined, of the same declaration, marked unset. */
+    B1Ref emptied() {
+        B1Ref slot = new B1Ref();
+        slot.type = type;
+        slot.property = property;
+        slot.scope = scope;
+        slot.unset = true;
+        return slot;
+    }
     void clear(B1RequestContext ctx) { defined = false; replace(ctx,null); }
     public void unsetElement(B1RequestContext ctx,Object key) {
         Object base = get();
@@ -61,8 +82,7 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
             if (array.contains(canonical)) writable(ctx).remove(ctx,canonical);
         } else if (base instanceof B1Bytes || base instanceof String)
             throw ctx.error("Error","Cannot unset string offsets");
-        else if (base instanceof B1Object obj && ctx.instanceOf(obj,"arrayaccess")) throw ctx.unsupported("ArrayAccess unset");
-        else if (base instanceof B1Object) throw ctx.error("Error","Cannot use object of type " + ctx.typeName(base) + " as array");
+        else if (base instanceof B1Object || base instanceof B1Closure) ctx.offsetUnset(base,key);
     }
     public Object increment(B1RequestContext ctx,boolean up,boolean prefix) {
         Object old = readProperty(ctx), value = ctx.add(old,up ? 1L : -1L);
@@ -79,11 +99,17 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
     }
     /** FETCH_DIM_RW of a compound assignment: an undefined key warns, then holds null. */
     public B1Ref childRW(B1RequestContext ctx,Object key) {
+        if (get() instanceof B1Object || get() instanceof B1Closure) return ctx.offsetPlace(get(),key);
         if (get() instanceof B1Bytes || get() instanceof String) throw ctx.error("Error","Cannot use assign-op operators with string offsets");
         B1Array array = writable(ctx);
         Object canonical = ctx.arrayKey(key);
         if (!array.contains(canonical)) ctx.diagnostic("Warning","Undefined array key " + B1RequestContext.describeKey(canonical));
         return array.reference(ctx,canonical);
+    }
+    /** ZEND_ASSIGN_DIM_OP on this container's element key. The result is borrowed. */
+    public Object compoundElement(B1RequestContext ctx,Object key,int opcode,Object value) {
+        if (get() instanceof B1Object || get() instanceof B1Closure) return ctx.offsetCompound(get(),key,opcode,value);
+        return childRW(ctx,key).compound(ctx,opcode,value);
     }
     /** ZEND_ASSIGN_*_OP on this place. The result is a scalar or string owned by the place. */
     public Object compound(B1RequestContext ctx,int opcode,Object value) {
@@ -100,8 +126,7 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
             return array.contains(canonical) ? ref.writable(ctx).reference(ctx,canonical) : null;
         }
         if (base instanceof B1Bytes || base instanceof String) throw ctx.error("Error","Cannot unset string offsets");
-        if (base instanceof B1Object obj && ctx.instanceOf(obj,"arrayaccess")) throw ctx.unsupported("ArrayAccess unset");
-        if (base instanceof B1Object) throw ctx.error("Error","Cannot use object of type " + ctx.typeName(base) + " as array");
+        if (base instanceof B1Object || base instanceof B1Closure) return ctx.offsetPlace(base,key);
         return null;
     }
     public static void unsetElementOf(B1Ref ref,B1RequestContext ctx,Object key) {
@@ -113,6 +138,7 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
         return child(ctx,key,false);
     }
     public B1Ref child(B1RequestContext ctx,Object key,boolean append) {
+        if (get() instanceof B1Object || get() instanceof B1Closure) return ctx.offsetPlace(get(),append ? null : key);
         if (!append && (get() instanceof B1Bytes || get() instanceof String)) throw ctx.error("Error","Cannot use string offset as an array");
         B1Array array = writable(ctx);
         return array.reference(ctx,append ? array.appendKey(ctx) : ctx.arrayKey(key));
@@ -132,6 +158,7 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
             result[(int)index] = source[0];
             set(ctx,B1Bytes.of(result)); return;
         }
+        if (get() instanceof B1Object || get() instanceof B1Closure) { ctx.offsetSet(get(),append ? null : key,value); return; }
         B1Array array = writable(ctx);
         if (append) array.append(ctx,value); else array.put(ctx,key,value);
     }

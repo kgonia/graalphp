@@ -1,6 +1,7 @@
 package pl.codeloom.php.b1;
 
 import pl.codeloom.php.b1.runtime.B1Callable;
+import pl.codeloom.php.b1.runtime.B1ClassDecl;
 import pl.codeloom.php.b1.runtime.B1RequestContext;
 import pl.codeloom.php.ir.IrSourceSpan;
 import pl.codeloom.php.ir.IrUnit;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static pl.codeloom.php.ir.AsciiCase.lower;
@@ -28,9 +30,11 @@ public final class B1Compiler {
     /** A linked unit. It holds no request state, so several requests can install the same hidden classes. */
     public record CompiledFile(B1Callable entry, int lintedClasses, int outlinedHelperCount, int maxMethodBytes,
                                java.util.List<MethodSize> methods, String path, java.util.Map<String,B1Callable> functions,
-                               java.util.Map<String,B1RequestContext.ClassDef> classes) {
-        void install(B1RequestContext ctx) {
-            ctx.install(path,entry,functions,classes);
+                               java.util.List<B1ClassDecl> classes, B1Symbols symbols,
+                               java.util.List<IrUnit.Diagnostic> diagnostics) {
+        public void install(B1RequestContext ctx) {
+            ctx.useSymbols(symbols);
+            ctx.install(path,entry,functions,classes,diagnostics);
             ctx.linked(lintedClasses,outlinedHelperCount,maxMethodBytes);
         }
     }
@@ -67,18 +71,19 @@ public final class B1Compiler {
         }
     }
 
-    /** include/require[_once] (ZEND_INCLUDE_OR_EVAL flags 2, 4, 8, 16) at the including file's top level. */
+    /** include/require[_once] (ZEND_INCLUDE_OR_EVAL flags 2, 4, 8, 16). Inside a function only a file whose top
+     * level uses no variables (a class file an autoloader requires): it cannot observe the including scope, so
+     * running it as its own top level is exact. Variable-using files there wait for function-scoped include. */
     public static Object include(B1RequestContext ctx, String path, int kind, IrSourceSpan caller, int budget) {
-        if (!ctx.atTopLevel()) throw ctx.unsupported("include inside a function scope");
-        Path file = resolve(path, caller);
+        Path file = resolve(ctx.realIncludePath(path), new IrSourceSpan(ctx.realIncludePath(caller.file()), caller.line()));
         if (file == null) throw ctx.unsupported("including a file that cannot be opened (" + path + ")");
-        return load(ctx, file, kind, budget);
+        return load(ctx, file, kind, budget, !ctx.atTopLevel());
     }
 
     /** Runs a script at the B1 language level like a CLI request would, without the request shutdown (the host
      * calls it). Linked through the context's code cache when it has one. Returns the script's owned result. */
     public static Object runScript(B1RequestContext ctx, Path file, int budget) {
-        return load(ctx, file.toAbsolutePath(), 8, budget);
+        return load(ctx, file.toAbsolutePath(), 8, budget, false);
     }
 
     /** Links only the named top-level declarations of an unmodified file ({@link PhpIrLowerer#lowerB1Declarations}). */
@@ -96,7 +101,7 @@ public final class B1Compiler {
         return compile(unit,ctx,budget,false,true,key);
     }
 
-    private static Object load(B1RequestContext ctx, Path file, int kind, int budget) {
+    private static Object load(B1RequestContext ctx, Path file, int kind, int budget, boolean scoped) {
         String real;
         byte[] bytes;
         try {
@@ -105,11 +110,13 @@ public final class B1Compiler {
         } catch (IOException ex) { throw new UncheckedIOException(ex); }
         boolean once = kind == 4 || kind == 16;
         if (once && ctx.wasIncluded(real)) return Boolean.TRUE;
-        ctx.markIncluded(real);
         B1CodeCache cache = ctx.codeCache();
         String source = new String(bytes,StandardCharsets.ISO_8859_1);
         IrUnit unit = cache == null ? PhpIrLowerer.lowerB1File(real,bytes,ctx::hasFunction,ctx::hasClass)
                 : cache.unit(real,source,() -> PhpIrLowerer.lowerB1File(real,bytes,ignored -> false,ignored -> false));
+        if (scoped && !unit.functions().getFirst().locals().isEmpty())
+            throw ctx.unsupported("include of a variable-using file inside a function scope");
+        ctx.markIncluded(real);
         return ctx.execute(compile(unit,ctx,budget,false,true,source).entry());
     }
 
@@ -144,16 +151,45 @@ public final class B1Compiler {
 
     /** Classes that bind at their declaration statement: duplicates, already-declared names, and __toString holders. */
     private static Set<Integer> statementBound(IrUnit unit, B1RequestContext ctx) {
+        // zend_compile_class_decl's early binding: a top-level class without interfaces or traits (__toString adds
+        // Stringable) binds before the file runs when its name is free and its parent is already declared (by an
+        // earlier file, or earlier in this one); every other declaration binds when its statement runs.
         Set<Integer> statementBound = new HashSet<>();
+        Set<String> hoisted = new HashSet<>();
         Set<String> seenClasses = new HashSet<>();
+        Set<String> deferredNames = new HashSet<>();
         for (IrUnit.IrClass cls : unit.classes()) {
             String name = lower(cls.name());
-            if (ctx.hasClass(name) || !seenClasses.add(name) || cls.methods().stream()
-                    .anyMatch(id -> unit.functions().get(id).name().equalsIgnoreCase("__toString"))) {
+            boolean early = !ctx.hasClass(name) && seenClasses.add(name) && cls.interfaces().isEmpty() && cls.traits().isEmpty()
+                    && cls.methods().stream().noneMatch(id -> unit.functions().get(id).name().equalsIgnoreCase("__toString"))
+                    && (cls.parent() == null || ctx.hasClass(lower(cls.parent())) || hoisted.contains(lower(cls.parent())))
+                    && (cls.parent() == null || !referencesDeferredType(cls, deferredNames));
+            if (early) hoisted.add(name);
+            else {
                 statementBound.add(cls.id());
+                deferredNames.add(name);
             }
         }
         return statementBound;
+    }
+    /** Whether a class's method signatures mention a class declared statement-bound earlier in the same unit. */
+    private static boolean referencesDeferredType(IrUnit.IrClass cls, Set<String> deferredNames) {
+        if (deferredNames.isEmpty()) return false;
+        for (IrUnit.MethodSignature sig : cls.signatures()) {
+            if (typeMentions(sig.returnType(), deferredNames)) return true;
+            for (IrUnit.Param p : sig.params()) if (typeMentions(p.type(), deferredNames)) return true;
+        }
+        return false;
+    }
+    private static boolean typeMentions(String type, Set<String> names) {
+        if (type == null) return false;
+        String body = type.startsWith("?") ? type.substring(1) : type;
+        for (String part : body.split("[|&]", -1)) {
+            String trimmed = part.trim();
+            if (trimmed.startsWith("\\")) trimmed = trimmed.substring(1);
+            if (!trimmed.isEmpty() && names.contains(lower(trimmed))) return true;
+        }
+        return false;
     }
 
     /** -Db1.profileClasses=true (profiling only): generated classes become ordinary classes named after their PHP
@@ -168,13 +204,30 @@ public final class B1Compiler {
         return MethodHandles.privateLookupIn(cls, MethodHandles.lookup());
     }
 
+    /** Method IDs of final classes in this unit with no parent, traits, or __get: $this->prop in them cannot trigger __get. */
+    private static Set<Integer> plainFinalMethods(IrUnit unit) {
+        Set<Integer> result = new HashSet<>();
+        for (IrUnit.IrClass cls : unit.classes()) {
+            if ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) == 0 || cls.parent() != null || !cls.traits().isEmpty()) continue;
+            boolean hasGet = false;
+            for (int id : cls.methods()) {
+                if ("__get".equalsIgnoreCase(unit.functions().get(id).name())) { hasGet = true; break; }
+            }
+            if (!hasGet) result.addAll(cls.methods());
+        }
+        return result;
+    }
+
     private static CompiledFile link(IrUnit unit, Set<Integer> statementBound, int maxMethodBytes, boolean eval, boolean extended,
                                      B1Symbols symbols) {
+        Set<Integer> plainFinalMethods = plainFinalMethods(unit);
         int helpers = 0, max = 0;
-        var linked = new ArrayList<B1Callable>();
-        var sizes = new ArrayList<MethodSize>();
-        for (var function : unit.functions()) {
-            var emission = B1ClassFileEmitter.measured(B1CfgLowerer.lower(function, statementBound), maxMethodBytes, symbols);
+        List<B1Callable> linked = new ArrayList<>();
+        List<MethodSize> sizes = new ArrayList<>();
+        for (IrUnit.IrFunction function : unit.functions()) {
+            boolean plainThis = !function.closure() && plainFinalMethods.contains(function.id());
+            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(
+                    B1CfgLowerer.lower(function, statementBound), maxMethodBytes, symbols, plainThis);
             helpers += emission.helpers();
             max = Math.max(max,emission.maxCode());
             byte[] bytes = emission.bytes();
@@ -204,7 +257,9 @@ public final class B1Compiler {
                 callable.variadic = !function.params().isEmpty() && function.params().getLast().variadic();
                 callable.strictTypes = unit.strictTypes();
                 callable.isStatic = function.isStatic();
+                callable.usesCalled = B1Analysis.usesCalledClass(function);
                 callable.visibility = function.visibility();
+                callable.access = function.visibility();
                 callable.extendedLanguage = extended;
                 callable.consumes = true;
                 for (var method : java.lang.classfile.ClassFile.of().parse(bytes).methods()) {
@@ -221,28 +276,70 @@ public final class B1Compiler {
         for (var f : unit.functions()) {
             if (!f.fileBody() && !f.closure() && f.owner() == null) functions.put(lower(f.name()).intern(), linked.get(f.id()));
         }
-        var classes = new HashMap<String, B1RequestContext.ClassDef>();
-        var lateClasses = new HashMap<Integer, B1RequestContext.ClassDef>();
+        List<B1ClassDecl> classes = new ArrayList<>();
+        Map<Integer, B1ClassDecl> lateClasses = new HashMap<>();
         for (var cls : unit.classes()) {
-            var methods = new HashMap<String, B1Callable>();
-            for (int id : cls.methods()) methods.put(lower(unit.functions().get(id).name()).intern(), linked.get(id));
-            var visibility = new HashMap<String,Integer>();
-            var properties = new HashMap<String,B1RequestContext.Property>();
-            var instance = new ArrayList<String>();
-            for (var prop : cls.properties()) {
-                if (prop.visibility() != 1) visibility.put(prop.name(),prop.visibility());
-                Object initial = B1LiteralBlob.propertyDefault(prop.initial());
-                properties.put(prop.name(),new B1RequestContext.Property(prop.type(),prop.isStatic(),prop.initialized(),initial));
-                if (!prop.isStatic()) instance.add(prop.name());
-            }
-            var definition = new B1RequestContext.ClassDef(cls.name(), instance,
-                    methods, visibility, properties, cls.at(), Set.copyOf(cls.interfaces()), cls.allowDynamicProperties(),
-                    new B1RequestContext.MethodSites(instance, visibility, properties, B1LiteralBlob::intern));
-            if (statementBound.contains(cls.id())) lateClasses.put(cls.id(), definition);
-            else classes.put(lower(cls.name()).intern(), definition);
+            B1ClassDecl template = template(unit, cls, linked);
+            if (statementBound.contains(cls.id())) lateClasses.put(cls.id(), template);
+            else classes.add(template);
         }
         linked.getFirst().statementClasses = java.util.Map.copyOf(lateClasses);
         return new CompiledFile(linked.getFirst(), linked.size(), helpers, max, java.util.List.copyOf(sizes),
-                unit.file(), java.util.Map.copyOf(functions), java.util.Map.copyOf(classes));
+                unit.file(), java.util.Map.copyOf(functions), java.util.List.copyOf(classes), symbols, unit.diagnostics());
+    }
+
+    /** A class declaration's template: its own methods, signatures, properties and constants. */
+    private static B1ClassDecl template(IrUnit unit, IrUnit.IrClass cls, List<B1Callable> linked) {
+        String owner = lower(cls.name()).intern();
+        java.util.LinkedHashMap<String, B1Callable> methods = new java.util.LinkedHashMap<>();
+        for (int id : cls.methods()) methods.put(lower(unit.functions().get(id).name()).intern(), linked.get(id));
+        java.util.LinkedHashMap<String, B1ClassDecl.Sig> signatures = new java.util.LinkedHashMap<>();
+        if (cls.signatures().isEmpty()) {
+            // a unit lowered without signatures (the Truffle level): its methods as declared
+            for (int id : cls.methods()) {
+                IrUnit.IrFunction fn = unit.functions().get(id);
+                signatures.put(lower(fn.name()).intern(), new B1ClassDecl.Sig(fn.name(), fn.visibility() | (fn.isStatic() ? 16 : 0),
+                        fn.params(), fn.returnType(), fn.at(), false, owner));
+            }
+        } else for (IrUnit.MethodSignature sig : cls.signatures()) {
+            signatures.put(lower(sig.name()).intern(), new B1ClassDecl.Sig(sig.name(), sig.flags() & 0xffff, sig.params(),
+                    sig.returnType(), sig.at(), (sig.flags() & (1 << 20)) != 0, owner));
+        }
+        List<B1ClassDecl.Prop> props = new ArrayList<>();
+        for (IrUnit.PropertyDef prop : cls.properties()) {
+            Object initial = literalTree(prop.initial()) ? B1LiteralBlob.propertyDefault(prop.initial())
+                    : new pl.codeloom.php.b1.runtime.B1Linkage.Deferred(prop.initial(), owner);
+            props.add(new B1ClassDecl.Prop(prop.name(), prop.visibility(), prop.isStatic(), prop.type(), initial, prop.initialized()));
+        }
+        List<pl.codeloom.php.b1.runtime.B1Linkage.ConstDef> constants = new ArrayList<>();
+        for (IrUnit.ClassConst c : cls.constants()) {
+            Object value = literalTree(c.value()) ? B1LiteralBlob.propertyDefault(c.value())
+                    : pl.codeloom.php.b1.runtime.B1Linkage.UNEVALUATED;
+            constants.add(new pl.codeloom.php.b1.runtime.B1Linkage.ConstDef(c.name(), owner, cls.name(), c.visibility(),
+                    c.isFinal(), value, c.value()));
+        }
+        int flags = ((cls.flags() & IrUnit.IrClass.CLASS_ABSTRACT) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.ABSTRACT : 0)
+                | ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.FINAL : 0)
+                | ((cls.flags() & IrUnit.IrClass.CLASS_INTERFACE) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.INTERFACE : 0)
+                | ((cls.flags() & IrUnit.IrClass.CLASS_TRAIT) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.TRAIT : 0);
+        // zend_compile_class_decl: a class or interface declaring __toString implements Stringable
+        List<String> interfaces = cls.interfaces();
+        if ((flags & pl.codeloom.php.b1.runtime.B1Linkage.TRAIT) == 0 && signatures.containsKey("__tostring")
+                && interfaces.stream().noneMatch(i -> lower(i.startsWith("\\") ? i.substring(1) : i).equals("stringable"))) {
+            interfaces = new ArrayList<>(interfaces);
+            interfaces.add("Stringable");
+        }
+        return new B1ClassDecl(cls.name(), flags, cls.parent(), interfaces, cls.traits(), methods, signatures, props,
+                constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern);
+    }
+
+    /** A literal value tree (scalars and arrays of them), which needs no request to evaluate. */
+    private static boolean literalTree(IrUnit.Expr e) {
+        return switch (e) {
+            case IrUnit.Literal _ -> true;
+            case IrUnit.ArrayValue a -> a.items().stream().allMatch(i -> (i.key() == null || i.key() instanceof IrUnit.Literal)
+                    && literalTree(i.value()));
+            default -> false;
+        };
     }
 }

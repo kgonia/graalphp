@@ -1,0 +1,50 @@
+autoload(Nope)
+bool(false)
+bool(false)
+autoload(Circle)
+loading Circle
+autoload(Base)
+loading Base
+autoload(Named)
+loading Named
+autoload(Shape)
+loading Shape
+Circle 12 base 1
+autoload(Util)
+loading Util
+1.0 hi 7
+bool(true)
+bool(true)
+bool(true)
+autoload(Ser)
+loading Ser
+woke
+5
+autoload(Missing)
+object(__PHP_Incomplete_Class)#4 (2) {
+  ["__PHP_Incomplete_Class_Name"]=>
+  string(7) "Missing"
+  ["a"]=>
+  int(1)
+}
+bool(false)
+autoload(Missing3)
+Class "Missing3" not found
+autoload(Missing4)
+Class "Missing4" not found
+autoload(Missing5)
+Class "Missing5" not found
+autoload(Nope6)
+bool(true)
+bool(false)
+second(Nope7)
+autoload(Nope7)
+bool(false)
+int(2)
+second(Nope8)
+autoload(Nope8)
+from loader
+second(Nope9)
+autoload(Nope9)
+Class "Nope9" not found
+end

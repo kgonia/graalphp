@@ -1,0 +1,98 @@
+
+Deprecated: I::imp(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 5
+
+Deprecated: Abs::absMethod(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 8
+
+Deprecated: Tr::trMethod(): Implicitly marking parameter $s as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 11
+
+Deprecated: Impl::accept(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 15
+
+Deprecated: Impl::__construct(): Implicitly marking parameter $arr as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 18
+
+Deprecated: Impl::sm(): Implicitly marking parameter $f as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 19
+
+Deprecated: ParentOpt::keep(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 23
+
+Deprecated: ChildOpt::widen(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 26
+
+Deprecated: fnClass(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 29
+
+Deprecated: fnScalars(): Implicitly marking parameter $i as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 30
+
+Deprecated: fnScalars(): Implicitly marking parameter $s as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 30
+
+Deprecated: fnScalars(): Implicitly marking parameter $b as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 30
+
+Deprecated: fnScalars(): Implicitly marking parameter $c as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 30
+
+Deprecated: fnScalars(): Implicitly marking parameter $it as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 30
+
+Deprecated: fnScalars(): Implicitly marking parameter $o as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 30
+
+Deprecated: fnUnion(): Implicitly marking parameter $u as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 33
+
+Deprecated: {closure:/fixtures/w3_4a_implicit_nullable.php:53}(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 53
+
+Deprecated: {closure:/fixtures/w3_4a_implicit_nullable.php:55}(): Implicitly marking parameter $a as nullable is deprecated, the explicit nullable type must be used instead in /fixtures/w3_4a_implicit_nullable.php on line 55
+start
+string(4) "null"
+string(4) "null"
+string(1) "x"
+array(6) {
+  [0]=>
+  NULL
+  [1]=>
+  NULL
+  [2]=>
+  NULL
+  [3]=>
+  NULL
+  [4]=>
+  NULL
+  [5]=>
+  NULL
+}
+array(6) {
+  [0]=>
+  NULL
+  [1]=>
+  NULL
+  [2]=>
+  NULL
+  [3]=>
+  NULL
+  [4]=>
+  NULL
+  [5]=>
+  NULL
+}
+NULL
+NULL
+string(2) "hi"
+string(8) "explicit"
+ctor:null
+ctor:null
+string(4) "null"
+string(4) "null"
+string(1) "x"
+string(4) "null"
+string(4) "null"
+NULL
+NULL
+NULL
+NULL
+NULL
+NULL
+NULL
+NULL
+int(0)
+NULL
+string(7) "cl-null"
+string(7) "cl-null"
+string(1) "x"
+NULL
+NULL
+int(7)
+fnClass(): Argument #1 ($a) must be of type ?X, string given, called in /fixtures/w3_4a_implicit_nullable.php on line 58
+fnScalars(): Argument #5 ($it) must be of type Traversable|array|null, int given, called in /fixtures/w3_4a_implicit_nullable.php on line 59
+fnUnion(): Argument #1 ($u) must be of type string|int|null, array given, called in /fixtures/w3_4a_implicit_nullable.php on line 60

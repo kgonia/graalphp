@@ -11,9 +11,17 @@ public final class B1Main {
             System.exit(255);
         }
     }
+    /** A script run under a logical name ("/fixtures/x.php"): includes from its logical directory read the real one. */
+    private static void mapLogical(B1RequestContext ctx, Path path, String logical) throws java.io.IOException {
+        int slash = logical.lastIndexOf('/');
+        if (!logical.equals(path.toString()) && slash > 0)
+            ctx.mapScriptDirectory(logical.substring(0, slash), path.toRealPath().getParent().toString());
+    }
     private static void run(String[] args) throws Exception {
         int repetitions = args.length > 3 ? Integer.parseInt(args[3]) : 1;
+        B1CodeCache cache = repetitions > 1 ? new B1CodeCache() : null;
         B1RequestContext ctx = new B1RequestContext(System.out);
+        if (cache != null) ctx.shareCode(cache);
         Path path = Path.of(args[0]);
         String logical = args.length > 1 ? args[1] : path.toString();
         byte[] source = java.nio.file.Files.readAllBytes(path);
@@ -22,6 +30,7 @@ public final class B1Main {
         B1Compiler.CompiledFile file;
         if (Boolean.getBoolean("b1.extended")) {
             ctx.markIncluded(path.toRealPath().toString());
+            mapLogical(ctx, path, logical);
             file = B1Compiler.compileB1(pl.codeloom.php.ir.PhpIrLowerer.lowerB1File(logical, source,
                     ignored -> false, ignored -> false), ctx, budget);
         } else {
@@ -33,9 +42,14 @@ public final class B1Main {
             }
             if (i > 0) {
                 ctx = new B1RequestContext(System.out);
+                if (cache != null) ctx.shareCode(cache);
+                if (Boolean.getBoolean("b1.extended")) {
+                    ctx.markIncluded(path.toRealPath().toString());
+                    mapLogical(ctx, path, logical);
+                }
                 file.install(ctx);
             }
-            ctx.runScript(file.entry());
+            ctx.runCliScript(file.entry());
             if (ctx.gcRootCount() != 0) throw new IllegalStateException("GC roots survived shutdown: " + ctx.gcRootCount());
         }
         if (repetitions > 1) for (var method : file.methods())
@@ -43,5 +57,10 @@ public final class B1Main {
         System.err.printf("B1Lint: %d hidden classes (%d eval), 0 violations; live destructibles: %d; outline helpers: %d; max Code: %d%n",
                 ctx.lintedClasses(), ctx.lintedClasses() - file.lintedClasses(), ctx.liveDestructibleCount(),
                 ctx.outlineHelpers(), ctx.largestMethod());
+        // php_execute_script: an uncaught exception ends the CLI with status 255
+        if (ctx.endedUncaught()) {
+            System.out.flush();
+            System.exit(255);
+        }
     }
 }

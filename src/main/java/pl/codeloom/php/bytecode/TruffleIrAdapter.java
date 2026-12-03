@@ -633,6 +633,9 @@ public final class TruffleIrAdapter {
                     // The Truffle entry points never lower at the B1 language level (PhpIrLowerer.lowerB1*).
                     case Assign ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case InstanceOf ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case ClassConstant ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case IrUnit.Clone ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case NamedProperty ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case UpdatePlace ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case ByReference ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case Include ignored -> throw new IllegalStateException("B1-only IR: " + expr);
@@ -927,7 +930,8 @@ public final class TruffleIrAdapter {
                     case Read r -> { if (f.fileBody()) fileVariable(r.local(),true); else b.emitRefVar(locals[r.local()]); }
                     case Dim d -> { b.beginRefRefNested(false); place(d.base()); expr(d.key()); b.endRefRefNested(); }
                     // The Truffle entry points never lower at the B1 language level (PhpIrLowerer.lowerB1*).
-                    case Assign _, InstanceOf _, UpdatePlace _, ByReference _, Include _, Constant _, IrUnit.Convert _ ->
+                    case Assign _, InstanceOf _, UpdatePlace _, ByReference _, Include _, Constant _, IrUnit.Convert _,
+                         ClassConstant _, IrUnit.Clone _, NamedProperty _ ->
                             throw new IllegalStateException("B1-only IR: " + p);
                     case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _,
                          Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,

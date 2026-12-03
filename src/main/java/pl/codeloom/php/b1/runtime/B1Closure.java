@@ -6,6 +6,8 @@ public final class B1Closure implements B1GcNode {
     final long id;
     private final Object[] captures;
     B1Object self;
+    /** The called class (static::) of a closure without $this whose body reads it: its creator's (called_scope). */
+    final B1RequestContext.ClassDef called;
     boolean inGcRoots;
     int gcSlot = -1;
     private int owners = 1;
@@ -13,6 +15,7 @@ public final class B1Closure implements B1GcNode {
     public B1Closure(B1RequestContext ctx, B1Callable body, int count, B1Object self) {
         this.self = body.isStatic ? null : (B1Object)B1Object.retain(self);
         this.body = body;
+        called = body.usesCalled && this.self == null ? ctx.classRuntime.calledOrNull() : null;
         id = ctx.acquireObjectId();
         captures = new Object[count];
     }

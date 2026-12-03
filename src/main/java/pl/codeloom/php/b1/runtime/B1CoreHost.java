@@ -179,8 +179,8 @@ public final class B1CoreHost implements PhpHost {
     }
     @Override public Object classOf(Object object) { return object instanceof B1Object obj ? obj.definition() : null; }
     /**
-     * A declared class, or Closure; B1 registers no autoloaders yet (spl_autoload_register is W3-4), so a lookup
-     * that autoloads finds what is declared. A built-in class of the reference PHP that B1 doesn't define declines.
+     * A declared class, or Closure, or (autoload) one the request's autoloaders declare (zend_lookup_class). A
+     * built-in class of the reference PHP that B1 doesn't define declines.
      */
     @Override public Object findClass(String name, boolean autoload) {
         String lower = ctx.folded(name);
@@ -188,7 +188,7 @@ public final class B1CoreHost implements PhpHost {
         if (def != null) return def;
         if (lower.equals("closure")) return CLOSURE_CLASS;
         if (B1SerializeBuiltins.builtinClass(lower)) throw ctx.unsupported("unserialize() of the built-in class " + name);
-        return null;
+        return autoload ? ctx.classRuntime.lookup(name, true) : null;
     }
     @Override public String classNameOf(Object cls) {
         return cls == CLOSURE_CLASS ? "Closure" : ((B1RequestContext.ClassDef) cls).name();
@@ -234,19 +234,29 @@ public final class B1CoreHost implements PhpHost {
         return obj;
     }
     @Override public boolean declaresProperties(Object cls) {
-        return cls != CLOSURE_CLASS && !((B1RequestContext.ClassDef) cls).properties().isEmpty();
+        if (cls == CLOSURE_CLASS) return false;
+        B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
+        return def.sites().names.length > 0 || !def.properties().isEmpty();
     }
-    /** B1 has no inheritance: a property's key is its class's mangling; a static one's name declines. */
+    /** A property's key in the class's property table: the mangling of the slot the name reaches (its last one,
+     * the class's own or an inherited visible one); a static one's name declines. */
     @Override public String declaredKey(Object cls, String name) {
         if (cls == CLOSURE_CLASS) return null;
         B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
         String property = new String(name.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), java.nio.charset.StandardCharsets.UTF_8);
-        B1RequestContext.Property declared = def.properties().get(property);
-        if (declared == null) return null;
-        if (declared.isStatic()) throw ctx.unsupported("unserialize() of a static property's name");
-        int visibility = def.visibility().getOrDefault(property, 1);
+        B1RequestContext.MethodSites layout = def.sites();
+        Integer slot = layout.index.get(property);
+        if (slot == null) {
+            B1RequestContext.Property declared = def.properties().get(property);
+            if (declared != null && declared.isStatic()) throw ctx.unsupported("unserialize() of a static property's name");
+            return null;
+        }
+        int i = slot;
+        int visibility = layout.visibility[i];
+        String owner = layout.ownerNames[i] == null ? def.name() : layout.ownerNames[i];
+        if (visibility == 4 && layout.owners[i] != null && !layout.owners[i].equals(def.lower())) return null;
         return visibility == 1 ? name : visibility == 2 ? "\0*\0" + name : "\0" + new String(
-                def.name().getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
+                owner.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
     }
     /** B1 has no property hooks. */
     @Override public String virtualProperty(Object cls, String name) { return null; }

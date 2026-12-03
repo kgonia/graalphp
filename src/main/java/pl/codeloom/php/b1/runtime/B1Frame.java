@@ -7,6 +7,8 @@ public final class B1Frame {
     public int line;
     boolean staticCall;
     String scope;
+    /** The called class (late static binding) of a call whose code reads it; null: the scope's class or $this's. */
+    B1RequestContext.ClassDef called;
     private String[] names;
     private final B1Ref[] locals;
     private final Object[] temps;
@@ -101,6 +103,7 @@ public final class B1Frame {
         pending = null;
         suspended = null;
         file = function = scope = null;
+        called = null;
         names = null;
     }
 
@@ -224,9 +227,9 @@ public final class B1Frame {
                 + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
         if (type == null || type.equals("mixed")) return local;
         Object value = local instanceof B1Ref ref ? ref.get() : local;
-        Object coerced = scalar(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes);
-        if (coerced == null) throw ctx.error("TypeError",function + "(): Argument #" + (id+1)
-                + " ($" + names[id] + ") must be of type " + type + ", " + ctx.typeName(value) + " given"
+        Object coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes,scope);
+        if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function + "(): Argument #" + (id+1)
+                + " ($" + names[id] + ") must be of type " + B1Types.display(ctx,type,scope) + ", " + ctx.typeName(value) + " given"
                 + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         if (coerced == value) return local;
         Object next = store(ctx, local, coerced);
@@ -363,8 +366,12 @@ public final class B1Frame {
         if (subject instanceof B1Array a) { a.retain(); return a; }
         if (subject instanceof B1Generator gen) return new B1Generator.Cursor(ctx,gen);
         if (subject instanceof B1Object obj) {
-            if (ctx.instanceOf(obj,"traversable")) throw ctx.unsupported("foreach over Traversable objects");
-            return obj.foreachProperties(ctx);
+            if (ctx.instanceOf(obj,"traversable")) return B1IteratorCursor.of(ctx,obj);
+            B1Array properties = obj.foreachProperties(ctx);
+            if (!obj.hasNumericDynamicProperty()) return properties;
+            B1Array.Cursor cursor = new B1Array.Cursor(properties, true);
+            properties.release(ctx);
+            return cursor;
         }
         ctx.diagnostic("Warning", "foreach() argument must be of type array|object, " + ctx.typeName(subject) + " given");
         return null;
@@ -376,10 +383,15 @@ public final class B1Frame {
             return cursor.array.valueAt(cursor.pos++);
         }
         if (iterator instanceof B1Generator.Cursor it) return it.advance(ctx) ? it.generator.value() : UNDEF;
+        if (iterator instanceof B1IteratorCursor it) return it.advance(ctx) ? it.value() : UNDEF;
         return UNDEF;
     }
-    public static Object currentKey(Object iterator) {
-        if (iterator instanceof B1Array.Cursor cursor) return cursor.array.keyAt(cursor.pos - 1);
+    public static Object currentKey(B1RequestContext ctx, Object iterator) {
+        if (iterator instanceof B1Array.Cursor cursor) {
+            Object k = cursor.array.keyAt(cursor.pos - 1);
+            return cursor.stringKeys && k instanceof Long n ? B1Bytes.ofLong(n) : k;
+        }
+        if (iterator instanceof B1IteratorCursor it) return it.key(ctx);
         return ((B1Generator.Cursor)iterator).generator.key();
     }
     /** The leave of a fast frame, first half: the unused result is released, then the frame is unlinked.
@@ -445,6 +457,9 @@ public final class B1Frame {
             if (temp instanceof B1Array.Cursor cursor) visit.accept(cursor.array);
             else if (temp instanceof B1Array.RefCursor cursor) visit.accept(cursor.source);
             else if (temp instanceof B1Generator.Cursor cursor) visit.accept(cursor.generator);
+            else if (temp instanceof B1IteratorCursor cursor) {
+                visit.accept(cursor.iterator); visit.accept(cursor.current); visit.accept(cursor.key);
+            } else if (temp instanceof B1PropertyRefCursor cursor) visit.accept(cursor.object);
             else visit.accept(temp);
         }
         if (extras != null) for (var extra : extras) visit.accept(extra);
@@ -508,9 +523,9 @@ public final class B1Frame {
         if (subject instanceof B1Generator gen) temps[iterator] = new B1Generator.Cursor(ctx,gen);
         else if (subject instanceof B1Array a) temps[iterator] = new B1Array.Cursor(a);
         else if (subject instanceof B1Object obj) {
-            if (ctx.instanceOf(obj,"traversable")) throw ctx.unsupported("foreach over Traversable objects");
+            if (ctx.instanceOf(obj,"traversable")) { temps[iterator] = B1IteratorCursor.of(ctx,obj); return; }
             B1Array properties = obj.foreachProperties(ctx);
-            temps[iterator] = new B1Array.Cursor(properties);
+            temps[iterator] = new B1Array.Cursor(properties, obj.hasNumericDynamicProperty());
             properties.release(ctx);
         } else ctx.diagnostic("Warning", "foreach() argument must be of type array|object, " + ctx.typeName(subject) + " given");
     }
@@ -521,7 +536,11 @@ public final class B1Frame {
         if (subject instanceof B1Array) {
             source.markReference(ctx);
             temps[iterator] = new B1Array.RefCursor(source);
-        } else if (subject instanceof B1Object) throw ctx.unsupported("foreach by reference over objects");
+        } else if (subject instanceof B1Generator) throw ctx.unsupported("foreach by reference over a generator");
+        else if (subject instanceof B1Object obj) {
+            if (ctx.instanceOf(obj,"traversable")) throw ctx.error("Error","An iterator cannot be used with foreach by reference");
+            temps[iterator] = new B1PropertyRefCursor(ctx,obj);
+        }
         else ctx.diagnostic("Warning", "foreach() argument must be of type array|object, " + ctx.typeName(subject) + " given");
     }
     private boolean nextEachRef(B1RequestContext ctx, B1Array.RefCursor it, int key, int value) {
@@ -541,6 +560,20 @@ public final class B1Frame {
     }
     public boolean nextEach(B1RequestContext ctx, int iterator, int key, int value) {
         if (temps[iterator] instanceof B1Array.RefCursor it) return nextEachRef(ctx, it, key, value);
+        if (temps[iterator] instanceof B1IteratorCursor it) {
+            if (!it.advance(ctx)) return false;
+            Object k = key >= 0 ? it.key(ctx) : null;
+            write(ctx,value,it.value());
+            if (key >= 0) write(ctx,key,k);
+            return true;
+        }
+        if (temps[iterator] instanceof B1PropertyRefCursor it) {
+            B1Ref slot = it.next(ctx);
+            if (slot == null) return false;
+            bind(ctx, value, slot);
+            if (key >= 0) write(ctx, key, it.name());
+            return true;
+        }
         if (temps[iterator] instanceof B1Generator.Cursor it) {
             if (!it.advance(ctx)) return false;
             write(ctx,value,it.generator.value());
@@ -551,7 +584,10 @@ public final class B1Frame {
         if (cursor == null || cursor.pos == cursor.array.size()) return false;
         int pos = cursor.pos++;
         write(ctx, value, cursor.array.valueAt(pos));
-        if (key >= 0) write(ctx, key, cursor.array.keyAt(pos));
+        if (key >= 0) {
+            Object k = cursor.array.keyAt(pos);
+            write(ctx, key, cursor.stringKeys && k instanceof Long n ? B1Bytes.ofLong(n) : k);
+        }
         return true;
     }
     public B1Ref place(B1RequestContext ctx,int id) { return slot(ctx,id); }
@@ -761,9 +797,9 @@ public final class B1Frame {
                 + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
         Object value = locals[id].get();
         if (type == null || type.equals("mixed")) return;
-        Object coerced = scalar(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes);
-        if (coerced == null) throw ctx.error("TypeError",function + "(): Argument #" + (id+1)
-                + " ($" + names[id] + ") must be of type " + type + ", " + ctx.typeName(value) + " given"
+        Object coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes,scope);
+        if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function + "(): Argument #" + (id+1)
+                + " ($" + names[id] + ") must be of type " + B1Types.display(ctx,type,scope) + ", " + ctx.typeName(value) + " given"
                 + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         if (coerced != value) write(ctx,id,coerced);
     }
@@ -778,13 +814,14 @@ public final class B1Frame {
         return null;
     }
     public Object checkReturn(B1RequestContext ctx,String type,Object value,boolean missing) {
+        if (type.equals("never")) throw ctx.error("TypeError",function + "(): never-returning function must not implicitly return");
         if (!missing) {
             if (type.equals("mixed")) return value;
             if (value == null && type.equals("?string")) return null;
-            Object accepted = scalar(ctx,value,type,strictTypes);
-            if (accepted != null) return accepted;
+            Object accepted = B1Types.accept(ctx,value,type,strictTypes,scope);
+            if (accepted != B1Types.REJECT) return accepted;
         }
-        throw ctx.error("TypeError",function + "(): Return value must be of type " + type + ", "
+        throw ctx.error("TypeError",function + "(): Return value must be of type " + B1Types.display(ctx,type,scope) + ", "
                 + (missing ? "none" : ctx.typeName(value)) + " returned");
     }
 

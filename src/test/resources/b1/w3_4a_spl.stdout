@@ -1,0 +1,60 @@
+set('a') set(NULL) set('c') 
+get(a) 1
+exists(a) exists(c) exists(zz) exists(a) get(a) exists(c) bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+unset(a) 
+2 2
+get(nope) NULL
+set('n') get(n) set('n') 
+exists(n) get(n) 7 exists(missing) def
+0=2 c=NULL n=7 
+[rewind][valid][cur][key] k1:10
+[next][valid][cur][key] k2:20
+[next][valid][cur][key] k3:30
+[next][valid][rewind][valid]
+[rewind][valid][cur] 10
+x1 y2 
+
+Deprecated: Creation of dynamic property Plain::$e is deprecated in /fixtures/w3_4a_spl.php on line 49
+a=1 d=4 e=5 
+a=1 b=2 c=3 d=4 e=5 
+object(Plain)#5 (5) {
+  ["a"]=>
+  int(2)
+  ["b":protected]=>
+  int(2)
+  ["c":"Plain":private]=>
+  int(3)
+  ["d"]=>
+  int(8)
+  ["e"]=>
+  int(10)
+}
+bool(true)
+string(5) "named"
+string(5) "xauto"
+int(5)
+[rewind][valid][cur][key][next][valid][cur][key][next][valid]10,20
+3 2 [rewind][valid].[next][valid].[next][valid].[next][valid]3
+[rewind][valid][cur][next][valid][cur][next][valid]array(2) {
+  [0]=>
+  int(10)
+  [1]=>
+  int(20)
+}
+An iterator cannot be used with foreach by reference
+int(42)
+count(): Argument #1 ($value) must be of type Countable|array, Plain given
+Cannot use object of type Plain as array
+Cannot use object of type Plain as array
+8 10 2,4
+bool(true)
+bool(false)
+TypeError: BadAgg::getIterator(): Return value must be of type Traversable, Plain returned
+[0:0] free0 [1:1] 
+0=0 free0 1=1 free1 
+end
+free1 

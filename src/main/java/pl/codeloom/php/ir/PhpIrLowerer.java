@@ -48,6 +48,7 @@ public final class PhpIrLowerer {
     private Set<String> keep;
     private final List<IrFunction> functions = new ArrayList<>();
     private final List<IrClass> classes = new ArrayList<>();
+    private final List<Diagnostic> diagnostics = new ArrayList<>();
     private final Set<String> functionNames = new HashSet<>();
     private final Set<String> classNames = new HashSet<>();
 
@@ -200,7 +201,7 @@ public final class PhpIrLowerer {
             switch (node.kind) {
                 case "AST_FUNC_DECL" -> function(node, null);
                 case "AST_CLASS" -> {
-                    classDecl(node);
+                    if (extended) classDeclB1(node); else classDecl(node);
                     var cls = classes.getLast();
                     code.add(new ClassDeclaration(cls.id(), cls.name(), cls.at()));
                 }
@@ -210,7 +211,8 @@ public final class PhpIrLowerer {
         code = main.exposeLabels(code);
         functions.set(0, main.finish(0, file, tree, List.of(), code));
         for (IrFunction function : functions) checkTransfers(function.body(), Set.of(), 0);
-        return new IrUnit(file, strict, functions, classes);
+        return diagnostics.isEmpty() ? new IrUnit(file, strict, functions, classes)
+                : new IrUnit(file, strict, functions, classes, diagnostics);
     }
 
     /** Accept branches within a list and exits to an enclosing list. PHP's remaining
@@ -310,6 +312,312 @@ public final class PhpIrLowerer {
                 List.copyOf(interfaces), classAttributes.contains("allowdynamicproperties")));
     }
 
+
+    /** The class being lowered is a trait: self and parent in its methods resolve in the using class at run time. */
+    private boolean traitBody;
+    /** While lowering a class's members (B1 level): its properties, which promoted constructor parameters join. */
+    private List<PropertyDef> promotedProps;
+    /** The declared parent of the class being lowered (null: none), for parent:: in its methods. */
+    private String parentOfBody;
+
+    /** B1 level: a class, interface or trait with inheritance, constants, traits and abstract methods. */
+    private void classDeclB1(Ast decl) {
+        Set<String> classAttributes = attributes(decl,Set.of("allowdynamicproperties"));
+        if (classAttributes == null) throw unsupported(decl, attributesForm(decl));
+        int kind = decl.flags;
+        if ((kind & (ZEND_ACC_ENUM | ZEND_ACC_ANON_CLASS | ZEND_ACC_READONLY_CLASS)) != 0)
+            throw unsupported(decl, (kind & ZEND_ACC_ENUM) != 0 ? "enum" : (kind & ZEND_ACC_ANON_CLASS) != 0 ? "anonymous" : "readonly");
+        check((kind & ~(ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_FINAL)) == 0, decl, "modifiers");
+        boolean isInterface = (kind & ZEND_ACC_INTERFACE) != 0, isTrait = (kind & ZEND_ACC_TRAIT) != 0;
+        int flags = ((kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0 ? IrClass.CLASS_ABSTRACT : 0)
+                | ((kind & ZEND_ACC_FINAL) != 0 ? IrClass.CLASS_FINAL : 0)
+                | (isInterface ? IrClass.CLASS_INTERFACE : 0) | (isTrait ? IrClass.CLASS_TRAIT : 0);
+        String name = Names.GLOBAL.declared(name(decl));
+        check(!Names.reservedClassName(AsciiCase.lower(name)), decl, "reserved name");
+        String parent = null;
+        if (decl.get("extends") != null) parent = className(decl.node("extends"));
+        List<String> interfaces = new ArrayList<>();
+        if (decl.get("implements") != null) for (Object item : decl.node("implements").children())
+            interfaces.add(className(node(item)));
+        List<PropertyDef> props = new ArrayList<>();
+        List<Integer> methods = new ArrayList<>();
+        List<MethodSignature> signatures = new ArrayList<>();
+        List<ClassConst> constants = new ArrayList<>();
+        List<TraitUse> traits = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        boolean outerTrait = traitBody;
+        List<PropertyDef> outerPromoted = promotedProps;
+        promotedProps = props;
+        String outerParent = parentOfBody;
+        traitBody = isTrait;
+        parentOfBody = parent;
+        try {
+            for (Object item : decl.node("stmts").children()) {
+                Ast member = node(item);
+                switch (member.kind) {
+                    case "AST_METHOD" -> {
+                        String method = AsciiCase.lower(name(member));
+                        if (!seen.add(method)) throw new PhpCompileFatal("Cannot redeclare " + name + "::" + name(member) + "()",
+                                at(member), "#0 {main}");
+                        int mflags = member.flags & ~ZEND_ACC_GENERATOR;
+                        check((mflags & ~(7 | 16 | 32 | 64)) == 0 && Integer.bitCount(mflags & 7) == 1, member, modifiers(mflags));
+                        Set<String> methodAttributes = attributes(member,Set.of("returntypewillchange"));
+                        if (methodAttributes == null) throw unsupported(member, attributesForm(member));
+                        boolean bodiless = member.get("stmts") == null;
+                        check(!(isInterface && !bodiless), member, "interface method body");
+                        check(bodiless == ((mflags & 64) != 0 || isInterface), member, "abstract body");
+                        if (isInterface) mflags |= 64;
+                        int sigFlags = mflags | (methodAttributes.contains("returntypewillchange") ? 1 << 20 : 0);
+                        if (bodiless) {
+                            signatures.add(signature(member, name, sigFlags));
+                        } else {
+                            int id = function(member, name);
+                            IrFunction fn = functions.get(id);
+                            methods.add(id);
+                            signatures.add(new MethodSignature(fn.name(), sigFlags, fn.params(), fn.returnType() == null
+                                    ? declaredType(member.node("returnType")) : fn.returnType(), fn.at()));
+                        }
+                    }
+                    case "AST_PROP_GROUP" -> {
+                        check(!isInterface, member, "interface property");
+                        if ((member.flags & ~(7 | 16)) != 0 || Integer.bitCount(member.flags & 7) != 1) throw unsupported(member,
+                                (member.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : (member.flags & ZEND_ACC_ABSTRACT) != 0 ? "abstract"
+                                        : (member.flags & ZEND_ACC_FINAL) != 0 ? "final" : "modifiers", "flags " + member.flags);
+                        check(member.get("attributes") == null, member, "attributes");
+                        Ast declared = member.node("type");
+                        String type = declared == null ? null : typeNameB1(declared, false);
+                        if (type != null && (AsciiCase.lower(type).contains("callable") || type.equals("void") || type.equals("never")))
+                            throw new PhpCompileFatal("Property " + name + "::$" + name(node(member.node("props").child(0)))
+                                    + " cannot have type " + type, at(declared), "#0 {main}");
+                        for (Object element : member.node("props").children()) {
+                            Ast prop = node(element);
+                            check(prop.get("hooks") == null, prop, "hooks");
+                            if (props.stream().anyMatch(p -> p.name().equals(name(prop))))
+                                throw new PhpCompileFatal("Cannot redeclare " + name + "::$" + name(prop), at(prop), "#0 {main}");
+                            Object value = prop.get("default");
+                            Expr initial = value == null ? new Literal(null) : constExpr(value, name);
+                            props.add(new PropertyDef(name(prop), member.flags & 7, (member.flags & 16) != 0, type,
+                                    initial, type == null || value != null));
+                        }
+                    }
+                    case "AST_CLASS_CONST_GROUP" -> {
+                        int cflags = member.flags;
+                        check((cflags & ~(7 | 32)) == 0, member, "modifiers");
+                        check(member.get("attributes") == null, member, "attributes");
+                        check(member.get("type") == null, member, "typed");
+                        int visibility = (cflags & 7) == 0 ? 1 : cflags & 7;
+                        if (visibility == 4 && (cflags & 32) != 0) throw new PhpCompileFatal("Private constant " + name + "::"
+                                + name(node(member.node("const").child(0))) + " cannot be final as it is not visible to other classes",
+                                at(member), "#0 {main}");
+                        for (Object element : member.node("const").children()) {
+                            Ast c = node(element);
+                            String constName = name(c);
+                            if (constName.equalsIgnoreCase("class")) throw new PhpCompileFatal(
+                                    "A class constant must not be called 'class'; it is reserved for class name fetching", at(c), "#0 {main}");
+                            if (constants.stream().anyMatch(k -> k.name().equals(constName)))
+                                throw new PhpCompileFatal("Cannot redefine class constant " + name + "::" + constName, at(c), "#0 {main}");
+                            constants.add(new ClassConst(constName, visibility, (cflags & 32) != 0, constExpr(c.get("value"), name), at(c)));
+                        }
+                    }
+                    case "AST_USE_TRAIT" -> {
+                        check(!isInterface, member, "interface trait use");
+                        List<String> used = new ArrayList<>();
+                        for (Object t : member.node("traits").children()) used.add(className(node(t)));
+                        List<TraitRule> rules = new ArrayList<>();
+                        Ast adaptations = member.node("adaptations");
+                        if (adaptations != null) for (Object a : adaptations.children()) {
+                            Ast rule = node(a);
+                            Ast ref = rule.node("method");
+                            String trait = ref.get("class") == null ? null : className(ref.node("class"));
+                            check(ref.get("method") instanceof String, ref, "method");
+                            String method = (String) ref.get("method");
+                            if (rule.is("AST_TRAIT_PRECEDENCE")) {
+                                List<String> instead = new ArrayList<>();
+                                for (Object t : rule.node("insteadof").children()) instead.add(className(node(t)));
+                                rules.add(new TraitRule(trait, method, List.copyOf(instead), null, 0));
+                            } else {
+                                check(rule.is("AST_TRAIT_ALIAS"), rule);
+                                rules.add(new TraitRule(trait, method, List.of(), (String) rule.get("alias"), rule.flags & 7));
+                            }
+                        }
+                        traits.add(new TraitUse(List.copyOf(used), List.copyOf(rules)));
+                    }
+                    default -> throw unsupported(member);
+                }
+            }
+        } finally {
+            traitBody = outerTrait;
+            promotedProps = outerPromoted;
+            parentOfBody = outerParent;
+        }
+        classes.add(new IrClass(classes.size(), name, at(decl), decl.endLine, List.copyOf(props), List.copyOf(methods),
+                List.copyOf(interfaces), classAttributes.contains("allowdynamicproperties"), parent, flags,
+                List.copyOf(constants), List.copyOf(traits), List.copyOf(signatures)));
+    }
+
+    /** A bodiless method's signature (its parameters' names, types, by-reference and variadic flags and defaults). */
+    private MethodSignature signature(Ast decl, String owner, int flags) {
+        List<Param> params = new ArrayList<>();
+        String declared = Names.GLOBAL.declared(name(decl));
+        String fnDisplay = owner + "::" + declared + "()";
+        for (Object item : decl.node("params").children()) {
+            Ast param = node(item);
+            if ((param.flags & ~24) != 0) throw unsupported(param, "modifiers", "flags " + param.flags);
+            String pname = name(param);
+            Object def = param.get("default");
+            String ptype = param.node("type") == null ? null : typeNameB1(param.node("type"), false);
+            ptype = implicitNullable(ptype, def, fnDisplay, pname, param);
+            params.add(new Param(pname, (param.flags & 8) != 0, ptype,
+                    (param.flags & 16) != 0, def == null ? null : constExpr(def, owner), at(param)));
+        }
+        return new MethodSignature(declared, flags, List.copyOf(params),
+                declaredType(decl.node("returnType")), at(decl));
+    }
+    private String declaredType(Ast type) { return type == null ? null : typeNameB1(type, true); }
+
+    private static boolean isLiteralNull(Object defaultNode) {
+        if (!(defaultNode instanceof Ast n) || !n.is("AST_CONST")) return false;
+        String text = n.text("name");
+        if (text == null) return false;
+        if (text.startsWith("\\")) text = text.substring(1);
+        return "null".equalsIgnoreCase(text);
+    }
+    private static boolean allowsNull(String type) {
+        if (type == null || type.startsWith("?")) return true;
+        for (String part : type.split("[|]", -1)) {
+            String lo = AsciiCase.lower(part.trim());
+            if (lo.equals("null") || lo.equals("mixed")) return true;
+        }
+        return false;
+    }
+    /** PHP 8.5 zend_compile_params: a non-nullable typed parameter with literal null default becomes nullable and
+     * records a compile-time deprecation. */
+    private String implicitNullable(String type, Object defaultNode, String fnDisplay, String paramName, Ast param) {
+        if (type == null || allowsNull(type) || !isLiteralNull(defaultNode)) return type;
+        diagnostics.add(new Diagnostic("Deprecated", fnDisplay + ": Implicitly marking parameter $" + paramName
+                + " as nullable is deprecated, the explicit nullable type must be used instead", at(param)));
+        return type.indexOf('|') >= 0 ? type + "|null" : "?" + type;
+    }
+
+    /** B1 level: a declared type as PHP displays it (int, ?Foo, self, A|B|null). */
+    private String typeNameB1(Ast type, boolean result) {
+        if (type.is("AST_NULLABLE_TYPE")) return "?" + typeNameB1(type.node("type"), result);
+        if (type.is("AST_TYPE_UNION")) {
+            List<String> parts = new ArrayList<>();
+            for (Object t : type.children()) parts.add(typeNameB1(node(t), result));
+            return String.join("|", parts);
+        }
+        if (type.is("AST_NAME")) {
+            String n = name(type);
+            String folded = AsciiCase.lower(n);
+            if (folded.equals("self") || folded.equals("parent")) return folded;
+            if (folded.equals("static")) { check(result, type, "static parameter"); return "static"; }
+            return Names.GLOBAL.className(n, type.flags);
+        }
+        check(type.is("AST_TYPE"), type, "type");
+        return switch (type.flags) {
+            case 1 -> "null";
+            case 2 -> "false";
+            case 3 -> "true";
+            case 4 -> "int";
+            case 5 -> "float";
+            case 6 -> "string";
+            case 7 -> "array";
+            case 8 -> "object";
+            case 12 -> "callable";
+            case 13 -> "iterable";
+            case 16 -> "mixed";
+            case 17 -> { check(result, type); yield "never"; }
+            case 15 -> { check(result, type, "static parameter"); yield "static"; }
+            case 18 -> "bool";
+            case 14 -> { check(result, type); yield "void"; }
+            default -> throw unsupported(type);
+        };
+    }
+
+    /** A class reference in an expression: the class name, or "self", "parent", "static" (folded) resolved when
+     * the code runs. In a class (not a trait) self is the class itself and parent its declared parent. A self or
+     * parent with no class (or parent with no parent) is zend_ensure_valid_class_fetch_type's compile error only where
+     * the scope is known (zend_is_scope_known: a named function or a class body, not a closure, file or eval code,
+     * nor a constant expression); elsewhere the code that runs raises the Error. */
+    private String classRef(Ast cls, String owner, boolean scopeKnown) {
+        check(cls.is("AST_NAME"), cls, "class name");
+        String folded = AsciiCase.lower(name(cls));
+        if (cls.flags == 1 && folded.equals("static")) return "static";
+        if (cls.flags == 1 && (folded.equals("self") || folded.equals("parent"))) {
+            if (owner == null) {
+                if (scopeKnown) throw new PhpCompileFatal("Cannot use \"" + folded + "\" when no class scope is active", at(cls), "#0 {main}");
+                return folded;
+            }
+            if (folded.equals("self") && !traitBody) return owner;
+            if (folded.equals("parent") && !traitBody && parentOfBody != null) return parentOfBody;
+            if (folded.equals("parent") && !traitBody && scopeKnown) throw new PhpCompileFatal(
+                    "Cannot use \"parent\" when current class scope has no parent", at(cls), "#0 {main}");
+            return folded;
+        }
+        return className(cls);
+    }
+
+    /** A constant expression (class constant values, property and parameter defaults, static initializers). */
+    private Expr constExpr(Object value, String owner) {
+        if (!(value instanceof Ast n)) return value instanceof Boolean ? new Literal(value) : scalar(value);
+        return switch (n.kind) {
+            case "AST_CONST" -> {
+                try { yield scalar(n); } catch (UnsupportedIr unknown) {
+                    String constant = n.text("name");
+                    if (constant.startsWith("\\")) constant = constant.substring(1);
+                    check(!constant.contains("\\"), n, "namespaced");
+                    Object engine = pl.codeloom.php.core.CoreConstants.value(constant);
+                    if (engine != null) yield new Literal(engine);
+                    if (builtinConstant(constant)) throw unsupported(n, "engine constant", constant);
+                    yield new Constant(constant);
+                }
+            }
+            case "AST_CLASS_CONST" -> {
+                check(n.get("const") instanceof String, n, "dynamic");
+                yield new ClassConstant(new Literal(classRef(n.node("class"), owner, false)), (String) n.get("const"));
+            }
+            case "AST_CLASS_NAME" -> {
+                String cls = classRef(n.node("class"), owner, false);
+                yield Set.of("self", "parent", "static").contains(cls) ? new ClassConstant(new Literal(cls), "class") : new Literal(cls);
+            }
+            case "AST_ARRAY" -> {
+                List<Item> items = new ArrayList<>();
+                for (Object element : n.children()) {
+                    Ast e = node(element);
+                    check(e.is("AST_ARRAY_ELEM") && e.flags == 0, e, "constant array element");
+                    items.add(new Item(e.get("key") == null ? null : constExpr(e.get("key"), owner), constExpr(e.get("value"), owner)));
+                }
+                yield new ArrayValue(List.copyOf(items));
+            }
+            case "AST_BINARY_OP" -> new Binary(operator(n), constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+            case "AST_UNARY_OP" -> {
+                if (n.flags == 14) yield new Not(constExpr(n.get("expr"), owner));
+                try { yield scalar(n); } catch (UnsupportedIr notLiteral) {
+                    check(n.flags == 261 || n.flags == 262, n, "constant operator");
+                    yield new Binary(Operator.MUL, constExpr(n.get("expr"), owner), new Literal(n.flags == 262 ? -1L : 1L));
+                }
+            }
+            case "AST_CONDITIONAL" -> n.get("true") == null
+                    ? new Binary(Operator.ELVIS, constExpr(n.get("cond"), owner), constExpr(n.get("false"), owner))
+                    : new Choose(constExpr(n.get("cond"), owner), constExpr(n.get("true"), owner), constExpr(n.get("false"), owner));
+            case "AST_DIM" -> {
+                check(n.get("dim") != null, n, "append");
+                yield new Dim(constExpr(n.get("expr"), owner), constExpr(n.get("dim"), owner), false);
+            }
+            case "AST_MAGIC_CONST" -> new Literal(switch (n.flags) {
+                case 346 -> (Object) (long) n.line;
+                case 347 -> file;
+                case 348 -> dirname(file);
+                case 349 -> {
+                    check(!traitBody, n, "__CLASS__ in trait");
+                    yield owner == null ? "" : owner;
+                }
+                default -> throw unsupported(n);
+            });
+            default -> throw unsupported(n, "constant expression");
+        };
+    }
     /** Each interface's methods and their parameter counts, in a fixed order (Map.of's is salted per JVM): the
      * method an "implements signature" decline names is the same in every run. */
     private static final java.util.Map<String,java.util.Map<String,Integer>> INTERFACE_METHODS;
@@ -378,22 +686,49 @@ public final class PhpIrLowerer {
         if (body.generator && declared != null) {
             check(declared.is("AST_NAME") && Set.of("generator","iterator","traversable").contains(AsciiCase.lower(name(declared)))
                     || declared.is("AST_TYPE") && Set.of(8,13,16).contains(declared.flags), declared, "generator return type");
-        } else body.returnType = typeName(declared,true);
-        var params = new ArrayList<Param>();
+        } else body.returnType = extended ? (declared == null ? null : typeNameB1(declared,true)) : typeName(declared,true);
+        String fnName = closure ? "{closure:" + outer.enclosing + ":" + decl.line + "}" : Names.GLOBAL.declared(name(decl));
+        String fnDisplay = (closure ? fnName : (owner == null ? fnName : owner + "::" + fnName)) + "()";
+        List<Param> params = new ArrayList<>();
+        List<Ast> promotions = new ArrayList<>();
         for (Object item : decl.node("params").children()) {
             Ast param = node(item);
             Ast type = param.node("type");
+            // B1 level: a constructor's promoted parameter (one visibility bit) declares its property here
+            if (extended && promotedProps != null && method && (param.flags & 7) != 0 && (param.flags & ~(7 | 24)) == 0
+                    && Integer.bitCount(param.flags & 7) == 1) {
+                if (!"__construct".equalsIgnoreCase(name(decl)))
+                    throw new PhpCompileFatal("Cannot declare promoted property outside a constructor", at(param), "#0 {main}");
+                if ((param.flags & 16) != 0)
+                    throw new PhpCompileFatal("Cannot declare variadic promoted property", at(param), "#0 {main}");
+                String propType = type == null ? null : typeNameB1(type, false);
+                if (propType != null && AsciiCase.lower(propType).contains("callable"))
+                    throw new PhpCompileFatal("Property " + owner + "::$" + name(param) + " cannot have type " + propType,
+                            at(param), "#0 {main}");
+                if (propType != null && !allowsNull(propType) && isLiteralNull(param.get("default")))
+                    throw new PhpCompileFatal("Cannot use null as default value for parameter $" + name(param) + " of type " + propType,
+                            at(param), "#0 {main}");
+                if (promotedProps.stream().anyMatch(p -> p.name().equals(name(param))))
+                    throw new PhpCompileFatal("Cannot redeclare " + owner + "::$" + name(param), at(param), "#0 {main}");
+                promotedProps.add(new PropertyDef(name(param), param.flags & 7, false, propType, new Literal(null), propType == null));
+                promotions.add(param);
+            }
             // Flags beyond by-reference (8) and variadic (16): promoted constructor parameters, readonly.
-            if ((param.flags & ~24) != 0) throw unsupported(param, (param.flags & 7) != 0 ? "promoted"
+            else if ((param.flags & ~24) != 0) throw unsupported(param, (param.flags & 7) != 0 ? "promoted"
                     : (param.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : "modifiers", "flags " + param.flags);
             if (attributes(param,Set.of()) == null) throw unsupported(param, attributesForm(param));
             check(param.flags != 16 || type == null, param, "typed variadic");
             String name = name(param);
             check(body.local(name) == params.size(), param, "duplicate");
-            params.add(new Param(name, (param.flags & 8) != 0, typeName(type,false), (param.flags & 16) != 0, defaultValue(param.get("default")), at(param)));
+            String ptype = extended
+                    ? (type == null ? null : implicitNullable(typeNameB1(type, false), param.get("default"), fnDisplay, name, param))
+                    : typeName(type, false);
+            params.add(new Param(name, (param.flags & 8) != 0, ptype,
+                    (param.flags & 16) != 0, extended && param.get("default") != null ? constExpr(param.get("default"), owner)
+                    : defaultValue(param.get("default")), at(param)));
         }
         int id = functions.size();
-        String name = closure ? "{closure:" + outer.enclosing + ":" + decl.line + "}" : Names.GLOBAL.declared(name(decl));
+        String name = fnName;
         body.enclosing = closure ? name : (owner == null ? name : owner + "::" + name) + "()";
         functions.add(null);
         var captures = new ArrayList<Capture>();
@@ -411,6 +746,19 @@ public final class PhpIrLowerer {
             // An arrow with free variables needs implicit by-value captures.
             check(body.locals.size() == params.size(),decl,"implicit captures");
         } else code = body.statements(syntax);
+        if (!promotions.isEmpty()) {
+            // zend_compile_params: ZEND_ASSIGN_OBJ $this->name = $name for each promoted parameter, before the body
+            List<Statement> withPromotions = new ArrayList<>();
+            for (Ast param : promotions) {
+                Ast self = new Ast("AST_VAR", 0, param.line, param.line, null, java.util.Map.of("name", "this"));
+                Ast target = new Ast("AST_PROP", 0, param.line, param.line, null, java.util.Map.of("expr", self, "prop", name(param)));
+                Ast value = new Ast("AST_VAR", 0, param.line, param.line, null, java.util.Map.of("name", name(param)));
+                withPromotions.add(body.statement(new Ast("AST_ASSIGN", 0, param.line, param.line, null,
+                        java.util.Map.of("var", target, "expr", value))));
+            }
+            withPromotions.addAll(code);
+            code = List.copyOf(withPromotions);
+        }
         if (body.checkedReturn()) {
             var withEnd = new ArrayList<>(code);
             var empty = new ReleaseTemps(List.of());
@@ -545,6 +893,9 @@ public final class PhpIrLowerer {
         final int[] used = new int[TempKind.values().length];
 
         Body(String owner) { this.owner = owner; }
+        /** zend_is_scope_known: a named function's or a class method's scope (not a trait's), not a closure's (it can be
+         * rebound) nor file or eval code's (it inherits the including scope). */
+        boolean scopeKnown() { return !closure && (owner != null ? !traitBody : !functionName.isEmpty()); }
 
         IrFunction finish(int id, String name, Ast at, List<Param> params, List<Statement> body) {
             return new IrFunction(id, owner, name, at(at), at.endLine,null, List.copyOf(params), false, false, false, List.of(), List.copyOf(locals),
@@ -642,9 +993,45 @@ public final class PhpIrLowerer {
             return new Loop(List.of(new Region(at(n),save,cleanup,cleanup)),new Test(at(n),new Literal(true),none),List.of(),body);
         }
 
+        /** B1 level: catch clauses in order, each with one or more types (A|B) and an optional variable. One
+         * single-type clause with a variable is a TryCatch of that type; otherwise the TryCatch takes every
+         * Throwable into a hidden CV and dispatches by instanceof, rethrowing what no clause matches. Catch
+         * types do not autoload (a missing class matches nothing). */
+        List<Statement> catches(Ast n, List<Statement> protectedBody) {
+            Ast catches = n.node("catches");
+            ReleaseTemps none = new ReleaseTemps(List.of());
+            if (catches.size() == 1) {
+                Ast handler = node(catches.child(0));
+                Ast types = handler.node("class");
+                if (types.size() == 1 && handler.node("var") != null) {
+                    String type = className(node(types.child(0)));
+                    return List.of(new TryCatch(labels++, at(n), protectedBody, type,
+                            local(name(handler.node("var"))), statements(handler.node("stmts"))));
+                }
+            }
+            int hidden = local("#caught" + labels++);
+            List<Statement> dispatch = List.of(new Region(at(n), new Raise(new Read(hidden)), none, none));
+            for (int i = catches.size() - 1; i >= 0; i--) {
+                Ast handler = node(catches.child(i));
+                Expr test = null;
+                for (Object t : handler.node("class").children()) {
+                    Expr match = new InstanceOf(new Read(hidden), className(node(t)));
+                    test = test == null ? match : new Binary(Operator.OR, test, match);
+                }
+                List<Statement> yes = new ArrayList<>();
+                if (handler.node("var") != null)
+                    yes.add(new Region(at(handler), new Write(local(name(handler.node("var"))), new Read(hidden)), none, none));
+                yes.add(new Region(at(handler), new Unset(new Read(hidden), null), none, none));
+                yes.addAll(statements(handler.node("stmts")));
+                dispatch = List.of(new Branch(new Test(at(handler), test, none), List.copyOf(yes), dispatch));
+            }
+            return List.of(new TryCatch(labels++, at(n), protectedBody, "Throwable", hidden, dispatch));
+        }
+
         StaticProperty staticProperty(Ast n) {
             Ast cls = n.node("class");
             check(cls != null && cls.is("AST_NAME") && n.get("prop") instanceof String,n,"dynamic");
+            if (extended) return new StaticProperty(classRef(cls, owner, scopeKnown()),(String)n.get("prop"));
             String name = "self".equalsIgnoreCase(name(cls)) ? owner : className(cls);
             check(name != null,n,"self outside class");
             return new StaticProperty(name,(String)n.get("prop"));
@@ -702,6 +1089,10 @@ public final class PhpIrLowerer {
             if (n.is("AST_TRY")) {
                 Ast catches = n.node("catches");
                 var protectedBody = statements(n.node("try"));
+                if (extended && catches != null && catches.size() > 0) {
+                    protectedBody = catches(n, protectedBody);
+                    return n.node("finally") == null ? protectedBody.getFirst() : new Finally(protectedBody, statements(n.node("finally")), reserve(TempKind.VALUE));
+                }
                 check(catches == null || catches.size() <= 1, n, "several catches");
                 if (catches != null && catches.size() > 0) {
                     Ast handler = node(catches.child(0));
@@ -738,6 +1129,13 @@ public final class PhpIrLowerer {
                 case "AST_UNSET" -> {
                     Ast place = n.node("var");
                     if (place.is("AST_VAR")) yield new Unset(expr(place,false), null);
+                    if (extended && place.is("AST_PROP")) {
+                        // ZEND_UNSET_OBJ: the receiver, then the name.
+                        Expr recv = receiver(place);
+                        if (place.get("prop") instanceof String prop) yield new Unset(new Property(recv, prop), null);
+                        yield new Unset(new NamedProperty(delayable(recv) ? recv : hold(recv), expr(place.get("prop"),false), false), null);
+                    }
+                    if (extended && place.is("AST_STATIC_PROP")) yield new Unset(staticProperty(place), null);
                     if (extended && place.is("AST_DIM") && place.get("dim") != null && place.node("expr") != null
                             && (place.node("expr").is("AST_DIM") || place.node("expr").is("AST_STATIC_PROP"))) {
                         // FETCH_DIM_UNSET: containers on the path are separated but never created.
@@ -809,7 +1207,7 @@ public final class PhpIrLowerer {
             check(n.flags >= 1 && n.flags <= 11, n);
             Operator op = operator(n);
             if (place.is("AST_PROP") || place.is("AST_STATIC_PROP")) {
-                check(place.is("AST_STATIC_PROP") || place.get("prop") instanceof String, n, "dynamic property");
+                check(extended || place.is("AST_STATIC_PROP") || place.get("prop") instanceof String, n, "dynamic property");
                 Expr root = place.is("AST_PROP") ? expr(place,false) : staticProperty(place);
                 return new UpdatePlace(root, List.of(), op, expr(n.get("expr"), false));
             }
@@ -830,6 +1228,14 @@ public final class PhpIrLowerer {
             Ast base = node(n.get("expr"));
 
             return expr(base, false);
+        }
+
+        /** The class of {@code ("A")::X} or {@code (2)::class} given as a literal: a string names the class; any other
+         * literal is zend_compile_class_ref's "Illegal class name". */
+        private Expr literalClass(Ast n) {
+            Object cls = n.get("class");
+            if (!(cls instanceof String)) throw new PhpCompileFatal("Illegal class name", at(n), "#0 {main}");
+            return expr(cls, false);
         }
 
         Expr expr(Object value, boolean argument) {
@@ -867,7 +1273,10 @@ public final class PhpIrLowerer {
                     yield owned(new Assign(id, expr(n.get("expr"), false)));
                 }
                 case "AST_MAGIC_CONST" -> {
-                    // T_LINE, T_FILE, T_DIR; T_CLASS_C, T_METHOD_C and T_FUNC_C outside closures.
+                    // T_LINE, T_FILE, T_DIR; T_CLASS_C, T_METHOD_C and T_FUNC_C outside closures; T_TRAIT_C.
+                    if (extended && n.flags == 350) yield new Literal(traitBody && owner != null ? owner : "");
+                    // a trait's __CLASS__ is the using class's name (ZEND_FETCH_CLASS_NAME at run time)
+                    if (extended && !closure && n.flags == 349 && traitBody) yield new ClassConstant(new Literal("self"), "#scope");
                     if (!(extended && (n.flags >= 346 && n.flags <= 348
                             || !closure && (n.flags == 349 || n.flags == 351 || n.flags == 352))))
                         throw unsupported(n, extended && closure && (n.flags == 349 || n.flags == 351 || n.flags == 352)
@@ -884,10 +1293,27 @@ public final class PhpIrLowerer {
                 case "AST_INSTANCEOF" -> {
                     Ast cls = n.node("class");
                     check(extended, n);
-                    check(cls != null && cls.is("AST_NAME"), n, "dynamic class");
-                    String type = "self".equalsIgnoreCase(name(cls)) ? owner : className(cls);
-                    check(type != null, n, "self outside class");
-                    yield new InstanceOf(binaryOperand(expr(n.get("expr"), false)), type);
+                    Expr subject = binaryOperand(expr(n.get("expr"), false));
+                    // instanceof never autoloads: an unknown class matches nothing
+                    if (!cls.is("AST_NAME")) yield new InstanceOf(subject, null, expr(cls, false));
+                    yield new InstanceOf(subject, classRef(cls, owner, scopeKnown()));
+                }
+                case "AST_CLASS_CONST" -> {
+                    check(extended, n);
+                    check(n.get("const") instanceof String, n, "dynamic");
+                    Ast cls = n.node("class");
+                    String constant = (String) n.get("const");
+                    if (cls == null) yield new ClassConstant(operand(literalClass(n)), constant);
+                    if (!cls.is("AST_NAME")) yield new ClassConstant(operand(expr(cls, false)), constant);
+                    yield new ClassConstant(new Literal(classRef(cls, owner, scopeKnown())), constant);
+                }
+                case "AST_CLASS_NAME" -> {
+                    check(extended, n);
+                    Ast cls = n.node("class");
+                    if (cls == null) yield new ClassConstant(operand(literalClass(n)), "class");
+                    if (!cls.is("AST_NAME")) yield new ClassConstant(operand(expr(cls, false)), "class");
+                    String type = classRef(cls, owner, scopeKnown());
+                    yield Set.of("self", "parent", "static").contains(type) ? new ClassConstant(new Literal(type), "class") : new Literal(type);
                 }
                 case "AST_ARRAY" -> {
                     ArrayValue pure = largeLiteral(n);
@@ -912,6 +1338,7 @@ public final class PhpIrLowerer {
                 case "AST_STATIC_PROP" -> staticProperty(n);
                 case "AST_ISSET" -> {
                     Ast place = n.node("var");
+                    if (extended && place != null && place.is("AST_STATIC_PROP")) yield new IsSet(staticProperty(place));
                     if (place == null || !(place.is("AST_VAR") || place.is("AST_DIM") || place.is("AST_PROP"))) {
                         if (place != null && (place.is("AST_STATIC_PROP") || place.is("AST_NULLSAFE_PROP"))) throw unsupported(place, "isset");
                         throw new PhpCompileFatal("Cannot use isset() on the result of an expression (you can use \"null !== expression\" instead)",at(n),"#0 {main}");
@@ -921,6 +1348,7 @@ public final class PhpIrLowerer {
                 case "AST_EMPTY" -> new Not(quiet(n.get("expr")));
                 case "AST_CAST" -> {
                     if (extended && n.flags == 18) yield new Not(new Not(expr(n.get("expr"),false)));
+                    if (extended && n.flags == 8) yield owned(new Convert(expr(n.get("expr"),false), "object"));
                     if (extended && (n.flags == 5 || n.flags == 7))
                         yield owned(new Convert(expr(n.get("expr"),false), n.flags == 5 ? "float" : "array"));
                     check(n.flags == 4 || n.flags == 6,n);
@@ -976,6 +1404,10 @@ public final class PhpIrLowerer {
                     yield new Read(local(name(n)));
                 }
                 case "AST_PROP" -> {
+                    if (extended && !(n.get("prop") instanceof String)) {
+                        Expr recv = receiver(n);
+                        yield new NamedProperty(operand(recv), operand(expr(n.get("prop"), false)), false);
+                    }
                     check(n.get("prop") instanceof String, n, "dynamic name");
                     yield new Property(receiver(n), (String) n.get("prop"));
                 }
@@ -1002,12 +1434,16 @@ public final class PhpIrLowerer {
             releases.add(new ReleaseTemp(id));
             return new StoreTemp(id, expr);
         }
+        /** An operand PHP fetches lazily stays as it is; anything else is evaluated into a temporary that owns it. */
+        Expr operand(Expr value) { return delayable(value) ? value : hold(value); }
         Expr hold(Expr value) {
             return value instanceof StoreTemp || value instanceof Literal ? value : owned(value);
         }
         Expr quiet(Object value) {
             if (value instanceof Ast n && n.is("AST_VAR")) return name(n).equals("this") ? expr(n,false) : new QuietRead(local(name(n)));
             if (value instanceof Ast n && n.is("AST_DIM")) return dim(n, true);
+            if (extended && value instanceof Ast n && n.is("AST_PROP") && !(n.get("prop") instanceof String))
+                return new NamedProperty(operand(quiet(n.get("expr"))), operand(expr(n.get("prop"), false)), true);
             if (value instanceof Ast n && n.is("AST_PROP") && n.get("prop") instanceof String name)
                 return new QuietProperty(quiet(n.get("expr")),name);
             return expr(value, false);
@@ -1037,7 +1473,7 @@ public final class PhpIrLowerer {
 
         // FETCH_OBJ_R produces an owned operand. CV operands remain reads until the operator executes.
         Expr binaryOperand(Expr operand) {
-            if (!(operand instanceof Property)) return operand;
+            if (!(operand instanceof Property || operand instanceof NamedProperty)) return operand;
             int id = slot(TempKind.VALUE);
             releases.add(new ReleaseTemp(id));
             return new StoreTemp(id, operand);
@@ -1075,15 +1511,27 @@ public final class PhpIrLowerer {
             };
         }
 
+        /** A static call's class: self, parent and static stay names the call resolves when it runs (they forward the
+         * called class); any other is the class name. */
+        String staticClass(Ast cls) {
+            String folded = AsciiCase.lower(name(cls));
+            if (cls.flags == 1 && Set.of("self", "parent", "static").contains(folded)) {
+                if (owner == null && !folded.equals("static") && scopeKnown()) throw new PhpCompileFatal("Cannot use \""
+                        + folded + "\" when no class scope is active", at(cls), "#0 {main}");
+                return folded;
+            }
+            return className(cls);
+        }
+
         Expr call(Ast n, boolean argument, boolean used) {
             Target target;
             if (n.is("AST_NEW")) {
                 Ast cls = n.node("class");
                 check(cls != null,n);
-                if (cls.is("AST_VAR")) target = new Target(Dispatch.CONSTRUCTOR, null,
+                if (cls.is("AST_VAR") || extended && !cls.is("AST_NAME") && !cls.is("AST_CLASS")) target = new Target(Dispatch.CONSTRUCTOR, null,
                         new StoreTemp(slot(TempKind.CONSTRUCTION), new DynamicAllocate(expr(cls, false), at(n))));
                 else {
-                    String name = extended && cls.is("AST_NAME") && "self".equalsIgnoreCase(name(cls)) && owner != null ? owner : className(cls);
+                    String name = extended && cls.is("AST_NAME") ? classRef(cls, owner, scopeKnown()) : className(cls);
                     if (!(extended || classNames.contains(AsciiCase.lower(name)) || externalClass.test(AsciiCase.lower(name)) || name.equalsIgnoreCase("Fiber") || name.equalsIgnoreCase("Exception") || name.equalsIgnoreCase("stdClass")))
                         throw unsupported(n, "unknown class", name);
                     target = new Target(Dispatch.CONSTRUCTOR, name, new StoreTemp(slot(TempKind.CONSTRUCTION), new Allocate(name, at(n))));
@@ -1092,9 +1540,11 @@ public final class PhpIrLowerer {
                     && n.get("method") instanceof String method
                     && !("fiber".equalsIgnoreCase(name(n.node("class"))) && Set.of("suspend","getcurrent").contains(AsciiCase.lower(method)))) {
                 Ast cls = n.node("class");
-                String type = "self".equalsIgnoreCase(name(cls)) ? owner : className(cls);
-                check(type != null, n, "self outside class");
+                String type = staticClass(cls);
                 target = new Target(Dispatch.STATIC, method, new Literal(type));
+            } else if (extended && n.is("AST_STATIC_CALL") && n.node("class") != null && !n.node("class").is("AST_NAME") && n.get("method") instanceof String method) {
+                // $class::method(): the class operand (a name string or an object) is held for the call
+                target = new Target(Dispatch.STATIC, method, new StoreTemp(slot(TempKind.RECEIVER), expr(n.get("class"), false)));
             } else if (n.is("AST_STATIC_CALL")) {
                 // Extended: what is left are dynamic classes and methods; otherwise only Fiber::suspend/getCurrent link.
                 Ast cls = n.node("class");
@@ -1112,8 +1562,28 @@ public final class PhpIrLowerer {
                 else {
                     String name = Names.GLOBAL.functionName(name(callee), callee.flags)[0];
                     if (name.equalsIgnoreCase("func_get_args") && n.node("args").size() == 0) return owned(new PassedArguments());
+                    if (extended && n.node("args").is("AST_ARG_LIST") && n.node("args").size() == 0) {
+                        // the calling scope's classes: ClassConstant's "#called", "#scope" and "#parent" (B1RequestContext)
+                        switch (AsciiCase.lower(name)) {
+                            case "get_called_class" -> { return new ClassConstant(new Literal("static"), "#called"); }
+                            case "get_class" -> { return new ClassConstant(new Literal("self"), "#getclass"); }
+                            case "get_parent_class" -> { return new ClassConstant(new Literal("self"), "#getparent"); }
+                            default -> {}
+                        }
+                    }
+                    if (extended && name.equalsIgnoreCase("clone") && n.node("args").is("AST_ARG_LIST") && n.node("args").size() == 1
+                            && !(n.node("args").child(0) instanceof Ast arg && (arg.is("AST_UNPACK") || arg.is("AST_NAMED_ARG"))))
+                        return owned(new Clone(operand(expr(n.node("args").child(0), false))));
                     if (name.equalsIgnoreCase("call_user_func") && n.node("args").size() == 1)
                         return owned(new Forward(hold(expr(n.node("args").child(0),false)),owned(new ArrayValue(List.of())),null,null));
+                    if (extended && name.equalsIgnoreCase("call_user_func") && n.node("args").is("AST_ARG_LIST") && n.node("args").size() > 1
+                            && n.node("args").children().stream().noneMatch(a -> a instanceof Ast arg && (arg.is("AST_UNPACK") || arg.is("AST_NAMED_ARG")))) {
+                        // call_user_func($f, $a, $b) passes its arguments by value, as call_user_func_array($f, [$a, $b]) does
+                        Expr callback = hold(expr(n.node("args").child(0), false));
+                        List<Item> items = new ArrayList<>();
+                        for (int i = 1; i < n.node("args").size(); i++) items.add(new Item(null, expr(n.node("args").child(i), false)));
+                        return owned(new Forward(callback, owned(new ArrayValue(List.copyOf(items))), null, null));
+                    }
                     if (name.equalsIgnoreCase("call_user_func_array")) {
                         Ast args = n.node("args");
                         check(args.is("AST_ARG_LIST") && args.size() == 2,n,"call_user_func_array arguments");
@@ -1130,7 +1600,7 @@ public final class PhpIrLowerer {
                     }
                     // Frame-sensitive builtins and intrinsics have their own lowering in the legacy frontend.
                     if (!(functionNames.contains(AsciiCase.lower(name)) || externalFunction.test(AsciiCase.lower(name))
-                            || extended && !FRAME_SENSITIVE.contains(AsciiCase.lower(name)) || Set.of("set_exception_handler", "count", "strlen", "array_slice", "array_key_exists", "is_int", "is_string", "is_array", "str_repeat", "get_object_vars", "is_object", "spl_object_id", "gc_collect_cycles","is_callable","is_numeric","intval","var_dump","strtolower","array_map","implode","array_keys", "ucfirst", "trim", "array_pop","array_unshift","ksort","next","current","str_replace").contains(AsciiCase.lower(name))))
+                            || extended && (!FRAME_SENSITIVE.contains(AsciiCase.lower(name)) || Set.of("get_class", "get_parent_class").contains(AsciiCase.lower(name))) || Set.of("set_exception_handler", "count", "strlen", "array_slice", "array_key_exists", "is_int", "is_string", "is_array", "str_repeat", "get_object_vars", "is_object", "spl_object_id", "gc_collect_cycles","is_callable","is_numeric","intval","var_dump","strtolower","array_map","implode","array_keys", "ucfirst", "trim", "array_pop","array_unshift","ksort","next","current","str_replace").contains(AsciiCase.lower(name))))
                         // Extended: a frame-sensitive builtin names the category (AST_CALL(compact)); otherwise any unknown one.
                         throw extended ? unsupported(n, AsciiCase.lower(name)) : unsupported(n, "unknown function", name);
                     target = new Target(Dispatch.FUNCTION, name, null);

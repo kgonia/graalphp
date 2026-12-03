@@ -338,7 +338,7 @@ final class B1OutputBuiltins extends B1Module {
 
     /** zend_print_zval_r_to_buf for scalars and arrays (objects: B1 stops). */
     private static void printR(B1RequestContext ctx, ByteArrayOutputStream out, Object value, int indent,
-                               java.util.IdentityHashMap<B1Array, Boolean> active) {
+                               java.util.IdentityHashMap<Object, Boolean> active) {
         if (value instanceof B1Ref ref) value = ref.get();
         if (value instanceof B1Array array) {
             ascii(out, "Array\n");
@@ -363,8 +363,67 @@ final class B1OutputBuiltins extends B1Module {
             } finally { active.remove(array); }
             return;
         }
-        if (value instanceof B1Object || value instanceof B1Closure) throw ctx.unsupported("print_r() of objects");
+        if (value instanceof B1Object obj) { printObject(ctx, out, obj, indent, active); return; }
+        if (value instanceof B1Closure) throw ctx.unsupported("print_r() of closures");
         out.writeBytes(ctx.stringBytes(value));
+    }
+    /** zend_print_zval_r_to_buf's objects: the debug properties (__debugInfo's array, else the property table),
+     * a mangled name shown as name:protected or name:Class:private. */
+    private static void printObject(B1RequestContext ctx, ByteArrayOutputStream out, B1Object obj, int indent,
+                                    java.util.IdentityHashMap<Object, Boolean> active) {
+        out.writeBytes(ctx.typeName(obj).getBytes(StandardCharsets.UTF_8));
+        ascii(out, " Object\n");
+        if (active.containsKey(obj)) { ascii(out, " *RECURSION*"); return; }
+        B1Callable debug = obj.method(ctx, "__debuginfo");
+        Object[] table;
+        Object debugResult = null;
+        if (debug != null) {
+            debugResult = debug.invoke0(ctx, obj);
+            if (debugResult != null && !(debugResult instanceof B1Array)) {
+                B1Object.release(ctx, debugResult);
+                throw ctx.error("Error", "__debuginfo() must return an array");
+            }
+            B1Array props = debugResult == null ? new B1Array(0) : (B1Array) debugResult;
+            table = new Object[props.size() * 2];
+            for (int i = 0; i < props.size(); i++) {
+                Object key = props.keyAt(i);
+                table[2 * i] = key instanceof Long ? key : new String(B1Bytes.bytes(key), StandardCharsets.ISO_8859_1);
+                table[2 * i + 1] = props.rawAt(i);
+            }
+        } else table = obj.propertyTable();
+        active.put(obj, Boolean.TRUE);
+        try {
+            spaces(out, indent);
+            ascii(out, "(\n");
+            for (int i = 0; i < table.length; i += 2) {
+                spaces(out, indent + 4);
+                out.write('[');
+                if (table[i] instanceof Long n) ascii(out, Long.toString(n));
+                else writePropertyName(out, ((String) table[i]).getBytes(StandardCharsets.ISO_8859_1));
+                ascii(out, "] => ");
+                printR(ctx, out, table[i + 1], indent + 8, active);
+                out.write('\n');
+            }
+            spaces(out, indent);
+            ascii(out, ")\n");
+        } finally {
+            active.remove(obj);
+            B1Object.release(ctx, debugResult);
+        }
+    }
+    /** A property-table key as print_r shows it (zend_unmangle_property_name_ex). */
+    private static void writePropertyName(ByteArrayOutputStream out, byte[] key) {
+        if (key.length == 0 || key[0] != 0) { out.writeBytes(key); return; }
+        int end = 1;
+        while (end < key.length && key[end] != 0) end++;
+        if (key.length < 3 || key[1] == 0 || end >= key.length - 1) { out.writeBytes(key); return; }
+        int nameStart = end + 1;
+        int anonymous = nameStart;
+        while (anonymous < key.length && key[anonymous] != 0) anonymous++;
+        if (anonymous < key.length) nameStart = anonymous + 1;
+        out.write(key, nameStart, key.length - nameStart);
+        if (key[1] == '*') ascii(out, ":protected");
+        else { out.write(':'); out.write(key, 1, end - 1); ascii(out, ":private"); }
     }
 
     /** php_var_export_ex for scalars, arrays and objects (closures: B1 stops). */

@@ -39,10 +39,11 @@ public non-sealed class B1Object implements B1GcNode {
         slots = new Object[n];
         for (int i = 0; i < n; i++) {
             var prop = layout.declarations[i];
-            if (prop != null && prop.type() == null && prop.initialized()) slots[i] = retain(prop.initial());
+            if (prop != null && prop.type() == null && prop.initialized()) slots[i] = retain(ctx.classRuntime.propertyDefault(prop.initial()));
+            else if (prop == null) slots[i] = null; // an internal class's property: null until its builtin writes it
             else {
                 B1Ref slot = new B1Ref();
-                if (prop != null) slot.declare(ctx,definition.name(),layout.names[i],prop);
+                if (prop != null) slot.declare(ctx, ownerName(i), layout.names[i], prop);
                 slots[i] = slot;
             }
         }
@@ -91,8 +92,327 @@ public non-sealed class B1Object implements B1GcNode {
         if (key == null) dynKeys[i] = key = B1Bytes.ofUtf8(dynNames[i]);
         return key;
     }
+    /** The name of slot i reaches slot i from the current scope (a public one always does). */
     private boolean visible(B1RequestContext ctx, int slot) {
-        return layout.visibility[slot] == 1 || type.equals(ctx.scope());
+        if (layout.access[slot] == 1) return true;
+        String owner = layout.owners[slot];
+        if ((owner == null ? type : owner).equals(ctx.scope())) return true;
+        return reach(ctx, slot, layout.names[slot], true) == slot;
+    }
+
+    // ---- zend_get_property_offset and the magic handlers (zend_std_read/write/has/unset_property) ----
+
+    /** Offsets besides slots: an undeclared (or another class's private) property, an inaccessible one. */
+    static final int DYNAMIC = -1, WRONG = -2;
+    private static final int IN_GET = 1, IN_SET = 2, IN_UNSET = 4, IN_ISSET = 8;
+    /** Per property name, the magic handlers running for it on this object (zend_get_property_guard). */
+    private java.util.HashMap<String,Integer> guards;
+
+    private String owner(int i) { String o = layout.owners[i]; return o == null ? type : o; }
+    private String ownerName(int i) { String o = layout.ownerNames[i]; return o == null ? definition.name() : o; }
+    private String root(int i) { String r = layout.roots[i]; return r == null ? owner(i) : r; }
+
+    /** zend_get_property_offset: the slot name reaches from the current scope, DYNAMIC, or WRONG (silent: no
+     * error raised for an inaccessible one). */
+    int offset(B1RequestContext ctx, String name, boolean silent) {
+        int i = slot(name);
+        if (i < 0) {
+            if (!name.isEmpty() && name.charAt(0) == '\0') {
+                if (!silent) throw ctx.error("Error", "Cannot access property starting with \"\\0\"");
+                return WRONG;
+            }
+            return DYNAMIC;
+        }
+        return layout.access[i] == 1 ? i : reach(ctx, i, name, silent);
+    }
+    private int reach(B1RequestContext ctx, int i, String name, boolean silent) {
+        int access = layout.access[i];
+        if (access == 1) return i;
+        String scope = ctx.scope(), owner = owner(i);
+        if (owner.equals(scope)) return i;
+        if ((access & 8) != 0) {
+            // ZEND_ACC_CHANGED: the scope's own private property of that name, which this class redeclared
+            if (scope != null && !scope.equals(type))
+                for (int j = 0; j < layout.names.length; j++)
+                    if (layout.visibility[j] == 4 && layout.names[j].equals(name) && owner(j).equals(scope)) return j;
+            if ((access & 7) == 1) return i;
+        }
+        if ((access & 7) == 4) {
+            if (!owner.equals(type)) return DYNAMIC; // a parent's private property: not this scope's
+        } else if (scope != null && ctx.classRuntime.visibleFrom(2, root(i), scope)) return i;
+        if (!silent) throw badAccess(ctx, i, name);
+        return WRONG;
+    }
+    private B1Thrown badAccess(B1RequestContext ctx, int i, String name) {
+        return ctx.error("Error", "Cannot access " + ((layout.access[i] & 7) == 2 ? "protected" : "private")
+                + " property " + definition.name() + "::$" + name);
+    }
+    private int magic() { return definition.link().magic; }
+    private boolean guarded(String name, int kind) {
+        Integer g = guards == null ? null : guards.get(name);
+        return g != null && (g & kind) != 0;
+    }
+    private void guard(String name, int kind, boolean on) {
+        if (guards == null) guards = new java.util.HashMap<>();
+        int g = guards.getOrDefault(name, 0);
+        g = on ? g | kind : g & ~kind;
+        if (g == 0) guards.remove(name); else guards.put(name, g);
+    }
+    /** Calls a magic handler for name under its guard, the object held for the call. Returns the owned result. */
+    private Object callMagic(B1RequestContext ctx, String handler, int kind, String name, Object value, boolean withValue) {
+        B1Callable fn = method(ctx, handler);
+        B1Bytes key = B1Bytes.ofUtf8(name);
+        count++;
+        guard(name, kind, true);
+        Throwable pending = null;
+        Object result = null;
+        try { result = withValue ? fn.invoke2(ctx, this, key, value) : fn.invoke1(ctx, this, key); }
+        catch (Throwable ex) { pending = ex; }
+        guard(name, kind, false);
+        try { drop(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        if (pending != null) {
+            try { release(ctx, result); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+            B1Thrown.propagate(pending);
+        }
+        return result;
+    }
+    /** A slot holding an uninitialized typed property (one unset() never cleared). */
+    private static boolean uninit(Object slot) { return slot instanceof B1Ref ref && ref.uninitialized() && ref.typed(); }
+
+    /** zend_std_read_property past the fast path: BP_VAR_R, or BP_VAR_IS (quiet). The value is borrowed. */
+    Object readSlow(B1RequestContext ctx, String name, boolean quiet) {
+        int magic = magic();
+        boolean get = (magic & B1Linkage.MAGIC_GET) != 0;
+        int i = offset(ctx, name, quiet || get);
+        boolean typed = false;
+        if (i >= 0) {
+            Object v = slots[i];
+            if (defined(v)) return v instanceof B1Ref ref ? ref.get() : v;
+            if (uninit(v)) return uninitialized(ctx, name, quiet, true);
+            typed = v instanceof B1Ref ref && ref.typed();
+        } else if (i == DYNAMIC) {
+            int d = dynamic(name);
+            if (d >= 0 && defined(dynValues[d])) return value(dynValues[d]);
+        } else if (!get) return null;
+        if (quiet && (magic & B1Linkage.MAGIC_ISSET) != 0) {
+            if (guarded(name, IN_ISSET)) return null;
+            Object isset = callMagic(ctx, "__isset", IN_ISSET, name, null, false);
+            boolean present = B1RequestContext.truth(isset);
+            release(ctx, isset);
+            if (!present) return null;
+        }
+        if (get) {
+            if (!guarded(name, IN_GET)) {
+                Object got = callMagic(ctx, "__get", IN_GET, name, null, false);
+                if (typed) got = checkMagicType(ctx, i, name, got);
+                return ctx.keep(got);
+            }
+            if (i == WRONG) offset(ctx, name, false);
+        }
+        return uninitialized(ctx, name, quiet, typed);
+    }
+    /** zend_verify_prop_assignable_by_ref (magic get context): __get's value for an unset typed property must
+     * fit its type (coerced under __get's file's mode). Takes and returns the owned value. */
+    private Object checkMagicType(B1RequestContext ctx, int i, String name, Object got) {
+        String type = layout.declarations[i].type();
+        if (type == null || type.equals("mixed") || got == null && type.startsWith("?")) return got;
+        B1Callable get = method(ctx, "__get");
+        Object coerced = B1Types.accept(ctx, got, type, get.strictTypes, owner(i));
+        if (coerced != B1Types.REJECT) {
+            if (coerced != got) { release(ctx, got); retain(coerced); }
+            return coerced;
+        }
+        String given = ctx.typeName(got);
+        release(ctx, got);
+        throw ctx.error("TypeError", "Value of type " + given + " returned from " + definition.name()
+                + "::__get() must be compatible with unset property " + ownerName(i) + "::$" + name + " of type "
+                + B1Types.display(ctx, type, owner(i)));
+    }
+    private Object uninitialized(B1RequestContext ctx, String name, boolean quiet, boolean typed) {
+        if (quiet) return null;
+        if (typed) throw ctx.error("Error", "Typed property " + typedName(name) + " must not be accessed before initialization");
+        ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
+        return null;
+    }
+    private String typedName(String name) {
+        int i = slot(name);
+        return (i >= 0 ? ownerName(i) : definition.name()) + "::$" + name;
+    }
+
+    /** zend_std_write_property past the fast path; value borrowed, key the name's bytes when given as a string. */
+    void writeSlow(B1RequestContext ctx, String name, B1Bytes key, Object value) {
+        boolean set = (magic() & B1Linkage.MAGIC_SET) != 0;
+        int i = offset(ctx, name, set);
+        if (i >= 0) {
+            Object v = slots[i];
+            if (!set || defined(v) || uninit(v)) { assign(ctx, slots, i, value); return; }
+        } else if (i == DYNAMIC) {
+            int d = dynamic(name);
+            if (d >= 0 && defined(dynValues[d])) { assign(ctx, dynValues, d, value); return; }
+        } else if (!set) return;
+        if (set) {
+            if (!guarded(name, IN_SET)) {
+                release(ctx, callMagic(ctx, "__set", IN_SET, name, value, true));
+                return;
+            }
+            if (i == WRONG) { offset(ctx, name, false); return; }
+        }
+        if (i >= 0) { assign(ctx, slots, i, value); return; }
+        int d = dynamic(name);
+        if (d >= 0) { assign(ctx, dynValues, d, value); return; }
+        createDynamic(ctx, name, key, value, true);
+    }
+
+    /** zend_std_has_property with ZEND_PROPERTY_EXISTS (property_exists of an object): defined, no handler. */
+    boolean exists(B1RequestContext ctx, String name) {
+        int i = offset(ctx, name, true);
+        if (i >= 0) return defined(slots[i]);
+        if (i != DYNAMIC) return false;
+        int d = dynamic(name);
+        return d >= 0 && defined(dynValues[d]);
+    }
+    /** zend_std_has_property: isset() (empty: the value's truth, through __isset then __get). */
+    boolean hasProperty(B1RequestContext ctx, String name, boolean empty) {
+        int magic = magic();
+        int i = offset(ctx, name, true);
+        if (i >= 0) {
+            Object v = slots[i];
+            if (defined(v)) return found(value(v), empty);
+            if (uninit(v)) return false;
+        } else if (i == DYNAMIC) {
+            int d = dynamic(name);
+            if (d >= 0 && defined(dynValues[d])) return found(value(dynValues[d]), empty);
+        }
+        if ((magic & B1Linkage.MAGIC_ISSET) == 0 || guarded(name, IN_ISSET)) return false;
+        Object isset = callMagic(ctx, "__isset", IN_ISSET, name, null, false);
+        boolean result = B1RequestContext.truth(isset);
+        release(ctx, isset);
+        if (empty && result) {
+            if ((magic & B1Linkage.MAGIC_GET) == 0 || guarded(name, IN_GET)) return false;
+            Object got = callMagic(ctx, "__get", IN_GET, name, null, false);
+            result = B1RequestContext.truth(got);
+            release(ctx, got);
+        }
+        return result;
+    }
+    private static boolean found(Object value, boolean empty) {
+        return empty ? B1RequestContext.truth(value) : value != null;
+    }
+
+    /** zend_std_unset_property. */
+    public void unsetProperty(B1RequestContext ctx, String name) {
+        boolean magic = (magic() & B1Linkage.MAGIC_UNSET) != 0;
+        int i = offset(ctx, name, magic);
+        if (i >= 0) {
+            Object v = slots[i];
+            if (defined(v)) {
+                B1Ref emptied = v instanceof B1Ref ref ? ref.emptied() : unsetSlot();
+                emptied.markUnset();
+                slots[i] = emptied;
+                if (v instanceof B1Ref ref) ref.unbind(ctx); else release(ctx, v);
+                return;
+            }
+            if (v instanceof B1Ref ref && !ref.wasUnset()) { ref.markUnset(); return; }
+        } else if (i == DYNAMIC) {
+            int d = dynamic(name);
+            if (d >= 0) {
+                boolean was = defined(dynValues[d]);
+                removeDynamic(ctx, d);
+                if (was) return;
+            }
+        } else if (!magic) return;
+        if (magic) {
+            if (!guarded(name, IN_UNSET)) release(ctx, callMagic(ctx, "__unset", IN_UNSET, name, null, false));
+            else if (i == WRONG) offset(ctx, name, false);
+        }
+    }
+    private void removeDynamic(B1RequestContext ctx, int d) {
+        Object old = dynValues[d];
+        int tail = dynCount - d - 1;
+        System.arraycopy(dynNames, d + 1, dynNames, d, tail);
+        System.arraycopy(dynKeys, d + 1, dynKeys, d, tail);
+        System.arraycopy(dynValues, d + 1, dynValues, d, tail);
+        dynCount--;
+        dynNames[dynCount] = null; dynKeys[dynCount] = null; dynValues[dynCount] = null;
+        if (dynIndex != null) {
+            dynIndex.clear();
+            for (int j = 0; j < dynCount; j++) dynIndex.put(dynNames[j], j);
+        }
+        if (old instanceof B1Ref ref) ref.unbind(ctx); else release(ctx, old);
+    }
+
+    /** zend_std_get_property_ptr_ptr (rw: BP_VAR_RW, else BP_VAR_W): the property's place, or null when __get
+     * must handle it (the caller then reads and writes through the handlers). */
+    B1Ref placeOrNull(B1RequestContext ctx, String name, boolean rw) {
+        boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
+        int i = offset(ctx, name, get);
+        if (i >= 0) {
+            Object v = slots[i];
+            if (defined(v)) return box(slots, i);
+            if (!get || guarded(name, IN_GET) || uninit(v)) {
+                B1Ref ref = (B1Ref) v;
+                if (rw) {
+                    if (ref.typed()) throw ctx.error("Error", "Typed property " + typedName(name) + " must not be accessed before initialization");
+                    ref.setProperty(ctx, null);
+                    ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
+                } else if (!ref.typed()) ref.setProperty(ctx, null);
+                return ref;
+            }
+            return null;
+        }
+        if (i == DYNAMIC) {
+            int d = dynamic(name);
+            if (d >= 0 && defined(dynValues[d])) return box(dynValues, d);
+            if (!get || guarded(name, IN_GET)) {
+                if (d >= 0) removeDynamic(ctx, d);
+                B1Ref created = new B1Ref();
+                createDynamic(ctx, name, null, created);
+                created.setProperty(ctx, null);
+                if (rw) ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
+                return created;
+            }
+            return null;
+        }
+        if (!get) return ctx.keep(new B1Ref());
+        return null;
+    }
+    /** read_property(BP_VAR_W/RW/UNSET) through __get: a temporary place (a reference __get returned is the
+     * place itself); writes to a value one are lost, as PHP's notice says. */
+    private B1Ref overloadedPlace(B1RequestContext ctx, String name) {
+        if (guarded(name, IN_GET)) {
+            offset(ctx, name, false);
+            ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
+            return ctx.keep(new B1Ref());
+        }
+        Object got = callMagic(ctx, "__get", IN_GET, name, null, false);
+        if (got instanceof B1Ref ref) return ctx.keep(ref);
+        if (!(got instanceof B1Object))
+            ctx.diagnostic("Notice", "Indirect modification of overloaded property " + definition.name() + "::$" + name + " has no effect");
+        B1Ref temp = new B1Ref();
+        temp.adopt(got);
+        return ctx.keep(temp);
+    }
+    /** ZEND_ASSIGN_OBJ_OP: in place, or (zend_assign_op_overloaded_property) read through __get, written
+     * through __set. The result is borrowed. */
+    public Object assignOpProperty(B1RequestContext ctx, String name, int opcode, Object value) {
+        B1Ref place = placeOrNull(ctx, name, true);
+        if (place != null) return place.compound(ctx, opcode, value);
+        Object old = readSlow(ctx, name, false);
+        Object result = ctx.keep(ctx.arithmetic(opcode, old, value));
+        writeSlow(ctx, name, null, result);
+        return result;
+    }
+    /** ZEND_PRE/POST_INC/DEC_OBJ past the fast path. */
+    private Object incrementSlow(B1RequestContext ctx, String name, boolean up, boolean prefix) {
+        B1Ref place = placeOrNull(ctx, name, true);
+        if (place != null) return place.increment(ctx, up, prefix);
+        Object old = retain(readSlow(ctx, name, false));
+        Object next;
+        try { next = ctx.keep(ctx.add(old, up ? 1L : -1L)); }
+        catch (Throwable ex) { release(ctx, old); throw ex; }
+        try { writeSlow(ctx, name, null, next); }
+        catch (Throwable ex) { release(ctx, old); throw ex; }
+        return prefix ? next : ctx.keep(old);
     }
 
     boolean has(String name) { return slot(name) >= 0 || dynamic(name) >= 0; }
@@ -107,24 +427,21 @@ public non-sealed class B1Object implements B1GcNode {
         return i < 0 || visible(ctx,i);
     }
     boolean allowDynamicProperties() { return true; }
-    boolean magicAccess() { return definition.magicAccess(); }
-    /** A declared, visible property's value at a call site (typed ones check initialization), or MISSING. */
+    /** A defined, declared, visible property's value at a call site, or MISSING (the slow path decides). */
     Object readAt(B1RequestContext ctx, String name, int symbol) {
         int i = layout.slotAt(name, symbol);
         if (i < 0 || !visible(ctx, i)) return B1Array.MISSING;
         Object v = slots[i];
-        return v instanceof B1Ref ref ? ref.readProperty(ctx) : v;
+        return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v;
     }
-    /** isset of a declared, visible property at a call site, or MISSING. */
+    /** isset of a defined, declared, visible property at a call site, or MISSING. */
     Object quietAt(B1RequestContext ctx, String name, int symbol) {
-        int i = layout.slotAt(name, symbol);
-        if (i < 0 || !visible(ctx, i)) return B1Array.MISSING;
-        return value(slots[i]);
+        return readAt(ctx, name, symbol);
     }
     /** $obj->name as a place at a call site. */
     public B1Ref propertyAt(B1RequestContext ctx, String name, int symbol) {
         int i = layout.slotAt(name, symbol);
-        if (i >= 0 && visible(ctx, i)) return box(slots, i);
+        if (i >= 0 && visible(ctx, i) && defined(slots[i])) return box(slots, i);
         return property(ctx, name);
     }
     /** ++/-- of $obj->name at a call site. A declared, visible property holding an int that does not overflow
@@ -140,33 +457,38 @@ public non-sealed class B1Object implements B1GcNode {
                 return prefix ? next : old;
             }
         }
-        return propertyAt(ctx, name, symbol).increment(ctx, up, prefix);
+        if (i >= 0 && visible(ctx, i) && defined(slots[i])) return box(slots, i).increment(ctx, up, prefix);
+        return incrementSlow(ctx, name, up, prefix);
     }
     /** $obj->name = value at a call site. */
     public void writeAt(B1RequestContext ctx, String name, int symbol, Object value) {
         int i = layout.slotAt(name, symbol);
-        if (i >= 0 && visible(ctx, i)) { assign(ctx, slots, i, value); return; }
-        write(ctx, name, value);
+        if (i >= 0 && visible(ctx, i) && defined(slots[i])) { assign(ctx, slots, i, value); return; }
+        writeSlow(ctx, name, null, value);
     }
-    /** FETCH_OBJ_R of a declared property visible from the current scope, or MISSING for every other case. */
+    /** FETCH_OBJ_R of a defined property declared visible from the current scope, or MISSING for every other case. */
     Object readVisible(B1RequestContext ctx, String name) {
         int i = slot(name);
         if (i < 0 || !visible(ctx, i)) return B1Array.MISSING;
         Object v = slots[i];
-        return v instanceof B1Ref ref ? ref.readProperty(ctx) : v;
+        return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v;
     }
-    /** FETCH_OBJ_RW: an undefined property is created, then reported. */
+    /** FETCH_OBJ_RW: an undefined property is created, then reported; __get's when the class has one. */
     public B1Ref propertyRW(B1RequestContext ctx,String name) {
-        boolean existed = has(name) && accessible(ctx,name);
-        if (!existed && magicAccess()) throw ctx.unsupported("__get dispatch");
-        B1Ref ref = property(ctx,name);
-        if (!existed) ctx.diagnostic("Warning","Undefined property: " + definition.name() + "::$" + name);
-        return ref;
+        B1Ref place = placeOrNull(ctx, name, true);
+        return place != null ? place : overloadedPlace(ctx, name);
     }
-    /** FETCH_OBJ_UNSET: an existing property, or null. */
+    /** FETCH_OBJ_UNSET: an existing property, __get's, or null. */
     public B1Ref existingProperty(B1RequestContext ctx,String name) {
-        if (!has(name)) return null;
-        return property(ctx,name);
+        boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
+        int i = offset(ctx, name, get);
+        if (i >= 0 && defined(slots[i])) return box(slots, i);
+        if (i == DYNAMIC) {
+            int d = dynamic(name);
+            if (d >= 0 && defined(dynValues[d])) return box(dynValues, d);
+        }
+        if (!get || i >= 0 && uninit(slots[i])) return null;
+        return overloadedPlace(ctx, name);
     }
     private static B1Ref box(Object[] table, int i) {
         Object v = table[i];
@@ -176,20 +498,10 @@ public non-sealed class B1Object implements B1GcNode {
         table[i] = ref;
         return ref;
     }
+    /** FETCH_OBJ_W: the property's place (a new dynamic one), or __get's. */
     public B1Ref property(B1RequestContext ctx,String name) {
-        int i = slot(name);
-        if (i >= 0) {
-            if (!visible(ctx,i)) {
-                String modifier = layout.visibility[i] == 2 ? "protected" : "private";
-                throw ctx.error("Error","Cannot access " + modifier + " property " + definition.name() + "::$" + name);
-            }
-            return box(slots, i);
-        }
-        int d = dynamic(name);
-        if (d >= 0) return box(dynValues, d);
-        B1Ref created = new B1Ref();
-        createDynamic(ctx, name, null, created);
-        return created;
+        B1Ref place = placeOrNull(ctx, name, false);
+        return place != null ? place : overloadedPlace(ctx, name);
     }
     private void createDynamic(B1RequestContext ctx, String name, B1Bytes key, Object value) {
         createDynamic(ctx, name, key, value, false);
@@ -213,10 +525,7 @@ public non-sealed class B1Object implements B1GcNode {
         int n = 0;
         for (int i = 0; i < slots.length; i++) {
             if (!defined(slots[i])) continue;
-            String name = new String(layout.keys[i].raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
-            int visibility = layout.visibility[i];
-            table[n++] = visibility == 1 ? name : visibility == 2 ? "\0*\0" + name : "\0" + new String(
-                    definition.name().getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
+            table[n++] = mangled(i);
             table[n++] = slots[i];
         }
         for (int i = 0; i < dynCount; i++) {
@@ -229,16 +538,16 @@ public non-sealed class B1Object implements B1GcNode {
 
     // ---- serialize()'s and unserialize()'s properties by property-table key (B1CoreHost, W3-3b serialize) ----
 
+    /** Slot i's property-table key: protected "\0*\0name", private "\0DeclaringClass\0name" (ISO-8859-1 chars). */
+    private String mangled(int i) {
+        String name = new String(layout.keys[i].raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
+        int visibility = layout.visibility[i];
+        return visibility == 1 ? name : visibility == 2 ? "\0*\0" + name : "\0" + new String(ownerName(i).getBytes(
+                java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
+    }
     /** The declared slot whose property-table key (propertyTable's mangled name) is key, or -1. */
     private int declaredSlot(String key) {
-        for (int i = 0; i < slots.length; i++) {
-            String name = new String(layout.keys[i].raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
-            int visibility = layout.visibility[i];
-            String own = visibility == 1 ? name : visibility == 2 ? "\0*\0" + name
-                    : "\0" + new String(definition.name().getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                            java.nio.charset.StandardCharsets.ISO_8859_1) + "\0" + name;
-            if (own.equals(key)) return i;
-        }
+        for (int i = 0; i < slots.length; i++) if (mangled(i).equals(key)) return i;
         return -1;
     }
     /** A dynamic property's name for a property-table key (its bytes, as $obj->$name names it). */
@@ -291,10 +600,10 @@ public non-sealed class B1Object implements B1GcNode {
                 String type = declaration.type();
                 boolean nullable = type.startsWith("?");
                 if (!(type.equals("mixed") || value == null && nullable
-                        || B1Frame.scalar(ctx, value, nullable ? type.substring(1) : type, true) != null)) {
+                        || B1Types.accept(ctx, value, type, true, owner(i)) != B1Types.REJECT)) {
                     slot.clear(ctx);
                     throw ctx.error("TypeError", "Cannot assign " + ctx.argumentType(value) + " to property "
-                            + definition.name() + "::$" + layout.names[i] + " of type " + type);
+                            + ownerName(i) + "::$" + layout.names[i] + " of type " + B1Types.display(ctx, type, owner(i)));
                 }
                 Object previous = slot.defined() ? retain(slot.get()) : null;
                 slot.setProperty(ctx, value);
@@ -332,6 +641,70 @@ public non-sealed class B1Object implements B1GcNode {
         ref.markReference(ctx);
         return ref;
     }
+    private static B1Ref unsetSlot() {
+        B1Ref slot = new B1Ref();
+        slot.markUnset();
+        return slot;
+    }
+    /** zend_objects_clone_members: copy's slots take this object's values (a reference other holders share stays
+     * shared, a singly held one is copied by value), its dynamic properties likewise, in order. */
+    void copyMembers(B1RequestContext ctx, B1Object copy) {
+        for (int i = 0; i < slots.length; i++) {
+            Object v = slots[i], old = copy.slots[i];
+            if (v instanceof B1Ref ref && ref.reference() && ref.shared()) {
+                ref.bind();
+                copy.slots[i] = ref;
+            } else if (v instanceof B1Ref ref && !ref.defined()) {
+                if (!ref.wasUnset() && old instanceof B1Ref r && !r.defined()) continue;
+                copy.slots[i] = old instanceof B1Ref r ? r.emptied() : unsetSlot();
+            } else {
+                Object value = value(v);
+                if (old instanceof B1Ref typed) {
+                    B1Ref slot = typed.emptied();
+                    slot.adopt(retain(value));
+                    copy.slots[i] = slot;
+                } else copy.slots[i] = retain(value);
+            }
+            if (old instanceof B1Ref r) r.unbind(ctx); else release(ctx, old);
+        }
+        for (int i = 0; i < dynCount; i++) {
+            Object v = dynValues[i];
+            if (v instanceof B1Ref ref && ref.reference() && ref.shared()) ref.bind();
+            else v = retain(value(v));
+            copy.addDynamic(dynNames[i], dynKeys[i], v);
+        }
+    }
+    /** Set while this object's properties are being compared (Z_PROTECT_RECURSION). */
+    private boolean comparing;
+    /** zend_std_compare_objects of two objects of one class: the declared slots in order (an undefined one against
+     * a defined one is uncomparable), or with dynamic properties the property tables (zend_compare_symbol_tables). */
+    int compareMembers(B1RequestContext ctx, B1Object other) {
+        if (comparing) throw ctx.error("Error", "Nesting level too deep - recursive dependency?");
+        comparing = true;
+        try {
+            if (dynCount == 0 && other.dynCount == 0) {
+                for (int i = 0; i < slots.length; i++) {
+                    Object p1 = slots[i], p2 = other.slots[i];
+                    if (defined(p1)) {
+                        if (!defined(p2)) return 1;
+                        int r = ctx.order(value(p1), value(p2));
+                        if (r != 0) return r;
+                    } else if (defined(p2)) return 1;
+                }
+                return 0;
+            }
+            Object[] t1 = propertyTable(), t2 = other.propertyTable();
+            if (t1.length != t2.length) return t1.length < t2.length ? -1 : 1;
+            java.util.HashMap<Object, Object> second = new java.util.HashMap<>();
+            for (int i = 0; i < t2.length; i += 2) second.put(t2[i], t2[i + 1]);
+            for (int i = 0; i < t1.length; i += 2) {
+                if (!second.containsKey(t1[i])) return 1;
+                int r = ctx.order(value(t1[i + 1]), value(second.get(t1[i])));
+                if (r != 0) return r;
+            }
+            return 0;
+        } finally { comparing = false; }
+    }
     /** GC_ADD_FLAGS(obj, IS_OBJ_DESTRUCTOR_CALLED): the destructor won't run. */
     void suppressDestructor(B1RequestContext ctx) {
         if (destructed) return;
@@ -348,11 +721,11 @@ public non-sealed class B1Object implements B1GcNode {
         // array keys. A mix of both builds the indexed array, which merges like PHP's hash would.
         if (slots.length == 0 || dynCount == 0 && layout.distinctNames) return distinctProperties(ctx);
         B1Array result = B1Array.hashed(slots.length + dynCount);
-        boolean inScope = type.equals(ctx.scope());
+
         for (int i = 0; i < slots.length; i++) {
             Object v = slots[i];
             if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
-            if (layout.visibility[i] != 1 && !inScope) continue;
+            if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
             result.put(ctx,layout.keys[i],v);
         }
         for (int i = 0; i < dynCount; i++) {
@@ -371,13 +744,20 @@ public non-sealed class B1Object implements B1GcNode {
             if (dynNames[i].startsWith("\0")) throw ctx.unsupported("foreach over a property unserialize() named with a mangled key");
         return publicProperties(ctx);
     }
+    /** Whether any dynamic property has a canonical integer-string name ("0", "123"): foreach yields string keys. */
+    boolean hasNumericDynamicProperty() {
+        for (int i = 0; i < dynCount; i++) {
+            if (defined(dynValues[i]) && dynamicKey(i).arrayKey() instanceof Long) return true;
+        }
+        return false;
+    }
     private B1Array distinctProperties(B1RequestContext ctx) {
         B1Array result = B1Array.unindexed(slots.length + dynCount);
-        boolean inScope = type.equals(ctx.scope());
+
         for (int i = 0; i < slots.length; i++) {
             Object v = slots[i];
             if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
-            if (layout.visibility[i] != 1 && !inScope) continue;
+            if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
             result.appendDistinct(layout.keys[i].arrayKey(), v);
         }
         for (int i = 0; i < dynCount; i++) {
@@ -406,15 +786,15 @@ public non-sealed class B1Object implements B1GcNode {
         for (int i = 0; i < slots.length; i++) {
             String name = layout.names[i];
             Object v = slots[i];
-            if (!defined(v) && !definition.properties().containsKey(name)) continue;
+            if (!defined(v) && !(v instanceof B1Ref r && r.typed())) continue;
             String visibility = switch (layout.visibility[i]) {
                 case 2 -> ":protected";
-                case 4 -> ":\"" + definition.name() + "\":private";
+                case 4 -> ":\"" + ownerName(i) + "\":private";
                 default -> "";
             };
             ctx.echo(indent + "[\"" + name + "\"" + visibility + "]=>\n");
             if (defined(v)) dump.value(v,depth+1);
-            else ctx.echo(indent + "uninitialized(" + definition.properties().get(name).type() + ")\n");
+            else ctx.echo(indent + "uninitialized(" + layout.declarations[i].type() + ")\n");
         }
         for (int i = 0; i < dynCount; i++) {
             if (!defined(dynValues[i])) continue;
@@ -451,21 +831,12 @@ public non-sealed class B1Object implements B1GcNode {
         else { ctx.echo(":\""); ctx.echo(B1Bytes.of(java.util.Arrays.copyOfRange(key, 1, end))); ctx.echo("\":private"); }
     }
     public void write(B1RequestContext ctx, String name, Object value) {
-        int i = slot(name);
-        if (i >= 0 && visible(ctx,i)) { assign(ctx, slots, i, value); return; }
-        if (i < 0) {
-            int d = dynamic(name);
-            if (d >= 0) { assign(ctx, dynValues, d, value); return; }
-        }
-        property(ctx,name).setProperty(ctx,value);
+        writeResolved(ctx, name, slot(name), null, value);
     }
     /** $obj->$name = value: the name is any PHP value; a string keeps its bytes as the property's array key. */
     public void writeNamed(B1RequestContext ctx, Object nameValue, Object value) {
-        if (nameValue instanceof B1Bytes bytes) {
-            int i = layout.slotOf(bytes);
-            if (i >= 0 && visible(ctx,i)) { assign(ctx, slots, i, value); return; }
-            writeResolved(ctx, bytes.toString(), i, bytes, value);
-        } else writeConverted(ctx, nameValue, value);
+        if (nameValue instanceof B1Bytes bytes) writeResolved(ctx, bytes.toString(), layout.slotOf(bytes), bytes, value);
+        else writeConverted(ctx, nameValue, value);
     }
     /** $obj->$name with a name that must be converted. As in PHP the object and the value stay borrowed from their
      * variables while __toString runs, so code there that drops them runs their destructors at that point. PHP's
@@ -485,16 +856,12 @@ public non-sealed class B1Object implements B1GcNode {
     /** The write once the name and its declared slot (or -1) are known; key is the name as bytes when it was given
      * as a string. */
     private void writeResolved(B1RequestContext ctx, String name, int i, B1Bytes key, Object value) {
-        if (i >= 0 && visible(ctx,i)) { assign(ctx, slots, i, value); return; }
+        if (i >= 0 && visible(ctx,i) && defined(slots[i])) { assign(ctx, slots, i, value); return; }
         if (i < 0) {
             int d = dynamic(name);
-            if (d >= 0) { assign(ctx, dynValues, d, value); return; }
-            if (key != null) {
-                createDynamic(ctx, name, key, value, true);
-                return;
-            }
+            if (d >= 0 && defined(dynValues[d])) { assign(ctx, dynValues, d, value); return; }
         }
-        property(ctx,name).setProperty(ctx,value);
+        writeSlow(ctx, name, key, value);
     }
     private static void assign(B1RequestContext ctx, Object[] table, int i, Object value) {
         Object old = table[i];
@@ -530,7 +897,11 @@ public non-sealed class B1Object implements B1GcNode {
     private static void releaseOther(B1RequestContext ctx, Object value) {
         // zend_list_free at a resource's last reference: its stream closes (B1Resources)
         if (value instanceof pl.codeloom.php.core.PhpResource r) B1Resources.released(ctx, r);
-        else if (value instanceof B1Generator.Cursor it) release(ctx,it.generator);
+        else if (value instanceof B1Generator.Cursor it) {
+            try { release(ctx,it.generator); } finally { ctx.releaseObjectId(it.handle); }
+        }
+        else if (value instanceof B1IteratorCursor it) B1Thrown.propagate(it.release(ctx));
+        else if (value instanceof B1PropertyRefCursor it) release(ctx,it.object);
         else if (value instanceof B1Array.Cursor it) it.array.release(ctx);
         else if (value instanceof B1Array.RefCursor it) it.source.unbind(ctx);
         else if (value instanceof java.util.Map<?, ?> map) releaseElements(ctx, map.values());

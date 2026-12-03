@@ -6,16 +6,18 @@ public final class B1Thrown extends RuntimeException {
 
     public B1Thrown(Object value) {
         super(null, null, true, false);
-        if (!(value instanceof B1Object obj) || !throwable(obj.type))
+        if (!(value instanceof B1Object obj) || !throwable(obj))
             throw new IllegalStateException("Can only throw an Exception in this PHP subset");
         exception = (B1Object) B1Object.retain(obj);
     }
 
     public static B1Thrown from(B1RequestContext ctx,Object value) {
-        if (value instanceof B1Object obj && throwable(obj.type)) return new B1Thrown(obj);
+        if (value instanceof B1Object obj && throwable(obj)) return new B1Thrown(obj);
         return ctx.error("Error","Can only throw objects that implement Throwable");
     }
 
+    /** Whether the object implements Throwable (its class extends Exception or Error). */
+    static boolean throwable(B1Object obj) { return obj.definition().link().throwable; }
     static boolean throwable(String type) { return switch (type) {
         case "exception", "closedgeneratorexception", "jsonexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror",
              "random\\randomerror", "random\\brokenrandomengineerror" -> true;
@@ -23,7 +25,7 @@ public final class B1Thrown extends RuntimeException {
     }; }
 
     public static boolean matches(Throwable pending, String type) {
-        return pending instanceof B1Thrown thrown && subtype(thrown.exception.type,type);
+        return pending instanceof B1Thrown thrown && thrown.exception.definition().isA(type);
     }
     /** The built-in Throwable hierarchy: whether instances of the folded class {@code type} are {@code target}s. */
     static boolean subtype(String type, String target) {

@@ -1,0 +1,6 @@
+before
+
+Fatal error: Uncaught TypeError: Value of type string returned from T::__get() must be compatible with unset property T::$t of type int in /fixtures/w3_4a_fatal_uncaught.php:7
+Stack trace:
+#0 {main}
+  thrown in /fixtures/w3_4a_fatal_uncaught.php on line 7

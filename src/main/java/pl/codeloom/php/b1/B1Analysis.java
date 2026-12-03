@@ -107,7 +107,10 @@ final class B1Analysis {
                 yield true;
             }
             case Assign a -> walk(a.value(), v);
-            case InstanceOf i -> walk(i.value(), v);
+            case InstanceOf i -> walk(i.value(), v) && walk(i.dynamicClass(), v);
+            case ClassConstant k -> walk(k.cls(), v);
+            case Clone c -> walk(c.value(), v);
+            case NamedProperty p -> walk(p.receiver(), v) && walk(p.name(), v);
             case UpdatePlace u -> walk(u.root(), v) && walk(u.keys(), v) && walk(u.value(), v);
             case ByReference r -> walk(r.place(), v);
             case Convert c -> walk(c.value(), v);
@@ -159,7 +162,7 @@ final class B1Analysis {
                 case Literal _, Read _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _,
                      IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
                      Increment _, Closure _, Forward _, DynamicAllocate _, Binary _, StoreTemp _, Allocate _, Call _,
-                     Assign _, InstanceOf _, UpdatePlace _, Convert _, Constant _, StaticProperty _, QuietProperty _ -> true;
+                     Assign _, InstanceOf _, UpdatePlace _, Convert _, Constant _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> true;
             };
         }
     };
@@ -172,8 +175,32 @@ final class B1Analysis {
         if (Boolean.getBoolean("b1.noLeaf") || f.params().size() > 3 || !f.captures().isEmpty() || f.returnType() != null
                 || cfg.blocks().size() > 160) return false;
         for (Param p : f.params()) if (p.byRef() || p.variadic() || p.type() != null) return false;
-        return walk(f.body(), LEAF_NODES);
+        return !usesCalledClass(f) && walk(f.body(), LEAF_NODES);
     }
+
+    /** Whether the function reads its called class (late static binding): static::, new static, instanceof static,
+     * a static return type, get_called_class() and the self::, parent::, static:: calls that forward it. */
+    static boolean usesCalledClass(IrFunction f) {
+        if (f.returnType() != null && f.returnType().contains("static")) return true;
+        return !walk(f.body(), f.owner() == null ? CALLED_FREE : CALLED_FREE_IN_CLASS);
+    }
+    /** In a class, a closure created there captures the called class (zend_create_closure's called_scope). */
+    private static final Visitor CALLED_FREE_IN_CLASS = new Visitor() {
+        @Override public boolean expr(Expr e) { return !(e instanceof Closure) && CALLED_FREE.expr(e); }
+    };
+    private static final Visitor CALLED_FREE = new Visitor() {
+        @Override public boolean expr(Expr e) {
+            return switch (e) {
+                case ClassConstant(Literal(Object cls), String name) -> !"static".equals(cls);
+                case Allocate a -> !"static".equals(a.className());
+                case StaticProperty p -> !"static".equals(p.owner());
+                case InstanceOf i -> !"static".equals(i.className());
+                case Call call when call.target().kind() == Dispatch.STATIC && call.target().receiver() instanceof Literal(Object cls) ->
+                        !("self".equals(cls) || "parent".equals(cls) || "static".equals(cls));
+                default -> true;
+            };
+        }
+    };
 
     private static final Visitor LEAF_NODES = new Visitor() {
         @Override public boolean statement(Statement s) {
@@ -196,7 +223,8 @@ final class B1Analysis {
                      Not _, Choose _, Update _, Cast _, Increment _, IncrementPlace _, Binary _, Property _,
                      QuietProperty _, This _, Assign _, InstanceOf _, Constant _ -> true;
                 case Yield _, CheckedReturn _, PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _,
-                     Allocate _, UpdatePlace _, ByReference _, Convert _, Include _, StaticProperty _ -> false;
+                     Allocate _, UpdatePlace _, ByReference _, Convert _, Include _, StaticProperty _, ClassConstant _, Clone _,
+                     NamedProperty _ -> false;
             };
         }
         @Override public boolean capture(Capture c) { return false; }
@@ -222,7 +250,7 @@ final class B1Analysis {
             case Yield _, Read _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _,
                  CheckedReturn _, PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _, StoreTemp _,
                  Allocate _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, StaticProperty _,
-                 QuietProperty _ -> false;
+                 QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
 
@@ -230,11 +258,11 @@ final class B1Analysis {
     static boolean owned(Expr e) {
         return switch (e) {
             case Call _, Allocate _, DynamicAllocate _, Eval _, Include _, Convert _, Assign _, Forward _,
-                 PassedArguments _, Closure _, ArrayValue _ -> true;
+                 PassedArguments _, Closure _, ArrayValue _, Clone _ -> true;
             case Yield _, Literal _, Read _, This _, Property _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _,
                  Not _, Choose _, Update _, Cast _, CheckedReturn _, IncrementPlace _, Increment _, Binary _,
                  StoreTemp _, InstanceOf _, UpdatePlace _, ByReference _, Constant _, StaticProperty _,
-                 QuietProperty _ -> false;
+                 QuietProperty _, ClassConstant _, NamedProperty _ -> false;
         };
     }
 
@@ -247,12 +275,197 @@ final class B1Analysis {
             case Yield _, Property _, ArrayValue _, Prepared _, Dim _, IsSet _, Not _, Choose _, Update _, Cast _,
                  CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
                  DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
-                 Convert _, Constant _, Include _, StaticProperty _, QuietProperty _ -> false;
+                 Convert _, Constant _, Include _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
 
     /** Operands PHP fetches lazily (delayed oplines): CVs, $this, literals and property/dimension chains of them. */
     static boolean delayable(Expr e) { return pl.codeloom.php.ir.PhpIrLowerer.delayable(e); }
+
+    /** Whether evaluating a node may leave an owned magic-handler temporary on {@code ctx.kept} (__get / offsetGet)
+     * that the enclosing statement or operand must drain. {@code plainThis} is true for methods of a final class
+     * with no parent, traits or __get, where direct $this->prop accesses cannot invoke __get. */
+    static boolean mayKeep(Expr e, boolean plainThis) { return mayKeepExpr(e, true, plainThis); }
+    static boolean mayKeep(Action a, boolean plainThis) { return mayKeepAction(a, true, plainThis); }
+    static boolean mayKeepSend(Argument arg, boolean plainThis) { return mayKeepSend(arg, true, plainThis); }
+    /** Whether evaluating an op may push onto {@code ctx.kept} anywhere inside it (requiring keptBase / unwindKept). */
+    static boolean mayKeepAny(B1Cfg.Op op, boolean plainThis) { return mayKeepOp(op, false, plainThis); }
+    static boolean mayKeep(B1Cfg cfg, boolean plainThis) {
+        for (B1Cfg.Block block : cfg.blocks()) if (mayKeepAny(block.op(), plainThis)) return true;
+        return false;
+    }
+    private static boolean mayKeepOp(B1Cfg.Op op, boolean residual, boolean plainThis) {
+        return switch (op) {
+            case B1Cfg.Execute x -> mayKeepAction(x.action(), residual, plainThis);
+            case B1Cfg.TestBranch t -> mayKeepExpr(t.test().value(), residual, plainThis);
+            case B1Cfg.StartEach s -> mayKeepExpr(s.each().source().value(), residual, plainThis);
+            case B1Cfg.YieldPoint y -> mayKeepExpr(y.key(), residual, plainThis) || mayKeepExpr(y.value(), residual, plainThis);
+            case B1Cfg.ResolveCall r -> mayKeepExpr(r.target().receiver(), residual, plainThis);
+            case B1Cfg.SendCall s -> mayKeepSend(s.arg(), residual, plainThis);
+            case B1Cfg.InvokeCall i -> i.call().target().kind() == Dispatch.DYNAMIC
+                    && mayKeepExpr(i.call().target().receiver(), residual, plainThis);
+            case B1Cfg.Enter _, B1Cfg.Receive _, B1Cfg.Declare _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.NextEach _,
+                 B1Cfg.Pass _, B1Cfg.Suspend _, B1Cfg.Resume _, B1Cfg.Cancel _, B1Cfg.Leave _ -> false;
+        };
+    }
+    private static boolean mayKeepSend(Argument arg, boolean residual, boolean plainThis) {
+        if (arg.bindVariable()) {
+            if (arg.value() instanceof Read) return false;
+            return mayKeepPlace(arg.value(), residual, plainThis) || mayKeepExpr(arg.value(), residual, plainThis);
+        }
+        return mayKeepExpr(arg.value(), residual, plainThis);
+    }
+    private static boolean mayKeepAction(Action a, boolean residual, boolean plainThis) {
+        return switch (a) {
+            case Write(_, Expr value) -> mayKeepExpr(value, residual, plainThis);
+            case CoalesceDim _ -> true;
+            case WriteDim(Expr root, List<Expr> keys, Expr value) ->
+                    keys.size() > 1 || mayKeepPlace(root, residual, plainThis)
+                            || mayKeepExpr(value, residual, plainThis) || anyMayKeep(keys, residual, plainThis);
+            case Unset(Expr root, Expr key) -> {
+                if (key == null) yield switch (root) {
+                    case Property(Expr recv, _) -> mayKeepExpr(recv, residual, plainThis);
+                    case NamedProperty(Expr recv, Expr name, _) ->
+                            mayKeepExpr(recv, residual, plainThis) || mayKeepExpr(name, residual, plainThis);
+                    case StaticProperty _ -> false;
+                    case Yield _, Literal _, Read _, This _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _,
+                         IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
+                         Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, StoreTemp _, Allocate _,
+                         Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _,
+                         QuietProperty _, ClassConstant _, Clone _ -> mayKeepExpr(root, residual, plainThis);
+                };
+                yield nestedUnset(root) || mayKeepPlace(root, residual, plainThis) || mayKeepExpr(key, residual, plainThis);
+            }
+            case Bind(_, Expr source) -> mayKeepPlace(source, residual, plainThis);
+            case WriteStatic(_, Expr value) -> mayKeepExpr(value, residual, plainThis);
+            case Global _ -> false;
+            case StaticVar(_, Expr init) -> mayKeepExpr(init, residual, plainThis);
+            case WriteNamedProperty(Expr recv, Expr name, Expr value) ->
+                    mayKeepExpr(recv, residual, plainThis) || mayKeepExpr(name, residual, plainThis)
+                            || mayKeepExpr(value, residual, plainThis);
+            case WriteProperty(Expr recv, _, Expr value) ->
+                    mayKeepExpr(recv, residual, plainThis) || mayKeepExpr(value, residual, plainThis);
+            case Echo(Expr value) -> mayKeepExpr(value, residual, plainThis);
+            case Return(Expr value) -> mayKeepExpr(value, residual, plainThis);
+            case Raise(Expr value) -> mayKeepExpr(value, residual, plainThis);
+            case Evaluate(Expr value) -> mayKeepExpr(value, residual, plainThis);
+        };
+    }
+    private static boolean mayKeepExpr(Expr e, boolean residual, boolean plainThis) {
+        return switch (e) {
+            case null -> false;
+            case Property(This _, _) when plainThis -> false;
+            case QuietProperty(This _, _) when plainThis -> false;
+            case IncrementPlace(Property(This _, _), _, _) when plainThis -> false;
+            case UpdatePlace(Property(This _, _), List<Expr> keys, _, Expr value) when plainThis && keys.isEmpty() ->
+                    mayKeepExpr(value, residual, plainThis);
+            case Property _, QuietProperty _, NamedProperty _, Dim _, UpdatePlace _, IncrementPlace _ -> true;
+            case IsSet(Expr inner) -> switch (inner) {
+                case QuietProperty(Expr recv, _) -> mayKeepExpr(recv, residual, plainThis);
+                case NamedProperty(Expr recv, Expr name, _) ->
+                        mayKeepExpr(recv, residual, plainThis) || mayKeepExpr(name, residual, plainThis);
+                case StaticProperty _ -> false;
+                case Dim(Expr base, Expr key, boolean quiet) when quiet ->
+                        mayKeepExpr(base, residual, plainThis) || mayKeepExpr(key, residual, plainThis);
+                case Dim _, Property _, Yield _, Literal _, Read _, This _, ArrayValue _, Prepared _, LoadTemp _,
+                     QuietRead _, IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _,
+                     IncrementPlace _, Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _,
+                     StoreTemp _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _,
+                     Constant _, Include _, ClassConstant _, Clone _ -> mayKeepExpr(inner, residual, plainThis);
+            };
+            case ByReference(Expr source) -> mayKeepPlace(source, residual, plainThis);
+            case StoreTemp(_, Expr value) -> {
+                if (!residual) yield mayKeepExpr(value, false, plainThis);
+                // truth() bypasses StoreTemp for type-test intrinsics (is_array($a[$k]), ...), evaluating the arg directly.
+                yield value instanceof Call call && typeTest(call) != null
+                        && mayKeepExpr(call.args().getFirst().value(), true, plainThis);
+            }
+            case Call call -> {
+                if (intrinsicCall(call)) {
+                    int[] spec = INTRINSICS.get(lower(call.target().name()));
+                    List<Argument> args = call.args();
+                    for (int i = 0; i < args.size(); i++) {
+                        Expr val = args.get(i).value();
+                        if (i == 0 && spec[1] == 1 ? mayKeepPlace(val, residual, plainThis)
+                                : mayKeepExpr(val, residual, plainThis)) yield true;
+                    }
+                    yield false;
+                }
+                if (mayKeepExpr(call.target().receiver(), residual, plainThis)) yield true;
+                if (!residual) {
+                    for (Argument arg : call.args()) if (mayKeepSend(arg, false, plainThis)) yield true;
+                }
+                yield false;
+            }
+            case Prepared(List<StoreTemp> ops, Expr result) ->
+                    mayKeepExpr(result, residual, plainThis) || (!residual && anyMayKeepTemps(ops, plainThis));
+            case ArrayValue(List<Item> items) -> {
+                for (Item item : items) {
+                    if (mayKeepExpr(item.key(), residual, plainThis) || mayKeepExpr(item.value(), residual, plainThis)) yield true;
+                }
+                yield false;
+            }
+            case Not(Expr v) -> mayKeepExpr(v, residual, plainThis);
+            case Cast(Expr v, _) -> mayKeepExpr(v, residual, plainThis);
+            case CheckedReturn(Expr v, _) -> mayKeepExpr(v, residual, plainThis);
+            case Convert(Expr v, _) -> mayKeepExpr(v, residual, plainThis);
+            case Clone(Expr v) -> mayKeepExpr(v, residual, plainThis);
+            case DynamicAllocate(Expr name, _) -> mayKeepExpr(name, residual, plainThis);
+            case Eval(Expr code, _) -> mayKeepExpr(code, residual, plainThis);
+            case Include(Expr path, _, _) -> mayKeepExpr(path, residual, plainThis);
+            case Assign(_, Expr v) -> mayKeepExpr(v, residual, plainThis);
+            case Update(_, Binary v) -> mayKeepExpr(v, residual, plainThis);
+            case Choose(Expr t, Expr y, Expr n) ->
+                    mayKeepExpr(t, residual, plainThis) || mayKeepExpr(y, residual, plainThis)
+                            || mayKeepExpr(n, residual, plainThis);
+            case Binary(_, Expr l, Expr r) -> mayKeepExpr(l, residual, plainThis) || mayKeepExpr(r, residual, plainThis);
+            case InstanceOf(Expr v, _, Expr d) ->
+                    mayKeepExpr(v, residual, plainThis) || mayKeepExpr(d, residual, plainThis);
+            case ClassConstant(Expr cls, _) -> mayKeepExpr(cls, residual, plainThis);
+            case Forward(Expr fn, Expr args, Expr off, Expr len) ->
+                    mayKeepExpr(fn, residual, plainThis) || mayKeepExpr(args, residual, plainThis)
+                            || mayKeepExpr(off, residual, plainThis) || mayKeepExpr(len, residual, plainThis);
+            case Yield(Expr k, Expr v, _) -> mayKeepExpr(k, residual, plainThis) || mayKeepExpr(v, residual, plainThis);
+            case Literal _, Read _, QuietRead _, This _, LoadTemp _, PassedArguments _, Constant _, StaticProperty _,
+                 Allocate _, Closure _, Increment _ -> false;
+        };
+    }
+    private static boolean mayKeepPlace(Expr root, boolean residual, boolean plainThis) {
+        return switch (root) {
+            case null -> false;
+            case Read _, StaticProperty _ -> false;
+            case Property(This _, _) when plainThis -> false;
+            case Prepared(List<StoreTemp> ops, Expr result) ->
+                    mayKeepPlace(result, residual, plainThis) || (!residual && anyMayKeepTemps(ops, plainThis));
+            case StoreTemp(_, Expr value) -> mayKeepPlace(value, residual, plainThis);
+            case Property _, NamedProperty _, Dim _ -> true;
+            case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _, Update _,
+                 Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
+                 DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
+                 Convert _, Constant _, Include _, QuietProperty _, ClassConstant _, Clone _ ->
+                    mayKeepExpr(root, residual, plainThis);
+        };
+    }
+    private static boolean nestedUnset(Expr root) {
+        return switch (root) {
+            case Prepared p -> nestedUnset(p.result());
+            case StoreTemp t -> nestedUnset(t.value());
+            case Dim _ -> true;
+            case Yield _, Literal _, Read _, This _, Property _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _,
+                 Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
+                 Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, StaticProperty _, QuietProperty _,
+                 ClassConstant _, Clone _, NamedProperty _ -> false;
+        };
+    }
+    private static boolean anyMayKeep(List<Expr> list, boolean residual, boolean plainThis) {
+        for (Expr e : list) if (mayKeepExpr(e, residual, plainThis)) return true;
+        return false;
+    }
+    private static boolean anyMayKeepTemps(List<StoreTemp> ops, boolean plainThis) {
+        for (StoreTemp op : ops) if (mayKeepExpr(op, false, plainThis)) return true;
+        return false;
+    }
 
     /** Global builtins called by name bind statically (PHP forbids redeclaring them): name -> arity, by-ref first. */
     static final Map<String,int[]> INTRINSICS = Map.ofEntries(
@@ -376,7 +589,7 @@ final class B1Analysis {
                 case Yield _, Literal _, Read _, This _, Property _, ArrayValue _, Prepared _, Dim _, IsSet _, Not _,
                      Choose _, Cast _, CheckedReturn _, PassedArguments _, Forward _, Eval _, DynamicAllocate _,
                      Binary _, Allocate _, Call _, InstanceOf _, Convert _, Constant _, Include _, StaticProperty _,
-                     QuietProperty _ -> {}
+                     QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
             }
             return true;
         }
@@ -407,7 +620,7 @@ final class B1Analysis {
             case Yield _, Literal _, This _, Property _, ArrayValue _, LoadTemp _, IsSet _, Not _, Choose _, Update _,
                  Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
                  DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
-                 Convert _, Constant _, Include _, StaticProperty _, QuietProperty _ -> {}
+                 Convert _, Constant _, Include _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
         }
     }
 
@@ -512,7 +725,7 @@ final class B1Analysis {
                          IsSet _, Not _, Choose _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
                          Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, StoreTemp _, Allocate _,
                          Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _,
-                         StaticProperty _, QuietProperty _ -> {}
+                         StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
                 }
                 return true;
             }
@@ -576,7 +789,7 @@ final class B1Analysis {
                 case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _,
                      Not _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
                      Forward _, Eval _, DynamicAllocate _, Allocate _, Call _, InstanceOf _, UpdatePlace _,
-                     ByReference _, Convert _, Constant _, Include _, StaticProperty _, QuietProperty _ -> false;
+                     ByReference _, Convert _, Constant _, Include _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
             };
         }
         /** A double operand: statically a float, or an int literal (converted at compile time). */
@@ -648,7 +861,7 @@ final class B1Analysis {
                  Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, StoreTemp _, Allocate _, Call _, Assign _,
                  InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, StaticProperty _,
-                 QuietProperty _ -> false;
+                 QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
 }

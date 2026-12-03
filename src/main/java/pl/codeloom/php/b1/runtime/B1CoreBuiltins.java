@@ -27,14 +27,6 @@ final class B1CoreBuiltins extends B1Module {
         b.add("defined", m, DEFINED);
         b.add("constant", m, CONSTANT);
         b.add("function_exists", m, FUNCTION_EXISTS);
-        b.add("class_exists", m, CLASS_EXISTS);
-        b.add("interface_exists", m, INTERFACE_EXISTS);
-        b.add("trait_exists", m, TRAIT_EXISTS);
-        b.add("enum_exists", m, ENUM_EXISTS);
-        b.add("method_exists", m, METHOD_EXISTS);
-        b.add("property_exists", m, PROPERTY_EXISTS);
-        b.add("is_a", m, IS_A);
-        b.add("is_subclass_of", m, IS_SUBCLASS_OF);
         b.add("phpversion", m, PHPVERSION);
         b.add("php_sapi_name", m, PHP_SAPI_NAME);
         b.add("zend_version", m, ZEND_VERSION);
@@ -162,65 +154,6 @@ final class B1CoreBuiltins extends B1Module {
                 String name = B1Bytes.of(str(ctx, fn, args[0], 0)).toString();
                 if (name.startsWith("\\")) name = name.substring(1);
                 yield ctx.hasFunction(ctx.folded(name));
-            }
-            case CLASS_EXISTS, INTERFACE_EXISTS, TRAIT_EXISTS, ENUM_EXISTS -> {
-                String name = B1Bytes.of(str(ctx, fn, args[0], 0)).toString();
-                // $autoload: B1 registers no autoloaders yet (spl_autoload_register is W3-4), so it changes nothing
-                if (has(args, 1)) bool(ctx, fn, args[1], 1);
-                if (name.startsWith("\\")) name = name.substring(1);
-                String lower = ctx.folded(name);
-                yield switch (fn.id) {
-                    case CLASS_EXISTS -> ctx.hasClass(lower) || lower.equals("closure");
-                    case INTERFACE_EXISTS -> B1RequestContext.BUILTIN_INTERFACES.contains(lower);
-                    default -> false;
-                };
-            }
-            case METHOD_EXISTS -> {
-                Object target = args[0];
-                String method = ctx.folded(B1Bytes.of(str(ctx, fn, args[1], 1)).toString());
-                if (target instanceof B1Object obj) yield obj.method(ctx, method) != null;
-                if (target instanceof B1Closure) yield method.equals("__invoke") || method.equals("bind")
-                        || method.equals("bindto") || method.equals("call") || method.equals("fromcallable");
-                if (target instanceof B1Bytes || target instanceof String) {
-                    String cls = target.toString();
-                    if (cls.startsWith("\\")) cls = cls.substring(1);
-                    yield ctx.method(ctx.folded(cls), method) != null;
-                }
-                throw typeError(ctx, fn, 0, "object|string", target);
-            }
-            case PROPERTY_EXISTS -> {
-                Object target = args[0];
-                String property = B1Bytes.of(str(ctx, fn, args[1], 1)).toString();
-                if (target instanceof B1IncompleteObject incomplete) yield incomplete.exists(ctx);
-                if (target instanceof B1Object obj) yield obj.has(property);
-                if (target instanceof B1Bytes || target instanceof String) {
-                    String cls = target.toString();
-                    if (cls.startsWith("\\")) cls = cls.substring(1);
-                    B1RequestContext.ClassDef def = ctx.classDefinition(ctx.folded(cls));
-                    yield def != null && def.props().contains(property);
-                }
-                throw typeError(ctx, fn, 0, "object|string", target);
-            }
-            case IS_A, IS_SUBCLASS_OF -> {
-                Object target = args[0];
-                String cls = B1Bytes.of(str(ctx, fn, args[1], 1)).toString();
-                if (cls.startsWith("\\")) cls = cls.substring(1);
-                String lower = ctx.folded(cls);
-                boolean allowString = has(args, 2) ? bool(ctx, fn, args[2], 2) : fn.id == IS_SUBCLASS_OF;
-                if (target instanceof B1Object || target instanceof B1Closure) {
-                    boolean same = ctx.typeName(target).equalsIgnoreCase(cls);
-                    yield fn.id == IS_A ? ctx.instanceOf(target, lower) : !same && ctx.instanceOf(target, lower);
-                }
-                if (allowString && (target instanceof B1Bytes || target instanceof String)) {
-                    String own = target.toString();
-                    if (own.startsWith("\\")) own = own.substring(1);
-                    String ownLower = ctx.folded(own);
-                    // Closure is a class B1 knows without a definition (as class_exists answers)
-                    if (!ctx.hasClass(ownLower) && !ownLower.equals("closure")) yield false;
-                    if (fn.id == IS_A && ownLower.equals(lower)) yield true;
-                    yield !ownLower.equals(lower) && ctx.classImplements(ownLower, lower);
-                }
-                yield false;
             }
             case PHPVERSION -> {
                 if (has(args, 0) && args[0] != null) {

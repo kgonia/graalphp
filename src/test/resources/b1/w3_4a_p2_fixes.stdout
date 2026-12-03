@@ -1,0 +1,37 @@
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+array(3) {
+  [0]=>
+  string(2) "cm"
+  [1]=>
+  string(2) "tm"
+  [2]=>
+  string(2) "pm"
+}
+array(3) {
+  [0]=>
+  string(1) "c"
+  [1]=>
+  string(1) "t"
+  [2]=>
+  string(1) "p"
+}
+string(1) "0"
+string(3) "123"
+string(1) "a"
+string(1) "0"
+string(3) "123"
+string(1) "a"
+body:k0
+dtor:c1
+caught:keyboom
+takesIter(): Argument #1 ($x) must be of type Traversable|array, int given, called in /fixtures/w3_4a_p2_fixes.php on line 59
+takesNullIter(): Argument #1 ($x) must be of type Traversable|array|null, int given, called in /fixtures/w3_4a_p2_fixes.php on line 60
+Class "Nope" not found
+dtor:c0

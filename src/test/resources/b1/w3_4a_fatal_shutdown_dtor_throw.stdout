@@ -1,0 +1,8 @@
+dtor b
+T dtor
+
+Fatal error: Uncaught Exception: boom in /fixtures/w3_4a_fatal_shutdown_dtor_throw.php:8
+Stack trace:
+#0 [internal function]: T->__destruct()
+#1 {main}
+  thrown in /fixtures/w3_4a_fatal_shutdown_dtor_throw.php on line 8

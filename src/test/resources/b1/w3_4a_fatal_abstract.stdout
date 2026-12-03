@@ -1,0 +1,4 @@
+
+Fatal error: Class G contains 2 abstract methods and must therefore be declared abstract or implement the remaining methods (F::m, F::n) in /fixtures/w3_4a_fatal_abstract.php on line 3
+Stack trace:
+#0 {main}

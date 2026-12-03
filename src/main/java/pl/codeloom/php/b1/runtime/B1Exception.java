@@ -53,7 +53,7 @@ final class B1Exception {
 
     static B1Bytes format(B1RequestContext ctx, B1Object exception) {
         var chain = new ArrayList<B1Object>();
-        for (Object cur = exception; cur instanceof B1Object obj && B1Thrown.throwable(obj.type) && !chain.contains(obj); cur = obj.read("previous")) {
+        for (Object cur = exception; cur instanceof B1Object obj && B1Thrown.throwable(obj) && !chain.contains(obj); cur = obj.read("previous")) {
             chain.add(obj);
         }
         var out = new java.io.ByteArrayOutputStream();

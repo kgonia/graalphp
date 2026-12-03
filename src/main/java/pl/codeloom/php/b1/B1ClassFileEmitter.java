@@ -70,24 +70,25 @@ final class B1ClassFileEmitter {
         return emit(cfg, new ArrayList<>());
     }
     static byte[] emit(B1Cfg cfg, List<byte[]> blobs) {
-        return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, 0);
+        return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, 0, false);
     }
 
-    static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols()); }
+    static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols(), false); }
+    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols) { return measured(cfg, limit, symbols, false); }
     /** The class with every method within limit bytes (B1-01), outlined as B1CfgLayout.outline partitions it. */
-    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols) {
+    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis) {
         return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noFast, noLeaf, leafPad, blobs) ->
-                build(cfg, blobs, chunks, fragmented, symbols, noFast, noLeaf, leafPad));
+                build(cfg, blobs, chunks, fragmented, symbols, noFast, noLeaf, leafPad, plainThis));
     }
 
     private static final AtomicInteger PROFILE_SEQ = new AtomicInteger();
 
     private static byte[] build(B1Cfg cfg, List<byte[]> blobs, List<Chunk> chunks, Set<Integer> fragmented, B1Symbols symbols,
-                                boolean noFast, boolean noLeaf, int leafPad) {
+                                boolean noFast, boolean noLeaf, int leafPad, boolean plainThis) {
         ClassDesc cls = ClassDesc.of(B1Compiler.PROFILE_CLASSES ? "pl.codeloom.php.b1.P" + PROFILE_SEQ.incrementAndGet() + "_"
                 + (cfg.function().owner() == null ? "" : cfg.function().owner() + "__") + cfg.function().name().replaceAll("[^A-Za-z0-9_]", "_")
                 : "pl.codeloom.php.b1.Compiled" + cfg.function().id());
-        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad);
+        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis);
         return ClassFile.of().build(cls, cb -> {
             cb.withFlags(ACC_FINAL | ACC_SUPER).withSuperclass(CALLABLE);
             cb.withMethodBody("<init>", CTOR, ACC_PUBLIC, c ->

@@ -1,0 +1,14 @@
+[1] +a -a after1
+[2] +b -b after2
+[3] +c ping(c) -c after3
+[4] +d sink(d) -d after4
+[4b] +d2 s1 -d2 s2 after4b
+[5] +e after5 -e done5
+[6] +f S(f)-f  after6
+[7] +r after7 -r done7
+[8] +g -g then after8
+[9] +h +i -h -i after9
+[10] +aa:k1 -aa:k1 after10
+[11] +aa:k2 -aa:k2 after11
+[12] +boom -boom caught:dtor! after12
+end

@@ -1,0 +1,32 @@
+--- g1 ---
+i0=i0
+dtor:i0
+i1=i1
+dtor:i1
+i2=i2
+dtor:i2
+--- g2 ---
+a0=a0
+dtor:a0
+a1=a1
+dtor:a1
+a2=a2
+dtor:a2
+--- g3 ---
+ga=1
+got:
+gb=2
+NULL
+--- g4 ---
+tk0=t0
+gen-caught:curboom
+dtor:t0
+--- g5 (throw & close) ---
+c0=c0
+g5-finally
+outer:injected
+dtor:c0
+close-at:c0
+g5-finally
+dtor:c0
+done

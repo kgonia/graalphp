@@ -1,0 +1,5 @@
+a
+
+Fatal error: Trait method T2::m has not been applied as G::m, because of collision with T1::m in /fixtures/w3_4a_fatal_trait_conflict.php on line 5
+Stack trace:
+#0 {main}

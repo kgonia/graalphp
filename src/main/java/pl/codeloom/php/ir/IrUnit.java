@@ -3,21 +3,60 @@ package pl.codeloom.php.ir;
 import java.util.List;
 
 /** Backend-independent PHP operations. IDs index their owning unit or function. */
-public record IrUnit(String file, boolean strictTypes, List<IrFunction> functions, List<IrClass> classes) {
+public record IrUnit(String file, boolean strictTypes, List<IrFunction> functions, List<IrClass> classes,
+                     List<Diagnostic> diagnostics) {
     /** Above this size, recycle statement operand slots and use the compact Truffle operations. */
     public static final int LARGE_BODY_STATEMENTS = 48;
+
+    public IrUnit(String file, boolean strictTypes, List<IrFunction> functions, List<IrClass> classes) {
+        this(file, strictTypes, functions, classes, List.of());
+    }
 
     public IrUnit {
         functions = List.copyOf(functions);
         classes = List.copyOf(classes);
+        diagnostics = List.copyOf(diagnostics);
     }
 
+    /** A compile-time diagnostic replayed when a request installs the unit (e.g. PHP 8.5 implicit nullable deprecation). */
+    public record Diagnostic(String level, String message, IrSourceSpan at) {}
+
+    /**
+     * A class-like declaration. interfaces: the declared names (an interface's are the interfaces it extends);
+     * parent: the extended class or null; flags: CLASS_* bits; signatures: every method's declaration in order (a
+     * bodiless one has the abstract flag 64). Only the B1 level lowers parents, flags, constants, traits and signatures.
+     */
     public record IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties,
-                          List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties) {
+                          List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties,
+                          String parent, int flags, List<ClassConst> constants, List<TraitUse> traits,
+                          List<MethodSignature> signatures) {
+        public static final int CLASS_ABSTRACT = 1, CLASS_FINAL = 2, CLASS_INTERFACE = 4, CLASS_TRAIT = 8;
         public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties, List<Integer> methods) {
             this(id, name, at, endLine, properties, methods, List.of(), false);
         }
+        public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties,
+                       List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties) {
+            this(id, name, at, endLine, properties, methods, interfaces, allowDynamicProperties, null, 0, List.of(),
+                    List.of(), List.of());
+        }
+        public IrClass {
+            properties = List.copyOf(properties);
+            methods = List.copyOf(methods);
+            interfaces = List.copyOf(interfaces);
+            constants = List.copyOf(constants);
+            traits = List.copyOf(traits);
+            signatures = List.copyOf(signatures);
+        }
     }
+    /** A class constant; value is a constant expression (literals, constants, class constants and operators). */
+    public record ClassConst(String name, int visibility, boolean isFinal, Expr value, IrSourceSpan at) {}
+    /** use A, B { ... }: rules are the insteadof and as adaptations in order. */
+    public record TraitUse(List<String> traits, List<TraitRule> rules) {}
+    /** T::m insteadof A, B (insteadOf non-empty), or [T::]m as [visibility] [alias] (insteadOf empty; trait and
+     * alias may be null; visibility 0 keeps the method's). */
+    public record TraitRule(String trait, String method, List<String> insteadOf, String alias, int visibility) {}
+    /** A method's declaration: flags are its ZEND_ACC_* bits (visibility, static 16, final 32, abstract 64). */
+    public record MethodSignature(String name, int flags, List<Param> params, String returnType, IrSourceSpan at) {}
     public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized) {}
     public record Capture(int outer, int inner, boolean byRef) {}
     public record Param(String name, boolean byRef, String type, boolean variadic, Expr defaultValue, IrSourceSpan at) {}
@@ -136,8 +175,18 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     // Produced only by the B1 extended lowering (PhpIrLowerer.lowerB1*). The Truffle adapter never receives them.
     /** {@code $local = value} used as a value: the CV is written, the written value is the result. */
     public record Assign(int local, Expr value) implements Expr {}
-    /** {@code value instanceof ClassName}; the name is resolved at compile time (self is the owner). */
-    public record InstanceOf(Expr value, String className) implements Expr {}
+    /** {@code value instanceof ClassName}: className a declared name or "self", "parent", "static" (resolved from the
+     * running scope); or {@code value instanceof $expr} (className null, dynamicClass the operand). */
+    public record InstanceOf(Expr value, String className, Expr dynamicClass) implements Expr {
+        public InstanceOf(Expr value, String className) { this(value, className, null); }
+    }
+    /** {@code Class::NAME} and {@code Class::class}: cls is a Literal class name ("self", "parent" and "static" are
+     * resolved from the running scope) or an object expression ($obj::CONST, $obj::class). */
+    public record ClassConstant(Expr cls, String name) implements Expr {}
+    /** {@code clone value} (ZEND_CLONE); the result is owned. */
+    public record Clone(Expr value) implements Expr {}
+    /** {@code $recv->$name} (FETCH_OBJ_R, or FETCH_OBJ_IS when quiet) with a computed property name. */
+    public record NamedProperty(Expr receiver, Expr name, boolean quiet) implements Expr {}
     /** {@code place op= value} on a dimension chain or property: early keys, value, RW fetches, then the operator. */
     public record UpdatePlace(Expr root, List<Expr> keys, Operator op, Expr value) implements Expr {
         public boolean early(int i) {

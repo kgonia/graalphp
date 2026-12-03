@@ -1,0 +1,108 @@
+package pl.codeloom.php.b1.runtime;
+
+/**
+ * A foreach over a user Iterator (php-src's zend_user_iterator): rewind() at the reset, then per step next()
+ * (after the first), valid() and current(); key() only when the loop names a key. The cursor owns the iterator
+ * and the last current() and key() results, which the loop borrows.
+ */
+final class B1IteratorCursor {
+    final B1Object iterator;
+    /** The object handle php-src's zend_iterator_init takes for the iterator (freed after the iterated object). */
+    private final long handle;
+    private boolean started;
+    Object current, key;
+
+    /** Takes ownership of iterator and calls its rewind(). */
+    private B1IteratorCursor(B1RequestContext ctx, B1Object iterator) {
+        this.iterator = iterator;
+        handle = ctx.acquireObjectId();
+        try { method(ctx, "rewind"); }
+        catch (Throwable ex) { B1Thrown.propagate(after(ctx, ex, release(ctx))); }
+    }
+
+    /** FE_RESET of an object PHP iterates through its class: a generator, an Iterator, or an IteratorAggregate
+     * whose getIterator() chain ends in one. Returns the cursor, which owns what it iterates. */
+    static Object of(B1RequestContext ctx, B1Object subject) {
+        B1Object it = (B1Object) B1Object.retain(subject);
+        while (!(it instanceof B1Generator) && !ctx.instanceOf(it, "iterator") && ctx.instanceOf(it, "iteratoraggregate")) {
+            B1Callable getIterator = it.method(ctx, "getiterator");
+            Object next;
+            try { next = getIterator.invoke0(ctx, it); }
+            catch (Throwable ex) { B1Thrown.propagate(after(ctx, ex, releasing(ctx, it))); return null; }
+            String owner = it.definition().name();
+            B1Object.release(ctx, it);
+            if (next instanceof B1Ref ref) {
+                Object value = B1Object.retain(ref.get());
+                ref.unbind(ctx);
+                next = value;
+            }
+            if (!(next instanceof B1Object obj && ctx.instanceOf(obj, "traversable"))) {
+                B1Object.release(ctx, next);
+                throw ctx.error("Exception", "Objects returned by " + owner
+                        + "::getIterator() must be traversable or implement interface Iterator");
+            }
+            it = obj;
+        }
+        if (it instanceof B1Generator gen) {
+            try { return new B1Generator.Cursor(ctx, gen); } finally { B1Object.release(ctx, gen); }
+        }
+        if (!ctx.instanceOf(it, "iterator")) {
+            B1Object.release(ctx, it);
+            throw ctx.unsupported("foreach over an internal Traversable class");
+        }
+        return new B1IteratorCursor(ctx, it);
+    }
+    /** The failure of a call, with what releasing its operands threw after it. */
+    private static Throwable after(B1RequestContext ctx, Throwable failure, Throwable later) {
+        return later == null ? failure : B1Thrown.chain(ctx, later, failure);
+    }
+    private static Throwable releasing(B1RequestContext ctx, Object value) {
+        try { B1Object.release(ctx, value); return null; } catch (Throwable ex) { return ex; }
+    }
+
+    /** FE_FETCH: moves to the next element; false at the end. */
+    boolean advance(B1RequestContext ctx) { return advance(ctx, true); }
+    /** Moves to the next element, fetching current() only when asked (spl_iterator_apply does not). */
+    private boolean advance(B1RequestContext ctx, boolean fetch) {
+        drop(ctx);
+        if (started) method(ctx, "next");
+        started = true;
+        Object valid = method(ctx, "valid");
+        try { if (!B1RequestContext.truth(plain(valid))) return false; }
+        finally { B1Object.release(ctx, valid); }
+        if (fetch) current = method(ctx, "current");
+        return true;
+    }
+    /** spl_iterator_apply's step over a cursor of {@link #of}: no current() call; false at the end. */
+    static boolean skip(B1RequestContext ctx, Object cursor) {
+        if (cursor instanceof B1IteratorCursor it) return it.advance(ctx, false);
+        return B1Frame.nextValue(ctx, cursor) != B1Frame.UNDEF;
+    }
+    /** The current element, borrowed. */
+    Object value() { return plain(current); }
+    /** The current key, borrowed (null when key() returns nothing). */
+    Object key(B1RequestContext ctx) {
+        Object old = key;
+        key = null;
+        B1Object.release(ctx, old);
+        key = method(ctx, "key");
+        return plain(key);
+    }
+
+    /** One of the Iterator methods; the result is owned. */
+    private Object method(B1RequestContext ctx, String name) { return iterator.method(ctx, name).invoke0(ctx, iterator); }
+    private static Object plain(Object value) { return value instanceof B1Ref ref ? ref.get() : value; }
+    private void drop(B1RequestContext ctx) {
+        Object c = current, k = key;
+        current = key = null;
+        try { B1Object.release(ctx, c); } finally { B1Object.release(ctx, k); }
+    }
+    /** FE_FREE: the cursor's values, then the iterator, then its handle. Returns what a release threw, or null. */
+    Throwable release(B1RequestContext ctx) {
+        Throwable pending = null;
+        try { drop(ctx); } catch (Throwable ex) { pending = ex; }
+        try { B1Object.release(ctx, iterator); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        ctx.releaseObjectId(handle);
+        return pending;
+    }
+}

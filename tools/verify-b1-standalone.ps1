@@ -74,6 +74,8 @@ $extended = @('w3_3_pcre','w3_3_json','w3_3_strings','w3_3_fixes')
 $extended += @(Get-ChildItem $fixtures -Filter 'w3_3b_*.php' | Sort-Object Name | ForEach-Object BaseName)
 # mysqli without a server (the live fixtures need gate2-mariadb), against the PHP image with ext/mysqli.
 $extended += @('mysqli/offline')
+# W3-4a's OOP fixtures (classes, magic, ArrayAccess/Iterator/Countable, autoloading; w3_4a_fatal_* end in a fatal).
+$extended += @(Get-ChildItem $fixtures -Filter 'w3_4a_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += $extended
 $cases += @(Get-ChildItem $fixtures -Filter 'w2_audit_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += @(Get-ChildItem (Join-Path $fixtures 'audit_d35') -Filter '*.php' | Sort-Object Name | ForEach-Object { 'audit_d35/' + $_.BaseName })
@@ -96,7 +98,7 @@ foreach ($name in $cases) {
     if ($name.StartsWith('mysqli/')) { $relative = $name.Substring(7) }
     $image = if ($name.StartsWith('mysqli/')) { $MysqliImage } else { $PhpImage }
     $script = Join-Path $dir "$relative.php"
-    $expectedExit = if ($name -eq 'w2_audit_callable_fatal' -or $name -like 'audit_d35/fatal_*') { 255 } else { 0 }
+    $expectedExit = if ($name -eq 'w2_audit_callable_fatal' -or $name -like 'audit_d35/fatal_*' -or $name -like 'w3_4a_fatal_*') { 255 } else { 0 }
     Capture 'docker' "run --rm -v ""${dir}:/fixtures:ro"" $image php /fixtures/$relative.php" $oracle $null $expectedExit
     $expected = [Convert]::ToBase64String([IO.File]::ReadAllBytes($oracle))
     if ($name -eq 'd17_fixture' -and (Get-Item $oracle).Length -ne 556) { throw 'Unexpected D17 transcript length' }

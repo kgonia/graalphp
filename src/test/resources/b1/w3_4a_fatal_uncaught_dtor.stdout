@@ -1,0 +1,8 @@
+
+Fatal error: Uncaught Exception: x in /fixtures/w3_4a_fatal_uncaught_dtor.php:8
+Stack trace:
+#0 /fixtures/w3_4a_fatal_uncaught_dtor.php(10): f(Object(D))
+#1 {main}
+  thrown in /fixtures/w3_4a_fatal_uncaught_dtor.php on line 8
+dtor in-trace
+dtor global

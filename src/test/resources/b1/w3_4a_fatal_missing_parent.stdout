@@ -1,0 +1,6 @@
+a
+
+Fatal error: Uncaught Error: Class "Missing" not found in /fixtures/w3_4a_fatal_missing_parent.php:4
+Stack trace:
+#0 {main}
+  thrown in /fixtures/w3_4a_fatal_missing_parent.php on line 4

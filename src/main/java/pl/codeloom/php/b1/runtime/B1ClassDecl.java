@@ -1,0 +1,875 @@
+package pl.codeloom.php.b1.runtime;
+
+import pl.codeloom.php.ir.AsciiCase;
+import pl.codeloom.php.ir.IrSourceSpan;
+import pl.codeloom.php.ir.IrUnit;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.UnaryOperator;
+
+/**
+ * A compiled class declaration, linked into a {@link B1RequestContext.ClassDef} against the parent, interfaces and
+ * traits a request has (php-src's zend_do_link_class: inheritance, trait binding, interface implementation and the
+ * abstract-method check). Holds no request state: the linked definition is cached for the dependencies it was linked
+ * against, so requests sharing a code cache share it (and its method and property site caches).
+ */
+public final class B1ClassDecl {
+    /** An own property: initial is a value, or {@link B1Linkage.Deferred} for a constant expression. */
+    public record Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized) {}
+    /** An own method's facts the inheritance checks read: ZEND_ACC_* flags (visibility, static 16, final 32,
+     * abstract 64), its parameters and declared return type, its declaration, and its folded declaring class. */
+    public record Sig(String name, int flags, List<IrUnit.Param> params, String returnType, IrSourceSpan at,
+                      boolean tentativeOk, String owner) {
+        int visibility() { return flags & 7; }
+        boolean isStatic() { return (flags & 16) != 0; }
+        boolean isFinal() { return (flags & 32) != 0; }
+        boolean isAbstract() { return (flags & 64) != 0; }
+    }
+
+    public final String name, lower;
+    final int flags;
+    final String parent;
+    final List<String> interfaces;
+    final List<IrUnit.TraitUse> traits;
+    /** Own methods with bodies, by folded name, in declaration order. */
+    final LinkedHashMap<String, B1Callable> methods;
+    /** Every own method's signature (with bodies and abstract), by folded name, in declaration order. */
+    final LinkedHashMap<String, Sig> signatures;
+    final List<Prop> props;
+    /** Own constants (owner: this class), their values UNEVALUATED when a request must evaluate them. */
+    final List<B1Linkage.ConstDef> constants;
+    public final IrSourceSpan at;
+    final boolean allowDynamicProperties;
+    final UnaryOperator<B1Bytes> intern;
+
+    public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
+                       LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,
+                       List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
+                       UnaryOperator<B1Bytes> intern) {
+        this.name = name;
+        this.lower = AsciiCase.lower(name).intern();
+        this.flags = flags;
+        this.parent = parent;
+        this.interfaces = List.copyOf(interfaces);
+        this.traits = List.copyOf(traits);
+        this.methods = methods;
+        this.signatures = signatures;
+        this.props = List.copyOf(props);
+        this.constants = List.copyOf(constants);
+        this.at = at;
+        this.allowDynamicProperties = allowDynamicProperties;
+        this.intern = intern;
+    }
+
+    /** Whether linking needs no other class: then {@link #link} can run at compile time. */
+    boolean isInterface() { return (flags & B1Linkage.INTERFACE) != 0; }
+    boolean isTrait() { return (flags & B1Linkage.TRAIT) != 0; }
+    public boolean standalone() { return parent == null && interfaces.isEmpty() && traits.isEmpty(); }
+
+    // the last link, for the dependencies it was linked against (by identity)
+    private Object[] linkedDeps;
+    private B1RequestContext.ClassDef linked;
+
+    /** The definition for these resolved dependencies (parent, interfaces, traits), linked once per set. */
+    synchronized B1RequestContext.ClassDef linked(B1RequestContext ctx, B1RequestContext.ClassDef parentDef,
+                                                  List<B1RequestContext.ClassDef> ifaces, List<B1RequestContext.ClassDef> traitDefs) {
+        Object[] deps = new Object[1 + ifaces.size() + traitDefs.size()];
+        deps[0] = parentDef;
+        for (int i = 0; i < ifaces.size(); i++) deps[1 + i] = ifaces.get(i);
+        for (int i = 0; i < traitDefs.size(); i++) deps[1 + ifaces.size() + i] = traitDefs.get(i);
+        if (linked != null && sameDeps(deps, linkedDeps)) return linked;
+        B1RequestContext.ClassDef def = new Linker(ctx, parentDef, ifaces, traitDefs).link();
+        linked = def;
+        linkedDeps = deps;
+        return def;
+    }
+    private static boolean sameDeps(Object[] a, Object[] b) {
+        if (a.length != b.length) return false;
+        for (int i = 0; i < a.length; i++) if (a[i] != b[i]) return false;
+        return true;
+    }
+
+    /** A link without dependencies (compile time; no request, so no lookups and no fatal can need one). */
+    public B1RequestContext.ClassDef linkStandalone() {
+        if (!standalone()) throw new IllegalStateException(name + " has dependencies");
+        return linked(null, null, List.of(), List.of());
+    }
+
+    // ---------------------------------------------------------------- linking
+
+    private final class Linker {
+        final B1RequestContext ctx;
+        final B1RequestContext.ClassDef parentDef;
+        final List<B1RequestContext.ClassDef> ifaces, traitDefs;
+        final LinkedHashMap<String, B1Callable> table = new LinkedHashMap<>();
+        final LinkedHashMap<String, String> names = new LinkedHashMap<>();
+        final LinkedHashMap<String, Sig> sigs = new LinkedHashMap<>();
+        final LinkedHashMap<String, B1Linkage.Abstract> abstracts = new LinkedHashMap<>();
+        final List<B1Linkage.Diagnostic> diagnostics = new ArrayList<>();
+        final Set<String> ancestors = new LinkedHashSet<>();
+        final List<String> ifaceNames = new ArrayList<>();
+        boolean deferred;
+
+        Linker(B1RequestContext ctx, B1RequestContext.ClassDef parentDef, List<B1RequestContext.ClassDef> ifaces,
+               List<B1RequestContext.ClassDef> traitDefs) {
+            this.ctx = ctx;
+            this.parentDef = parentDef;
+            this.ifaces = ifaces;
+            this.traitDefs = traitDefs;
+        }
+
+        boolean isInterface() { return (flags & B1Linkage.INTERFACE) != 0; }
+        boolean isTrait() { return (flags & B1Linkage.TRAIT) != 0; }
+        String kind() { return isInterface() ? "Interface" : isTrait() ? "Trait" : "Class"; }
+
+        B1RequestContext.ClassDef link() {
+            if (parentDef != null) {
+                if (parentDef.isInterface()) throw fatal("Class " + name + " cannot extend interface " + parentDef.name(), at);
+                if (parentDef.isTrait()) throw fatal("Class " + name + " cannot extend trait " + parentDef.name(), at);
+                if ((parentDef.link().flags & B1Linkage.FINAL) != 0)
+                    throw fatal("Class " + name + " cannot extend final class " + parentDef.name(), at);
+            }
+            for (B1RequestContext.ClassDef iface : ifaces) {
+                if (!iface.isInterface()) throw fatal(name + " cannot implement " + iface.name() + " - it is not an interface", at);
+                if (iface.lower().equals("throwable") && !isInterface() && (parentDef == null || !parentDef.link().throwable))
+                    throw fatal("Class " + name + " cannot implement interface Throwable, extend Exception or Error instead", at);
+            }
+            for (B1RequestContext.ClassDef trait : traitDefs)
+                if (!trait.isTrait()) throw fatal(name + " cannot use " + trait.name() + " - it is not a trait", at);
+
+            // Compute ancestor hierarchy first so covariance/contravariance checks know this class's supertypes.
+            ancestors.add(lower);
+            if (parentDef != null) {
+                ancestors.addAll(parentDef.link().ancestors);
+                // zend_do_inherit_interfaces (no interfaces of its own): the parent's, last first
+                List<String> inheritedNames = parentDef.link().interfaceNames;
+                if (ifaces.isEmpty()) for (int j = inheritedNames.size() - 1; j >= 0; j--) ifaceNames.add(inheritedNames.get(j));
+                else ifaceNames.addAll(inheritedNames);
+            }
+            addInterfaces(ifaces, ancestors, ifaceNames);
+
+            // methods: the class's own, then the traits', then the inherited ones (php-src binds traits before inheritance)
+            for (Map.Entry<String, Sig> e : signatures.entrySet()) {
+                Sig sig = e.getValue();
+                names.put(e.getKey(), sig.name());
+                sigs.put(e.getKey(), sig);
+                B1Callable fn = methods.get(e.getKey());
+                if (fn != null) table.put(e.getKey(), fn);
+                else abstracts.put(e.getKey(), new B1Linkage.Abstract(name, sig.name(), sig.flags(), sig.params(), sig.returnType()));
+            }
+            bindTraits();
+            if (parentDef != null) inherit();
+            implementInterfaces();
+            if (!isInterface() && !isTrait() && (flags & B1Linkage.ABSTRACT) == 0 && !abstracts.isEmpty()) verifyAbstract();
+
+            // the instance layout and the static properties
+            List<B1Linkage.Slot> slots = new ArrayList<>();
+            Map<String, B1RequestContext.Property> properties = new LinkedHashMap<>();
+            Map<String, Integer> visibility = new HashMap<>();
+            if (parentDef != null) layoutOfParent(slots, properties);
+            List<Prop> own = new ArrayList<>(props);
+            for (Prop p : traitProps(own)) own.add(p);
+            for (Prop p : own) declareProperty(p, slots, properties);
+            for (Map.Entry<String, B1RequestContext.Property> e : properties.entrySet())
+                if (e.getValue().visibility() != 1) visibility.put(e.getKey(), e.getValue().visibility());
+            for (B1Linkage.Slot slot : slots) if (slot.visibility() != 1) visibility.put(slot.name(), slot.visibility());
+            List<String> instance = new ArrayList<>();
+            for (B1Linkage.Slot slot : slots) instance.add(slot.name());
+
+            Map<String, B1Linkage.ConstDef> consts = constants();
+            boolean throwable = parentDef != null && parentDef.link().throwable;
+            int magic = B1Linkage.magicOf(table.keySet(), ancestors);
+            List<String> traitNames = new ArrayList<>();
+            for (B1RequestContext.ClassDef t : traitDefs) traitNames.add(t.name());
+            boolean allowDynamic = allowDynamicProperties || parentDef != null
+                    && (parentDef.allowDynamicProperties() || parentDef.lower().equals("stdclass"));
+            int kindFlags = flags & (B1Linkage.ABSTRACT | B1Linkage.FINAL | B1Linkage.INTERFACE | B1Linkage.TRAIT);
+            B1Linkage link = new B1Linkage(parentDef, parentDef == null ? null : parentDef.lower(), kindFlags, lower,
+                    ancestors, ifaceNames, traitNames, consts, magic, throwable, names, abstracts, diagnostics, deferred);
+            Set<String> folded = new HashSet<>();
+            for (String iface : ancestors) if (!iface.equals(lower)) folded.add(iface);
+            B1RequestContext.MethodSites sites = new B1RequestContext.MethodSites(slots, intern == null ? UnaryOperator.identity() : intern);
+            link.signatures = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sigs));
+            link.decl = B1ClassDecl.this;
+            return new B1RequestContext.ClassDef(name, instance, table, visibility, properties, at, folded,
+                    allowDynamic, sites, link);
+        }
+
+
+        // -------------------------------------------------------- inheritance (zend_do_inheritance)
+
+        void inherit() {
+            B1Linkage parentLink = parentDef.link();
+            Map<String, Sig> parentSigs = parentDef.signatures();
+            for (Map.Entry<String, String> e : parentLink.methodNames.entrySet()) {
+                String m = e.getKey();
+                B1Callable inherited = parentDef.methods().get(m);
+                Sig parentSig = parentSigs.get(m);
+                B1Linkage.Abstract parentAbstract = parentLink.abstracts.get(m);
+                if (sigs.containsKey(m)) {
+                    Sig child = sigs.get(m);
+                    B1Callable childFn = table.get(m);
+                    if (childFn == null && inherited != null && !signatures.containsKey(m)) {
+                        // A trait's abstract method satisfied by the parent's concrete method.
+                        B1Linkage.Abstract traitAbs = abstracts.get(m);
+                        if (parentSig != null && traitAbs != null) {
+                            if (parentSig.isStatic() != child.isStatic())
+                                throw fatal("Cannot make " + (child.isStatic() ? "static" : "non static") + " method "
+                                        + traitAbs.ownerName() + "::" + child.name() + "() "
+                                        + (child.isStatic() ? "non static" : "static") + " in class " + name, at);
+                            if (parentSig.visibility() > child.visibility())
+                                throw fatal("Access level to " + parentDef.name() + "::" + parentSig.name() + "() must be "
+                                        + (child.visibility() == 1 ? "public" : "protected") + " (as in class "
+                                        + traitAbs.ownerName() + ")" + (child.visibility() == 2 ? " or weaker" : ""), at);
+                            checkCompatible(parentSig, child, parentDef.name(), traitAbs.ownerName());
+                        }
+                        table.put(m, inherited);
+                        abstracts.remove(m);
+                        if (parentSig != null) sigs.put(m, parentSig);
+                        continue;
+                    }
+                    if (parentSig != null) checkOverride(m, child, parentSig, parentDef.name(), inherited, parentAbstract);
+                    else if (inherited != null) checkOverrideBuiltin(child, inherited, parentDef.name());
+                    continue;
+                }
+                names.put(m, e.getValue());
+                if (inherited != null) table.put(m, inherited);
+                if (parentSig != null) sigs.put(m, parentSig);
+                if (parentAbstract != null && inherited == null) abstracts.put(m, parentAbstract);
+            }
+        }
+
+        void checkOverride(String m, Sig child, Sig parent, String parentName, B1Callable parentFn, B1Linkage.Abstract parentAbstract) {
+            B1Callable childFn = table.get(m);
+            if (parent.visibility() == 4 && !parent.isAbstract()) {
+                // a private method is not overridden, but mark ZEND_ACC_CHANGED so parent scope resolves its own private
+                if (childFn != null && (childFn.access & 8) == 0)
+                    table.put(m, childFn.withInheritance(childFn.access | 8, childFn.root));
+                return;
+            }
+            if (parent.isFinal())
+                throw fatal("Cannot override final method " + parentName + "::" + parent.name() + "()", child.at());
+            if (parent.isStatic() && !child.isStatic())
+                throw fatal("Cannot make static method " + parentName + "::" + parent.name() + "() non static in class " + name, child.at());
+            if (!parent.isStatic() && child.isStatic())
+                throw fatal("Cannot make non static method " + parentName + "::" + parent.name() + "() static in class " + name, child.at());
+            if (child.visibility() > parent.visibility() && !(parent.visibility() == 4))
+                throw fatal("Access level to " + name + "::" + child.name() + "() must be " + (parent.visibility() == 1
+                        ? "public" : "protected") + " (as in class " + parentName + ")" + (parent.visibility() == 2 ? " or weaker" : ""), child.at());
+            boolean ctor = parent.name().equalsIgnoreCase("__construct");
+            if (!ctor || parent.isAbstract()) checkCompatible(child, parent, name, parentName);
+            if (childFn != null) {
+                boolean changed = parentFn != null && (parentFn.access & 8) != 0;
+                // PHP gives an overriding __construct no prototype unless the parent's is abstract (or already inherits one).
+                boolean inheritRoot = !ctor || parent.isAbstract()
+                        || (parentFn != null && parentFn.root != null && !parentFn.root.equals(parentFn.scope));
+                String root = !inheritRoot ? childFn.root
+                        : parentFn != null ? parentFn.root()
+                        : parentAbstract != null ? AsciiCase.lower(parentAbstract.ownerName()) : parentDef.lower();
+                int nextAccess = childFn.visibility | (changed ? 8 : 0);
+                if (nextAccess != childFn.access || root != null && !root.equals(childFn.root()))
+                    table.put(m, childFn.withInheritance(nextAccess, root));
+            }
+        }
+        void checkOverrideBuiltin(Sig child, B1Callable parentFn, String parentName) {
+            if (parentFn.isStatic != child.isStatic() && !child.name().equalsIgnoreCase("__construct"))
+                throw fatal("Cannot make " + (parentFn.isStatic ? "" : "non ") + "static method " + parentName + "::"
+                        + child.name() + "() " + (parentFn.isStatic ? "non static" : "static") + " in class " + name, child.at());
+        }
+
+        /** zend_do_perform_implementation_check: arity, by-ref, contravariant parameters, covariant return type. */
+        void checkCompatible(Sig child, Sig parent, String childName, String parentName) {
+            if (!compatible(child, parent))
+                throw fatal("Declaration of " + declaration(childName, child) + " must be compatible with "
+                        + declaration(parentName, parent), child.at());
+        }
+        boolean compatible(Sig child, Sig parent) {
+            List<IrUnit.Param> cp = child.params(), pp = parent.params();
+            int childRequired = required(cp), parentRequired = required(pp);
+            boolean childVariadic = !cp.isEmpty() && cp.getLast().variadic();
+            boolean parentVariadic = !pp.isEmpty() && pp.getLast().variadic();
+            if (childRequired > parentRequired) return false;
+            if (parentVariadic && !childVariadic) return false;
+            int parentCount = parentVariadic ? pp.size() - 1 : pp.size();
+            int childCount = childVariadic ? cp.size() - 1 : cp.size();
+            if (childCount < parentCount && !childVariadic) return false;
+            for (int i = 0; i < Math.max(parentCount, pp.size()); i++) {
+                IrUnit.Param p = i < pp.size() ? pp.get(i) : null;
+                IrUnit.Param c = i < cp.size() ? cp.get(i) : childVariadic ? cp.getLast() : null;
+                if (p == null || c == null) continue;
+                if (p.byRef() != c.byRef()) return false;
+                // parameter types are contravariant: untyped or mixed accepts every type
+                if (c.type() != null && !c.type().equalsIgnoreCase("mixed")) {
+                    if (p.type() == null) return false;
+                    if (!isSubtype(p.type(), parent.owner(), c.type(), child.owner())) return false;
+                }
+            }
+            if (parent.returnType() != null) {
+                if (child.returnType() == null) return false;
+                if (!isSubtype(child.returnType(), child.owner(), parent.returnType(), parent.owner())) return false;
+            }
+            return true;
+        }
+        int required(List<IrUnit.Param> params) {
+            for (int i = params.size() - 1; i >= 0; i--)
+                if (!params.get(i).variadic() && params.get(i).defaultValue() == null) return i + 1;
+            return 0;
+        }
+
+        // ---- PHP 8.5 covariant/contravariant subtype check (zend_perform_covariant_type_check)
+
+        private static final int SUB_FALSE = 0, SUB_TRUE = 1, SUB_UNKNOWN = 2;
+
+        /** Whether subType (declared in subScope) is a subtype of supType (declared in supScope). */
+        boolean isSubtype(String subType, String subScope, String supType, String supScope) {
+            String sub = subType.trim(), sup = supType.trim();
+            if (sub.indexOf('&') >= 0 || sup.indexOf('&') >= 0) {
+                if (sub.equalsIgnoreCase(sup) && !containsRelative(sub)) return true;
+                if (ctx != null) throw ctx.unsupported("intersection type variance check");
+                return false;
+            }
+            if (sub.equalsIgnoreCase("never")) return true;
+            if (sup.equalsIgnoreCase("never")) return false;
+            if (sub.equalsIgnoreCase("void")) return sup.equalsIgnoreCase("void");
+            if (sup.equalsIgnoreCase("void")) return false;
+            if (sup.equalsIgnoreCase("mixed")) return true;
+            if (sub.equalsIgnoreCase("mixed")) return false;
+            List<TypeAtom> subAtoms = parseType(sub, subScope);
+            List<TypeAtom> supAtoms = parseType(sup, supScope);
+            for (TypeAtom s : subAtoms) {
+                int best = SUB_FALSE;
+                String unknownClass = null;
+                for (TypeAtom t : supAtoms) {
+                    int r = atomSubtype(s, t);
+                    if (r == SUB_TRUE) { best = SUB_TRUE; break; }
+                    if (r == SUB_UNKNOWN) { best = SUB_UNKNOWN; unknownClass = s.name; }
+                }
+                if (best == SUB_UNKNOWN) {
+                    if (ctx != null) throw ctx.unsupported("delayed variance check for unloaded class " + unknownClass);
+                    return false;
+                }
+                if (best == SUB_FALSE) return false;
+            }
+            return true;
+        }
+        private static boolean containsRelative(String type) {
+            String lo = AsciiCase.lower(type);
+            return lo.contains("self") || lo.contains("parent") || lo.contains("static");
+        }
+        private record TypeAtom(int kind, String name) {
+            static final int NULL = 0, FALSE = 1, TRUE = 2, INT = 3, FLOAT = 4, STRING = 5, ARRAY = 6,
+                    OBJECT = 7, CALLABLE = 8, MIXED = 9, CLASS = 10, STATIC = 11;
+        }
+        private List<TypeAtom> parseType(String type, String scope) {
+            List<TypeAtom> atoms = new ArrayList<>();
+            boolean nullable = type.startsWith("?");
+            if (nullable) { atoms.add(new TypeAtom(TypeAtom.NULL, "null")); type = type.substring(1); }
+            for (String raw : type.split("[|]", -1)) {
+                String part = raw.trim();
+                if (part.isEmpty()) continue;
+                String lo = AsciiCase.lower(part.startsWith("\\") ? part.substring(1) : part);
+                switch (lo) {
+                    case "null" -> atoms.add(new TypeAtom(TypeAtom.NULL, "null"));
+                    case "false" -> atoms.add(new TypeAtom(TypeAtom.FALSE, "false"));
+                    case "true" -> atoms.add(new TypeAtom(TypeAtom.TRUE, "true"));
+                    case "bool" -> { atoms.add(new TypeAtom(TypeAtom.TRUE, "true")); atoms.add(new TypeAtom(TypeAtom.FALSE, "false")); }
+                    case "int" -> atoms.add(new TypeAtom(TypeAtom.INT, "int"));
+                    case "float" -> atoms.add(new TypeAtom(TypeAtom.FLOAT, "float"));
+                    case "string" -> atoms.add(new TypeAtom(TypeAtom.STRING, "string"));
+                    case "array" -> atoms.add(new TypeAtom(TypeAtom.ARRAY, "array"));
+                    case "object" -> atoms.add(new TypeAtom(TypeAtom.OBJECT, "object"));
+                    case "callable" -> atoms.add(new TypeAtom(TypeAtom.CALLABLE, "callable"));
+                    case "mixed" -> atoms.add(new TypeAtom(TypeAtom.MIXED, "mixed"));
+                    case "iterable" -> { atoms.add(new TypeAtom(TypeAtom.ARRAY, "array")); atoms.add(new TypeAtom(TypeAtom.CLASS, "traversable")); }
+                    case "self" -> atoms.add(new TypeAtom(TypeAtom.CLASS, scope != null ? scope : lower));
+                    case "parent" -> {
+                        String p = parentLowerOf(scope != null ? scope : lower);
+                        atoms.add(new TypeAtom(TypeAtom.CLASS, p != null ? p : "parent"));
+                    }
+                    case "static" -> atoms.add(new TypeAtom(TypeAtom.STATIC, scope != null ? scope : lower));
+                    default -> atoms.add(new TypeAtom(TypeAtom.CLASS, lo));
+                }
+            }
+            return atoms;
+        }
+        private int atomSubtype(TypeAtom sub, TypeAtom sup) {
+            if (sup.kind == TypeAtom.MIXED) return SUB_TRUE;
+            if (sub.kind == sup.kind && sub.name.equals(sup.name)) return SUB_TRUE;
+            if (sup.kind == TypeAtom.OBJECT) {
+                return sub.kind == TypeAtom.OBJECT || sub.kind == TypeAtom.CLASS || sub.kind == TypeAtom.STATIC ? SUB_TRUE : SUB_FALSE;
+            }
+            if (sup.kind == TypeAtom.CALLABLE) {
+                return sub.kind == TypeAtom.CALLABLE || (sub.kind == TypeAtom.CLASS && sub.name.equals("closure")) ? SUB_TRUE : SUB_FALSE;
+            }
+            if (sub.kind == TypeAtom.STATIC) {
+                if (sup.kind == TypeAtom.STATIC || sup.kind == TypeAtom.CLASS) return classSubtype(sub.name, sup.name);
+                return SUB_FALSE;
+            }
+            if (sub.kind == TypeAtom.CLASS) {
+                if (sup.kind == TypeAtom.STATIC) {
+                    if (sub.name.equals(lower) && (flags & B1Linkage.FINAL) != 0) return classSubtype(sub.name, sup.name);
+                    return SUB_FALSE;
+                }
+                if (sup.kind == TypeAtom.CLASS) return classSubtype(sub.name, sup.name);
+            }
+            return SUB_FALSE;
+        }
+        private int classSubtype(String subLower, String supLower) {
+            if (subLower.equals(supLower)) return SUB_TRUE;
+            if (subLower.equals("closure")) return SUB_FALSE;
+            if (subLower.equals(lower)) return ancestors.contains(supLower) ? SUB_TRUE : SUB_FALSE;
+            B1RequestContext.ClassDef def = lookupClassDef(subLower);
+            if (def != null) return def.isA(supLower) ? SUB_TRUE : SUB_FALSE;
+            return SUB_UNKNOWN;
+        }
+        private B1RequestContext.ClassDef lookupClassDef(String targetLower) {
+            if (parentDef != null && parentDef.lower().equals(targetLower)) return parentDef;
+            for (B1RequestContext.ClassDef iface : ifaces) if (iface.lower().equals(targetLower)) return iface;
+            for (B1RequestContext.ClassDef trait : traitDefs) if (trait.lower().equals(targetLower)) return trait;
+            return ctx == null ? null : ctx.classDefinition(targetLower);
+        }
+        private String parentLowerOf(String scopeLower) {
+            if (scopeLower.equals(lower)) return parentDef == null ? null : parentDef.lower();
+            B1RequestContext.ClassDef def = lookupClassDef(scopeLower);
+            return def == null || def.parent() == null ? null : def.parent().lower();
+        }
+        private String displayClassName(String scopeLower) {
+            if (scopeLower == null) return null;
+            if (scopeLower.equals(lower)) return name;
+            B1RequestContext.ClassDef def = lookupClassDef(scopeLower);
+            return def == null ? scopeLower : def.name();
+        }
+        String declaration(String ownerName, Sig sig) {
+            String scope = sig.owner();
+            String ret = sig.returnType() == null ? "" : ": " + formatSigType(sig.returnType(), scope);
+            return ownerName + "::" + sig.name() + "(" + formatParams(sig.params(), scope) + ")" + ret;
+        }
+        private String formatParams(List<IrUnit.Param> params, String scope) {
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < params.size(); i++) {
+                IrUnit.Param p = params.get(i);
+                if (i > 0) out.append(", ");
+                if (p.type() != null) out.append(formatSigType(p.type(), scope)).append(' ');
+                if (p.byRef()) out.append('&');
+                if (p.variadic()) out.append("...");
+                out.append('$').append(p.name());
+                if (p.defaultValue() != null) out.append(" = ").append(defaultText(p.defaultValue()));
+            }
+            return out.toString();
+        }
+        private String formatSigType(String type, String scope) {
+            if (!containsRelative(type)) return type;
+            StringBuilder out = new StringBuilder();
+            for (String part : type.split("[|]", -1)) {
+                if (!out.isEmpty()) out.append('|');
+                boolean nullable = part.startsWith("?");
+                String bare = nullable ? part.substring(1) : part;
+                if (nullable) out.append('?');
+                String lo = AsciiCase.lower(bare);
+                if (lo.equals("self") && scope != null) out.append(displayClassName(scope));
+                else if (lo.equals("parent") && scope != null) {
+                    String p = parentLowerOf(scope);
+                    out.append(p != null ? displayClassName(p) : bare);
+                } else out.append(bare);
+            }
+            return out.toString();
+        }
+
+        // -------------------------------------------------------- traits (zend_do_bind_traits)
+
+        void bindTraits() {
+            if (traitDefs.isEmpty()) return;
+            // insteadof exclusions: trait (folded) -> excluded methods (folded)
+            Map<String, Set<String>> excluded = new HashMap<>();
+            List<IrUnit.TraitRule> rules = new ArrayList<>();
+            for (IrUnit.TraitUse use : traits) rules.addAll(use.rules());
+            for (IrUnit.TraitRule rule : rules) {
+                if (rule.insteadOf().isEmpty()) continue;
+                B1RequestContext.ClassDef from = traitNamed(rule.trait());
+                String m = AsciiCase.lower(rule.method());
+                if (!from.link().methodNames.containsKey(m))
+                    throw fatal("A precedence rule was defined for " + from.name() + "::" + rule.method()
+                            + " but this method does not exist", at);
+                for (String other : rule.insteadOf()) {
+                    B1RequestContext.ClassDef t = traitNamed(other);
+                    if (t == from) throw fatal("Inconsistent insteadof definition. The method " + rule.method()
+                            + " is to be used from " + from.name() + ", but " + from.name() + " is also on the exclude list", at);
+                    excluded.computeIfAbsent(t.lower(), k -> new HashSet<>()).add(m);
+                }
+            }
+            for (IrUnit.TraitRule rule : rules) {
+                if (!rule.insteadOf().isEmpty() || rule.trait() == null) continue;
+                B1RequestContext.ClassDef from = traitNamed(rule.trait());
+                if (!from.link().methodNames.containsKey(AsciiCase.lower(rule.method())))
+                    throw fatal("An alias was defined for " + from.name() + "::" + rule.method()
+                            + " but this method does not exist", at);
+            }
+            Map<String, String> providedBy = new HashMap<>();
+            for (B1RequestContext.ClassDef trait : traitDefs) {
+                Map<String, Sig> traitSigs = trait.signatures();
+                for (Map.Entry<String, String> e : trait.link().methodNames.entrySet()) {
+                    String m = e.getKey();
+                    B1Callable fn = trait.methods().get(m);
+                    Sig sig = traitSigs.get(m);
+                    if (sig == null) continue;
+                    // aliases: T::m as [visibility] alias, or m as alias (any trait that has m)
+                    for (IrUnit.TraitRule rule : rules) {
+                        if (!rule.insteadOf().isEmpty() || !AsciiCase.lower(rule.method()).equals(m)) continue;
+                        if (rule.trait() != null && traitNamed(rule.trait()) != trait) continue;
+                        if (rule.alias() == null) continue;
+                        Sig aliased = withVisibility(rule.alias(), sig, rule.visibility());
+                        addTraitMethod(AsciiCase.lower(rule.alias()), aliased, fn, trait, providedBy);
+                    }
+                    if (excluded.getOrDefault(trait.lower(), Set.of()).contains(m)) continue;
+                    int visibility = 0;
+                    for (IrUnit.TraitRule rule : rules) {
+                        if (!rule.insteadOf().isEmpty() || rule.alias() != null || rule.visibility() == 0) continue;
+                        if (!AsciiCase.lower(rule.method()).equals(m)) continue;
+                        if (rule.trait() != null && traitNamed(rule.trait()) != trait) continue;
+                        visibility = rule.visibility();
+                    }
+                    addTraitMethod(m, withVisibility(sig.name(), sig, visibility), fn, trait, providedBy);
+                }
+            }
+        }
+        Sig withVisibility(String newName, Sig sig, int visibility) {
+            int f = visibility == 0 ? sig.flags() : (sig.flags() & ~7) | visibility;
+            return new Sig(newName, f, sig.params(), sig.returnType(), sig.at(), sig.tentativeOk(), lower);
+        }
+        void addTraitMethod(String m, Sig sig, B1Callable fn, B1RequestContext.ClassDef trait, Map<String, String> providedBy) {
+            Sig existing = sigs.get(m);
+            B1Callable current = table.get(m);
+            boolean own = signatures.containsKey(m);
+            if (own) {
+                // the class's own method wins; an abstract trait method is checked against it
+                if (fn == null) checkCompatible(signatures.get(m), sig, name, trait.name());
+                return;
+            }
+            if (fn == null) {
+                // an abstract trait method: implemented already (another trait), or still abstract
+                if (current != null) {
+                    if (existing != null) checkCompatible(existing, sig, name, trait.name());
+                    return;
+                }
+                if (!abstracts.containsKey(m)) {
+                    abstracts.put(m, new B1Linkage.Abstract(trait.name(), sig.name(), sig.flags(), sig.params(), sig.returnType()));
+                    names.put(m, sig.name());
+                    sigs.put(m, sig);
+                }
+                return;
+            }
+            String previous = providedBy.get(m);
+            if (previous != null) {
+                throw fatal("Trait method " + trait.name() + "::" + sig.name() + " has not been applied as " + name + "::"
+                        + sig.name() + ", because of collision with " + previous + "::" + sig.name(), at);
+            }
+            if (existing != null && current != null && existing.isFinal() && !own)
+                throw fatal("Cannot override final method " + current.display + "()", at);
+            providedBy.put(m, trait.name());
+            B1Callable copy = fn.copyFor(lower, name + "::" + sig.name(), sig.visibility(), sig.isStatic());
+            table.put(m, copy);
+            names.put(m, sig.name());
+            sigs.put(m, sig);
+            abstracts.remove(m);
+        }
+        B1RequestContext.ClassDef traitNamed(String traitName) {
+            String folded = AsciiCase.lower(traitName);
+            for (B1RequestContext.ClassDef t : traitDefs) if (t.lower().equals(folded)) return t;
+            if (ctx != null) {
+                B1RequestContext.ClassDef def = ctx.classDefinition(folded);
+                if (def != null) throw fatal("Required Trait " + def.name() + " wasn't added to " + name, at);
+            }
+            throw fatal("Could not find trait " + traitName, at);
+        }
+        /** The traits' properties not already declared by the class (a conflicting one is fatal). */
+        List<Prop> traitProps(List<Prop> own) {
+            List<Prop> added = new ArrayList<>();
+            for (B1RequestContext.ClassDef trait : traitDefs) {
+                for (B1Linkage.Slot slot : traitSlots(trait)) {
+                    Prop p = new Prop(slot.name(), slot.visibility(), false, slot.declaration().type(),
+                            slot.declaration().initial(), slot.declaration().initialized());
+                    mergeTraitProp(p, own, added, trait);
+                }
+                for (Map.Entry<String, B1RequestContext.Property> e : trait.properties().entrySet()) {
+                    B1RequestContext.Property sp = e.getValue();
+                    if (!sp.isStatic()) continue;
+                    Prop p = new Prop(e.getKey(), sp.visibility(), true, sp.type(), sp.initial(), sp.initialized());
+                    mergeTraitProp(p, own, added, trait);
+                }
+            }
+            return added;
+        }
+        List<B1Linkage.Slot> traitSlots(B1RequestContext.ClassDef trait) {
+            B1RequestContext.MethodSites s = trait.sites();
+            List<B1Linkage.Slot> slots = new ArrayList<>();
+            for (int i = 0; i < s.names.length; i++)
+                slots.add(new B1Linkage.Slot(s.names[i], s.visibility[i], null, null, null, s.declarations[i], false));
+            return slots;
+        }
+        void mergeTraitProp(Prop p, List<Prop> own, List<Prop> added, B1RequestContext.ClassDef trait) {
+            for (Prop q : own) if (q.name().equals(p.name())) {
+                if (q.visibility() != p.visibility() || q.isStatic() != p.isStatic() || !java.util.Objects.equals(q.type(), p.type())
+                        || !sameDefault(q.initial(), p.initial()))
+                    throw fatal(name + " and " + trait.name() + " define the same property ($" + p.name()
+                            + ") in the composition of " + name + ". However, the definition differs and is considered incompatible. Class was composed", at);
+                return;
+            }
+            for (Prop q : added) if (q.name().equals(p.name())) return;
+            added.add(p);
+        }
+        boolean sameDefault(Object a, Object b) {
+            if (a instanceof B1Linkage.Deferred || b instanceof B1Linkage.Deferred) return java.util.Objects.equals(a, b);
+            return B1RequestContext.identical(a, b, true) == Boolean.TRUE;
+        }
+
+        // -------------------------------------------------------- interfaces (zend_do_implement_interfaces)
+
+        /** zend_do_implement_interfaces' ce->interfaces: the parent's, the declared ones, then each declared one's
+         * own interfaces, last first (duplicates skipped). */
+        void addInterfaces(List<B1RequestContext.ClassDef> declared, Set<String> ancestors, List<String> ifaceNames) {
+            List<B1RequestContext.ClassDef> added = new ArrayList<>();
+            for (B1RequestContext.ClassDef iface : declared)
+                if (ancestors.add(iface.lower())) { ifaceNames.add(iface.name()); added.add(iface); }
+            for (B1RequestContext.ClassDef iface : added) {
+                List<String> inherited = iface.link().interfaceNames;
+                for (int j = inherited.size() - 1; j >= 0; j--)
+                    if (ancestors.add(AsciiCase.lower(inherited.get(j)))) ifaceNames.add(inherited.get(j));
+            }
+        }
+        void implementInterfaces() {
+            for (B1RequestContext.ClassDef iface : allInterfaces()) {
+                for (Map.Entry<String, B1Linkage.Abstract> e : iface.link().abstracts.entrySet()) {
+                    String m = e.getKey();
+                    B1Linkage.Abstract required = e.getValue();
+                    Sig impl = sigs.get(m);
+                    B1Callable fn = table.get(m);
+                    if (impl == null && fn == null) {
+                        if (!abstracts.containsKey(m)) {
+                            abstracts.put(m, required);
+                            names.put(m, required.name());
+                        }
+                        continue;
+                    }
+                    if (impl == null) continue; // a builtin parent's method
+                    if (impl.visibility() != 1)
+                        throw fatal("Access level to " + implementor(m) + "::" + impl.name() + "() must be public (as in class "
+                                + required.ownerName() + ")", impl.at());
+                    boolean builtinTentative = required.returnType() != null
+                            && B1Linkage.BUILTIN_NAMES.containsKey(AsciiCase.lower(required.ownerName()));
+                    Sig requiredSig = new Sig(required.name(), required.flags(), required.params(),
+                            builtinTentative ? null : required.returnType(), null, false, AsciiCase.lower(required.ownerName()));
+                    if (!compatible(impl, requiredSig))
+                        throw fatal("Declaration of " + declaration(implementor(m), impl) + " must be compatible with "
+                                + declaration(required.ownerName(), requiredSig), impl.at());
+                    if (builtinTentative)
+                        tentative(impl, required, m);
+                }
+            }
+        }
+        /** The class whose method this is, by name (its own, inherited or a trait's copy). */
+        String implementor(String m) {
+            B1Callable fn = table.get(m);
+            if (fn != null && fn.display != null && fn.display.contains("::")) return fn.display.substring(0, fn.display.indexOf("::"));
+            return name;
+        }
+        /** A builtin interface's tentative return type: an incompatible declaration is deprecated, not fatal. */
+        void tentative(Sig impl, B1Linkage.Abstract required, String m) {
+            if (impl.tentativeOk() || !signatures.containsKey(m)) return;
+            String declared = impl.returnType();
+            String type = required.returnType();
+            if (declared != null && isSubtype(declared, impl.owner(), type, AsciiCase.lower(required.ownerName())))
+                return;
+            diagnostics.add(new B1Linkage.Diagnostic("Deprecated", "Return type of " + name + "::" + impl.name() + "("
+                    + params(impl.params()) + ")" + (declared == null ? "" : ": " + declared)
+                    + " should either be compatible with " + required.ownerName() + "::" + required.name() + "("
+                    + params(required.params()) + "): " + type + ", or the #[\\ReturnTypeWillChange] attribute should be used to temporarily suppress the notice", impl.at()));
+        }
+        List<B1RequestContext.ClassDef> allInterfaces() {
+            List<B1RequestContext.ClassDef> all = new ArrayList<>();
+            for (B1RequestContext.ClassDef iface : ifaces) collectInterfaces(iface, all);
+            return all;
+        }
+        void collectInterfaces(B1RequestContext.ClassDef iface, List<B1RequestContext.ClassDef> all) {
+            if (all.contains(iface)) return;
+            all.add(iface);
+            for (String inherited : iface.link().interfaceNames) {
+                B1RequestContext.ClassDef def = ctx == null ? null : ctx.classDefinition(AsciiCase.lower(inherited));
+                if (def != null) collectInterfaces(def, all);
+            }
+        }
+
+        // -------------------------------------------------------- abstract methods (zend_verify_abstract_class)
+
+        void verifyAbstract() {
+            List<B1Linkage.Abstract> missing = new ArrayList<>(abstracts.values());
+            StringBuilder list = new StringBuilder();
+            for (int i = 0; i < Math.min(3, missing.size()); i++) {
+                if (i > 0) list.append(", ");
+                list.append(missing.get(i).ownerName()).append("::").append(missing.get(i).name());
+            }
+            if (missing.size() > 3) list.append(", ...");
+            throw fatal("Class " + name + " contains " + missing.size() + " abstract method" + (missing.size() > 1 ? "s" : "")
+                    + " and must therefore be declared abstract or implement the remaining method" + (missing.size() > 1 ? "s" : "") + " (" + list + ")", at, false);
+        }
+
+        // -------------------------------------------------------- properties
+
+        void layoutOfParent(List<B1Linkage.Slot> slots, Map<String, B1RequestContext.Property> properties) {
+            B1RequestContext.MethodSites s = parentDef.sites();
+            String parentLower = parentDef.lower();
+            for (int i = 0; i < s.names.length; i++) {
+                String owner = s.owners[i] == null ? parentLower : s.owners[i];
+                String ownerName = s.ownerNames[i] == null ? parentDef.name() : s.ownerNames[i];
+                slots.add(new B1Linkage.Slot(s.names[i], s.visibility[i], owner, ownerName,
+                        s.roots[i] == null ? owner : s.roots[i], s.declarations[i], (s.access[i] & 8) != 0));
+            }
+            for (Map.Entry<String, B1RequestContext.Property> e : parentDef.properties().entrySet()) {
+                B1RequestContext.Property p = e.getValue();
+                if (!p.isStatic()) continue;
+                String owner = p.owner() == null ? parentLower : p.owner();
+                properties.put(e.getKey(), new B1RequestContext.Property(p.type(), true, p.initialized(), p.initial(),
+                        owner, p.visibility()));
+            }
+        }
+        void declareProperty(Prop p, List<B1Linkage.Slot> slots, Map<String, B1RequestContext.Property> properties) {
+            if (p.initial() instanceof B1Linkage.Deferred) deferred = true;
+            B1RequestContext.Property declaration = new B1RequestContext.Property(p.type(), p.isStatic(), p.initialized(),
+                    p.initial(), lower, p.visibility());
+            if (p.isStatic()) {
+                B1RequestContext.Property inherited = properties.get(p.name());
+                if (inherited != null && inherited.visibility() != 4) checkRedeclared(p, inherited.visibility(), inherited.type(), true, inherited.owner());
+                int slot = lastSlot(slots, p.name());
+                if (slot >= 0 && slots.get(slot).visibility() != 4)
+                    throw fatal("Cannot redeclare non static " + ownerName(slots.get(slot)) + "::$" + p.name()
+                            + " as static " + name + "::$" + p.name(), at);
+                properties.put(p.name(), declaration);
+                return;
+            }
+            B1RequestContext.Property inheritedStatic = properties.get(p.name());
+            if (inheritedStatic != null && inheritedStatic.isStatic() && inheritedStatic.visibility() != 4)
+                throw fatal("Cannot redeclare static " + displayOf(inheritedStatic.owner()) + "::$" + p.name()
+                        + " as non static " + name + "::$" + p.name(), at);
+            int i = lastSlot(slots, p.name());
+            if (i >= 0) {
+                B1Linkage.Slot old = slots.get(i);
+                if (old.visibility() == 4) {
+                    // a parent's private property stays; this one gets its own slot (ZEND_ACC_CHANGED)
+                    slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, true));
+                    return;
+                }
+                checkRedeclared(p, old.visibility(), old.declaration() == null ? null : old.declaration().type(), false, old.owner());
+                slots.set(i, new B1Linkage.Slot(p.name(), p.visibility(), lower, name, old.root(), declaration, old.changed()));
+                return;
+            }
+            slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, false));
+        }
+        void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean isStatic, String parentOwner) {
+            String parentName = displayOf(parentOwner);
+            if (p.visibility() > parentVisibility)
+                throw fatal("Access level to " + name + "::$" + p.name() + " must be " + (parentVisibility == 1 ? "public"
+                        : "protected") + " (as in class " + parentName + ")" + (parentVisibility == 2 ? " or weaker" : ""), at);
+            if (!java.util.Objects.equals(p.type(), parentType)) {
+                if (parentType == null) throw fatal("Type of " + name + "::$" + p.name() + " must not be defined (as in class " + parentName + ")", at);
+                throw fatal("Type of " + name + "::$" + p.name() + " must be " + parentType + " (as in class " + parentName + ")", at);
+            }
+        }
+        String displayOf(String ownerLower) {
+            if (ownerLower == null) return parentDef == null ? name : parentDef.name();
+            if (ownerLower.equals(lower)) return name;
+            for (B1RequestContext.ClassDef c = parentDef; c != null; c = c.parent()) if (c.lower().equals(ownerLower)) return c.name();
+            return ownerLower;
+        }
+        String ownerName(B1Linkage.Slot slot) { return slot.ownerName() == null ? name : slot.ownerName(); }
+        int lastSlot(List<B1Linkage.Slot> slots, String prop) {
+            for (int i = slots.size() - 1; i >= 0; i--) if (slots.get(i).name().equals(prop)) return i;
+            return -1;
+        }
+
+        // -------------------------------------------------------- constants
+
+        Map<String, B1Linkage.ConstDef> constants() {
+            LinkedHashMap<String, B1Linkage.ConstDef> consts = new LinkedHashMap<>();
+            for (B1Linkage.ConstDef c : constants) {
+                if (!c.evaluated()) deferred = true;
+                consts.put(c.name(), c);
+            }
+            for (B1RequestContext.ClassDef trait : traitDefs)
+                for (B1Linkage.ConstDef c : trait.link().constants.values()) {
+                    B1Linkage.ConstDef own = consts.get(c.name());
+                    if (own != null) continue;
+                    consts.put(c.name(), new B1Linkage.ConstDef(c.name(), lower, name, c.visibility(), c.isFinal(), c.value(), c.expr()));
+                    if (!c.evaluated()) deferred = true;
+                }
+            if (parentDef != null) for (B1Linkage.ConstDef c : parentDef.link().constants.values()) {
+                if (c.visibility() == 4) continue;
+                B1Linkage.ConstDef own = consts.get(c.name());
+                if (own != null) {
+                    if (c.isFinal()) throw fatal(name + "::" + c.name() + " cannot override final constant "
+                            + c.ownerName() + "::" + c.name(), at);
+                    if (own.visibility() > c.visibility())
+                        throw fatal("Access level to " + name + "::" + c.name() + " must be " + (c.visibility() == 1 ? "public" : "protected")
+                                + " (as in class " + c.ownerName() + ")" + (c.visibility() == 2 ? " or weaker" : ""), at);
+                    continue;
+                }
+                consts.put(c.name(), c);
+            }
+            for (B1RequestContext.ClassDef iface : allInterfaces())
+                for (B1Linkage.ConstDef c : iface.link().constants.values()) {
+                    B1Linkage.ConstDef own = consts.get(c.name());
+                    if (own != null) {
+                        if (own != c && c.isFinal() && !own.owner().equals(c.owner()))
+                            throw fatal(name + "::" + c.name() + " cannot override final constant " + c.ownerName() + "::" + c.name(), at);
+                        continue;
+                    }
+                    consts.put(c.name(), c);
+                }
+            return consts;
+        }
+
+        // -------------------------------------------------------- diagnostics
+
+        pl.codeloom.php.ir.PhpCompileFatal fatal(String message, IrSourceSpan where) { return fatal(message, where, true); }
+        pl.codeloom.php.ir.PhpCompileFatal fatal(String message, IrSourceSpan where, boolean compile) {
+            if (ctx == null) throw new IllegalStateException("standalone link failed: " + message);
+            return ctx.linkFatal(message, where == null ? at : where);
+        }
+    }
+
+    /** zend_get_function_declaration: Class::name(params): type. */
+    static String declaration(String owner, Sig sig) {
+        return owner + "::" + sig.name() + "(" + params(sig.params()) + ")" + (sig.returnType() == null ? "" : ": " + sig.returnType());
+    }
+    static String params(List<IrUnit.Param> params) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < params.size(); i++) {
+            IrUnit.Param p = params.get(i);
+            if (i > 0) out.append(", ");
+            if (p.type() != null) out.append(p.type()).append(' ');
+            if (p.byRef()) out.append('&');
+            if (p.variadic()) out.append("...");
+            out.append('$').append(p.name());
+            if (p.defaultValue() != null) out.append(" = ").append(defaultText(p.defaultValue()));
+        }
+        return out.toString();
+    }
+    private static String defaultText(IrUnit.Expr value) {
+        return switch (value) {
+            case IrUnit.Literal(Object v) when v == null -> "null";
+            case IrUnit.Literal(Boolean b) -> b ? "true" : "false";
+            case IrUnit.Literal(Long n) -> n.toString();
+            case IrUnit.Literal(Double d) -> pl.codeloom.php.ir.PhpFloatFormat.formatDouble(d, 17);
+            case IrUnit.Literal(String s) -> "'" + (s.length() > 10 ? s.substring(0, 10) + "..." : s) + "'";
+            case IrUnit.ArrayValue a -> a.items().isEmpty() ? "[]" : "[...]";
+            case IrUnit.Constant(String n) -> n;
+            case IrUnit.ClassConstant(IrUnit.Expr cls, String n) when cls instanceof IrUnit.Literal(String c) -> c + "::" + n;
+            default -> "<expression>";
+        };
+    }
+}

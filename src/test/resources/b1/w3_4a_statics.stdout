@@ -1,0 +1,75 @@
+User Post
+users models models
+101 2 2
+Array
+(
+    [0] => User
+    [1] => Post
+    [2] => Post
+)
+
+Deprecated: Calling get_class() without arguments is deprecated in /fixtures/w3_4a_statics.php on line 10
+User/User/Model
+s
+Cannot access private constant Model::SECRET
+Cannot access protected property Model::$count
+Access to undeclared static property Model::$nope
+Undefined constant Model::NOPE
+bool(true)
+bool(false)
+bool(false)
+vw vw
+Attempt to unset static property Model::$registry
+users users users User User
+users
+B A B
+B B B
+Hello, kidpre from Person/Kid/Person/Greets
+HELLO, KIDPRE FROM PERSON/KID/PERSON/GREETS
+LOUD
+2 2
+bool(true)
+bool(true)
+Array
+(
+    [HasName] => HasName
+    [Named] => Named
+)
+Array
+(
+)
+Array
+(
+    [Greets] => Greets
+    [Loud] => Loud
+)
+Array
+(
+    [Person] => Person
+)
+Array
+(
+    [0] => __construct
+    [1] => name
+    [2] => both
+    [3] => greet
+    [4] => yell
+    [5] => shout
+)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+array(1) {
+  ["registry"]=>
+  array(0) {
+  }
+}
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(false)

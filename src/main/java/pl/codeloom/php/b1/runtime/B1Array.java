@@ -586,8 +586,10 @@ public final class B1Array implements B1GcNode {
 
     static final class Cursor {
         final B1Array array;
+        final boolean stringKeys;
         int pos;
-        Cursor(B1Array array) { this.array = array; array.retain(); }
+        Cursor(B1Array array) { this(array, false); }
+        Cursor(B1Array array, boolean stringKeys) { this.array = array; this.stringKeys = stringKeys; array.retain(); }
     }
 
     /** FE_RESET_RW's iterator: a counted binding of the iterated place. Each step re-reads the array the

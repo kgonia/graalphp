@@ -141,7 +141,9 @@ final class B1GeneratorLowerer {
             case Read _, QuietRead _, StaticProperty _, This _, Literal _, LoadTemp _, Yield _, ArrayValue _, IsSet _,
                  Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
-                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, QuietProperty _ -> e;
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, QuietProperty _, ClassConstant _,
+                 Clone _ -> e;
+            case NamedProperty p -> new NamedProperty(spill(expression(p.receiver())),spill(expression(p.name())),p.quiet());
         };
     }
 
@@ -181,7 +183,11 @@ final class B1GeneratorLowerer {
                     spill(expression(f.offset())),expression(f.length()));
             // B1 language level (PhpIrLowerer.lowerB1*).
             case Assign a -> new Assign(a.local(),expression(a.value()));
-            case InstanceOf i -> new InstanceOf(expression(i.value()),i.className());
+            case InstanceOf i -> new InstanceOf(expression(i.value()),i.className(),
+                    i.dynamicClass() == null ? null : expression(i.dynamicClass()));
+            case ClassConstant k -> new ClassConstant(expression(k.cls()),k.name());
+            case Clone k -> new Clone(expression(k.value()));
+            case NamedProperty p -> new NamedProperty(expression(p.receiver()),expression(p.name()),p.quiet());
             case Convert c -> new Convert(expression(c.value()),c.type());
             case Include i -> new Include(expression(i.path()),i.kind(),i.at());
             case ByReference r -> new ByReference(address(r.place()));

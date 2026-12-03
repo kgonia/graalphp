@@ -1,0 +1,13 @@
+p2a-concrete: Call to protected CR::__construct() from scope CL
+AR
+AR2
+bool(true)
+string(11) "BasePriv::f"
+bool(true)
+string(13) "call:secret:2"
+bool(true)
+string(21) "cs:priv:StaticMagic:x"
+string(21) "cs:priv:StaticMagic:y"
+string(24) "cs:priv:SubStaticMagic:z"
+bool(true)
+string(25) "cs:privInst:StaticMagic:w"
