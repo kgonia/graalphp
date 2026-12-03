@@ -153,6 +153,7 @@ final class B1OutputBuiltins extends B1Module {
             pending = processed.thrown();
         } catch (Throwable ex) { pending = ex; }
         buffers.remove(index);
+        ctx.updateDiagnosticsRunCode();
         if (flush) {
             try { below(ctx, index, out); }
             catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
@@ -340,6 +341,7 @@ final class B1OutputBuiltins extends B1Module {
         String name = handlerName(ctx, callback);
         buffers.add(new B1BuiltinState.OutputBuffer(B1Object.retain(callback), handler == null ? null : handler.fn(),
                 handler == null ? null : handler.self(), name, chunk < 0 ? 0 : chunk, (int) flags));
+        ctx.updateDiagnosticsRunCode();
         return Boolean.TRUE;
     }
 

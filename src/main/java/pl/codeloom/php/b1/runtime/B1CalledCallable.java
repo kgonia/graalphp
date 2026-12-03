@@ -21,6 +21,7 @@ final class B1CalledCallable extends B1Callable {
         this.usesCalled = true;
         this.strictTypes = target.strictTypes;
         this.refTail = target.refTail;
+        this.hasByRef = target.hasByRef;
         this.declaredFile = target.declaredFile;
     }
     /** The target as called with called as its called class. */

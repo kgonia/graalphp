@@ -100,6 +100,7 @@ class W3ModularEmitterTest {
             function leaf_text($s) { return strlen(trim($s)); }
             function calls($n) { return leaf_sum($n, 1); }
             function typed(int $a) { return $a; }
+            function typed_obj(stdClass $a) { return $a; }
             function by_ref(&$a) { $a = 1; }
             function closure_maker($x) { return function () use ($x) { return $x; }; }
             function has_finally($a) { try { return $a; } finally { echo 'f'; } }
@@ -118,12 +119,13 @@ class W3ModularEmitterTest {
         expected.put("leaf_sum", List.of(true, true));
         expected.put("leaf_text", List.of(true, true));      // intrinsics only
         expected.put("calls", List.of(true, false));         // a PHP call
-        expected.put("typed", List.of(true, false));         // a typed parameter
+        expected.put("typed", List.of(true, true));          // simple-typed leaf (inline instanceof)
+        expected.put("typed_obj", List.of(true, false));     // non-simple typed parameter
         expected.put("by_ref", List.of(true, false));        // a by-reference parameter
         expected.put("closure_maker", List.of(true, false)); // creates a closure
         expected.put("has_finally", List.of(true, false));   // try/finally
         expected.put("statics", List.of(false, false));      // static binds the CV beyond the call
-        expected.put("by_ref_each", List.of(false, false));  // foreach by reference
+        expected.put("by_ref_each", List.of(true, false));   // foreach by reference (JVM-local, not leaf)
         expected.put("evals", List.of(false, false));        // eval reads CVs by name
         expected.put("gen", List.of(false, false));          // suspends
         for (var entry : expected.entrySet()) {

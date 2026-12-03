@@ -1,7 +1,7 @@
 package pl.codeloom.php.b1.runtime;
 
 /** Captures hold their zvals independently of the frame that created the closure. */
-public final class B1Closure implements B1GcNode {
+public final class B1Closure extends B1Counted implements B1GcNode {
     final B1Callable body;
     final long id;
     private final Object[] captures;
@@ -14,8 +14,6 @@ public final class B1Closure implements B1GcNode {
     B1Object self;
     /** The called class (static::) of a closure without $this whose body reads it: its creator's (called_scope). */
     final B1RequestContext.ClassDef called;
-    boolean inGcRoots;
-    int gcSlot = -1;
     private int owners = 1;
     public B1Closure(B1RequestContext ctx, B1Callable body, int count) { this(ctx,body,count,null); }
     public B1Closure(B1RequestContext ctx, B1Callable body, int count, B1Object self) {
@@ -54,6 +52,7 @@ public final class B1Closure implements B1GcNode {
         return info;
     }
     Object capture(int index) { return captures[index]; }
+    boolean hasCaptures() { return captures.length != 0; }
     public int gcCount() { return owners; }
     public void gcEdges(java.util.function.Consumer<Object> visit) {
         visit.accept(self);

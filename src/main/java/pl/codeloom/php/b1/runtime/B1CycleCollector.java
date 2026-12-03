@@ -23,7 +23,19 @@ final class B1CycleCollector {
             if (slot >= 0) { buffer[slot] = null; B1GcNode.slot(node,-1); live--; }
         } else {
             if (B1GcNode.slot(node) >= 0) return;
-            if (used == buffer.length) compact();
+            if (used == buffer.length) {
+                if (live < used / 2) {
+                    int to = 0;
+                    for (int i = 0; i < used; i++) {
+                        B1GcNode n = buffer[i];
+                        if (n == null) continue;
+                        buffer[to] = n;
+                        B1GcNode.slot(n, to++);
+                    }
+                    java.util.Arrays.fill(buffer, to, used, null);
+                    used = to;
+                } else buffer = java.util.Arrays.copyOf(buffer, buffer.length * 2);
+            }
             buffer[used] = node;
             B1GcNode.slot(node,used++);
             live++;
@@ -35,20 +47,6 @@ final class B1CycleCollector {
         }
     }
     int rootCount() { return live; }
-
-    private void compact() {
-        if (live < used / 2) {
-            int to = 0;
-            for (int i = 0; i < used; i++) {
-                B1GcNode node = buffer[i];
-                if (node == null) continue;
-                buffer[to] = node;
-                B1GcNode.slot(node,to++);
-            }
-            java.util.Arrays.fill(buffer,to,used,null);
-            used = to;
-        } else buffer = java.util.Arrays.copyOf(buffer,buffer.length * 2);
-    }
     private java.util.List<B1GcNode> roots() {
         var list = new ArrayList<B1GcNode>(live);
         for (int i = 0; i < used; i++) if (buffer[i] != null) list.add(buffer[i]);

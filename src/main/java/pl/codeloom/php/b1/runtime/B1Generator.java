@@ -94,7 +94,7 @@ public final class B1Generator extends B1Object {
         initialize(ctx);
         if (!first) throw ctx.error("Exception","Cannot rewind a generator that was already run");
     }
-    static final class Cursor {
+    static final class Cursor extends B1Counted {
         final B1Generator generator;
         /** The object handle php-src's zend_iterator_init takes for the iterator (freed after the generator). */
         final long handle;

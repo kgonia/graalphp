@@ -5,7 +5,7 @@ package pl.codeloom.php.b1.runtime;
  * reference bound to the value variable. The names are the ones visible at the reset; a property unset
  * since then is skipped. The cursor holds the object.
  */
-final class B1PropertyRefCursor {
+final class B1PropertyRefCursor extends B1Counted {
     final B1Object object;
     private final B1Array names;
     private int pos;

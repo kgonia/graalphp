@@ -242,16 +242,36 @@ public final class B1Compiler {
         return result;
     }
 
+    /** For methods of a class with no parent and no traits: maps each declared instance property name to its slot index. */
+    private static Map<Integer, Map<String, Integer>> ownPropSlots(IrUnit unit) {
+        Map<Integer, Map<String, Integer>> result = new HashMap<>();
+        for (IrUnit.IrClass cls : unit.classes()) {
+            if (cls.parent() != null || !cls.traits().isEmpty()) continue;
+            Map<String, Integer> slots = new HashMap<>();
+            int idx = 0;
+            for (IrUnit.PropertyDef prop : cls.properties()) {
+                if (!prop.isStatic()) slots.put(prop.name(), idx++);
+            }
+            if (slots.isEmpty()) continue;
+            Map<String, Integer> map = Map.copyOf(slots);
+            for (int id : cls.methods()) result.put(id, map);
+        }
+        return result;
+    }
+
     private static CompiledFile link(IrUnit unit, Set<Integer> statementBound, int maxMethodBytes, boolean eval, boolean extended,
                                      B1Symbols symbols) {
         Set<Integer> plainFinalMethods = plainFinalMethods(unit);
+        Map<Integer, Map<String, Integer>> ownPropSlots = ownPropSlots(unit);
         int helpers = 0, max = 0;
         List<B1Callable> linked = new ArrayList<>();
         List<MethodSize> sizes = new ArrayList<>();
         for (IrUnit.IrFunction function : unit.functions()) {
             boolean plainThis = !function.closure() && plainFinalMethods.contains(function.id());
+            Map<String, Integer> ownSlots = !function.closure() ? ownPropSlots.getOrDefault(function.id(), Map.of()) : Map.of();
+            B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
             B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(
-                    B1CfgLowerer.lower(function, statementBound), maxMethodBytes, symbols, plainThis);
+                    cfg, maxMethodBytes, symbols, plainThis, ownSlots);
             helpers += emission.helpers();
             max = Math.max(max,emission.maxCode());
             byte[] bytes = emission.bytes();
@@ -285,11 +305,18 @@ public final class B1Compiler {
                 callable.visibility = function.visibility();
                 callable.access = function.visibility();
                 callable.extendedLanguage = extended;
-                callable.consumes = true;
+                boolean hasLeaf = false;
                 for (var method : java.lang.classfile.ClassFile.of().parse(bytes).methods()) {
-                    sizes.add(new MethodSize(callable.display, callable.getClass().getName(), method.methodName().stringValue(),
+                    String mname = method.methodName().stringValue();
+                    if (mname.equals("runLeaf")) hasLeaf = true;
+                    sizes.add(new MethodSize(callable.display, callable.getClass().getName(), mname,
                             method.findAttribute(java.lang.classfile.Attributes.code()).orElseThrow().codeLength()));
                 }
+                B1Analysis.Facts facts = B1Analysis.facts(cfg);
+                callable.consumes = !(hasLeaf && B1Analysis.pureLeaf(cfg, facts, plainThis));
+                callable.takesOwned = true;
+                java.util.BitSet unreleased = B1Analysis.unreleasedParams(cfg, facts);
+                callable.unreleasedParams = unreleased.isEmpty() ? null : unreleased;
                 linked.add(callable);
             } catch (RuntimeException | Error ex) { throw ex; }
             catch (Throwable ex) { throw new IllegalStateException("linking " + function.name(), ex); }

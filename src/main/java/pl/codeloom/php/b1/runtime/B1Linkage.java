@@ -63,6 +63,8 @@ public final class B1Linkage {
     final Map<String, ConstDef> constants;
     final int magic;
     final boolean throwable;
+    /** Plain concrete class: no abstract/interface/trait, no __destruct, not Throwable/Fiber/Generator. */
+    final boolean fastNew;
     /** Method names as declared (folded name -> name), in php-src's function table order. */
     final Map<String, String> methodNames;
     final Map<String, Abstract> abstracts;
@@ -88,6 +90,8 @@ public final class B1Linkage {
         this.constants = Collections.unmodifiableMap(new LinkedHashMap<>(constants));
         this.magic = magic;
         this.throwable = throwable;
+        this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT)) == 0 && (magic & MAGIC_DESTRUCT) == 0
+                && !throwable && !this.lower.equals("fiber") && !this.lower.equals("generator");
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
         this.abstracts = Collections.unmodifiableMap(new LinkedHashMap<>(abstracts));
         this.diagnostics = List.copyOf(diagnostics);

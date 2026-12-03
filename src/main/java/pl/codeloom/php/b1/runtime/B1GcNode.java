@@ -5,43 +5,24 @@ import java.util.function.Consumer;
 /** The shadow RC graph includes reference cells. Two bindings share one edge to their value. */
 sealed interface B1GcNode permits B1Array, B1Closure, B1Object, B1Ref {
     static void markRoot(B1GcNode node, boolean inGcRoots) {
-        switch (node) {
-            case B1Array a -> a.inGcRoots = inGcRoots;
-            case B1Closure c -> c.inGcRoots = inGcRoots;
-            case B1Object o -> o.inGcRoots = inGcRoots;
-            case B1Ref r -> r.inGcRoots = inGcRoots;
-        }
+        ((B1Counted) node).inGcRoots = inGcRoots;
     }
     static int slot(B1GcNode node) {
-        return switch (node) {
-            case B1Array a -> a.gcSlot;
-            case B1Closure c -> c.gcSlot;
-            case B1Object o -> o.gcSlot;
-            case B1Ref r -> r.gcSlot;
-        };
+        return ((B1Counted) node).gcSlot;
     }
     static void slot(B1GcNode node, int slot) {
-        switch (node) {
-            case B1Array a -> a.gcSlot = slot;
-            case B1Closure c -> c.gcSlot = slot;
-            case B1Object o -> o.gcSlot = slot;
-            case B1Ref r -> r.gcSlot = slot;
-        }
+        ((B1Counted) node).gcSlot = slot;
     }
     static int count(B1GcNode node) {
-        return switch (node) {
-            case B1Array a -> a.gcCount();
-            case B1Closure c -> c.gcCount();
-            case B1Object o -> o.gcCount();
-            case B1Ref r -> r.gcCount();
-        };
+        if (node instanceof B1Array a) return a.gcCount();
+        if (node instanceof B1Object o) return o.gcCount();
+        if (node instanceof B1Closure c) return c.gcCount();
+        return ((B1Ref) node).gcCount();
     }
     static void edges(B1GcNode node, Consumer<Object> visit) {
-        switch (node) {
-            case B1Array a -> a.gcEdges(visit);
-            case B1Closure c -> c.gcEdges(visit);
-            case B1Object o -> o.gcEdges(visit);
-            case B1Ref r -> visit.accept(r.get());
-        }
+        if (node instanceof B1Array a) a.gcEdges(visit);
+        else if (node instanceof B1Object o) o.gcEdges(visit);
+        else if (node instanceof B1Closure c) c.gcEdges(visit);
+        else visit.accept(((B1Ref) node).get());
     }
 }

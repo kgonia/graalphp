@@ -6,12 +6,17 @@ import java.util.Arrays;
  * hashed arrays index their dense entry list with an open-addressing table of entry positions. A hashed array
  * built from keys known to be distinct (get_object_vars) starts unindexed (keys, no hashes or table): a foreach
  * reads it by position, and the first lookup or structural change builds the index. */
-public final class B1Array implements B1GcNode {
+public final class B1Array extends B1Counted implements B1GcNode {
     static final String OCCUPIED = "Cannot add element to the array as the next element is already occupied";
     /** What {@link #getOrMissing} returns for an absent key; a present key can hold null. */
     public static final Object MISSING = new Object();
     private static final Object[] EMPTY = {};
+    static final B1Array EMPTY_FROZEN = new B1Array(0).freeze();
     private Object[] values;
+    /** Packed primitive int storage when keys == null, values == EMPTY, doubleValues == null. */
+    private long[] longValues;
+    /** Packed primitive float storage when keys == null, values == EMPTY, longValues == null. */
+    private double[] doubleValues;
     /** Canonical keys (Long or B1Bytes) of hashed arrays, null while packed. */
     private Object[] keys;
     /** The entries' key hashes, parallel to keys; null while packed or unindexed. */
@@ -22,11 +27,20 @@ public final class B1Array implements B1GcNode {
     private int size;
     private long next;
     private int cursor;
+    /** Bumped on structural mutations that invalidate cached entry positions (remove, clear, sort, unshift). */
+    int version;
     private boolean hasIntegerKey;
-    boolean inGcRoots;
-    int gcSlot = -1;
+    private boolean hasCounted;
+    /** True when values[] is shared read-only with a cursor-clone (advanceCopy): any mutation clones values first. */
+    private boolean sharedValues;
+    /** Cached request-local frozen view with cursor+1 for packed primitive arrays (invalidated on any mutation). */
+    private B1Array nextCursor;
     private int owners = 1;
     private boolean frozen;
+
+    private static boolean counted(Object v) {
+        return v instanceof B1Counted || v instanceof pl.codeloom.php.core.PhpResource;
+    }
     /** php-src's layout of this array may hold a hole: an element other than its last was removed (here or in the
      * array it was copied from), or it is a builtin's result that php-src deletes from a duplicate. array_rand()
      * samples those slots. */
@@ -34,7 +48,8 @@ public final class B1Array implements B1GcNode {
 
     /** Condy roots and their children have process lifetime and can be read by concurrent requests. */
     public B1Array freeze() {
-        if (frozen || size == 0) { settle(); frozen = true; return this; }
+        if (frozen && !sharedValues) return this;
+        if (size == 0) { settle(); nextCursor = null; sharedValues = false; frozen = true; return this; }
         // Validate the literal graph before changing any of its arrays. Snapshots of live data
         // use snapshot() instead, so the source request keeps ordinary writable arrays.
         var graph = new java.util.LinkedHashSet<B1Array>();
@@ -42,13 +57,18 @@ public final class B1Array implements B1GcNode {
         pending.add(this);
         while (!pending.isEmpty()) {
             var array = pending.remove();
-            if (array.frozen || !graph.add(array)) continue;
+            if ((array.frozen && !array.sharedValues) || !graph.add(array)) continue;
+            array.ownValues();
+            if (array.keys != null) for (int i = 0; i < array.size; i++)
+                if (array.keys[i] instanceof B1Bytes b) array.keys[i] = b.sealed();
+            if (array.longValues != null || array.doubleValues != null) continue;
             for (int i = 0; i < array.size; i++) {
                 if (array.values[i] instanceof B1Array nested) pending.add(nested);
+                else if (array.values[i] instanceof B1Bytes b) array.values[i] = b.sealed();
                 else B1Snapshot.requireScalar(array.values[i]);
             }
         }
-        for (var array : graph) { array.settle(); array.frozen = true; }
+        for (B1Array array : graph) { array.settle(); array.nextCursor = null; array.sharedValues = false; array.frozen = true; }
         return this;
     }
     /** Before an array is frozen: a frozen array is read by concurrent requests and never changes again, so it
@@ -60,6 +80,111 @@ public final class B1Array implements B1GcNode {
     }
 
     public B1Array(int capacity) { values = capacity == 0 ? EMPTY : new Object[capacity]; }
+    /** Builds a packed primitive long[] array filled with {@code count} copies of {@code value} (array_fill fast path). */
+    public static B1Array filledLong(int count, long value) {
+        B1Array array = new B1Array(0);
+        if (count > 0) {
+            long[] data = new long[count];
+            if (value != 0L) Arrays.fill(data, value);
+            array.longValues = data;
+            array.size = count;
+            array.next = count;
+            array.hasIntegerKey = true;
+        }
+        return array;
+    }
+    /** Builds a packed primitive long[] array taking ownership of {@code data} (array_keys fast path). */
+    static B1Array ofLongs(long[] data) {
+        B1Array array = new B1Array(0);
+        if (data.length > 0) {
+            array.longValues = data;
+            array.size = data.length;
+            array.next = data.length;
+            array.hasIntegerKey = true;
+        }
+        return array;
+    }
+    /** Builds a packed primitive double[] array filled with {@code count} copies of {@code value} (array_fill fast path). */
+    public static B1Array filledDouble(int count, double value) {
+        B1Array array = new B1Array(0);
+        if (count > 0) {
+            double[] data = new double[count];
+            if (Double.doubleToRawLongBits(value) != 0L) Arrays.fill(data, value);
+            array.doubleValues = data;
+            array.size = count;
+            array.next = count;
+            array.hasIntegerKey = true;
+        }
+        return array;
+    }
+    /** Lightweight cursor-advanced view sharing a packed scalar backing array until either side mutates. */
+    private B1Array(Object[] shared, long[] sharedLongs, double[] sharedDoubles, int size, long next, boolean hasInt, int cursor, boolean freeze) {
+        this.values = shared;
+        this.longValues = sharedLongs;
+        this.doubleValues = sharedDoubles;
+        this.size = size;
+        this.next = next;
+        this.hasIntegerKey = hasInt;
+        this.cursor = cursor;
+        this.sharedValues = true;
+        this.frozen = freeze;
+    }
+    private void ownValues() { if (sharedValues) cloneShared(); }
+    private void cloneShared() {
+        if (longValues != null) longValues = size == 0 ? null : longValues.clone();
+        else if (doubleValues != null) doubleValues = size == 0 ? null : doubleValues.clone();
+        else values = size == 0 ? EMPTY : values.clone();
+        sharedValues = false;
+        nextCursor = null;
+    }
+    private void promoteToObjects() {
+        if (longValues != null) {
+            Object[] objs = new Object[longValues.length];
+            for (int i = 0; i < size; i++) objs[i] = B1Frame.boxLong(longValues[i]);
+            values = objs;
+            longValues = null;
+            sharedValues = false;
+            nextCursor = null;
+        } else if (doubleValues != null) {
+            Object[] objs = new Object[doubleValues.length];
+            for (int i = 0; i < size; i++) objs[i] = doubleValues[i];
+            values = objs;
+            doubleValues = null;
+            sharedValues = false;
+            nextCursor = null;
+        }
+    }
+    /** Builds a 1-element packed array (capacity >= 2 for immediate array_unshift) using ctx's small-array pool. */
+    static B1Array variadic1(B1RequestContext ctx, Object extra0) {
+        B1Array array = ctx.borrowSmallArray();
+        array.values[0] = extra0;
+        if (B1Object.retainCheck(extra0)) array.hasCounted = true;
+        array.size = 1;
+        array.next = 1;
+        array.hasIntegerKey = true;
+        return array;
+    }
+    /** Advances cursor on a shared array: fast path returns cached frozen view in <= 28 B (C2 MaxInlineSize). */
+    B1Array advanceCopy() {
+        B1Array cached = nextCursor;
+        if (cached != null && cached.cursor == (cursor < size ? cursor + 1 : cursor)) return cached;
+        return advanceCopySlow();
+    }
+    private B1Array advanceCopySlow() {
+        if (keys == null && !hasCounted) {
+            int nextPos = cursor < size ? cursor + 1 : cursor;
+            if (!frozen || sharedValues) {
+                if (!frozen) sharedValues = true;
+                B1Array view = new B1Array(values, longValues, doubleValues, size, next, hasIntegerKey, nextPos, true);
+                nextCursor = view;
+                return view;
+            }
+            return new B1Array(values, longValues, doubleValues, size, next, hasIntegerKey, nextPos, false);
+        }
+        B1Array copy = writable();
+        if (copy.cursor < copy.size) copy.cursor++;
+        return copy;
+    }
     /** An empty array sized for string keys: the hash layout is allocated once. */
     static B1Array hashed(int capacity) {
         B1Array array = new B1Array(Math.max(capacity, 4));
@@ -74,12 +199,24 @@ public final class B1Array implements B1GcNode {
         array.keys = new Object[array.values.length];
         return array;
     }
+    /** Builds an unindexed scalar-only array directly from pre-sized key/value arrays (get_object_vars fast path). */
+    static B1Array unindexedScalars(Object[] keys, Object[] values, int count, long next, boolean hasInt) {
+        B1Array array = new B1Array(0);
+        array.keys = keys;
+        array.values = values;
+        array.size = count;
+        array.next = next;
+        array.hasIntegerKey = hasInt;
+        return array;
+    }
     /** Adds an entry whose canonical key no entry has (the caller guarantees it); the array stays unindexed. */
     void appendDistinct(Object canonical, Object value) {
         if (table != null || keys == null) throw new IllegalStateException("appendDistinct on an indexed array");
-        grow();
+        version++;
+        if (size == values.length) grow();
         keys[size] = canonical;
-        values[size] = B1Object.retain(value);
+        values[size] = value;
+        if (B1Object.retainCheck(value)) hasCounted = true;
         if (canonical instanceof Long n && (!hasIntegerKey || n >= next)) {
             next = n == Long.MAX_VALUE ? n : n + 1;
             hasIntegerKey = true;
@@ -95,9 +232,24 @@ public final class B1Array implements B1GcNode {
     }
     private void indexIfNeeded() { if (keys != null && table == null) index(); }
     public int size() { return size; }
-    public Object keyAt(int i) { return keys == null ? (Long)(long)i : keys[i]; }
-    public Object valueAt(int i) { Object v = values[i]; return v instanceof B1Ref ref ? ref.get() : v; }
-    Object rawAt(int i) { return values[i]; }
+    public boolean hasLongs() { return longValues != null; }
+    public boolean hasDoubles() { return doubleValues != null; }
+    public long longAt(int i) { return longValues[i]; }
+    public double doubleAt(int i) { return doubleValues[i]; }
+    public Object keyAt(int i) { return keys == null ? B1Frame.boxLong(i) : keys[i]; }
+    /** Lean <= 35 B fast path (C2 MaxInlineSize). */
+    public Object valueAt(int i) {
+        if (values == EMPTY) return primitiveAt(i);
+        Object v = values[i];
+        return v instanceof B1Ref ? unboxRef(v) : v;
+    }
+    private static Object unboxRef(Object v) { return ((B1Ref) v).get(); }
+    Object rawAt(int i) {
+        return values == EMPTY ? primitiveAt(i) : values[i];
+    }
+    private Object primitiveAt(int i) {
+        return longValues != null ? (Object) B1Frame.boxLong(longValues[i]) : (Object) doubleValues[i];
+    }
     boolean frozen() { return frozen; }
 
     public static Object key(Object k) {
@@ -115,18 +267,223 @@ public final class B1Array implements B1GcNode {
         return h ^ (h >>> 16);
     }
     private static int hash(Object canonical) {
+        if (canonical instanceof B1Bytes b) return b.hashCode();
         if (canonical instanceof Long n) return hash(n.longValue());
         int h = canonical.hashCode() * 0x9E3779B9;
         return h ^ (h >>> 16);
     }
 
     /** The entry position of a canonical key, or -1. */
+    int positionOf(Object canonical) { return position(canonical); }
+    int positionLong(long k) { return position(k); }
+    void replaceSlot(B1RequestContext ctx, int pos, Object owned) {
+        if (values == EMPTY) promoteToObjects();
+        ownValues();
+        Object old = values[pos];
+        values[pos] = owned;
+        if (counted(owned)) hasCounted = true;
+        B1Object.release(ctx, old);
+    }
+    /** Fast sameAt for unboxed long key + long value (avoids CoW when unchanged). */
+    boolean sameAtLong(long k, long value) {
+        if (longValues != null) return k >= 0 && k < size && longValues[(int) k] == value;
+        int pos = position(k);
+        return pos >= 0 && values != EMPTY && values[pos] instanceof Long l && l.longValue() == value;
+    }
+    /** Fast sameAt for unboxed long key + double value (avoids CoW when unchanged). */
+    boolean sameAtDouble(long k, double value) {
+        if (doubleValues != null) return k >= 0 && k < size
+                && Double.doubleToRawLongBits(doubleValues[(int) k]) == Double.doubleToRawLongBits(value);
+        int pos = position(k);
+        return pos >= 0 && values != EMPTY && values[pos] instanceof Double d
+                && Double.doubleToRawLongBits(d.doubleValue()) == Double.doubleToRawLongBits(value);
+    }
+    /** True when key already exists at a non-reference slot holding the exact same object identity. */
+    boolean sameAt(Object key, Object value) {
+        if (value instanceof B1Ref) return false;
+        int pos;
+        if (key instanceof Long n) pos = position(n.longValue());
+        else if (key instanceof B1Bytes b) pos = position(b.arrayKey());
+        else return false;
+        if (pos < 0) return false;
+        if (values != EMPTY) return values[pos] == value;
+        if (longValues != null) return value instanceof Long l && longValues[pos] == l.longValue();
+        return doubleValues != null && value instanceof Double d
+                && Double.doubleToRawLongBits(doubleValues[pos]) == Double.doubleToRawLongBits(d.doubleValue());
+    }
     private int position(Object key) {
         if (key instanceof Long n) return position(n.longValue());
         if (table == null) {
             if (keys == null) return -1;
             index();
         }
+        if (key instanceof B1Bytes b) return positionBytes(b);
+        return positionOther(key);
+    }
+    private int positionBytes(B1Bytes b) {
+        int[] tab = table;
+        int h = b.hashCode();
+        int mask = tab.length - 1;
+        int s = h & mask;
+        int e = tab[s];
+        if (e == 0) return -1;
+        int i = e - 1;
+        if (keys[i] == b) return i;
+        return positionBytesProbe(b, h, s, mask);
+    }
+    private int positionBytesProbe(B1Bytes b, int h, int s, int mask) {
+        int[] tab = table;
+        Object[] ks = keys;
+        int[] hs = hashes;
+        for (;; s = (s + 1) & mask) {
+            int e = tab[s];
+            if (e == 0) return -1;
+            int i = e - 1;
+            Object ki = ks[i];
+            if (ki == b || (hs[i] == h && ki instanceof B1Bytes kb && b.equalsSameHash(kb))) return i;
+        }
+    }
+    /** Fast array dim read for a primitive long key without boxing the key. */
+    Object dimLong(B1RequestContext ctx, long k, boolean quiet) {
+        int pos = position(k);
+        return pos >= 0 ? valueAt(pos) : ctx.dimMissing(k, quiet);
+    }
+    /** Fast dim read for a long key without canonical Object dispatch. */
+    Object getLongOrMissing(long k) {
+        int pos = position(k);
+        return pos < 0 ? MISSING : valueAt(pos);
+    }
+    /** Fast dim read for a boxed Long key: lean fast path (~48 B), hashed lookup outlined. */
+    Object getLongObjOrMissing(Long key) {
+        long k = key.longValue();
+        int pos = keys == null ? (k >= 0 && k < size ? (int) k : -1) : positionHashedLongObj(key, k);
+        return pos < 0 ? MISSING : valueAt(pos);
+    }
+    private int positionHashedLongObj(Long key, long k) {
+        int[] tab = table;
+        if (tab == null) return positionHashedLong(k);
+        int h = hash(k), mask = tab.length - 1;
+        int s = h & mask;
+        int e = tab[s];
+        if (e == 0) return -1;
+        int i = e - 1;
+        if (keys[i] == key) return i;
+        if (keys[i] instanceof Long n && n.longValue() == k) return i;
+        return positionHashedLongObjProbe(key, k, h, (s + 1) & mask, mask);
+    }
+    private int positionHashedLongObjProbe(Long key, long k, int h, int s, int mask) {
+        int[] tab = table;
+        Object[] ks = keys;
+        int[] hs = hashes;
+        for (;; s = (s + 1) & mask) {
+            int e = tab[s];
+            if (e == 0) return -1;
+            int i = e - 1;
+            Object ki = ks[i];
+            if (ki == key || (hs[i] == h && ki instanceof Long ln && ln.longValue() == k)) return i;
+        }
+    }
+    private Object getBytesSlow(B1RequestContext ctx, B1Bytes text, boolean quiet) {
+        Object v = getBytesOrMissing(text);
+        return v != MISSING ? v : ctx.dimMissing(text, quiet);
+    }
+    /** Fast dim read for a compile-time B1Bytes literal key (~40 B, identity-first lookup). */
+    Object dimBytes(B1RequestContext ctx, B1Bytes text, boolean quiet) {
+        int pos = text.arrayKey == text ? positionBytesIdent(text) : positionBytesNonIdent(text);
+        return pos >= 0 ? valueAt(pos) : ctx.dimMissing(text, quiet);
+    }
+    /** Lean identity-first lookup for compile-time literal B1Bytes keys (~58 B, avoids equalsSameHash IR on hit). */
+    private int positionBytesIdent(B1Bytes b) {
+        int[] tab = table;
+        if (tab == null) return positionBytesUnindexed(b);
+        int h = b.hashCode();
+        int mask = tab.length - 1;
+        int s = h & mask;
+        int e = tab[s];
+        if (e == 0) return -1;
+        int i = e - 1;
+        if (keys[i] == b) return i;
+        return positionBytesProbe(b, h, s, mask);
+    }
+    /** Fast array dim read for B1RequestContext.dim: 1-entry cache hit returns values[p] directly (zero extra inline depth). */
+    Object dim(B1RequestContext ctx, Object key, boolean quiet) {
+        if (key instanceof B1Bytes text) {
+            if (ctx.lastArray == this && ctx.lastKey == text && ctx.lastVersion == version) {
+                int p = ctx.lastPos;
+                if (p >= 0 && values != EMPTY) {
+                    Object v = values[p];
+                    if (!(v instanceof B1Ref)) return v;
+                }
+                return p >= 0 ? valueAt(p) : ctx.dimMissing(key, quiet);
+            }
+            return getBytesSlow(ctx, text, quiet);
+        }
+        if (key instanceof Long n) {
+            Object v = getLongObjOrMissing(n);
+            return v != MISSING ? v : ctx.dimMissing(key, quiet);
+        }
+        return ctx.dimSlow(this, key, quiet);
+    }
+    /** Fast array_key_exists for a B1Bytes key: hits 1-entry lookup cache from preceding isset(), populates on miss. */
+    boolean hasBytes(B1RequestContext ctx, B1Bytes b) {
+        if (ctx.lastArray == this && ctx.lastKey == b && ctx.lastVersion == version) return ctx.lastPos >= 0;
+        int pos = b.arrayKey == b ? positionBytesFast(b) : positionBytesNonIdent(b);
+        if (pos >= 0 || b.arrayKey == b) {
+            ctx.lastArray = this; ctx.lastKey = b; ctx.lastVersion = version; ctx.lastPos = pos;
+        }
+        return pos >= 0;
+    }
+    /** Fast isset($a[$b]) for a B1Bytes key: populates ctx's 1-entry lookup cache for hits and non-numeric misses. */
+    boolean issetBytes(B1RequestContext ctx, B1Bytes b) {
+        int pos = b.arrayKey == b ? positionBytesFast(b) : positionBytesNonIdent(b);
+        if (pos >= 0 || b.arrayKey == b) {
+            ctx.lastArray = this; ctx.lastKey = b; ctx.lastVersion = version; ctx.lastPos = pos;
+        }
+        if (pos < 0) return false;
+        if (values != EMPTY) {
+            Object v = values[pos];
+            return !(v instanceof B1Ref) ? v != null : unboxRef(v) != null;
+        }
+        return true;
+    }
+    private int positionBytesFast(B1Bytes b) {
+        int[] tab = table;
+        if (tab == null) return positionBytesUnindexed(b);
+        int h = b.hashCode();
+        int mask = tab.length - 1;
+        int s = h & mask;
+        int e = tab[s];
+        if (e == 0) return -1;
+        int i = e - 1;
+        Object ki = keys[i];
+        if (ki == b || (hashes[i] == h && ki instanceof B1Bytes kb && b.equalsSameHash(kb))) return i;
+        return positionBytesProbe(b, h, (s + 1) & mask, mask);
+    }
+    private int positionBytesUnindexed(B1Bytes b) {
+        if (keys == null) return -1;
+        index();
+        return positionBytes(b);
+    }
+    private int positionBytesNonIdent(B1Bytes b) {
+        Object canonical = b.arrayKey();
+        return canonical == b ? positionBytesFast(b) : position(((Long) canonical).longValue());
+    }
+    /** Fast dim read for a B1Bytes key: skips canonical instanceof dispatch when key is non-numeric. */
+    Object getBytesOrMissing(B1Bytes b) {
+        Object canonical = b.arrayKey();
+        int pos;
+        if (canonical == b) {
+            if (table == null) {
+                if (keys == null) return MISSING;
+                index();
+            }
+            pos = positionBytes(b);
+        } else {
+            pos = position(((Long) canonical).longValue());
+        }
+        return pos < 0 ? MISSING : valueAt(pos);
+    }
+    private int positionOther(Object key) {
         int h = hash(key), mask = table.length - 1;
         for (int s = h & mask;; s = (s + 1) & mask) {
             int e = table[s];
@@ -135,20 +492,72 @@ public final class B1Array implements B1GcNode {
             if (hashes[i] == h && key.equals(keys[i])) return i;
         }
     }
+    /** Packed fast path kept <= 21 B (C2 MaxInlineSize); hashed integer lookup outlined. */
     private int position(long k) {
-        if (table == null) {
-            if (keys == null) return k >= 0 && k < size ? (int)k : -1;
-            index();
-        }
-        int h = hash(k), mask = table.length - 1;
-        for (int s = h & mask;; s = (s + 1) & mask) {
-            int e = table[s];
+        if (keys == null) return k >= 0 && k < size ? (int) k : -1;
+        return positionHashedLong(k);
+    }
+    private int positionHashedLong(long k) {
+        int[] tab = table;
+        if (tab == null) { index(); tab = table; }
+        int h = hash(k), mask = tab.length - 1;
+        int s = h & mask;
+        int e = tab[s];
+        if (e == 0) return -1;
+        int i = e - 1;
+        if (hashes[i] == h && keys[i] instanceof Long ln && ln.longValue() == k) return i;
+        return positionHashedLongProbe(k, h, s, mask);
+    }
+    private int positionHashedLongProbe(long k, int h, int s, int mask) {
+        int[] tab = table;
+        Object[] ks = keys;
+        int[] hs = hashes;
+        for (;; s = (s + 1) & mask) {
+            int e = tab[s];
             if (e == 0) return -1;
             int i = e - 1;
-            if (hashes[i] == h && keys[i] instanceof Long n && n == k) return i;
+            if (hs[i] == h && ks[i] instanceof Long ln && ln.longValue() == k) return i;
         }
     }
 
+    /** Fast ++$a[$k] / --$a[$k] in place on a unique array holding a non-overflowing Long (no B1Ref boxing). */
+    Object incrementInPlace(B1RequestContext ctx, Object key, boolean up, boolean prefix) {
+        int pos;
+        if (key instanceof B1Bytes b) {
+            if (ctx.lastArray == this && ctx.lastKey == b && ctx.lastVersion == version) {
+                pos = ctx.lastPos;
+            } else {
+                Object canonical = b.arrayKey();
+                if (canonical == b) {
+                    if (table == null) { if (keys == null) return MISSING; index(); }
+                    pos = positionBytes(b);
+                } else pos = position(((Long) canonical).longValue());
+            }
+        } else if (key instanceof Long n) {
+            pos = position(n.longValue());
+        } else return MISSING;
+        if (pos < 0) return MISSING;
+        if (values == EMPTY) return incrementInPlacePrimitive(pos, up, prefix);
+        Object raw = values[pos];
+        if (raw instanceof Long old) {
+            long x = old;
+            if (up ? x == Long.MAX_VALUE : x == Long.MIN_VALUE) return MISSING;
+            ownValues();
+            Long next = B1Frame.boxLong(up ? x + 1L : x - 1L);
+            values[pos] = next;
+            return prefix ? next : old;
+        }
+        return MISSING;
+    }
+    private Object incrementInPlacePrimitive(int pos, boolean up, boolean prefix) {
+        if (longValues == null) return MISSING;
+        long x = longValues[pos];
+        if (up ? x == Long.MAX_VALUE : x == Long.MIN_VALUE) return MISSING;
+        ownValues();
+        long next = up ? x + 1L : x - 1L;
+        longValues[pos] = next;
+        return B1Frame.boxLong(prefix ? next : x);
+    }
     public boolean contains(Object k) { return position(key(k)) >= 0; }
     public boolean contains(long k) { return position(k) >= 0; }
     public Object get(long k) {
@@ -158,7 +567,7 @@ public final class B1Array implements B1GcNode {
     /** The element of an integer key as stored (a reference element is its B1Ref), or null when absent. */
     Object rawGet(long k) {
         int pos = position(k);
-        return pos < 0 ? null : values[pos];
+        return pos < 0 ? null : rawAt(pos);
     }
     public Object get(Object k) {
         int pos = position(key(k));
@@ -167,7 +576,7 @@ public final class B1Array implements B1GcNode {
     /** The element of a key as stored (a reference element is its B1Ref), or {@link #MISSING}. */
     Object rawOrMissing(Object canonical) {
         int pos = position(canonical);
-        return pos < 0 ? MISSING : values[pos];
+        return pos < 0 ? MISSING : rawAt(pos);
     }
     /** One probe for isset/dim/array_key_exists: the value of a canonical key, or {@link #MISSING}. */
     public Object getOrMissing(Object canonical) {
@@ -175,11 +584,88 @@ public final class B1Array implements B1GcNode {
         return pos < 0 ? MISSING : valueAt(pos);
     }
 
+    private void appendLongFast(long value) {
+        if (size == longValues.length) {
+            longValues = Arrays.copyOf(longValues, Math.max(4, size + (size >> 1)));
+            sharedValues = false;
+            nextCursor = null;
+        } else ownValues();
+        longValues[size++] = value;
+        hasIntegerKey = true;
+        next++;
+    }
+    private void appendDoubleFast(double value) {
+        if (size == doubleValues.length) {
+            doubleValues = Arrays.copyOf(doubleValues, Math.max(4, size + (size >> 1)));
+            sharedValues = false;
+            nextCursor = null;
+        } else ownValues();
+        doubleValues[size++] = value;
+        hasIntegerKey = true;
+        next++;
+    }
+    public B1Array appendLong(B1RequestContext ctx, long value) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (longValues != null && next == size) { appendLongFast(value); return this; }
+        if (size == 0 && keys == null && values == EMPTY && doubleValues == null && next == 0) {
+            longValues = new long[4];
+            longValues[0] = value;
+            size = 1; next = 1; hasIntegerKey = true;
+            return this;
+        }
+        return append(ctx, Long.valueOf(value));
+    }
+    public B1Array appendDouble(B1RequestContext ctx, double value) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (doubleValues != null && next == size) { appendDoubleFast(value); return this; }
+        if (size == 0 && keys == null && values == EMPTY && longValues == null && next == 0) {
+            doubleValues = new double[4];
+            doubleValues[0] = value;
+            size = 1; next = 1; hasIntegerKey = true;
+            return this;
+        }
+        return append(ctx, Double.valueOf(value));
+    }
+    public B1Array putLong(B1RequestContext ctx, long k, long value) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (longValues != null) {
+            if (k >= 0 && k < size) { ownValues(); longValues[(int) k] = value; return this; }
+            if (k == size && next <= k) { appendLongFast(value); return this; }
+        } else if (k == 0 && size == 0 && keys == null && values == EMPTY && doubleValues == null && next <= 0) {
+            longValues = new long[4];
+            longValues[0] = value;
+            size = 1; next = 1; hasIntegerKey = true;
+            return this;
+        }
+        return put(ctx, k, Long.valueOf(value));
+    }
+    public B1Array putDouble(B1RequestContext ctx, long k, double value) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (doubleValues != null) {
+            if (k >= 0 && k < size) { ownValues(); doubleValues[(int) k] = value; return this; }
+            if (k == size && next <= k) { appendDoubleFast(value); return this; }
+        } else if (k == 0 && size == 0 && keys == null && values == EMPTY && longValues == null && next <= 0) {
+            doubleValues = new double[4];
+            doubleValues[0] = value;
+            size = 1; next = 1; hasIntegerKey = true;
+            return this;
+        }
+        return put(ctx, k, Double.valueOf(value));
+    }
     public B1Array append(B1RequestContext ctx, Object value) {
         if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (longValues != null) {
+            if (value instanceof Long n && next == size) { appendLongFast(n.longValue()); return this; }
+            promoteToObjects();
+        } else if (doubleValues != null) {
+            if (value instanceof Double d && next == size) { appendDoubleFast(d.doubleValue()); return this; }
+            promoteToObjects();
+        }
         if (keys == null && next == size) {
-            grow();
-            values[size++] = B1Object.retain(value);
+            if (size == values.length) grow();
+            else ownValues();
+            values[size++] = value;
+            if (B1Object.retainCheck(value)) hasCounted = true;
             hasIntegerKey = true;
             next++;
             return this;
@@ -195,6 +681,8 @@ public final class B1Array implements B1GcNode {
         if (size != values.length) return;
         int capacity = Math.max(4, size + (size >> 1));
         values = Arrays.copyOf(values, capacity);
+        sharedValues = false;
+        nextCursor = null;
         if (keys != null) {
             keys = Arrays.copyOf(keys, capacity);
             if (table != null) {
@@ -224,8 +712,10 @@ public final class B1Array implements B1GcNode {
     }
     /** Converts a packed array to the hashed layout. */
     private void hashed() {
+        promoteToObjects();
         int capacity = Math.max(values.length, 4);
-        if (values.length < capacity) values = Arrays.copyOf(values, capacity);
+        if (values.length < capacity || sharedValues) { values = Arrays.copyOf(values, capacity); sharedValues = false; }
+        nextCursor = null;
         keys = new Object[capacity];
         hashes = new int[capacity];
         for (int i = 0; i < size; i++) { keys[i] = (long)i; hashes[i] = hash((long)i); }
@@ -235,30 +725,95 @@ public final class B1Array implements B1GcNode {
     public B1Array put(B1RequestContext ctx, Object k, Object value) {
         if (frozen) throw new IllegalStateException("Write to frozen literal");
         Object canonical = ctx == null ? key(k) : ctx.arrayKey(k);
+        if (longValues != null || doubleValues != null) {
+            if (canonical instanceof Long n) return put(ctx, n.longValue(), value);
+            promoteToObjects();
+        }
         int pos = position(canonical);
         if (pos < 0) pos = insert(canonical);
+        ownValues();
         Object old = values[pos];
         if (old instanceof B1Ref ref) { ref.set(ctx,value); return this; }
-        values[pos] = B1Object.retain(value);
+        values[pos] = value;
+        if (B1Object.retainCheck(value)) hasCounted = true;
         B1Object.release(ctx, old);
         return this;
     }
-    /** put() with an integer key, without boxing it on packed arrays. */
+    /** Fast replace of an owned element on an already-packed Object[] unique array (nextPropertyDimSlot fast path). */
+    void replacePackedSlot(B1RequestContext ctx, int pos, Object owned) {
+        ownValues();
+        nextCursor = null;
+        Object old = values[pos];
+        values[pos] = owned;
+        if (counted(owned)) hasCounted = true;
+        B1Object.release(ctx, old);
+    }
+    /** put() with an integer key, without boxing it on packed arrays (compact fast path for C2 inlining). */
     public B1Array put(B1RequestContext ctx, long k, Object value) {
+        if (!frozen && keys == null && !sharedValues && values != EMPTY && k >= 0 && k < size) {
+            int idx = (int) k;
+            Object old = values[idx];
+            if (!(old instanceof B1Ref)) {
+                nextCursor = null;
+                values[idx] = value;
+                if (B1Object.retainCheck(value)) hasCounted = true;
+                B1Object.release(ctx, old);
+                return this;
+            }
+        }
+        return putLongSlow(ctx, k, value);
+    }
+    B1Array putLongSlow(B1RequestContext ctx, long k, Object value) {
         if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (keys == null && !sharedValues && values != EMPTY && k >= 0) {
+            if (k == size && size < values.length) {
+                nextCursor = null;
+                values[size++] = value;
+                if (B1Object.retainCheck(value)) hasCounted = true;
+                if (!hasIntegerKey || k >= next) { next = k == Long.MAX_VALUE ? k : k + 1; hasIntegerKey = true; }
+                return this;
+            }
+            if (k < size) {
+                int idx = (int) k;
+                Object old = values[idx];
+                if (!(old instanceof B1Ref)) {
+                    nextCursor = null;
+                    values[idx] = value;
+                    if (B1Object.retainCheck(value)) hasCounted = true;
+                    B1Object.release(ctx, old);
+                    return this;
+                }
+            }
+        }
+        if (longValues != null) {
+            if (value instanceof Long n) {
+                if (k >= 0 && k < size) { ownValues(); longValues[(int) k] = n.longValue(); return this; }
+                if (k == size && next <= k) { appendLongFast(n.longValue()); return this; }
+            }
+            promoteToObjects();
+        } else if (doubleValues != null) {
+            if (value instanceof Double d) {
+                if (k >= 0 && k < size) { ownValues(); doubleValues[(int) k] = d.doubleValue(); return this; }
+                if (k == size && next <= k) { appendDoubleFast(d.doubleValue()); return this; }
+            }
+            promoteToObjects();
+        }
         int pos = position(k);
         if (pos < 0) {
             if (keys == null && k == size && next <= k) return append(ctx, value);
             pos = insert(k);
         }
+        ownValues();
         Object old = values[pos];
         if (old instanceof B1Ref ref) { ref.set(ctx,value); return this; }
-        values[pos] = B1Object.retain(value);
+        values[pos] = value;
+        if (B1Object.retainCheck(value)) hasCounted = true;
         B1Object.release(ctx, old);
         return this;
     }
     /** Adds an absent canonical key with a null value; returns its position. */
     private int insert(Object canonical) {
+        version++;
         grow();
         boolean integer = canonical instanceof Long;
         long n = integer ? (Long)canonical : 0;
@@ -279,40 +834,71 @@ public final class B1Array implements B1GcNode {
     /** ZEND_ADD_ARRAY_ELEMENT with a key: a duplicate key replaces the earlier element, reference or not,
      * so neither a reference in a reference nor a write through the earlier alias is made. */
     public B1Array putInit(B1RequestContext ctx, Object k, Object value) {
+        if (longValues != null || doubleValues != null) promoteToObjects();
         Object canonical = ctx.arrayKey(k);
         int pos = position(canonical);
         if (pos < 0) return put(ctx, canonical, value);
+        ownValues();
         Object old = values[pos];
         values[pos] = B1Object.retain(value);
+        if (counted(value)) hasCounted = true;
         B1Object.release(ctx, old);
         return this;
     }
 
     public int gcCount() { return frozen ? -1 : owners; }
     public void gcEdges(java.util.function.Consumer<Object> visit) {
+        if (!hasCounted) return;
         for (int i = 0; i < size; i++) visit.accept(values[i]);
     }
     void retain() { if (!frozen) owners++; }
+    /** Kept <= 31 B (C2 MaxInlineSize): live arrays already in GC roots return immediately. */
     void release(B1RequestContext ctx) {
-        if (frozen) return;
-        int remaining = --owners;
-        if (remaining != 0 && inGcRoots) return;
-        released(ctx, remaining);
+        if (frozen || (--owners > 0 && inGcRoots)) return;
+        released(ctx, owners);
     }
     private void released(B1RequestContext ctx, int remaining) {
-        if (remaining == 0) {
-            if (inGcRoots && ctx != null) ctx.cycles.dropped(ctx,this,0);
+        if (remaining != 0) {
+            if (!inGcRoots && ctx != null) ctx.cycles.dropped(ctx, this, remaining);
+            return;
+        }
+        if (inGcRoots && ctx != null) ctx.cycles.dropped(ctx, this, 0);
+        if (hasCounted) {
             clear(ctx);
-        } else if (!inGcRoots && ctx != null) ctx.cycles.dropped(ctx,this,remaining);
+            if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen && !inGcRoots) {
+                size = 0; next = 0; cursor = 0; version++;
+                hasIntegerKey = false; hasCounted = false; holes = false; nextCursor = null; owners = 1;
+                ctx.recycleSmallArray(this);
+            }
+            return;
+        }
+        if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen) {
+            for (int i = 0; i < size; i++) values[i] = null;
+            size = 0; next = 0; cursor = 0; version++;
+            hasIntegerKey = false; hasCounted = false; holes = false; nextCursor = null; owners = 1;
+            ctx.recycleSmallArray(this);
+        }
     }
     /** The array has one owner and is not a shared literal: a write needs no separation. */
     boolean unique() { return !frozen && owners == 1; }
+    /** Uniquely owned and holds only uncounted scalars (cannot trigger destructors or reference aliasing). */
+    boolean uniqueScalar() { return !frozen && owners == 1 && !hasCounted; }
     void clear(B1RequestContext ctx) {
+        version++;
+        if (!hasCounted) {
+            if (sharedValues) { values = EMPTY; sharedValues = false; }
+            nextCursor = null;
+            longValues = null; doubleValues = null;
+            size = 0;
+            keys = null; hashes = null; table = null;
+            return;
+        }
+        nextCursor = null;
         Throwable pending = null;
         for (int i = 0; i < size; i++) {
             Object item = values[i];
             values[i] = null;
-            if (item == null || item instanceof Long || item instanceof B1Bytes) continue;
+            if (!counted(item)) continue;
             try { B1Object.release(ctx, item); }
             catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
@@ -322,12 +908,16 @@ public final class B1Array implements B1GcNode {
         B1Thrown.propagate(pending);
     }
     B1Array snapshot(java.util.IdentityHashMap<B1Array,B1Array> copies) {
-        if (frozen) return this;
+        if (frozen && !sharedValues) return this;
         B1Array existing = copies.get(this);
         if (existing != null) return existing;
         B1Array copy = copyShape();
         copies.put(this,copy);
-        for (int i = 0; i < size; i++) copy.values[i] = B1Snapshot.pure(values[i],copies);
+        if (copy.keys != null) for (int i = 0; i < size; i++)
+            if (copy.keys[i] instanceof B1Bytes b) copy.keys[i] = b.sealed();
+        if (longValues == null && doubleValues == null) {
+            for (int i = 0; i < size; i++) copy.values[i] = B1Snapshot.pure(values[i],copies);
+        }
         copy.settle();
         copy.frozen = true;
         return copy;
@@ -335,16 +925,21 @@ public final class B1Array implements B1GcNode {
     /** define()'s copy_constant_array: references become their values, so a constant holds no live alias. The
      * copy is immutable like the constant (frozen); a write to a variable holding it separates. */
     B1Array constantCopy(B1RequestContext ctx, java.util.Set<B1Array> path) {
-        if (frozen) return this;
+        if (frozen && !sharedValues) return this;
         if (!path.add(this)) throw ctx.error("ValueError","define(): Argument #2 ($value) cannot be a recursive array");
         B1Array copy = copyShape();
-        for (int i = 0; i < size; i++) {
-            Object value = values[i] instanceof B1Ref ref ? ref.get() : values[i];
-            if (value instanceof B1Array nested) value = nested.constantCopy(ctx,path);
-            else if (value instanceof B1Object || value instanceof B1Closure) throw ctx.unsupported("objects in constants");
-            // a frozen copy holds its elements uncounted: a counted resource can't be one
-            else if (value instanceof pl.codeloom.php.core.PhpResource) throw ctx.unsupported("resources in array constants");
-            copy.values[i] = value;
+        if (copy.keys != null) for (int i = 0; i < size; i++)
+            if (copy.keys[i] instanceof B1Bytes b) copy.keys[i] = b.sealed();
+        if (longValues == null && doubleValues == null) {
+            for (int i = 0; i < size; i++) {
+                Object value = values[i] instanceof B1Ref ref ? ref.get() : values[i];
+                if (value instanceof B1Bytes b) value = b.sealed();
+                else if (value instanceof B1Array nested) value = nested.constantCopy(ctx,path);
+                else if (value instanceof B1Object || value instanceof B1Closure) throw ctx.unsupported("objects in constants");
+                // a frozen copy holds its elements uncounted: a counted resource can't be one
+                else if (value instanceof pl.codeloom.php.core.PhpResource) throw ctx.unsupported("resources in array constants");
+                copy.values[i] = value;
+            }
         }
         path.remove(this);
         copy.settle();
@@ -354,18 +949,29 @@ public final class B1Array implements B1GcNode {
     B1Array writable() {
         if (!frozen && owners == 1) return this;
         B1Array copy = copyShape();
+        if (!hasCounted) {
+            if (longValues == null && doubleValues == null && size > 0) System.arraycopy(values, 0, copy.values, 0, size);
+            return copy;
+        }
         for (int i = 0; i < size; i++) copy.values[i] = B1Object.retain(values[i] instanceof B1Ref ref && !ref.shared() ? ref.get() : values[i]);
         return copy;
     }
 
     private B1Array copyShape() {
         B1Array copy = new B1Array(0);
-        copy.values = size == 0 ? EMPTY : new Object[size];
+        if (longValues != null) {
+            copy.longValues = size == 0 ? null : Arrays.copyOf(longValues, size);
+        } else if (doubleValues != null) {
+            copy.doubleValues = size == 0 ? null : Arrays.copyOf(doubleValues, size);
+        } else {
+            copy.values = size == 0 ? EMPTY : new Object[size];
+        }
         copy.size = size;
         copy.holes = holes;
         copy.next = next;
         copy.cursor = cursor;
         copy.hasIntegerKey = hasIntegerKey;
+        copy.hasCounted = hasCounted;
         if (keys != null && table == null) copy.keys = Arrays.copyOf(keys, size);
         else if (keys != null) {
             copy.keys = Arrays.copyOf(keys, size);
@@ -378,14 +984,17 @@ public final class B1Array implements B1GcNode {
     }
 
     B1Ref reference(B1RequestContext ctx, Object key) {
+        promoteToObjects();
         Object canonical = key(key);
         int pos = position(canonical);
         if (pos < 0) { put(ctx,canonical,null); pos = size - 1; }
+        ownValues();
         if (values[pos] instanceof B1Ref ref) return ref;
         B1Ref ref = new B1Ref();
         ref.set(ctx,values[pos]);
         B1Object.release(ctx,values[pos]);
         values[pos] = ref;
+        hasCounted = true;
         return ref;
     }
 
@@ -406,6 +1015,7 @@ public final class B1Array implements B1GcNode {
     }
     void sortKeys(B1RequestContext ctx,Object flags) {
         if (keys == null) { cursor = 0; return; }
+        version++;
         indexIfNeeded();
         Integer[] order = new Integer[size];
         for (int i = 0; i < size; i++) order[i] = i;
@@ -428,6 +1038,7 @@ public final class B1Array implements B1GcNode {
      * references move with their entries; the internal pointer is reset. */
     void reorder(int[] order, boolean renumber) {
         if (frozen) throw new IllegalStateException("Write to frozen literal");
+        version++;
         // zend_hash_sort and php_array_data_shuffle close the holes
         holes = false;
         if (!renumber && keys == null) {
@@ -437,9 +1048,29 @@ public final class B1Array implements B1GcNode {
             if (identity) { cursor = 0; return; }
             hashed();
         }
+        if (longValues != null) {
+            long[] reordered = new long[longValues.length];
+            for (int i = 0; i < size; i++) reordered[i] = longValues[order[i]];
+            longValues = reordered;
+            sharedValues = false;
+            nextCursor = null;
+            next = size; hasIntegerKey = size > 0; cursor = 0;
+            return;
+        }
+        if (doubleValues != null) {
+            double[] reordered = new double[doubleValues.length];
+            for (int i = 0; i < size; i++) reordered[i] = doubleValues[order[i]];
+            doubleValues = reordered;
+            sharedValues = false;
+            nextCursor = null;
+            next = size; hasIntegerKey = size > 0; cursor = 0;
+            return;
+        }
         Object[] reordered = new Object[values.length];
         for (int i = 0; i < size; i++) reordered[i] = values[order[i]];
         values = reordered;
+        sharedValues = false;
+        nextCursor = null;
         if (renumber) {
             keys = null; hashes = null; table = null;
             next = size;
@@ -461,10 +1092,14 @@ public final class B1Array implements B1GcNode {
      * from 0 and string keys kept (packed when none is left), the next free key the size, the pointer reset. */
     void multisorted(int[] order) {
         if (frozen) throw new IllegalStateException("Write to frozen literal");
+        version++;
+        promoteToObjects();
         holes = false;
         Object[] reordered = new Object[values.length];
         for (int i = 0; i < size; i++) reordered[i] = values[order[i]];
         values = reordered;
+        sharedValues = false;
+        nextCursor = null;
         if (keys != null) {
             Object[] reorderedKeys = new Object[keys.length];
             boolean strings = false;
@@ -495,11 +1130,37 @@ public final class B1Array implements B1GcNode {
         int pos = position(key(key));
         if (pos >= 0) removeAt(ctx, pos);
     }
+    void removeCanonical(B1RequestContext ctx, Object canonical) {
+        if (frozen) throw new IllegalStateException("Write to frozen array");
+        int pos = position(canonical);
+        if (pos >= 0) removeAt(ctx, pos);
+    }
+    /** Fast unset($a[$k]) for an unboxed long key: O(1) tail pop on packed arrays without boxing or arrayKey(). */
+    void removeLong(B1RequestContext ctx, long k) {
+        if (frozen) throw new IllegalStateException("Write to frozen array");
+        int last = size - 1;
+        if (keys == null && k == last && last >= 0 && values != EMPTY && !sharedValues) {
+            version++;
+            Object old = values[last];
+            values[last] = null;
+            size = last;
+            B1Object.release(ctx, old);
+            return;
+        }
+        int pos = position(k);
+        if (pos >= 0) removeAt(ctx, pos);
+    }
     private void removeAt(B1RequestContext ctx, int pos) {
+        version++;
         if (pos != size - 1) holes = true;
         if (keys != null && table == null) { removeUnindexed(ctx, pos); return; }
-        Object old = values[pos];
         int last = size - 1;
+        if (longValues != null || doubleValues != null) {
+            if (pos == last) { ownValues(); size = last; return; }
+            promoteToObjects();
+        }
+        ownValues();
+        Object old = values[pos];
         if (keys == null) {
             if (pos != last) hashed();
             else {
@@ -550,25 +1211,60 @@ public final class B1Array implements B1GcNode {
         table[hole] = 0;
     }
 
-    /** array_unshift on a uniquely owned array: prepends in place and renumbers the integer keys from 0. */
+    /** array_unshift on a uniquely owned array: prepends in place and renumbers the integer keys from 0.
+     * Packed Object[] fast path stays well under C2 FreqInlineSize (325 B); primitive/hashed arrays delegate to unshiftSlow. */
     long unshift(B1RequestContext ctx, Object value) {
         if (!unique()) throw new IllegalStateException("unshift of a shared array");
-        indexIfNeeded();
-        if (keys == null) {
-            grow();
-            System.arraycopy(values,0,values,1,size);
-            values[0] = B1Object.retain(value);
+        version++;
+        if (keys == null && longValues == null && doubleValues == null) {
+            if (size == values.length) grow();
+            else ownValues();
+            if (size > 0) System.arraycopy(values, 0, values, 1, size);
+            values[0] = value;
+            if (B1Object.retainCheck(value)) hasCounted = true;
             size++;
             next = size;
             hasIntegerKey = true;
             cursor = 0;
             return size;
         }
+        return unshiftSlow(ctx, value);
+    }
+    private long unshiftSlow(B1RequestContext ctx, Object value) {
+        if (longValues != null) {
+            if (value instanceof Long n) {
+                if (size == longValues.length) { longValues = Arrays.copyOf(longValues, Math.max(4, size + (size >> 1))); sharedValues = false; nextCursor = null; }
+                else ownValues();
+                if (size > 0) System.arraycopy(longValues, 0, longValues, 1, size);
+                longValues[0] = n.longValue();
+                size++; next = size; hasIntegerKey = true; cursor = 0;
+                return size;
+            }
+            promoteToObjects();
+            return unshift(ctx, value);
+        }
+        if (doubleValues != null) {
+            if (value instanceof Double d) {
+                if (size == doubleValues.length) { doubleValues = Arrays.copyOf(doubleValues, Math.max(4, size + (size >> 1))); sharedValues = false; nextCursor = null; }
+                else ownValues();
+                if (size > 0) System.arraycopy(doubleValues, 0, doubleValues, 1, size);
+                doubleValues[0] = d.doubleValue();
+                size++; next = size; hasIntegerKey = true; cursor = 0;
+                return size;
+            }
+            promoteToObjects();
+            return unshift(ctx, value);
+        }
+        return unshiftHashed(ctx, value);
+    }
+    private long unshiftHashed(B1RequestContext ctx, Object value) {
+        indexIfNeeded();
         grow();
         System.arraycopy(values,0,values,1,size);
         System.arraycopy(keys,0,keys,1,size);
         System.arraycopy(hashes,0,hashes,1,size);
         values[0] = B1Object.retain(value);
+        if (counted(value)) hasCounted = true;
         size++;
         long n = 0;
         boolean packed = true;
@@ -584,7 +1280,7 @@ public final class B1Array implements B1GcNode {
         return size;
     }
 
-    static final class Cursor {
+    static final class Cursor extends B1Counted {
         final B1Array array;
         final boolean stringKeys;
         int pos;
@@ -594,7 +1290,7 @@ public final class B1Array implements B1GcNode {
 
     /** FE_RESET_RW's iterator: a counted binding of the iterated place. Each step re-reads the array the
      * place holds; a structural change behind the cursor is refused rather than iterated inexactly. */
-    static final class RefCursor {
+    static final class RefCursor extends B1Counted {
         final B1Ref source;
         int pos;
         Object lastKey;
@@ -618,10 +1314,27 @@ public final class B1Array implements B1GcNode {
     public B1Array slice(B1RequestContext ctx, long offset, long length, boolean preserve) {
         int start = sliceStart(offset);
         int count = sliceLength(start,length);
+        if (longValues != null && (!preserve || start == 0)) {
+            B1Array slice = new B1Array(0);
+            if (count > 0) {
+                slice.longValues = Arrays.copyOfRange(longValues, start, start + count);
+                slice.size = count; slice.next = count; slice.hasIntegerKey = true;
+            }
+            return slice;
+        }
+        if (doubleValues != null && (!preserve || start == 0)) {
+            B1Array slice = new B1Array(0);
+            if (count > 0) {
+                slice.doubleValues = Arrays.copyOfRange(doubleValues, start, start + count);
+                slice.size = count; slice.next = count; slice.hasIntegerKey = true;
+            }
+            return slice;
+        }
         B1Array slice = new B1Array(count);
         for (int i = start; i < start + count; i++) {
-            if (!preserve && (keys == null || keys[i] instanceof Long)) slice.append(ctx, values[i]);
-            else slice.put(ctx, keyAt(i), values[i]);
+            Object raw = rawAt(i);
+            if (!preserve && (keys == null || keys[i] instanceof Long)) slice.append(ctx, raw);
+            else slice.put(ctx, keyAt(i), raw);
         }
         return slice;
     }

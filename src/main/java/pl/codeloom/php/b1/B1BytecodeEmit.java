@@ -21,8 +21,10 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 
+import pl.codeloom.php.b1.B1Analysis.ColdBranch;
 import pl.codeloom.php.b1.B1Analysis.Doubles;
 import pl.codeloom.php.b1.B1Analysis.Facts;
+import pl.codeloom.php.b1.B1Analysis.Longs;
 import pl.codeloom.php.b1.B1CfgLayout.LineStores;
 import pl.codeloom.php.b1.B1ClassFileEmitter.Chunk;
 import pl.codeloom.php.ir.IrSourceSpan;
@@ -37,11 +39,12 @@ import static pl.codeloom.php.ir.IrUnit.*;
  * locals, or JVM locals of a call entered without a frame) is the body's {@link SlotStrategy}. */
 final class B1BytecodeEmit {
     /** The slot strategy of a method: FRAME for a frame function's run, a fast function's runFiber, a generator's
-     * resume body and every outlined region and fragment; JVM_LOCAL for a fast function's run; LEAF for runLeaf. */
-    enum Mode { FRAME, JVM_LOCAL, LEAF }
+     * resume body and every outlined region and fragment; JVM_LOCAL for a fast function's run; LEAF for runLeaf;
+     * COLD for an outlined cold branch of a JVM_LOCAL method. */
+    enum Mode { FRAME, JVM_LOCAL, LEAF, COLD }
 
     private static final ClassDesc GENERATOR = runtime("B1Generator"), BUILTINS = runtime("B1Builtins"), BUILTIN = runtime("B1Builtin"),
-            BYTES = runtime("B1Bytes"), OBJECTS = ClassDesc.of("java.util.Objects");
+            BYTES = runtime("B1Bytes"), OBJECTS = ClassDesc.of("java.util.Objects"), MATH = ClassDesc.of("java.lang.Math");
 
     // run(ctx, self, callable, argv, arg0, arg1); fixed-arity entry points leave argv null. A region or fragment
     // receives the frame as its seventh argument (local 6).
@@ -56,43 +59,71 @@ final class B1BytecodeEmit {
     final LineStores lines;
     final B1CfgLayout.Ranges ranges;
     final SlotStrategy slots;
-    /** JVM long locals of B1Cfg.longLocals and JVM double locals of the float CVs (B1Analysis.Doubles). */
-    final Map<Integer, Integer> longs = new HashMap<>(), doubleSlots = new HashMap<>();
+    /** JVM long locals of B1Cfg.longLocals, guarded long CVs (B1Analysis.Longs) and JVM double locals (B1Analysis.Doubles). */
+    final Map<Integer, Integer> longs = new HashMap<>(), longCvSlots = new HashMap<>(), doubleSlots = new HashMap<>();
     final Doubles doubles;
+    final Longs longCvs;
+    final Set<Integer> scalarCvs, arrayCvs;
     /** The blocks outside this chunk that it jumps to: each returns its pc to the region dispatcher. */
     final Set<Integer> edges = new TreeSet<>();
     /** The current block (or helper) is fragmented: its expression trees are emitted as helper methods. */
-    boolean fragment;
+    boolean fragment, fiberThreeArgs;
     boolean diagnosticBoundary, deferredCv;
     Expr assignedOperand;
+    /** Top-level Call of the current Execute block (if any), and current block label, for dead-CV move. */
+    Call blockCall;
+    int currentBlock = -1;
+    final BitSet[] liveOut;
+    final ColdBranch coldSelf;
+    final Map<Integer, ColdBranch> coldEntries = new HashMap<>();
+    final Set<Integer> coldSkipped = new java.util.HashSet<>();
+    final Facts facts;
     /** The prologue's jump to the entry block (-1: none); it falls through when the entry is emitted first. */
     int fallInto = -1;
 
     B1BytecodeEmit(B1Cfg cfg, CodeBuilder c, LineStores lines, List<byte[]> blobs, Chunk chunk, Fragments fragments,
                    Mode mode, Facts facts) {
+        this(cfg, c, lines, blobs, chunk, fragments, mode, facts, null);
+    }
+
+    B1BytecodeEmit(B1Cfg cfg, CodeBuilder c, LineStores lines, List<byte[]> blobs, Chunk chunk, Fragments fragments,
+                   Mode mode, Facts facts, ColdBranch coldSelf) {
         this.cfg = cfg;
         this.c = c;
         this.lines = lines;
         this.blobs = blobs;
         this.chunk = chunk;
         this.fragments = fragments;
+        this.facts = facts;
+        this.coldSelf = coldSelf;
         f = cfg.function();
-        frame = chunk == null ? ref() : 6;
+        frame = coldSelf != null ? 3 : chunk == null ? ref() : 6;
         result = ref();
         pending = ref();
-        keptBase = B1Analysis.mayKeep(cfg, fragments.plainThis) ? c.allocateLocal(TypeKind.INT) : -1;
+        scalarCvs = facts.scalarCvs();
+        arrayCvs = facts.arrayCvs();
+        liveOut = facts.liveOut();
+        keptBase = B1Analysis.mayKeep(cfg, fragments.plainThis, arrayCvs) ? c.allocateLocal(TypeKind.INT) : -1;
         labels = new Label[chunk != null && chunk.end() == 0 ? 0 : cfg.blocks().size()];
         for (int i = 0; i < labels.length; i++) labels[i] = c.newLabel();
         ranges = new B1CfgLayout.Ranges(c, lines, labels.length);
-        doubles = facts.doubles();
+        doubles = coldSelf != null ? Doubles.NONE : facts.doubles();
+        longCvs = coldSelf != null ? Longs.NONE : facts.longs();
+        if (mode == Mode.JVM_LOCAL && chunk == null && fragments.blocks.isEmpty() && !fragments.noCold) {
+            for (ColdBranch cb : B1Analysis.coldBranches(cfg, facts)) {
+                coldEntries.put(cb.entry(), cb);
+                coldSkipped.addAll(cb.blocks());
+            }
+        }
         slots = switch (mode) {
             case FRAME -> new Frame();
             case JVM_LOCAL -> new JvmLocal(facts);
             case LEAF -> new Leaf(facts);
+            case COLD -> new Cold(facts, coldSelf);
         };
         lines.sink = slots::storeLine;
-        // A region or fragment receives the frame as a parameter; run's prologue activates once it stored it.
-        lines.active = chunk != null;
+        // A region, fragment or cold branch receives the frame as a parameter; run's prologue activates once it stored it.
+        lines.active = chunk != null || coldSelf != null;
     }
 
     int ref() { return c.allocateLocal(TypeKind.REFERENCE); }
@@ -117,7 +148,20 @@ final class B1BytecodeEmit {
 
     void emit(ClassDesc cls, String dispatcher) {
         if (!slots.prologue(cls, dispatcher)) return;
-        List<B1Cfg.Block> order = B1CfgLayout.emissionOrder(cfg, chunk);
+        List<B1Cfg.Block> order;
+        if (coldSelf != null) {
+            order = new ArrayList<>();
+            for (B1Cfg.Block blk : B1CfgLayout.emissionOrder(cfg, null)) {
+                if (coldSelf.blocks().contains(blk.label())) order.add(blk);
+            }
+        } else if (!coldSkipped.isEmpty()) {
+            order = new ArrayList<>();
+            for (B1Cfg.Block blk : B1CfgLayout.emissionOrder(cfg, chunk)) {
+                if (!coldSkipped.contains(blk.label()) || coldEntries.containsKey(blk.label())) order.add(blk);
+            }
+        } else {
+            order = B1CfgLayout.emissionOrder(cfg, chunk);
+        }
         int[] incoming = B1CfgLayout.incoming(cfg);
         // A chunk's tableswitch reaches each of its blocks.
         boolean dispatched = chunk != null && chunk.end() - chunk.first() > 1;
@@ -130,10 +174,25 @@ final class B1BytecodeEmit {
         boolean[] keptHandlers = keptBase >= 0 ? new boolean[ranges.handlers.length] : null;
         for (int k = 0; k < order.size(); k++) {
             B1Cfg.Block block = order.get(k);
-            if (keptHandlers != null && block.exceptional() >= 0 && B1Analysis.mayKeepAny(block.op(), fragments.plainThis))
+            ColdBranch cb = coldEntries.get(block.label());
+            if (cb != null) {
+                int next = k + 1 < order.size() ? order.get(k + 1).label() : -1;
+                Label start = labels[block.label()];
+                B1Cfg.Block stub = new B1Cfg.Block(block.label(), block.op(), cb.merge(), cb.leaveBlock());
+                ranges.enter(stub, start);
+                c.labelBinding(start);
+                int before = lines.emitted;
+                emitColdCall(cb);
+                ranges.extend(stub, before);
+                if (cb.merge() != next) go(cb.merge());
+                continue;
+            }
+            if (keptHandlers != null && block.exceptional() >= 0 && B1Analysis.mayKeepAny(block.op(), fragments.plainThis, arrayCvs))
                 keptHandlers[block.exceptional()] = true;
             int next = k + 1 < order.size() ? order.get(k + 1).label() : -1;
             fragment = fragments.blocks.contains(block.label());
+            currentBlock = block.label();
+            blockCall = topLevelCall(block.op());
             slots.enterBlock(block.label());
             Label start = labels[block.label()];
             ranges.enter(block, start);
@@ -176,6 +235,21 @@ final class B1BytecodeEmit {
         }
     }
 
+    void emitColdCall(ColdBranch cb) {
+        ClassDesc[] params = new ClassDesc[4 + cb.readCvs().length];
+        params[0] = CTX; params[1] = OBJ; params[2] = CALLABLE; params[3] = FRAME;
+        Arrays.fill(params, 4, params.length, CD_Object);
+        MethodTypeDesc sig = MethodTypeDesc.of(CD_void, params);
+        String name = fragments.coldHelper(sig, (code, ls) ->
+                new B1BytecodeEmit(cfg, code, ls, blobs, null, fragments, Mode.COLD, facts, cb).emit(fragments.cls, null));
+        JvmLocal jl = (JvmLocal) slots;
+        // The caller owns counted cold CVs until its own leave, including exceptional exits.
+        for (int id : cb.sharedCvs()) { jl.placeCv(id); c.pop(); }
+        c.aload(0).aload(1).aload(2).aload(frame);
+        for (int id : cb.readCvs()) c.aload(jl.cvs[id]);
+        c.invokestatic(fragments.cls, name, sig);
+    }
+
     /** Emits a block's operation; false when the operation ended the block itself (it left or dispatched). */
     private boolean block(B1Cfg.Block block) {
         diagnosticBoundary = false;
@@ -191,7 +265,7 @@ final class B1BytecodeEmit {
                 if (key == null) c.getstatic(CALLABLE,"OMITTED",CD_Object); else expr(key);
                 expr(value); c.loadConstant(delegate ? 1 : 0).loadConstant(block.normal())
                         .invokevirtual(GENERATOR,"pause",sig(CD_int,CTX,CD_Object,CD_Object,CD_boolean,CD_int));
-                boolean drain = B1Analysis.mayKeep(key, fragments.plainThis) || B1Analysis.mayKeep(value, fragments.plainThis);
+                boolean drain = B1Analysis.mayKeep(key, fragments.plainThis, arrayCvs) || B1Analysis.mayKeep(value, fragments.plainThis, arrayCvs);
                 if (!clean.slots().isEmpty() || drain) {
                     int status = c.allocateLocal(TypeKind.INT);
                     c.istore(status);
@@ -209,7 +283,7 @@ final class B1BytecodeEmit {
             case B1Cfg.ResolveCall(Target target, int calleeSlot) -> {
                 slots.storeTemp(calleeSlot, false, () -> resolve(target,ref(),ref()));
                 c.pop();
-                if (B1Analysis.mayKeep(target.receiver(), fragments.plainThis)) drainKept();
+                if (B1Analysis.mayKeep(target.receiver(), fragments.plainThis, arrayCvs)) drainKept();
             }
             case B1Cfg.SendCall(Argument arg, int index, int slot) -> send(arg,index,callee(slot));
             case B1Cfg.InvokeCall(Call call, int slot, int dest) -> {
@@ -241,7 +315,7 @@ final class B1BytecodeEmit {
                 });
                 c.pop();
                 cleanup(call.cleanup(),false);
-                if (call.target().kind() == Dispatch.DYNAMIC && B1Analysis.mayKeep(call.target().receiver(), fragments.plainThis)) drainKept();
+                if (call.target().kind() == Dispatch.DYNAMIC && B1Analysis.mayKeep(call.target().receiver(), fragments.plainThis, arrayCvs)) drainKept();
             }
             case B1Cfg.Pass _ -> {}
             case B1Cfg.Suspend(int continuation) -> {
@@ -265,17 +339,21 @@ final class B1BytecodeEmit {
                 return false;
             }
             case B1Cfg.TestBranch(Test test, int no) -> {
+                if (test.value() instanceof Literal(Boolean flag) && test.cleanup().slots().isEmpty()) {
+                    if (!flag) go(no);
+                    break;
+                }
                 line(test.at().line()); truth(test.value());
                 if (diagnosticBoundary || fragment) c.aload(0).invokevirtual(CTX,"finishDiagnostic",sig(CD_void));
                 cleanup(test.cleanup(),false);
-                if (B1Analysis.mayKeep(test.value(), fragments.plainThis)) drainKept();
+                if (pureLeafBody() || B1Analysis.mayKeep(test.value(), fragments.plainThis, arrayCvs)) drainKept();
                 c.ifeq(target(no));
             }
             case B1Cfg.StartEach(Each each) -> {
                 line(each.source().at().line());
                 slots.startEach(each);
                 cleanup(each.source().cleanup(),false);
-                if (B1Analysis.mayKeep(each.source().value(), fragments.plainThis)) drainKept();
+                if (pureLeafBody() || B1Analysis.mayKeep(each.source().value(), fragments.plainThis, arrayCvs)) drainKept();
             }
             case B1Cfg.NextEach(Each each, int end) -> slots.nextEach(each, end);
             case B1Cfg.DeclareFunction(int id, String name, IrSourceSpan at) -> {
@@ -302,7 +380,7 @@ final class B1BytecodeEmit {
                 action(action);
                 assignedOperand = null;
                 if (diagnosticBoundary || fragment) c.aload(0).invokevirtual(CTX,"finishDiagnostic",sig(CD_void));
-                if (B1Analysis.mayKeep(action, fragments.plainThis)) drainKept();
+                if (pureLeafBody() || B1Analysis.mayKeep(action, fragments.plainThis, arrayCvs)) drainKept();
             }
             case B1Cfg.Cleanup(ReleaseTemps temps, boolean unwind) -> cleanup(temps, unwind);
             case B1Cfg.Catch(String type, int id) -> {
@@ -350,8 +428,14 @@ final class B1BytecodeEmit {
     void initKept() {
         if (keptBase >= 0) c.aload(0).invokevirtual(CTX, "keptMark", sig(CD_int)).istore(keptBase);
     }
+    /** A pure leaf skips the per-operand drain around StoreTemp (the temporary does not retain), so a statement or
+     * branch drains every value its operation kept, not only residual ones; drainKept() decides per block. */
+    boolean pureLeafBody() { return slots instanceof Leaf leaf && leaf.pure; }
     void drainKept() {
-        if (keptBase >= 0) c.aload(0).iload(keptBase).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
+        if (keptBase >= 0 && (!(slots instanceof Leaf leaf && leaf.pure)
+                || currentBlock >= 0 && B1Analysis.mayKeepAny(cfg.blocks().get(currentBlock).op(), fragments.plainThis,
+                        B1Analysis.leafKnownArrays(cfg.blocks().get(currentBlock), facts, leaf.arrays))))
+            c.aload(0).iload(keptBase).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
     }
 
     // ================================================================ statements
@@ -361,8 +445,20 @@ final class B1BytecodeEmit {
             case Echo(Expr value) -> { c.aload(0); expr(value); c.invokevirtual(CTX,"echo",sig(CD_void,CD_Object)); }
             case Write(int id, Expr value) -> {
                 if (doubleSlots.containsKey(id)) { emitDouble(value); c.dstore(doubleSlots.get(id)); }
+                else if (longCvSlots.containsKey(id)) writeLongCv(id, value);
                 else if (longs.containsKey(id)) c.loadConstant((Long) ((Literal) value).value()).lstore(longs.get(id));
-                else slots.writeCv(id, () -> expr(value));
+                else if (slots instanceof JvmLocal jl && !(slots instanceof Leaf leaf && leaf.pure)
+                        && !jl.boxable.contains(id) && !scalarCvs.contains(id)
+                        && value instanceof StoreTemp(int t, Expr inner) && B1Analysis.owned(inner)
+                        && jl.counted.contains(t) && !facts.loadedTemps().contains(t)) {
+                    // Transfer owned temp directly into non-boxable CV: skips retain + releaseOwned + cycles.dropped.
+                    expr(value);
+                    slots.forgetTemp(t);
+                    c.aload(jl.cvs[id]).astore(jl.scratchOld);
+                    jl.setCv(id);
+                    c.aload(0).aload(jl.scratchOld).invokestatic(FRAME, "releaseOwned", sig(CD_void, CTX, CD_Object));
+                }
+                else slots.writeCv(id, value, () -> expr(value));
             }
             case Bind(int id, Expr source) -> slots.bindCv(id, () -> place(source));
             case WriteGlobal(Expr name, Expr value) -> {
@@ -400,6 +496,31 @@ final class B1BytecodeEmit {
                     unsetPlace(root); c.aload(0); expr(key);
                     c.invokestatic(REF,"unsetElementOf",sig(CD_void,REF,CTX,CD_Object));
                 }
+                else if (root instanceof Property(This _, String name) && f.owner() != null) {
+                    Integer ownSlot = fragments.ownSlot(name);
+                    if (ownSlot != null) {
+                        if (!fragment && longCvs.pure(key)) {
+                            Label slow = c.newLabel(), done = c.newLabel();
+                            int lk = c.allocateLocal(TypeKind.LONG);
+                            emitPureLong(key, slow); c.lstore(lk);
+                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).lload(lk)
+                                    .invokevirtual(OBJ, "unsetPropertyDimSlotLong", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_long))
+                                    .goto_(done).labelBinding(slow);
+                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
+                            expr(key);
+                            c.invokevirtual(OBJ, "unsetPropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object));
+                            c.labelBinding(done);
+                        } else {
+                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
+                            expr(key);
+                            c.invokevirtual(OBJ, "unsetPropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object));
+                        }
+                    } else {
+                        c.aload(1).aload(0).ldc(name).loadConstant(sym("->" + name));
+                        expr(key);
+                        c.invokevirtual(OBJ, "unsetPropertyDim", sig(CD_void, CTX, CD_String, CD_int, CD_Object));
+                    }
+                }
                 else { place(root); c.aload(0); expr(key); c.invokevirtual(REF,"unsetElement",sig(CD_void,CTX,CD_Object)); }
             }
             case WriteNamedProperty(Expr recv, Expr name, Expr value) -> {
@@ -430,6 +551,132 @@ final class B1BytecodeEmit {
             }
             case WriteDim dim -> {
                 List<Expr> keys = dim.keys();
+                if (slots instanceof JvmLocal jl && keys.size() == 1 && dim.root() instanceof Read(int id)) {
+                    Expr key = keys.getFirst();
+                    boolean append = key == null;
+                    if (!fragment && append && longCvs.pure(dim.value())) {
+                        Label slow = c.newLabel(), done = c.newLabel();
+                        int lv = c.allocateLocal(TypeKind.LONG);
+                        emitPureLong(dim.value(), slow); c.lstore(lv);
+                        c.aload(0).aload(jl.cvs[id]).lload(lv)
+                                .invokestatic(FRAME, "appendLongVal", sig(CD_Object, CTX, CD_Object, CD_long));
+                        jl.setCv(id);
+                        c.goto_(done).labelBinding(slow);
+                        expr(dim.value()); int v = ref(); c.astore(v);
+                        c.aload(0).aload(jl.cvs[id]).aconst_null().iconst_1().aload(v)
+                                .invokestatic(FRAME, "writeDim", sig(CD_Object, CTX, CD_Object, CD_Object, CD_boolean, CD_Object));
+                        jl.setCv(id);
+                        c.labelBinding(done);
+                        break;
+                    }
+                    if (!fragment && append && !doubleSlots.isEmpty() && floatNode(dim.value())) {
+                        int dv = c.allocateLocal(TypeKind.DOUBLE);
+                        emitDouble(dim.value()); c.dstore(dv);
+                        c.aload(0).aload(jl.cvs[id]).dload(dv)
+                                .invokestatic(FRAME, "appendDoubleVal", sig(CD_Object, CTX, CD_Object, CD_double));
+                        jl.setCv(id);
+                        break;
+                    }
+                    if (!fragment && !append && !dim.early(0) && longCvs.pure(key)) {
+                        if (longCvs.pure(dim.value())) {
+                            Label slow = c.newLabel(), done = c.newLabel();
+                            int lv = c.allocateLocal(TypeKind.LONG), kl = c.allocateLocal(TypeKind.LONG);
+                            emitPureLong(dim.value(), slow); c.lstore(lv);
+                            emitPureLong(key, slow); c.lstore(kl);
+                            c.aload(0).aload(jl.cvs[id]).lload(kl).lload(lv)
+                                    .invokestatic(FRAME, "writeDimLongVal", sig(CD_Object, CTX, CD_Object, CD_long, CD_long));
+                            jl.setCv(id);
+                            c.goto_(done).labelBinding(slow);
+                            expr(dim.value()); int v = ref(); c.astore(v);
+                            c.aload(0).aload(jl.cvs[id]); expr(key); c.iconst_0().aload(v)
+                                    .invokestatic(FRAME, "writeDim", sig(CD_Object, CTX, CD_Object, CD_Object, CD_boolean, CD_Object));
+                            jl.setCv(id);
+                            c.labelBinding(done);
+                            break;
+                        }
+                        if (!doubleSlots.isEmpty() && floatNode(dim.value())) {
+                            Label slow = c.newLabel(), done = c.newLabel();
+                            int dv = c.allocateLocal(TypeKind.DOUBLE), kl = c.allocateLocal(TypeKind.LONG);
+                            emitDouble(dim.value()); c.dstore(dv);
+                            emitPureLong(key, slow); c.lstore(kl);
+                            c.aload(0).aload(jl.cvs[id]).lload(kl).dload(dv)
+                                    .invokestatic(FRAME, "writeDimDoubleVal", sig(CD_Object, CTX, CD_Object, CD_long, CD_double));
+                            jl.setCv(id);
+                            c.goto_(done).labelBinding(slow);
+                            c.aload(0).aload(jl.cvs[id]); expr(key); c.iconst_0().dload(dv); boxDouble();
+                            c.invokestatic(FRAME, "writeDim", sig(CD_Object, CTX, CD_Object, CD_Object, CD_boolean, CD_Object));
+                            jl.setCv(id);
+                            c.labelBinding(done);
+                            break;
+                        }
+                        Label slow = c.newLabel(), done = c.newLabel();
+                        expr(dim.value()); int v = ref(); c.astore(v);
+                        int kl = c.allocateLocal(TypeKind.LONG);
+                        emitPureLong(key, slow); c.lstore(kl);
+                        c.aload(0).aload(jl.cvs[id]).lload(kl).aload(v)
+                                .invokestatic(FRAME, "writeDimLong", sig(CD_Object, CTX, CD_Object, CD_long, CD_Object));
+                        jl.setCv(id);
+                        c.goto_(done).labelBinding(slow);
+                        c.aload(0).aload(jl.cvs[id]); expr(key); c.iconst_0().aload(v)
+                                .invokestatic(FRAME, "writeDim", sig(CD_Object, CTX, CD_Object, CD_Object, CD_boolean, CD_Object));
+                        jl.setCv(id);
+                        c.labelBinding(done);
+                        break;
+                    }
+                    int k = -1;
+                    if (!append && dim.early(0)) { expr(key); k = ref(); c.astore(k); }
+                    expr(dim.value()); int v = ref(); c.astore(v);
+                    boolean evalKeyBeforeCv = !append && !dim.early(0) && !B1Analysis.pure(key);
+                    if (evalKeyBeforeCv) { expr(key); k = ref(); c.astore(k); }
+                    c.aload(0).aload(jl.cvs[id]);
+                    if (append) c.aconst_null();
+                    else if (dim.early(0) || evalKeyBeforeCv) c.aload(k);
+                    else expr(key);
+                    c.loadConstant(append ? 1 : 0).aload(v)
+                            .invokestatic(FRAME, "writeDim", sig(CD_Object, CTX, CD_Object, CD_Object, CD_boolean, CD_Object));
+                    jl.setCv(id);
+                    break;
+                }
+                if (keys.size() == 1 && dim.root() instanceof Property(This _, String name) && f.owner() != null) {
+                    Expr key = keys.getFirst();
+                    boolean append = key == null;
+                    int k = -1;
+                    if (!append && dim.early(0)) { expr(key); k = ref(); c.astore(k); }
+                    expr(dim.value()); int v = ref(); c.astore(v);
+                    boolean evalKeyBefore = !append && !dim.early(0) && !B1Analysis.pure(key);
+                    if (evalKeyBefore) { expr(key); k = ref(); c.astore(k); }
+                    Integer ownSlot = fragments.ownSlot(name);
+                    if (ownSlot != null) {
+                        if (!append && !dim.early(0) && !evalKeyBefore && !fragment && longCvs.pure(key)) {
+                            Label slow = c.newLabel(), done = c.newLabel();
+                            int lk = c.allocateLocal(TypeKind.LONG);
+                            emitPureLong(key, slow); c.lstore(lk);
+                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).lload(lk).aload(v)
+                                    .invokevirtual(OBJ, "writePropertyDimSlotLong", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_long, CD_Object))
+                                    .goto_(done).labelBinding(slow);
+                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
+                            expr(key);
+                            c.iconst_0().aload(v)
+                                    .invokevirtual(OBJ, "writePropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object, CD_boolean, CD_Object));
+                            c.labelBinding(done);
+                        } else {
+                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
+                            if (append) c.aconst_null();
+                            else if (dim.early(0) || evalKeyBefore) c.aload(k);
+                            else expr(key);
+                            c.loadConstant(append ? 1 : 0).aload(v)
+                                    .invokevirtual(OBJ, "writePropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object, CD_boolean, CD_Object));
+                        }
+                    } else {
+                        c.aload(1).aload(0).ldc(name).loadConstant(sym("->" + name));
+                        if (append) c.aconst_null();
+                        else if (dim.early(0) || evalKeyBefore) c.aload(k);
+                        else expr(key);
+                        c.loadConstant(append ? 1 : 0).aload(v)
+                                .invokevirtual(OBJ, "writePropertyDim", sig(CD_void, CTX, CD_String, CD_int, CD_Object, CD_boolean, CD_Object));
+                    }
+                    break;
+                }
                 int[] indices = new int[keys.size()];
                 for (int i = 0; i < keys.size(); i++) {
                     if (dim.early(i)) { expr(keys.get(i)); indices[i] = ref(); c.astore(indices[i]); }
@@ -449,13 +696,45 @@ final class B1BytecodeEmit {
             }
             case WriteProperty(Expr recv, String name, Expr value) -> {
                 expr(value); int val = ref(); c.astore(val);
-                expr(recv); c.checkcast(OBJ).aload(0).ldc(name).aload(val)
-                        .loadConstant(sym("->" + name)).swap()
-                        .invokevirtual(OBJ,"writeAt",sig(CD_void,CTX,CD_String,CD_int,CD_Object));
+                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
+                if (ownSlot != null) {
+                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).aload(val)
+                            .invokevirtual(OBJ, "writeThisSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object));
+                } else {
+                    expr(recv); c.checkcast(OBJ).aload(0).ldc(name).aload(val)
+                            .loadConstant(sym("->" + name)).swap()
+                            .invokevirtual(OBJ,"writeAt",sig(CD_void,CTX,CD_String,CD_int,CD_Object));
+                }
             }
             case Return(Expr value) -> {
+                if (slots instanceof JvmLocal jl && !(slots instanceof Leaf leaf && leaf.pure)
+                        && value instanceof StoreTemp(int t, Expr inner) && B1Analysis.owned(inner)
+                        && jl.counted.contains(t) && !facts.loadedTemps().contains(t)) {
+                    expr(value);
+                    slots.forgetTemp(t);
+                    c.astore(result);
+                    break;
+                }
+                if (slots instanceof JvmLocal jl && value instanceof Read(int id) && jl.returnMoves(id, jl.here, currentBlock)) {
+                    // Moved into the result. A caller that discards it makes php-src copy nothing, and the CV is
+                    // released in its order among the CVs, while the discard releases a result before them: the
+                    // leave releases it in the CV's place (B1Frame.MOVED); other bodies keep the CV when discarding.
+                    if (jl.movesInPlace(id)) {
+                        c.aload(jl.cvs[id]).astore(result).getstatic(FRAME, "MOVED", CD_Object).astore(jl.cvs[id]);
+                        break;
+                    }
+                    Label discarded = c.newLabel(), returned = c.newLabel();
+                    if (slots instanceof Leaf leaf) c.iload(leaf.flags).iconst_2().iand().ifne(discarded);
+                    else c.aload(frame).invokevirtual(FRAME, "discardsResult", sig(CD_boolean)).ifne(discarded);
+                    c.aload(jl.cvs[id]).astore(result).getstatic(FRAME, "UNDEF", CD_Object).astore(jl.cvs[id]).goto_(returned);
+                    c.labelBinding(discarded).aconst_null().astore(result);
+                    c.labelBinding(returned);
+                    break;
+                }
                 expr(value);
-                if (!B1Analysis.scalar(value)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+                boolean scalarRet = B1Analysis.scalar(value, scalarCvs)
+                        || (value instanceof CheckedReturn && B1Analysis.scalarType(f.returnType()));
+                if (!scalarRet) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
                 c.astore(result);
             }
             case Raise(Expr value) -> {
@@ -466,6 +745,17 @@ final class B1BytecodeEmit {
                 if (value instanceof Update update) {
                     assignedOperand = directOperand(update.value().left());
                     action(new Write(update.local(), update.value()));
+                    break;
+                }
+                if (!fragment && value instanceof Increment(int id, boolean up, _) && longCvSlots.containsKey(id)) {
+                    int slot = longCvSlots.get(id), cvObj = ((JvmLocal) slots).cvs[id];
+                    Label slow = c.newLabel(), done = c.newLabel();
+                    c.aload(cvObj).ifnonnull(slow);
+                    c.lload(slot).loadConstant(up ? Long.MAX_VALUE : Long.MIN_VALUE).lcmp().ifeq(slow);
+                    c.lload(slot).loadConstant(up ? 1L : -1L).ladd().lstore(slot).goto_(done);
+                    c.labelBinding(slow);
+                    ((JvmLocal) slots).incrementLongSlow(id, up, false); c.pop();
+                    c.labelBinding(done);
                     break;
                 }
                 if (value instanceof Silence silence) silence(silence.value(), true);
@@ -512,13 +802,17 @@ final class B1BytecodeEmit {
 
     // ================================================================ literals
 
-    void boxLong() { c.invokestatic(CD_Long,"valueOf",sig(CD_Long,CD_long)); }
+    void boxLong() { c.invokestatic(FRAME,"boxLong",sig(CD_Long,CD_long)); }
     void boxDouble() { c.invokestatic(CD_Double,"valueOf",sig(CD_Double,CD_double)); }
     void bool() { c.invokestatic(CD_Boolean,"valueOf",sig(CD_Boolean,CD_boolean)); }
 
     void literal(Object value) {
         if (value == null) c.aconst_null();
-        else if (value instanceof Long n) { c.loadConstant(n); boxLong(); }
+        else if (value instanceof Long n) {
+            if (n == 0L) c.getstatic(FRAME, "L0", CD_Object);
+            else if (n == 1L) c.getstatic(FRAME, "L1", CD_Object);
+            else { c.loadConstant(n); boxLong(); }
+        }
         else if (value instanceof Boolean b) c.getstatic(CD_Boolean,b ? "TRUE" : "FALSE",CD_Boolean);
         else if (value instanceof Double d) c.loadConstant(d).invokestatic(CD_Double,"valueOf",sig(CD_Double,CD_double));
         else if (value instanceof byte[] || value instanceof String text && text.getBytes(StandardCharsets.UTF_8).length > B1LiteralBlob.BYTE_THRESHOLD) blob(new Literal(value),CD_Object);
@@ -573,7 +867,26 @@ final class B1BytecodeEmit {
         } else if (place instanceof StaticProperty p) {
             c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX,"issetStaticProperty",sig(CD_boolean,CD_String,CD_String));
         } else if (place instanceof Dim(Expr base, Expr key, boolean quiet) && quiet) {
-            c.aload(0); expr(base); expr(key); c.invokevirtual(CTX,"issetDim",sig(CD_boolean,CD_Object,CD_Object));
+            if (!fragment && (longCvs.pure(key) || longCvs.exact(key))) {
+                int bLocal = ref();
+                expr(base); c.astore(bLocal);
+                if (longCvs.exact(key)) {
+                    c.aload(0).aload(bLocal); emitExactLong(key);
+                    c.invokevirtual(CTX, "issetDimLong", sig(CD_boolean, CD_Object, CD_long));
+                } else {
+                    Label slow = c.newLabel(), done = c.newLabel();
+                    int kl = c.allocateLocal(TypeKind.LONG);
+                    emitPureLong(key, slow); c.lstore(kl);
+                    c.aload(0).aload(bLocal).lload(kl).invokevirtual(CTX, "issetDimLong", sig(CD_boolean, CD_Object, CD_long))
+                            .goto_(done).labelBinding(slow);
+                    c.aload(0).aload(bLocal); expr(key); c.invokevirtual(CTX, "issetDim", sig(CD_boolean, CD_Object, CD_Object))
+                            .labelBinding(done);
+                }
+            } else if (key instanceof Literal(String s) && s.getBytes(StandardCharsets.UTF_8).length <= B1LiteralBlob.BYTE_THRESHOLD) {
+                c.aload(0); expr(base); literal(s); c.invokevirtual(CTX, "issetDimBytes", sig(CD_boolean, CD_Object, BYTES));
+            } else {
+                c.aload(0); expr(base); expr(key); c.invokevirtual(CTX,"issetDim",sig(CD_boolean,CD_Object,CD_Object));
+            }
         } else { expr(place); c.invokestatic(OBJECTS,"nonNull",sig(CD_boolean,CD_Object)); }
     }
 
@@ -610,15 +923,28 @@ final class B1BytecodeEmit {
                     return;
                 }
                 case Binary b when comparison(b.op()) -> {
-                    boolean identity = b.op() == Operator.IDENTICAL || b.op() == Operator.NOT_IDENTICAL;
-                    if (!identity) c.aload(0);
-                    if (b.deferredLeft()) { expr(b.right()); expr(b.left()); c.swap(); }
-                    else { expr(b.left()); expr(b.right()); }
-                    if (identity) {
-                        c.invokestatic(CTX,"identicalTest",sig(CD_boolean,CD_Object,CD_Object));
-                        if (b.op() == Operator.NOT_IDENTICAL) c.iconst_1().ixor();
-                    } else c.loadConstant(b.op().ordinal()).invokevirtual(CTX,"test",sig(CD_boolean,CD_Object,CD_Object,CD_int));
-                    cleanup(b.consumed(), false);
+                    if (emitLongCompare(b)) return;
+                    emitBoxedCompare(b);
+                    return;
+                }
+                case StoreTemp(int id, Call call) when B1Analysis.intrinsicCall(call)
+                        && lower(call.target().name()).equals("array_key_exists") -> {
+                    line(call.at().line());
+                    c.aload(0);
+                    expr(call.args().get(0).value());
+                    expr(call.args().get(1).value());
+                    c.invokestatic(BUILTINS, "arrayKeyExistsBool", sig(CD_boolean, CTX, CD_Object, CD_Object));
+                    cleanup(call.cleanup(), false);
+                    return;
+                }
+                case Call call when B1Analysis.intrinsicCall(call)
+                        && lower(call.target().name()).equals("array_key_exists") -> {
+                    line(call.at().line());
+                    c.aload(0);
+                    expr(call.args().get(0).value());
+                    expr(call.args().get(1).value());
+                    c.invokestatic(BUILTINS, "arrayKeyExistsBool", sig(CD_boolean, CTX, CD_Object, CD_Object));
+                    cleanup(call.cleanup(), false);
                     return;
                 }
                 case StoreTemp(int id, Call call) when B1Analysis.typeTest(call) != null -> {
@@ -654,9 +980,267 @@ final class B1BytecodeEmit {
         };
     }
 
+    private static Opcode cmpOpcode(Operator op) {
+        return switch (op) {
+            case LT -> Opcode.IFLT;
+            case LE -> Opcode.IFLE;
+            case GT -> Opcode.IFGT;
+            case GE -> Opcode.IFGE;
+            case EQ, IDENTICAL -> Opcode.IFEQ;
+            case NE, NOT_IDENTICAL -> Opcode.IFNE;
+            default -> throw new IllegalStateException("not a comparison: " + op);
+        };
+    }
+
+    private static boolean singletonLiteral(Expr e) {
+        return e instanceof Literal(Object v) && (v == null || v instanceof Boolean);
+    }
+    private void emitSingletonCompare(Expr other, Object singleton, boolean notIdentical, ReleaseTemps consumed) {
+        expr(other);
+        Label yes = c.newLabel(), done = c.newLabel();
+        if (singleton == null) {
+            if (notIdentical) c.ifnonnull(yes); else c.ifnull(yes);
+        } else {
+            c.getstatic(CD_Boolean, Boolean.TRUE.equals(singleton) ? "TRUE" : "FALSE", CD_Boolean);
+            if (notIdentical) c.if_acmpne(yes); else c.if_acmpeq(yes);
+        }
+        c.iconst_0().goto_(done).labelBinding(yes).iconst_1().labelBinding(done);
+        cleanup(consumed, false);
+    }
+    private void emitBoxedCompare(Binary b) {
+        boolean identity = b.op() == Operator.IDENTICAL || b.op() == Operator.NOT_IDENTICAL;
+        if (identity && !b.deferredLeft()) {
+            boolean neg = b.op() == Operator.NOT_IDENTICAL;
+            if (singletonLiteral(b.left())) { emitSingletonCompare(b.right(), ((Literal) b.left()).value(), neg, b.consumed()); return; }
+            if (singletonLiteral(b.right())) { emitSingletonCompare(b.left(), ((Literal) b.right()).value(), neg, b.consumed()); return; }
+        }
+        if (!identity) c.aload(0);
+        if (b.deferredLeft()) { expr(b.right()); expr(b.left()); c.swap(); }
+        else { expr(b.left()); expr(b.right()); }
+        if (identity) {
+            c.invokestatic(CTX, "identicalTest", sig(CD_boolean, CD_Object, CD_Object));
+            if (b.op() == Operator.NOT_IDENTICAL) c.iconst_1().ixor();
+        } else c.loadConstant(b.op().ordinal()).invokevirtual(CTX, "test", sig(CD_boolean, CD_Object, CD_Object, CD_int));
+        cleanup(b.consumed(), false);
+    }
+
+    private boolean emitLongCompare(Binary b) {
+        if (fragment) return false;
+        Expr left = b.left(), right = b.right();
+        boolean lp = longCvs.pure(left), rp = longCvs.pure(right);
+        boolean le = longCvs.exact(left), re = longCvs.exact(right);
+        if (!((lp || le) && (rp || re))) {
+            boolean identity = b.op() == Operator.IDENTICAL || b.op() == Operator.NOT_IDENTICAL;
+            if (!b.deferredLeft() && re && !lp && !le) {
+                if (identity) {
+                    expr(left); emitExactLong(right);
+                    c.invokestatic(CTX, "identicalObjLong", sig(CD_boolean, CD_Object, CD_long));
+                    if (b.op() == Operator.NOT_IDENTICAL) c.iconst_1().ixor();
+                } else {
+                    c.aload(0); expr(left); emitExactLong(right);
+                    c.loadConstant(b.op().ordinal()).invokevirtual(CTX, "testObjLong", sig(CD_boolean, CD_Object, CD_long, CD_int));
+                }
+                cleanup(b.consumed(), false);
+                return true;
+            }
+            if (!b.deferredLeft() && le && !rp && !re && identity && B1Analysis.pure(left)) {
+                expr(right); emitExactLong(left);
+                c.invokestatic(CTX, "identicalObjLong", sig(CD_boolean, CD_Object, CD_long));
+                if (b.op() == Operator.NOT_IDENTICAL) c.iconst_1().ixor();
+                cleanup(b.consumed(), false);
+                return true;
+            }
+            return false;
+        }
+        if (le && re) {
+            int la = c.allocateLocal(TypeKind.LONG), lb = c.allocateLocal(TypeKind.LONG);
+            Label yes = c.newLabel(), done = c.newLabel();
+            if (b.deferredLeft()) { emitExactLong(right); c.lstore(lb); emitExactLong(left); c.lstore(la); }
+            else { emitExactLong(left); c.lstore(la); emitExactLong(right); c.lstore(lb); }
+            c.lload(la).lload(lb).lcmp().branch(cmpOpcode(b.op()), yes);
+            c.iconst_0().goto_(done).labelBinding(yes).iconst_1().labelBinding(done);
+            cleanup(b.consumed(), false);
+            return true;
+        }
+        if (lp && rp) {
+            int la = c.allocateLocal(TypeKind.LONG), lb = c.allocateLocal(TypeKind.LONG);
+            Label slow = c.newLabel(), yes = c.newLabel(), done = c.newLabel();
+            emitPureLong(left, slow); c.lstore(la);
+            emitPureLong(right, slow); c.lstore(lb);
+            c.lload(la).lload(lb).lcmp().branch(cmpOpcode(b.op()), yes);
+            c.iconst_0().goto_(done).labelBinding(yes).iconst_1().goto_(done);
+            c.labelBinding(slow);
+            emitBoxedCompare(b);
+            c.labelBinding(done);
+            return true;
+        }
+        if (lp && re && !b.deferredLeft()) {
+            int la = c.allocateLocal(TypeKind.LONG), lb = c.allocateLocal(TypeKind.LONG);
+            Label slow = c.newLabel(), yes = c.newLabel(), done = c.newLabel();
+            emitPureLong(left, slow); c.lstore(la);
+            emitExactLong(right); c.lstore(lb);
+            c.lload(la).lload(lb).lcmp().branch(cmpOpcode(b.op()), yes);
+            c.iconst_0().goto_(done).labelBinding(yes).iconst_1().goto_(done);
+            c.labelBinding(slow);
+            emitBoxedCompare(b);
+            c.labelBinding(done);
+            return true;
+        }
+        if (le && rp && !b.deferredLeft()) {
+            int la = c.allocateLocal(TypeKind.LONG), lb = c.allocateLocal(TypeKind.LONG);
+            Label slow = c.newLabel(), yes = c.newLabel(), done = c.newLabel();
+            emitExactLong(left); c.lstore(la);
+            emitPureLong(right, slow); c.lstore(lb);
+            c.lload(la).lload(lb).lcmp().branch(cmpOpcode(b.op()), yes);
+            c.iconst_0().goto_(done).labelBinding(yes).iconst_1().goto_(done);
+            c.labelBinding(slow);
+            boolean identity = b.op() == Operator.IDENTICAL || b.op() == Operator.NOT_IDENTICAL;
+            if (!identity) c.aload(0);
+            c.lload(la); boxLong(); expr(right);
+            if (identity) {
+                c.invokestatic(CTX, "identicalTest", sig(CD_boolean, CD_Object, CD_Object));
+                if (b.op() == Operator.NOT_IDENTICAL) c.iconst_1().ixor();
+            } else c.loadConstant(b.op().ordinal()).invokevirtual(CTX, "test", sig(CD_boolean, CD_Object, CD_Object, CD_int));
+            cleanup(b.consumed(), false);
+            c.labelBinding(done);
+            return true;
+        }
+        return false;
+    }
+
+    boolean isExactParam(int id) { return id < f.params().size() && longCvSlots.containsKey(id); }
+    boolean isExactLong(int id) { return longCvs.exactCvs().contains(id); }
+
+    void writeLongCv(int id, Expr value) {
+        int slot = longCvSlots.get(id), cvObj = ((JvmLocal) slots).cvs[id];
+        if (!fragment && longCvs.exact(value)) {
+            emitExactLong(value);
+            c.lstore(slot);
+            if (!isExactLong(id)) c.aconst_null().astore(cvObj);
+            return;
+        }
+        if (!fragment && longCvs.pure(value)) {
+            Label slow = c.newLabel(), done = c.newLabel();
+            emitPureLong(value, slow);
+            c.lstore(slot).aconst_null().astore(cvObj).goto_(done);
+            c.labelBinding(slow);
+            expr(value);
+            Label notLong = c.newLabel();
+            c.dup().instanceOf(CD_Long).ifeq(notLong);
+            c.checkcast(CD_Long).invokevirtual(CD_Long, "longValue", sig(CD_long)).lstore(slot)
+                    .aconst_null().astore(cvObj).goto_(done);
+            c.labelBinding(notLong).astore(cvObj).labelBinding(done);
+            return;
+        }
+        Label notLong = c.newLabel(), done = c.newLabel();
+        expr(value);
+        c.dup().instanceOf(CD_Long).ifeq(notLong);
+        c.checkcast(CD_Long).invokevirtual(CD_Long, "longValue", sig(CD_long)).lstore(slot).aconst_null().astore(cvObj).goto_(done);
+        c.labelBinding(notLong).astore(cvObj).labelBinding(done);
+    }
+
+    void emitExactLong(Expr e) {
+        switch (e) {
+            case Literal(Long n) -> c.loadConstant(n.longValue());
+            case Read(int id) -> c.lload(longCvSlots.get(id));
+            case QuietRead(int id) -> c.lload(longCvSlots.get(id));
+            case StoreTemp(_, Expr value) -> emitExactLong(value);
+            case Cast(Expr value, boolean string) when !string -> {
+                c.aload(0); expr(value);
+                c.invokevirtual(CTX, "castLongPrimitive", sig(CD_long, CD_Object));
+            }
+            case Call call -> {
+                line(call.at().line());
+                c.aload(0); expr(call.args().getFirst().value());
+                c.invokestatic(BUILTINS, lower(call.target().name()) + "Long", sig(CD_long, CTX, CD_Object));
+                cleanup(call.cleanup(), false);
+            }
+            default -> throw new IllegalStateException("not an exact long expression: " + e);
+        }
+    }
+
+    /** Emits a side-effect-free long expression onto the JVM stack, or jumps to {@code slow} at entry stack depth. */
+    void emitPureLong(Expr e, Label slow) {
+        switch (e) {
+            case Literal(Long n) -> c.loadConstant(n.longValue());
+            case StoreTemp(_, Expr value) -> emitPureLong(value, slow);
+            case Read(int id) -> emitReadLongCv(id, slow);
+            case QuietRead(int id) -> emitReadLongCv(id, slow);
+            case Binary b -> {
+                int la = c.allocateLocal(TypeKind.LONG), lb = c.allocateLocal(TypeKind.LONG);
+                emitPureLong(b.left(), slow); c.lstore(la);
+                emitPureLong(b.right(), slow); c.lstore(lb);
+                switch (b.op()) {
+                    case ADD -> {
+                        int lr = c.allocateLocal(TypeKind.LONG);
+                        c.lload(la).lload(lb).ladd().lstore(lr);
+                        c.lload(la).lload(lr).lxor().lload(lb).lload(lr).lxor().land().lconst_0().lcmp().iflt(slow);
+                        c.lload(lr);
+                    }
+                    case SUB -> {
+                        int lr = c.allocateLocal(TypeKind.LONG);
+                        c.lload(la).lload(lb).lsub().lstore(lr);
+                        c.lload(la).lload(lb).lxor().lload(la).lload(lr).lxor().land().lconst_0().lcmp().iflt(slow);
+                        c.lload(lr);
+                    }
+                    case MUL -> {
+                        int lr = c.allocateLocal(TypeKind.LONG);
+                        c.lload(la).lload(lb).lmul().lstore(lr);
+                        c.lload(la).lload(lb).invokestatic(MATH, "multiplyHigh", sig(CD_long, CD_long, CD_long));
+                        c.lload(lr).bipush(63).lshr().lcmp().ifne(slow);
+                        c.lload(lr);
+                    }
+                    case MOD -> {
+                        if (b.right() instanceof Literal(Long d) && d != 0L && d != -1L) {
+                            c.lload(la).loadConstant(d.longValue()).lrem();
+                        } else {
+                            c.lload(lb).lconst_0().lcmp().ifeq(slow);
+                            c.lload(lb).loadConstant(-1L).lcmp().ifeq(slow);
+                            c.lload(la).lload(lb).lrem();
+                        }
+                    }
+                    case SL -> {
+                        if (b.right() instanceof Literal(Long sh) && sh >= 0L && sh < 64L) {
+                            c.lload(la).loadConstant((int) sh.longValue()).lshl();
+                        } else {
+                            c.lload(lb).loadConstant(~63L).land().lconst_0().lcmp().ifne(slow);
+                            c.lload(la).lload(lb).l2i().lshl();
+                        }
+                    }
+                    case SR -> {
+                        if (b.right() instanceof Literal(Long sh) && sh >= 0L && sh < 64L) {
+                            c.lload(la).loadConstant((int) sh.longValue()).lshr();
+                        } else {
+                            c.lload(lb).loadConstant(~63L).land().lconst_0().lcmp().ifne(slow);
+                            c.lload(la).lload(lb).l2i().lshr();
+                        }
+                    }
+                    case BW_AND -> c.lload(la).lload(lb).land();
+                    case BW_OR -> c.lload(la).lload(lb).lor();
+                    case BW_XOR -> c.lload(la).lload(lb).lxor();
+                    default -> throw new IllegalStateException("not a long op: " + b.op());
+                }
+            }
+            default -> throw new IllegalStateException("not a pure long expression: " + e);
+        }
+    }
+
+    private void emitReadLongCv(int id, Label slow) {
+        if (!isExactLong(id)) c.aload(((JvmLocal) slots).cvs[id]).ifnonnull(slow);
+        c.lload(longCvSlots.get(id));
+    }
+
+    boolean doubleOperand(Expr e) {
+        return doubles.operand(e) || (!fragment && longCvs.pure(e));
+    }
+    boolean doublesDirect(Binary b) {
+        return Doubles.arithmetic(b.op()) && doubleOperand(b.left()) && doubleOperand(b.right())
+                && (doubles.of(b.left()) || doubles.of(b.right()));
+    }
+
     /** A comparison of float operands (=== needs both to be floats; the others compare an int as a float). */
     boolean doubleComparison(Binary b) {
-        if (doubleSlots.isEmpty() || !doubles.operand(b.left()) || !doubles.operand(b.right())) return false;
+        if (doubleSlots.isEmpty() || !doubleOperand(b.left()) || !doubleOperand(b.right())) return false;
         return switch (b.op()) {
             case LT, LE, GT, GE, EQ, NE -> doubles.of(b.left()) || doubles.of(b.right());
             case IDENTICAL, NOT_IDENTICAL -> doubles.of(b.left()) && doubles.of(b.right());
@@ -670,20 +1254,34 @@ final class B1BytecodeEmit {
             case Read(int id) -> doubleSlots.containsKey(id);
             case Assign(int id, Expr value) -> doubleSlots.containsKey(id);
             case Update(int id, Binary value) -> doubleSlots.containsKey(id);
-            case Binary b -> doubles.direct(b);
+            case Binary b -> doublesDirect(b);
+            case Call call -> B1Analysis.intrinsicCall(call) && lower(call.target().name()).equals("sqrt")
+                    && doubleOperand(call.args().getFirst().value());
             case Yield _, Literal _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _,
                  Not _, Choose _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
-                 Forward _, Eval _, DynamicAllocate _, StoreTemp _, Allocate _, Call _, InstanceOf _, UpdatePlace _,
+                 Forward _, Eval _, DynamicAllocate _, StoreTemp _, Allocate _, InstanceOf _, UpdatePlace _,
                  ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
 
-    /** Pushes a float-typed expression (or an int literal) as a JVM double. */
+    /** Pushes a float-typed expression (or an int literal / pure long expression) as a JVM double. */
     void emitDouble(Expr e) {
         switch (e) {
             case Literal(Long n) -> c.loadConstant((double) n);
             case Literal(Double d) -> c.loadConstant(d);
-            case Read(int id) -> c.dload(doubleSlots.get(id));
+            case Read(int id) -> {
+                if (doubleSlots.containsKey(id)) c.dload(doubleSlots.get(id));
+                else if (isExactLong(id)) c.lload(longCvSlots.get(id)).l2d();
+                else {
+                    Label boxed = c.newLabel(), done = c.newLabel();
+                    int cvObj = ((JvmLocal) slots).cvs[id];
+                    c.aload(cvObj).ifnonnull(boxed);
+                    c.lload(longCvSlots.get(id)).l2d().goto_(done);
+                    c.labelBinding(boxed).aload(cvObj).checkcast(CD_Double)
+                            .invokevirtual(CD_Double, "doubleValue", sig(CD_double)).labelBinding(done);
+                }
+            }
+            case QuietRead(int id) -> emitDouble(new Read(id));
             case StoreTemp(int id, Expr value) -> emitDouble(value);
             case Assign(int id, Expr value) -> { emitDouble(value); c.dup2().dstore(doubleSlots.get(id)); }
             case Update(int id, Binary value) -> { emitDouble(value); c.dup2().dstore(doubleSlots.get(id)); }
@@ -691,7 +1289,12 @@ final class B1BytecodeEmit {
                 Label otherwise = c.newLabel(), done = c.newLabel();
                 truth(test); c.ifeq(otherwise); emitDouble(yes); c.goto_(done).labelBinding(otherwise); emitDouble(no); c.labelBinding(done);
             }
-            case Binary b when doubles.direct(b) -> {
+            case Call call when B1Analysis.intrinsicCall(call) && lower(call.target().name()).equals("sqrt") -> {
+                Expr arg = call.args().getFirst().value();
+                if (doubleOperand(arg)) { emitDouble(arg); c.invokestatic(MATH, "sqrt", sig(CD_double, CD_double)); }
+                else { call(call); c.checkcast(CD_Double).invokevirtual(CD_Double, "doubleValue", sig(CD_double)); }
+            }
+            case Binary b when doublesDirect(b) -> {
                 doubleOperands(b);
                 switch (b.op()) {
                     case null -> throw new IllegalStateException("Binary without an operator"); // javac then checks every operator
@@ -713,8 +1316,16 @@ final class B1BytecodeEmit {
                          BW_AND, BW_OR, BW_XOR -> throw new IllegalStateException("not float arithmetic: " + b.op());
                 }
             }
+            case Binary b when !fragment && longCvs.pure(b) -> {
+                Label slow = c.newLabel(), done = c.newLabel();
+                emitPureLong(b, slow); c.l2d().goto_(done);
+                c.labelBinding(slow);
+                binary(b);
+                c.checkcast(ClassDesc.of("java.lang.Number")).invokevirtual(ClassDesc.of("java.lang.Number"), "doubleValue", sig(CD_double));
+                c.labelBinding(done);
+            }
             case Binary b -> { binary(b); c.checkcast(CD_Double).invokevirtual(CD_Double,"doubleValue",sig(CD_double)); }
-            case Literal _, Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _,
+            case Literal _, Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, IsSet _,
                  Not _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _,
                  Eval _, DynamicAllocate _, Allocate _, Call _, InstanceOf _, UpdatePlace _, ByReference _, Convert _,
                  Constant _, Include _, GlobalVar _, Silence _, ListDim _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ ->
@@ -794,24 +1405,63 @@ final class B1BytecodeEmit {
             case ArrayValue a -> array(a,-1);
             case QuietRead(int id) -> slots.quietCv(id);
             case Dim(Expr base, Expr key, boolean quiet) -> {
-                c.aload(0); expr(base); expr(key);
-                c.loadConstant(quiet ? 1 : 0).invokevirtual(CTX,"dim",sig(CD_Object,CD_Object,CD_Object,CD_boolean));
+                if (!fragment && (longCvs.pure(key) || longCvs.exact(key))) {
+                    int bLocal = ref();
+                    expr(base); c.astore(bLocal);
+                    if (longCvs.exact(key)) {
+                        c.aload(0).aload(bLocal); emitExactLong(key);
+                        c.loadConstant(quiet ? 1 : 0).invokevirtual(CTX, "dimLong", sig(CD_Object, CD_Object, CD_long, CD_boolean));
+                    } else {
+                        Label slow = c.newLabel(), done = c.newLabel();
+                        int kl = c.allocateLocal(TypeKind.LONG);
+                        emitPureLong(key, slow); c.lstore(kl);
+                        c.aload(0).aload(bLocal).lload(kl).loadConstant(quiet ? 1 : 0)
+                                .invokevirtual(CTX, "dimLong", sig(CD_Object, CD_Object, CD_long, CD_boolean))
+                                .goto_(done).labelBinding(slow);
+                        c.aload(0).aload(bLocal); expr(key);
+                        c.loadConstant(quiet ? 1 : 0).invokevirtual(CTX, "dim", sig(CD_Object, CD_Object, CD_Object, CD_boolean))
+                                .labelBinding(done);
+                    }
+                } else if (key instanceof Literal(String s) && s.getBytes(StandardCharsets.UTF_8).length <= B1LiteralBlob.BYTE_THRESHOLD) {
+                    c.aload(0); expr(base); literal(s);
+                    c.loadConstant(quiet ? 1 : 0).invokevirtual(CTX, "dimBytes", sig(CD_Object, CD_Object, BYTES, CD_boolean));
+                } else {
+                    c.aload(0); expr(base); expr(key);
+                    c.loadConstant(quiet ? 1 : 0).invokevirtual(CTX,"dim",sig(CD_Object,CD_Object,CD_Object,CD_boolean));
+                }
             }
             case Update(int id, Binary value) -> {
-                Expr previous = assignedOperand;
-                assignedOperand = directOperand(value.left());
-                slots.updateCv(id, () -> expr(value));
-                assignedOperand = previous;
-                if (diagnosticBoundary) c.aload(0).invokevirtual(CTX,"finishDiagnostic",sig(CD_void));
+                if (longCvSlots.containsKey(id)) {
+                    writeLongCv(id, value);
+                    slots.readCv(id);
+                } else {
+                    Expr previous = assignedOperand;
+                    assignedOperand = directOperand(value.left());
+                    slots.updateCv(id, () -> expr(value));
+                    assignedOperand = previous;
+                    if (diagnosticBoundary) c.aload(0).invokevirtual(CTX,"finishDiagnostic",sig(CD_void));
+                }
             }
             case Increment(int id, boolean up, boolean prefix) -> slots.incrementCv(id, up, prefix);
             case Cast(Expr value, boolean string) -> {
                 c.aload(0); expr(value); c.invokevirtual(CTX,string ? "string" : "castLong",sig(string ? CD_String : CD_Object,CD_Object));
             }
             case IncrementPlace(Property(Expr recv, String name), boolean up, boolean prefix) -> {
-                expr(recv); c.checkcast(OBJ).aload(0).ldc(name).loadConstant(sym("->" + name))
-                        .loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
-                        .invokevirtual(OBJ,"incrementAt",sig(CD_Object,CTX,CD_String,CD_int,CD_boolean,CD_boolean));
+                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
+                if (ownSlot != null) {
+                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue())
+                            .loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
+                            .invokevirtual(OBJ, "incrementThisSlot", sig(CD_Object, CTX, CD_String, CD_String, CD_int, CD_boolean, CD_boolean));
+                } else {
+                    expr(recv); c.checkcast(OBJ).aload(0).ldc(name).loadConstant(sym("->" + name))
+                            .loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
+                            .invokevirtual(OBJ,"incrementAt",sig(CD_Object,CTX,CD_String,CD_int,CD_boolean,CD_boolean));
+                }
+            }
+            case IncrementPlace(Dim(Expr base, Expr key, _), boolean up, boolean prefix) -> {
+                place(base); c.aload(0); expr(key);
+                c.loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
+                        .invokevirtual(REF,"incrementElement",sig(CD_Object,CTX,CD_Object,CD_boolean,CD_boolean));
             }
             case IncrementPlace(GlobalVar(Expr name, boolean quiet), boolean up, boolean prefix) -> {
                 c.aload(0); expr(name); c.invokevirtual(CTX,"globalPlaceRW",sig(REF,CD_Object));
@@ -823,7 +1473,31 @@ final class B1BytecodeEmit {
                         .invokevirtual(REF,"increment",sig(CD_Object,CTX,CD_boolean,CD_boolean));
             }
             case CheckedReturn(Expr value, boolean missing) -> {
-                frameCtx(); c.ldc(f.returnType());
+                String rt = f.returnType();
+                if (slots instanceof JvmLocal && B1Analysis.simpleReturnType(rt)) {
+                    if ("void".equals(rt) && missing) { c.aconst_null(); break; }
+                    if (!missing && (B1Analysis.simpleType(rt) || "null".equals(rt))) {
+                        expr(value);
+                        Label ok = c.newLabel();
+                        if ("null".equals(rt)) c.dup().ifnull(ok);
+                        else c.dup().instanceOf(simpleTypeDesc(rt)).ifne(ok);
+                        int val = ref();
+                        c.astore(val);
+                        if (slots instanceof Leaf) c.aload(0).invokevirtual(CTX, "ensureFrame", sig(FRAME));
+                        else c.aload(frame);
+                        c.aload(0).ldc(rt).aload(val).iconst_0()
+                                .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_String, CD_Object, CD_boolean));
+                        c.labelBinding(ok);
+                        break;
+                    }
+                    if (slots instanceof Leaf) {
+                        c.aload(0).invokevirtual(CTX, "ensureFrame", sig(FRAME)).aload(0).ldc(rt);
+                        if (missing) c.aconst_null(); else expr(value);
+                        c.loadConstant(missing ? 1 : 0).invokevirtual(FRAME,"checkReturn",sig(CD_Object,CTX,CD_String,CD_Object,CD_boolean));
+                        break;
+                    }
+                }
+                frameCtx(); c.ldc(rt);
                 if (missing) c.aconst_null(); else expr(value);
                 c.loadConstant(missing ? 1 : 0).invokevirtual(FRAME,"checkReturn",sig(CD_Object,CTX,CD_String,CD_Object,CD_boolean));
             }
@@ -883,11 +1557,16 @@ final class B1BytecodeEmit {
                         .invokevirtual(CTX,"include",sig(CD_Object,CD_Object,CD_int,CD_int,OBJ));
             }
             case Assign(int id, Expr value) -> {
-                Expr previous = assignedOperand;
-                assignedOperand = directOperand(value);
-                slots.assignCv(id, () -> expr(value));
-                assignedOperand = previous;
-                if (diagnosticBoundary) c.aload(0).invokevirtual(CTX,"finishDiagnostic",sig(CD_void));
+                if (longCvSlots.containsKey(id)) {
+                    writeLongCv(id, value);
+                    slots.readCv(id);
+                } else {
+                    Expr previous = assignedOperand;
+                    assignedOperand = directOperand(value);
+                    slots.assignCv(id, () -> expr(value));
+                    assignedOperand = previous;
+                    if (diagnosticBoundary) c.aload(0).invokevirtual(CTX,"finishDiagnostic",sig(CD_void));
+                }
             }
             case InstanceOf(Expr value, String type, Expr dynamicClass) -> {
                 c.aload(0); expr(value);
@@ -923,16 +1602,29 @@ final class B1BytecodeEmit {
             }
             case StaticProperty p -> { place(p); c.aload(0).invokevirtual(REF,"readProperty",sig(CD_Object,CTX)); }
             case QuietProperty(Expr recv, String name) -> {
-                expr(recv); c.aload(0).ldc(name).loadConstant(sym("->" + name))
-                        .invokestatic(CTX,"quietProperty",sig(CD_Object,CD_Object,CTX,CD_String,CD_int));
+                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
+                if (ownSlot != null) {
+                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue())
+                            .invokevirtual(OBJ, "quietThisSlot", sig(CD_Object, CTX, CD_String, CD_String, CD_int));
+                } else {
+                    expr(recv); c.aload(0).ldc(name).loadConstant(sym("->" + name))
+                            .invokestatic(CTX,"quietProperty",sig(CD_Object,CD_Object,CTX,CD_String,CD_int));
+                }
             }
             case Property(Expr recv, String name) -> {
-                expr(recv); c.aload(0).ldc(name).loadConstant(sym("->" + name))
-                        .invokestatic(CTX,"readProperty",sig(CD_Object,CD_Object,CTX,CD_String,CD_int));
+                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
+                if (ownSlot != null) {
+                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue())
+                            .invokevirtual(OBJ, "readThisSlot", sig(CD_Object, CTX, CD_String, CD_String, CD_int));
+                } else {
+                    expr(recv); c.aload(0).ldc(name).loadConstant(sym("->" + name))
+                            .invokestatic(CTX,"readProperty",sig(CD_Object,CD_Object,CTX,CD_String,CD_int));
+                }
             }
             case Binary binary -> binary(binary);
             case StoreTemp(int id, Expr value) -> {
-                int mark = B1Analysis.mayKeep(value, fragments.plainThis) ? c.allocateLocal(TypeKind.INT) : -1;
+                int mark = !(slots instanceof Leaf leaf && leaf.pure) && B1Analysis.mayKeep(value, fragments.plainThis, arrayCvs)
+                        ? c.allocateLocal(TypeKind.INT) : -1;
                 if (mark >= 0) c.aload(0).invokevirtual(CTX, "keptMark", sig(CD_int)).istore(mark);
                 if (value instanceof ArrayValue array && !B1LiteralBlob.useBlob(array)) {
                     array(array,id);
@@ -945,7 +1637,13 @@ final class B1BytecodeEmit {
             }
             case Allocate(String name, IrSourceSpan at) -> {
                 line(at.line());
-                c.aload(0).ldc(lower(name)).ldc(name).invokevirtual(CTX,"allocate",sig(OBJ,CD_String,CD_String));
+                String folded = lower(name);
+                if (!folded.equals("self") && !folded.equals("parent") && !folded.equals("static") && !folded.contains("@anonymous")) {
+                    c.aload(0).ldc(folded).ldc(name).loadConstant(sym(folded))
+                            .invokevirtual(CTX,"allocateAt",sig(OBJ,CD_String,CD_String,CD_int));
+                } else {
+                    c.aload(0).ldc(folded).ldc(name).invokevirtual(CTX,"allocate",sig(OBJ,CD_String,CD_String));
+                }
             }
             case Call call -> call(call);
         }
@@ -966,6 +1664,63 @@ final class B1BytecodeEmit {
             if (op == Operator.COALESCE) c.ifnonnull(done);
             else c.invokestatic(CTX,"truth",sig(CD_boolean,CD_Object)).ifne(done);
             c.pop(); expr(binary.right()); c.labelBinding(done);
+            return;
+        }
+        if (!fragment && op == Operator.CONCAT && !binary.deferredLeft()
+                && (binary.right() instanceof Literal || binary.right() instanceof Read(int id)
+                    && !facts.boxable().contains(id) && facts.defined() != null && currentBlock >= 0
+                    && facts.defined()[currentBlock].get(id))) {
+            Expr leftInner = binary.left();
+            int skippedTemp = -1;
+            if (leftInner instanceof StoreTemp t && !facts.loadedTemps().contains(t.id()) && !facts.counted().contains(t.id())) {
+                skippedTemp = t.id();
+                leftInner = t.value();
+            }
+            if (leftInner instanceof Binary inner && inner.op() == Operator.CONCAT
+                    && !inner.deferredLeft() && inner.consumed().slots().isEmpty()
+                    && (skippedTemp < 0 || !facts.counted().contains(skippedTemp))) {
+                c.aload(0);
+                expr(inner.left());
+                expr(inner.right());
+                expr(binary.right());
+                c.invokevirtual(CTX, "concat3", sig(CD_Object, CD_Object, CD_Object, CD_Object));
+                cleanup(binary.consumed(), false);
+                return;
+            }
+        }
+        if (!fragment && op == Operator.CONCAT && !binary.deferredLeft() && longCvs.pure(binary.right())) {
+            int l = ref(), r = c.allocateLocal(TypeKind.LONG);
+            Label slow = c.newLabel(), done = c.newLabel();
+            expr(binary.left()); c.astore(l);
+            emitPureLong(binary.right(), slow); c.lstore(r);
+            c.aload(0).aload(l).lload(r).invokevirtual(CTX, "concatObjLong", sig(CD_Object, CD_Object, CD_long))
+                    .goto_(done).labelBinding(slow);
+            c.aload(0).aload(l); expr(binary.right()); runtimeOperator("concat");
+            c.labelBinding(done);
+            cleanup(binary.consumed(), false);
+            return;
+        }
+        if (!fragment && longCvs.pure(binary)) {
+            Label slow = c.newLabel(), done = c.newLabel();
+            emitPureLong(binary, slow); boxLong(); c.goto_(done);
+            c.labelBinding(slow);
+            c.aload(0);
+            if (binary.deferredLeft()) { expr(binary.right()); expr(binary.left()); c.swap(); }
+            else { expr(binary.left()); expr(binary.right()); }
+            switch (op) {
+                case ADD -> runtimeOperator("add");
+                case MOD -> runtimeOperator("mod");
+                case MUL -> runtimeOperator("multiply");
+                case SUB -> runtimeOperator("subtract");
+                case SL -> runtimeOperator("shiftLeft");
+                case SR -> runtimeOperator("shiftRight");
+                case BW_AND -> runtimeOperator("bitAnd");
+                case BW_OR -> runtimeOperator("bitOr");
+                case BW_XOR -> runtimeOperator("bitXor");
+                default -> throw new IllegalStateException("not a long op: " + op);
+            }
+            c.labelBinding(done);
+            cleanup(binary.consumed(), false);
             return;
         }
         c.aload(0);
@@ -1150,19 +1905,64 @@ final class B1BytecodeEmit {
         return t.receiver() instanceof Literal(Object cls) && "fiber".equalsIgnoreCase((String)cls);
     }
 
+    /** Top-level Call of an Execute block (whose result goes directly to Write/Return/Evaluate with no trailing ops). */
+    private static Call topLevelCall(B1Cfg.Op op) {
+        if (!(op instanceof B1Cfg.Execute(_, Action a))) return null;
+        Expr e = switch (a) {
+            case Write(_, Expr v) -> v;
+            case Evaluate(Expr v) -> v;
+            case Return(Expr v) -> v;
+            default -> null;
+        };
+        while (e instanceof StoreTemp(_, Expr inner)) e = inner;
+        return e instanceof Call call ? call : null;
+    }
+
+    /** True when CV id is not read in call's arguments after index i. */
+    private static boolean unusedInLaterArgs(Call call, int afterIndex, int id) {
+        List<Argument> args = call.args();
+        for (int j = afterIndex + 1; j < args.size(); j++) {
+            boolean[] found = {false};
+            B1Analysis.walk(args.get(j).value(), new B1Analysis.Visitor() {
+                @Override public boolean expr(Expr e) {
+                    if (e instanceof Read(int r1) && r1 == id || e instanceof QuietRead(int r2) && r2 == id
+                            || e instanceof Increment(int r3, _, _) && r3 == id || e instanceof Update(int r4, _) && r4 == id) {
+                        found[0] = true;
+                        return false;
+                    }
+                    return true;
+                }
+                @Override public boolean capture(Capture cap) {
+                    if (cap.outer() == id) { found[0] = true; return false; }
+                    return true;
+                }
+            });
+            if (found[0]) return false;
+        }
+        return true;
+    }
+
     /** Sends argument i: a by-reference-capable variable (the callee decides), or a value, into its slot. */
     void send(Argument arg, int i, int callee) {
-        int mark = B1Analysis.mayKeepSend(arg, fragments.plainThis) ? c.allocateLocal(TypeKind.INT) : -1;
+        send(arg, i, callee, false);
+    }
+    void send(Argument arg, int i, int callee, boolean deadMove) {
+        int mark = B1Analysis.mayKeepSend(arg, fragments.plainThis, arrayCvs) ? c.allocateLocal(TypeKind.INT) : -1;
         if (mark >= 0) c.aload(0).invokevirtual(CTX, "keptMark", sig(CD_int)).istore(mark);
         boolean stored = arg.value() instanceof StoreTemp || arg.value() instanceof LoadTemp t && t.id() == arg.slot();
-        Runnable value = arg.bindVariable() ? () -> slots.sendVariable(arg.value(), i, callee) : () -> {
-            frameCtx(); c.aload(callee).loadConstant(i);
-            expr(arg.value());
-            c.loadConstant(stored ? 1 : 0)
-                    .invokevirtual(FRAME,"sendValue",sig(CD_Object,CTX,CALLABLE,CD_int,CD_Object,CD_boolean));
-        };
-        if (stored) value.run(); else slots.storeTemp(arg.slot(), false, value);
-        c.pop();
+        if (arg.bindVariable() && !stored && slots instanceof JvmLocal jl) {
+            jl.sendAndStoreVariable(arg.slot(), arg.value(), i, callee, deadMove);
+        } else {
+            Runnable value = arg.bindVariable() ? () -> slots.sendVariable(arg.value(), i, callee) : () -> {
+                frameCtx(); c.aload(callee).loadConstant(i);
+                expr(arg.value());
+                c.loadConstant(stored ? 1 : 0)
+                        .invokevirtual(FRAME, slots instanceof JvmLocal ? "checkSendValue" : "sendValue",
+                                sig(CD_Object,CTX,CALLABLE,CD_int,CD_Object,CD_boolean));
+            };
+            if (stored) value.run(); else slots.storeTemp(arg.slot(), false, value);
+            c.pop();
+        }
         if (mark >= 0) c.aload(0).iload(mark).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
     }
 
@@ -1231,6 +2031,61 @@ final class B1BytecodeEmit {
         int[] spec = B1Analysis.INTRINSICS.get(name);
         List<Argument> args = call.args();
         line(call.at().line());
+        if (name.equals("next") && args.getFirst().value() instanceof Dim(Expr base, Expr key, _)) {
+            if (base instanceof Property(This _, String prop) && f.owner() != null) {
+                Integer ownSlot = fragments.ownSlot(prop);
+                if (ownSlot != null) {
+                    if (!fragment && longCvs.pure(key)) {
+                        Label slow = c.newLabel(), done = c.newLabel();
+                        int lk = c.allocateLocal(TypeKind.LONG);
+                        emitPureLong(key, slow); c.lstore(lk);
+                        c.aload(0).aload(1).ldc(prop).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).lload(lk)
+                                .invokestatic(BUILTINS, "nextPropertyDimSlotLong", sig(CD_Object, CTX, OBJ, CD_String, CD_String, CD_int, CD_long))
+                                .goto_(done).labelBinding(slow);
+                        c.aload(0).aload(1).ldc(prop).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
+                        expr(key);
+                        c.invokestatic(BUILTINS, "nextPropertyDimSlot", sig(CD_Object, CTX, OBJ, CD_String, CD_String, CD_int, CD_Object));
+                        c.labelBinding(done);
+                        return true;
+                    }
+                    c.aload(0).aload(1).ldc(prop).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
+                    expr(key);
+                    c.invokestatic(BUILTINS, "nextPropertyDimSlot", sig(CD_Object, CTX, OBJ, CD_String, CD_String, CD_int, CD_Object));
+                    return true;
+                }
+                c.aload(0).aload(1).ldc(prop).loadConstant(sym("->" + prop));
+                expr(key);
+                c.invokestatic(BUILTINS, "nextPropertyDim", sig(CD_Object, CTX, OBJ, CD_String, CD_int, CD_Object));
+                return true;
+            }
+            c.aload(0);
+            place(base);
+            expr(key);
+            c.invokestatic(BUILTINS, "nextDim", sig(CD_Object, CTX, REF, CD_Object));
+            return true;
+        }
+        if (slots instanceof JvmLocal jl && name.equals("array_unshift") && args.getFirst().value() instanceof Read(int id)) {
+            int val = ref(), selfFlag = c.allocateLocal(TypeKind.INT);
+            Label notSelf = c.newLabel(), doneSelf = c.newLabel();
+            expr(args.get(1).value());
+            c.astore(val);
+            c.aload(jl.cvs[id]).aload(val).if_acmpne(notSelf).iconst_1().istore(selfFlag).goto_(doneSelf)
+                    .labelBinding(notSelf).iconst_0().istore(selfFlag).labelBinding(doneSelf);
+            c.aload(0).aload(jl.cvs[id]).aload(val)
+                    .invokestatic(BUILTINS, "unshiftPrepare", sig(CD_Object, CTX, CD_Object, CD_Object));
+            jl.setCv(id);
+            c.aload(0).aload(jl.cvs[id]).aload(val).iload(selfFlag)
+                    .invokestatic(BUILTINS, "unshiftFinish", sig(CD_Object, CTX, CD_Object, CD_Object, CD_boolean));
+            return true;
+        }
+        if (slots instanceof JvmLocal jl && name.equals("array_pop") && args.getFirst().value() instanceof Read(int id)) {
+            c.aload(0).aload(jl.cvs[id])
+                    .invokestatic(BUILTINS, "popPrepare", sig(CD_Object, CTX, CD_Object));
+            jl.setCv(id);
+            c.aload(0).aload(jl.cvs[id])
+                    .invokestatic(BUILTINS, "popFinish", sig(CD_Object, CTX, CD_Object));
+            return true;
+        }
         c.aload(0);
         for (int i = 0; i < args.size(); i++) {
             Expr value = args.get(i).value();
@@ -1257,7 +2112,14 @@ final class B1BytecodeEmit {
         if (fragment && sent.length > 2) {
             range(CALLABLE,callee,0,sent.length,1,(body,i,target) -> body.send(call.args().get(i),i,target));
         } else {
-            for (int i = 0; i < sent.length; i++) send(call.args().get(i),i,callee);
+            boolean topCall = call == blockCall && liveOut != null && currentBlock >= 0 && slots instanceof JvmLocal;
+            for (int i = 0; i < sent.length; i++) {
+                Argument arg = call.args().get(i);
+                boolean deadMove = topCall && arg.bindVariable() && arg.value() instanceof Read(int id)
+                        && (id >= f.params().size() || f.params().get(id).variadic())
+                        && !liveOut[currentBlock].get(id) && unusedInLaterArgs(call, i, id);
+                send(arg, i, callee, deadMove);
+            }
         }
         invoke(call,callee,receiver,dynamic);
     }
@@ -1290,7 +2152,9 @@ final class B1BytecodeEmit {
         c.aload(callee).aload(0).aload(receiver);
         if (sent.length <= 3) for (int slot : sent) slots.loadTemp(slot);
         else slots.arguments(sent);
-        slots.moveArguments(callee, sent, B1Analysis.framelessCall(call));
+        slots.moveArguments(callee, sent, B1Analysis.framelessCall(call),
+                B1Analysis.ownedCall(call.args(), fragments.plainThis, arrayCvs,
+                        facts.defined() != null && currentBlock >= 0 ? facts.defined()[currentBlock] : null));
         if (sent.length <= 3) {
             boolean frameless = t.kind() == Dispatch.FUNCTION && sent.length > 0 && sent.length < 3 && t.name().equalsIgnoreCase("implode");
             c.invokevirtual(CALLABLE,(frameless ? "invokeFrameless" : "invoke") + sent.length,fixed(sent.length));
@@ -1332,6 +2196,7 @@ final class B1BytecodeEmit {
         abstract void quietCv(int id);
         /** Writes the value pushed by value into CV id (a statement). */
         abstract void writeCv(int id, Runnable value);
+        void writeCv(int id, Expr expr, Runnable value) { writeCv(id, value); }
         /** $id = value as an expression: pushes the assigned value. */
         abstract void assignCv(int id, Runnable value);
         /** $id op= value as an expression (value is the computed Binary): pushes the new value. */
@@ -1380,8 +2245,9 @@ final class B1BytecodeEmit {
         /** Pushes the arguments of a call with more than three as an array. */
         abstract void arguments(int[] sent);
         /** After the arguments are pushed: the callee may take them over (a generated one, or a builtin unless php-src
-         * compiles the call frameless, B1Analysis.framelessCall). */
-        abstract void moveArguments(int callee, int[] sent, boolean frameless);
+         * compiles the call frameless, B1Analysis.framelessCall). owned: a sent value may be held by its send
+         * temporary alone (B1Analysis.ownedCall), so a pure leaf takes them over too. */
+        abstract void moveArguments(int callee, int[] sent, boolean frameless, boolean owned);
         /** Before a constructor call: the leading operands of constructed's protocol (the receiver follows). */
         abstract void constructing(int receiverTemp);
         /** After a constructor call (the receiver and the call's result or null are on the stack). */
@@ -1439,8 +2305,13 @@ final class B1BytecodeEmit {
         @Override void bind() {
             line(f.at().line());
             frameCtx();
-            c.aload(2).aload(3).aload(4).aload(5).invokevirtual(FRAME,"bindArguments",
-                    sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object));
+            if (fiberThreeArgs) {
+                c.aload(2).aload(3).aload(4).aload(5).aload(6).invokevirtual(FRAME,"bindArguments",
+                        sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object,CD_Object));
+            } else {
+                c.aload(2).aload(3).aload(4).aload(5).invokevirtual(FRAME,"bindArguments",
+                        sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object));
+            }
             int required = f.requiredParams();
             // A fragment's helpers are frame bodies too.
             if (fragment) range(CALLABLE,2,0,f.params().size(),1,(body,i,ignored) -> body.frameSlots().parameter(i,required));
@@ -1588,7 +2459,7 @@ final class B1BytecodeEmit {
             c.aload(frame); indices(sent);
             c.invokevirtual(FRAME,"arguments",sig(ARGS,INTS));
         }
-        @Override void moveArguments(int callee, int[] sent, boolean frameless) {
+        @Override void moveArguments(int callee, int[] sent, boolean frameless, boolean owned) {
             // A generated callee takes the registered sends at its entry (B1Frame.bound); a builtin takes them now.
             if (frameless || sent.length == 0) return;
             frameCtx(); c.aload(callee).loadConstant(sent.length).invokevirtual(FRAME,"handOver",sig(CD_void,CTX,CALLABLE,CD_int));
@@ -1603,24 +2474,28 @@ final class B1BytecodeEmit {
      * frame still exists (B1RequestContext.enterFast) for the line, traces and argument mirrors; the CVs are
      * released in order when it leaves. A plain CV assigned on every path to a read is read straight from its
      * local, and the float CVs live in JVM doubles. */
-    sealed class JvmLocal extends SlotStrategy permits Leaf {
+    sealed class JvmLocal extends SlotStrategy permits Leaf, Cold {
         final int[] cvs, temps;
         final int scratchValue, scratchOld;
         /** Foreach over an array: each iterator temporary's position. */
         final Map<Integer,Integer> positions = new HashMap<>();
-        final Set<Integer> counted, boxable;
+        final Set<Integer> counted, usedTemps, boxable;
         final BitSet[] defined;
         /** The CVs definitely assigned at the start of the current block. */
         BitSet here = new BitSet();
 
         JvmLocal(Facts facts) {
             counted = facts.counted();
-            boxable = facts.boxable();
+            usedTemps = facts.usedTemps();
+            Set<Integer> shared = new java.util.HashSet<>(facts.boxable());
+            for (ColdBranch cb : coldEntries.values()) for (int id : cb.sharedCvs()) shared.add(id);
+            if (coldSelf != null) for (int id : coldSelf.sharedCvs()) shared.add(id);
+            boxable = Set.copyOf(shared);
             defined = facts.defined();
             cvs = new int[f.locals().size()];
             temps = new int[cfg.tempCount()];
             for (int i = 0; i < cvs.length; i++) cvs[i] = ref();
-            for (int i = 0; i < temps.length; i++) temps[i] = ref();
+            for (int i = 0; i < temps.length; i++) temps[i] = usedTemps.contains(i) ? ref() : -1;
             scratchValue = ref();
             scratchOld = ref();
             for (B1Cfg.Block block : cfg.blocks()) if (block.op() instanceof B1Cfg.StartEach(Each each))
@@ -1630,15 +2505,10 @@ final class B1BytecodeEmit {
         @Override boolean prologue(ClassDesc cls, String dispatcher) {
             // Inside a fiber a frame can be parked with the fiber: the cycle collector must see its CVs and
             // temporaries, so the frame-based body (runFiber) runs there.
-            Label notFiber = c.newLabel(), packed = c.newLabel();
+            Label notFiber = c.newLabel();
             c.aload(0).invokevirtual(CTX,"inFiber",sig(CD_boolean)).ifeq(notFiber);
-            c.aload(3).ifnonnull(packed).aload(6).getstatic(CALLABLE,"OMITTED",CD_Object).if_acmpeq(packed);
-            c.aload(0).aload(1).aload(2).aload(4).aload(5).aload(6)
-                    .invokestatic(FRAME,"arguments",sig(ARGS,CD_Object,CD_Object,CD_Object));
-            c.aconst_null().aconst_null().invokestatic(cls,"runFiber",RUN).areturn();
-            c.labelBinding(packed);
-            for (int i = 0; i < 6; i++) c.aload(i);
-            c.invokestatic(cls,"runFiber",RUN).areturn();
+            for (int i = 0; i < 7; i++) c.aload(i);
+            c.invokestatic(cls,"runFiber",RUN3).areturn();
             c.labelBinding(notFiber);
             c.aload(0).aload(2).ldc(f.at().file()).ldc(display())
                     .invokevirtual(CTX,"enterFast",sig(FRAME,CALLABLE,CD_String,CD_String)).astore(frame);
@@ -1648,15 +2518,21 @@ final class B1BytecodeEmit {
             return true;
         }
 
-        /** Every CV starts UNDEF and every temporary empty; then the long and double locals, the result and the
+        /** Every CV starts UNDEF and every used temporary empty; then the long and double locals, the result and the
          * pending exception. */
         void initialize() {
             for (int cv : cvs) c.getstatic(FRAME,"UNDEF",CD_Object).astore(cv);
-            for (int t : temps) c.aconst_null().astore(t);
+            for (int t : temps) if (t >= 0) c.aconst_null().astore(t);
             for (int p : positions.values()) c.iconst_0().istore(p);
             c.aconst_null().astore(scratchValue).aconst_null().astore(scratchOld);
             allocateLongs();
             // Ascending, so the local numbering does not depend on the set's iteration order.
+            for (int id : new TreeSet<>(longCvs.cvs())) {
+                int slot = c.allocateLocal(TypeKind.LONG);
+                longCvSlots.put(id, slot);
+                c.lconst_0().lstore(slot);
+                if (id >= f.params().size()) c.aconst_null().astore(cvs[id]);
+            }
             for (int id : new TreeSet<>(doubles.cvs())) {
                 int slot = c.allocateLocal(TypeKind.DOUBLE);
                 doubleSlots.put(id, slot);
@@ -1671,11 +2547,15 @@ final class B1BytecodeEmit {
         @Override void bind() {
             line(f.at().line());
             Label general = c.newLabel(), bound = c.newLabel();
-            c.aload(frame).aload(0).aload(2).aload(3).aload(4).aload(5).aload(6).invokevirtual(FRAME,"bindFast",
+            boolean hasVariadic = !f.params().isEmpty() && f.params().getLast().variadic();
+            c.aload(frame).aload(0).aload(2).aload(3).aload(4).aload(5).aload(6)
+                    .invokevirtual(FRAME, hasVariadic ? "bindFast" : "bindFastFixed",
                     sig(CD_boolean,CTX,CALLABLE,ARGS,CD_Object,CD_Object,CD_Object)).ifeq(general);
             // Positional fixed-arity call: argument i is local 4 + i.
+            int nonVariadic = 0;
             for (int i = 0; i < f.params().size(); i++) {
                 if (f.params().get(i).variadic()) continue;
+                nonVariadic++;
                 if (i >= 3) { c.getstatic(FRAME,"UNDEF",CD_Object).astore(cvs[i]); continue; }
                 Label omitted = c.newLabel(), store = c.newLabel();
                 c.aload(4 + i).getstatic(CALLABLE,"OMITTED",CD_Object).if_acmpeq(omitted);
@@ -1685,10 +2565,14 @@ final class B1BytecodeEmit {
                 if (i < 4) mirror(i);
             }
             c.goto_(bound).labelBinding(general);
-            for (int i = 0; i < f.params().size(); i++) {
-                if (f.params().get(i).variadic()) continue;
-                c.aload(frame).aload(0).aload(2).loadConstant(i).aload(3).aload(4).aload(5).aload(6)
-                        .invokevirtual(FRAME,"param",sig(CD_Object,CTX,CALLABLE,CD_int,ARGS,CD_Object,CD_Object,CD_Object)).astore(cvs[i]);
+            if (nonVariadic > 1) {
+                c.aload(frame).aload(0).aload(2).loadConstant(nonVariadic).aload(3).aload(4).aload(5).aload(6)
+                        .invokevirtual(FRAME,"bindGeneral",sig(ARGS,CTX,CALLABLE,CD_int,ARGS,CD_Object,CD_Object,CD_Object))
+                        .astore(scratchValue);
+                for (int i = 0; i < nonVariadic; i++) c.aload(scratchValue).loadConstant(i).aaload().astore(cvs[i]);
+            } else if (nonVariadic == 1) {
+                c.aload(frame).aload(0).aload(2).iconst_0().aload(3).aload(4).aload(5).aload(6)
+                        .invokevirtual(FRAME,"param",sig(CD_Object,CTX,CALLABLE,CD_int,ARGS,CD_Object,CD_Object,CD_Object)).astore(cvs[0]);
             }
             c.labelBinding(bound);
             c.aload(frame).aload(0).invokevirtual(FRAME,"bound",sig(CD_void,CTX));
@@ -1704,13 +2588,30 @@ final class B1BytecodeEmit {
                 if (p.defaultValue() != null) {
                     Label given = c.newLabel();
                     c.aload(cvs[i]).getstatic(FRAME,"UNDEF",CD_Object).if_acmpne(given);
+                    // A default that throws (a missing constant, a throwing autoloader) leaves a later parameter
+                    // passed by name holding its raw argument: when the leave does not release that CV, its
+                    // handler holds the parameters for endLeaveSlow, as a failed check does (B1Frame.holdUnchecked).
+                    // Any array default can throw too: a non-blob one evaluates its elements here, and even a blob
+                    // one fails an append past PHP_INT_MAX (occupiedAppend), so only a scalar literal is exempt.
+                    boolean hold = !(p.defaultValue() instanceof Literal) && laterUnreleased(i);
+                    Label start = hold ? c.newBoundLabel() : null, end = null, handler = c.newLabel();
+                    if (hold) lines.transparent.add(start);
                     expr(p.defaultValue());
-                    if (!(p.defaultValue() instanceof ArrayValue)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+                    if (!(p.defaultValue() instanceof ArrayValue) && !B1Analysis.scalar(p.defaultValue()))
+                        c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+                    if (hold) { end = c.newBoundLabel(); lines.transparent.add(end); }
                     c.astore(cvs[i]);
                     mirror(i); // a parameter skipped by named arguments reports its default in traces
-                    c.goto_(checked).labelBinding(given);
+                    c.goto_(checked);
+                    if (hold) {
+                        c.labelBinding(handler).aload(frame).loadConstant(i).aload(cvs[i])
+                                .invokevirtual(FRAME,"holdUnchecked",sig(CD_void,CD_int,CD_Object)).athrow();
+                        c.exceptionCatchAll(start, end, handler);
+                    }
+                    c.labelBinding(given);
                 }
                 if (p.type() == null) c.aload(cvs[i]).getstatic(FRAME,"UNDEF",CD_Object).if_acmpne(checked);
+                else if (B1Analysis.simpleType(p.type())) c.aload(cvs[i]).instanceOf(simpleTypeDesc(p.type())).ifne(checked);
                 c.aload(frame).aload(0).aload(cvs[i]).loadConstant(i).loadConstant(required).loadConstant(f.params().size());
                 if (p.type() == null) c.aconst_null(); else c.ldc(p.type());
                 c.invokevirtual(FRAME,"checkFast",sig(CD_Object,CTX,CD_Object,CD_int,CD_int,CD_int,CD_String)).astore(cvs[i]);
@@ -1719,22 +2620,87 @@ final class B1BytecodeEmit {
             for (int i = 0; i < f.captures().size(); i++) {
                 c.aload(frame).loadConstant(i).invokevirtual(FRAME,"captured",sig(CD_Object,CD_int)).astore(cvs[f.captures().get(i).inner()]);
             }
+            unboxIntParams();
+        }
+        void unboxIntParams() {
+            for (int i = 0; i < f.params().size(); i++) {
+                Integer slot = longCvSlots.get(i);
+                if (slot != null) {
+                    c.aload(cvs[i]).checkcast(CD_Long).invokevirtual(CD_Long, "longValue", sig(CD_long)).lstore(slot);
+                }
+            }
+        }
+
+        /** The locals of the CVs that leave releases, in order: the non-scalar ones. */
+        List<Integer> releasable() {
+            List<Integer> locals = new ArrayList<>();
+            for (int i = 0; i < cvs.length; i++) {
+                if (released(i)) locals.add(cvs[i]);
+            }
+            return locals;
+        }
+        private boolean released(int cv) {
+            return !scalarCvs.contains(cv) && !doubleSlots.containsKey(cv) && !longCvSlots.containsKey(cv) && !longs.containsKey(cv);
+        }
+        /** Whether a non-variadic parameter after parameter i has a CV the leave does not release. */
+        private boolean laterUnreleased(int i) {
+            for (int j = i + 1; j < f.params().size(); j++) if (!f.params().get(j).variadic() && !released(j)) return true;
+            return false;
+        }
+        /** A Return of CV id at the start of block moves the CV into the result: a counted local, dead after it. */
+        boolean returnMoves(int id, BitSet defined, int block) {
+            return !(this instanceof Leaf leaf && leaf.pure) && !boxable.contains(id) && !scalarCvs.contains(id)
+                    && !doubleSlots.containsKey(id) && !longCvSlots.containsKey(id) && !longs.containsKey(id)
+                    && id >= f.params().size() && defined.get(id)
+                    && liveOut != null && block >= 0 && !liveOut[block].get(id);
+        }
+        private Set<Integer> movedReturns;
+        /** The CVs this body's Returns move (returnMoves), from the block facts: leave may be emitted first. */
+        Set<Integer> movedReturns() {
+            if (movedReturns == null) {
+                Set<Integer> moved = new TreeSet<>();
+                for (B1Cfg.Block b : cfg.blocks()) {
+                    if (b.op() instanceof B1Cfg.Execute(_, Return(Read(int id)))
+                            && returnMoves(id, defined == null ? new BitSet() : defined[b.label()], b.label())) moved.add(id);
+                }
+                movedReturns = moved;
+            }
+            return movedReturns;
+        }
+        /** Whether a moved return of CV id leaves B1Frame.MOVED, which this body's leave releases in the CV's place when
+         * the caller discards the result: a leaveN, or a longer leave when the body moves only that CV. Otherwise (a
+         * leaf or cold body) the return keeps the CV when the caller discards the result. */
+        boolean movesInPlace(int id) {
+            if (this instanceof Leaf || this instanceof Cold) return false;
+            return releasable().size() <= 6 || movedReturns().equals(Set.of(id));
         }
 
         /** A fast frame's leave. Every statement releases its temporaries on both exits (IR Region/Test cleanups),
-         * so only the CVs remain: released in order after the frame is unlinked. */
+         * so only the non-scalar CVs remain: released in order after the frame is unlinked. */
         @Override void leave() {
-            if (cvs.length <= 3) {
+            List<Integer> releaseable = releasable();
+            if (releaseable.size() <= 6) {
                 c.aload(frame).aload(0).aload(pending).aload(result);
                 List<ClassDesc> params = new ArrayList<>(List.of(CTX, CD_Throwable, CD_Object));
-                for (int cv : cvs) { c.aload(cv); params.add(CD_Object); }
-                c.invokevirtual(FRAME,"leave" + cvs.length,MethodTypeDesc.of(CD_Object,params)).areturn();
+                for (int cv : releaseable) { c.aload(cv); params.add(CD_Object); }
+                // A body whose returns may leave B1Frame.MOVED: leaveMovingN releases a discarded result in its place.
+                boolean moving = !(this instanceof Leaf) && !(this instanceof Cold) && !movedReturns().isEmpty();
+                c.invokevirtual(FRAME,(moving ? "leaveMoving" : "leave") + releaseable.size(),MethodTypeDesc.of(CD_Object,params)).areturn();
                 return;
             }
-            c.aload(frame).aload(0).aload(pending).aload(result)
-                    .invokevirtual(FRAME,"beginLeave",sig(CD_Throwable,CTX,CD_Throwable,CD_Object)).astore(pending);
-            for (int cv : cvs) c.aload(0).aload(cv).aload(pending)
-                    .invokestatic(FRAME,"unwindOwned",sig(CD_Throwable,CTX,CD_Object,CD_Throwable)).astore(pending);
+            // A body that moves CV x into its result: B1Frame.beginLeaveMoving keeps a discarded result for x's place.
+            int moved = !(this instanceof Leaf) && !(this instanceof Cold) && movedReturns().size() == 1
+                    ? cvs[movedReturns().iterator().next()] : -1;
+            c.aload(frame).aload(0).aload(pending).aload(result);
+            if (moved >= 0) c.aload(moved).invokevirtual(FRAME,"beginLeaveMoving",sig(CD_Throwable,CTX,CD_Throwable,CD_Object,CD_Object));
+            else c.invokevirtual(FRAME,"beginLeave",sig(CD_Throwable,CTX,CD_Throwable,CD_Object));
+            c.astore(pending);
+            for (int cv : releaseable) {
+                if (cv == moved) c.aload(frame).aload(0).aload(cv).aload(pending)
+                        .invokevirtual(FRAME,"unwindMoving",sig(CD_Throwable,CTX,CD_Object,CD_Throwable)).astore(pending);
+                else c.aload(0).aload(cv).aload(pending)
+                        .invokestatic(FRAME,"unwindOwned",sig(CD_Throwable,CTX,CD_Object,CD_Throwable)).astore(pending);
+            }
             c.aload(frame).aload(0).aload(pending).invokevirtual(FRAME,"endLeave",sig(CD_Object,CTX,CD_Throwable)).areturn();
         }
 
@@ -1756,6 +2722,14 @@ final class B1BytecodeEmit {
         boolean plain(int id) { return !boxable.contains(id) && here.get(id); }
         /** Writes the borrowed value on the stack into CV id. */
         void storeCv(int id) {
+            if (scalarCvs.contains(id)) { setCv(id); return; }
+            if (!boxable.contains(id)) {
+                c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+                c.aload(cvs[id]).astore(scratchOld);
+                setCv(id);
+                c.aload(0).aload(scratchOld).invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
+                return;
+            }
             c.astore(scratchValue);
             c.aload(cvs[id]).astore(scratchOld);
             c.aload(0).aload(scratchOld).aload(scratchValue).invokestatic(FRAME,"store",sig(CD_Object,CTX,CD_Object,CD_Object));
@@ -1763,20 +2737,43 @@ final class B1BytecodeEmit {
             c.aload(0).aload(scratchOld).aload(cvs[id]).invokestatic(FRAME,"drop",sig(CD_void,CTX,CD_Object,CD_Object));
         }
 
+        private void readLongCvBoxed(int id) {
+            if (isExactParam(id)) { c.aload(cvs[id]); return; }
+            if (isExactLong(id)) { c.lload(longCvSlots.get(id)); boxLong(); return; }
+            Label boxed = c.newLabel(), done = c.newLabel();
+            c.aload(cvs[id]).ifnonnull(boxed);
+            c.lload(longCvSlots.get(id)); boxLong();
+            c.goto_(done).labelBinding(boxed).aload(cvs[id]).labelBinding(done);
+        }
         @Override void readCv(int id) {
             if (doubleSlots.containsKey(id)) { c.dload(doubleSlots.get(id)); boxDouble(); return; }
+            if (longCvSlots.containsKey(id)) { readLongCvBoxed(id); return; }
             if (plain(id)) { c.aload(cvs[id]); return; }
             if (deferredCv) diagnosticBoundary = true;
             c.aload(0).aload(cvs[id]).aload(frame).loadConstant(id).invokestatic(FRAME,deferredCv ? "readDeferred" : "read",sig(CD_Object,CTX,CD_Object,FRAME,CD_int));
         }
         @Override void quietCv(int id) {
+            if (longCvSlots.containsKey(id)) { readLongCvBoxed(id); return; }
             if (plain(id)) { c.aload(cvs[id]); return; }
             c.aload(cvs[id]).invokestatic(FRAME,"quiet",sig(CD_Object,CD_Object));
         }
         @Override void implicitCv(int id) {
             if (doubleSlots.containsKey(id)) { c.dload(doubleSlots.get(id)); boxDouble(); return; }
+            if (longCvSlots.containsKey(id)) { readLongCvBoxed(id); return; }
             if (plain(id)) { c.aload(cvs[id]); return; }
             c.aload(cvs[id]).invokestatic(FRAME,"implicit",sig(CD_Object,CD_Object));
+        }
+        @Override void writeCv(int id, Expr expr, Runnable value) {
+            if (scalarCvs.contains(id)) { value.run(); setCv(id); return; }
+            if (!boxable.contains(id)) {
+                value.run();
+                if (!B1Analysis.scalar(expr, scalarCvs)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+                c.aload(cvs[id]).astore(scratchOld);
+                setCv(id);
+                c.aload(0).aload(scratchOld).invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
+                return;
+            }
+            value.run(); storeCv(id);
         }
         @Override void writeCv(int id, Runnable value) { value.run(); storeCv(id); }
         @Override void assignCv(int id, Runnable value) {
@@ -1793,7 +2790,28 @@ final class B1BytecodeEmit {
             value.run(); c.dup().astore(saved);
             storeCv(id); c.aload(saved);
         }
+        void incrementLongSlow(int id, boolean up, boolean prefix) {
+            int old = ref(), next = ref();
+            readLongCvBoxed(id); c.astore(old);
+            c.aload(0).aload(old).loadConstant(up ? 1L : -1L); boxLong();
+            c.invokevirtual(CTX, "add", sig(CD_Object, CD_Object, CD_Object)).astore(next);
+            c.aload(next).astore(cvs[id]);
+            c.aload(prefix ? next : old);
+        }
         @Override void incrementCv(int id, boolean up, boolean prefix) {
+            if (longCvSlots.containsKey(id)) {
+                int slot = longCvSlots.get(id);
+                Label slow = c.newLabel(), done = c.newLabel();
+                c.aload(cvs[id]).ifnonnull(slow);
+                c.lload(slot).loadConstant(up ? Long.MAX_VALUE : Long.MIN_VALUE).lcmp().ifeq(slow);
+                int oldL = c.allocateLocal(TypeKind.LONG), nextL = c.allocateLocal(TypeKind.LONG);
+                c.lload(slot).dup2().lstore(oldL).loadConstant(up ? 1L : -1L).ladd().dup2().lstore(nextL).lstore(slot);
+                c.lload(prefix ? nextL : oldL); boxLong(); c.goto_(done);
+                c.labelBinding(slow);
+                incrementLongSlow(id, up, prefix);
+                c.labelBinding(done);
+                return;
+            }
             int old = ref(), next = ref();
             deferredCv = true;
             readCv(id); c.astore(old);
@@ -1821,9 +2839,11 @@ final class B1BytecodeEmit {
             c.aload(0).aload(scratchOld).invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
         }
         @Override void globalCv(int id) {
+            String name = f.locals().get(id);
+            boolean isSuper = pl.codeloom.php.b1.runtime.B1Frame.superglobal(name);
             c.aload(cvs[id]).astore(scratchOld);
-            c.aload(0).aload(scratchOld).aload(frame).loadConstant(id).loadConstant(sym("$" + f.locals().get(id)))
-                    .invokestatic(FRAME,"globalFast",sig(CD_Object,CTX,CD_Object,FRAME,CD_int,CD_int));
+            c.aload(0).aload(scratchOld).ldc(name).loadConstant(sym("$" + name)).loadConstant(isSuper ? 1 : 0)
+                    .invokestatic(FRAME,"globalFast",sig(CD_Object,CTX,CD_Object,CD_String,CD_int,CD_boolean));
             setCv(id);
             c.aload(0).aload(scratchOld).aload(cvs[id]).invokestatic(FRAME,"drop",sig(CD_void,CTX,CD_Object,CD_Object));
         }
@@ -1843,61 +2863,127 @@ final class B1BytecodeEmit {
 
         @Override void storeTemp(int id, boolean owned, Runnable value) {
             value.run();
-            if (!counted.contains(id)) { c.dup().astore(temps[id]); return; }
-            c.loadConstant(owned ? 1 : 0).invokestatic(FRAME,"temp",sig(CD_Object,CD_Object,CD_boolean)).dup().astore(temps[id]);
+            if (!counted.contains(id)) {
+                if (temps[id] >= 0) c.dup().astore(temps[id]);
+                return;
+            }
+            if (!owned) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+            c.dup().astore(temps[id]);
+        }
+        /** Fast variable-argument send + temp store: avoids B1Frame.temp on by-value calls and moves dead scalar B1Arrays. */
+        void sendAndStoreVariable(int slot, Expr value, int index, int callee, boolean deadMove) {
+            Label byValue = c.newLabel(), done = c.newLabel();
+            c.aload(callee).ifnull(byValue).aload(callee).getfield(CALLABLE,"hasByRef",CD_boolean).ifeq(byValue)
+                    .aload(callee).loadConstant(index).invokevirtual(CALLABLE,"byRef",sig(CD_boolean,CD_int)).ifeq(byValue);
+            c.aload(0);
+            place(value);
+            c.invokestatic(FRAME,"reference",sig(REF,CTX,REF));
+            if (counted.contains(slot)) c.iconst_0().invokestatic(FRAME,"temp",sig(CD_Object,CD_Object,CD_boolean));
+            c.astore(temps[slot]).goto_(done);
+            c.labelBinding(byValue);
+            if (deadMove && value instanceof Read(int id) && counted.contains(slot)) {
+                Label keep = c.newLabel();
+                c.aload(cvs[id]).invokestatic(FRAME,"movable",sig(CD_boolean,CD_Object)).ifeq(keep);
+                c.aload(cvs[id]).astore(temps[slot]).getstatic(FRAME,"UNDEF",CD_Object).astore(cvs[id]).goto_(done);
+                c.labelBinding(keep);
+            }
+            expr(value);
+            if (counted.contains(slot)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+            c.astore(temps[slot]);
+            c.labelBinding(done);
         }
         @Override void holdArray(int id) { c.dup().astore(temps[id]); }
         @Override void loadTemp(int id) { c.aload(temps[id]); }
         @Override void forgetTemp(int id) { if (counted.contains(id)) c.aconst_null().astore(temps[id]); }
         @Override void release(ReleaseTemps released, boolean unwind) {
+            if (unwind) {
+                int[] ids = released.slots().stream().mapToInt(ReleaseTemp::id).filter(counted::contains).toArray();
+                int i = 0;
+                while (i < ids.length) {
+                    int n = Math.min(4, ids.length - i);
+                    c.aload(0);
+                    for (int k = 0; k < n; k++) {
+                        int t = temps[ids[i + k]];
+                        c.aload(t).aconst_null().astore(t);
+                    }
+                    c.aload(pending);
+                    if (n == 1) c.invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable));
+                    else if (n == 2) c.invokestatic(FRAME, "unwind2", sig(CD_Throwable, CTX, CD_Object, CD_Object, CD_Throwable));
+                    else if (n == 3) c.invokestatic(FRAME, "unwind3", sig(CD_Throwable, CTX, CD_Object, CD_Object, CD_Object, CD_Throwable));
+                    else c.invokestatic(FRAME, "unwind4", sig(CD_Throwable, CTX, CD_Object, CD_Object, CD_Object, CD_Object, CD_Throwable));
+                    c.astore(pending);
+                    i += n;
+                }
+                return;
+            }
             for (ReleaseTemp t : released.slots()) {
                 int id = t.id();
                 if (!counted.contains(id)) continue;
                 c.aload(0).aload(temps[id]).aconst_null().astore(temps[id]);
-                if (unwind) c.aload(pending).invokestatic(FRAME,"unwindOwned",sig(CD_Throwable,CTX,CD_Object,CD_Throwable)).astore(pending);
-                else c.invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
+                c.invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
             }
         }
 
         @Override void startEach(Each each) {
+            if (each.source().value() instanceof ByReference(Expr source)) {
+                c.aload(0);
+                refPlace(source, true);
+                c.invokestatic(FRAME,"startEachRefFast",sig(CD_Object,CTX,REF)).astore(temps[each.iterator()]);
+                return;
+            }
             c.aload(0); expr(each.source().value());
             c.invokestatic(FRAME,"startEachFast",sig(CD_Object,CTX,CD_Object)).astore(temps[each.iterator()]);
             c.iconst_0().istore(positions.get(each.iterator()));
         }
         @Override void nextEach(Each each, int end) {
-            int it = temps[each.iterator()], pos = positions.get(each.iterator());
-            Label generic = c.newLabel(), more = c.newLabel(), done = c.newLabel();
+            int it = temps[each.iterator()];
+            if (each.source().value() instanceof ByReference) {
+                int slot = ref();
+                c.aload(0).aload(it).invokestatic(FRAME,"nextEachRefFast",sig(REF,CTX,CD_Object)).dup().astore(slot).ifnull(target(end));
+                bindCv(each.value(), () -> c.aload(slot));
+                if (each.key() >= 0) {
+                    c.aload(it).invokestatic(FRAME,"currentRefKey",sig(CD_Object,CD_Object));
+                    storeCv(each.key());
+                }
+                return;
+            }
+            int pos = positions.get(each.iterator());
+            Label generic = c.newLabel(), more = c.newLabel(), store = c.newLabel();
             c.aload(it).instanceOf(ARRAY).ifeq(generic);
             c.iload(pos).aload(it).checkcast(ARRAY).invokevirtual(ARRAY,"size",sig(CD_int)).if_icmpge(target(end));
             c.aload(it).checkcast(ARRAY).iload(pos).invokevirtual(ARRAY,"valueAt",sig(CD_Object,CD_int));
             c.iinc(pos,1);
-            storeCv(each.value());
-            if (each.key() >= 0) {
-                c.aload(it).checkcast(ARRAY).iload(pos).iconst_1().isub().invokevirtual(ARRAY,"keyAt",sig(CD_Object,CD_int));
-                storeCv(each.key());
-            }
-            c.goto_(done);
-            c.labelBinding(generic);
-            c.aload(0).aload(it).invokestatic(FRAME,"nextValue",sig(CD_Object,CTX,CD_Object)).dup()
-                    .getstatic(FRAME,"UNDEF",CD_Object);
-            c.if_acmpne(more).pop().goto_(target(end)).labelBinding(more);
-            if (each.key() >= 0) {
+            if (each.key() < 0) {
+                c.goto_(store);
+                c.labelBinding(generic);
+                c.aload(0).aload(it).invokestatic(FRAME,"nextValue",sig(CD_Object,CTX,CD_Object)).dup()
+                        .getstatic(FRAME,"UNDEF",CD_Object);
+                c.if_acmpne(store).pop().goto_(target(end));
+                c.labelBinding(store);
+                storeCv(each.value());
+            } else {
                 int val = ref(), keyVal = ref();
                 c.astore(val);
+                c.aload(it).checkcast(ARRAY).iload(pos).iconst_1().isub().invokevirtual(ARRAY,"keyAt",sig(CD_Object,CD_int)).astore(keyVal);
+                c.goto_(store);
+                c.labelBinding(generic);
+                c.aload(0).aload(it).invokestatic(FRAME,"nextValue",sig(CD_Object,CTX,CD_Object)).dup()
+                        .getstatic(FRAME,"UNDEF",CD_Object);
+                c.if_acmpne(more).pop().goto_(target(end)).labelBinding(more);
+                c.astore(val);
                 c.aload(0).aload(it).invokestatic(FRAME,"currentKey",sig(CD_Object,CTX,CD_Object)).astore(keyVal);
+                c.labelBinding(store);
                 c.aload(val);
                 storeCv(each.value());
                 c.aload(keyVal);
                 storeCv(each.key());
-            } else {
-                storeCv(each.value());
             }
-            c.labelBinding(done);
         }
 
         @Override void sendVariable(Expr value, int index, int callee) {
             Label byValue = c.newLabel(), done = c.newLabel();
-            c.aload(callee).ifnull(byValue).aload(callee).loadConstant(index).invokevirtual(CALLABLE,"byRef",sig(CD_boolean,CD_int)).ifeq(byValue);
+            c.aload(callee).ifnull(byValue).aload(callee).getfield(CALLABLE,"hasByRef",CD_boolean).ifeq(byValue)
+                    .aload(callee).loadConstant(index).invokevirtual(CALLABLE,"byRef",sig(CD_boolean,CD_int)).ifeq(byValue);
             c.aload(0);
             place(value);
             c.invokestatic(FRAME,"reference",sig(REF,CTX,REF));
@@ -1910,14 +2996,19 @@ final class B1BytecodeEmit {
             c.loadConstant(sent.length).anewarray(CD_Object);
             for (int i = 0; i < sent.length; i++) { c.dup().loadConstant(i); loadTemp(sent[i]); c.aastore(); }
         }
-        @Override void moveArguments(int callee, int[] sent, boolean frameless) {
+        @Override void moveArguments(int callee, int[] sent, boolean frameless, boolean owned) {
             if (sent.length == 0) return;
             // Move: the callee (generated, or a builtin as php-src's frame) owns the sent values from its entry on;
-            // a builtin called frameless borrows them, as ZEND_FRAMELESS_ICALL's operands stay the caller's.
+            // a builtin called frameless borrows them, as ZEND_FRAMELESS_ICALL's operands stay the caller's. A pure
+            // leaf borrows arguments the caller's variables hold, and takes over (on its frame path) the call's
+            // owned ones: a write to the parameter then releases such a value where php-src does. While a diagnostic
+            // can run PHP code (an error handler), a pure leaf takes its frame path and gets every argument moved:
+            // that code can release the caller's holder of an argument (B1Callable.consumes(ctx)).
             Label borrowed = c.newLabel();
-            c.aload(callee).getfield(CALLABLE,"consumes",CD_boolean).ifeq(borrowed);
+            if (owned) c.aload(callee).getfield(CALLABLE,"takesOwned",CD_boolean).ifeq(borrowed);
+            else c.aload(callee).aload(0).invokevirtual(CALLABLE,"consumes",sig(CD_boolean,CTX)).ifeq(borrowed);
             if (frameless) c.aload(callee).instanceOf(BUILTIN).ifne(borrowed);
-            for (int slot : sent) c.aconst_null().astore(temps[slot]);
+            for (int slot : sent) if (temps[slot] >= 0) c.aconst_null().astore(temps[slot]);
             c.aload(0).aload(callee).putfield(CTX,"moved",CALLABLE);
             c.labelBinding(borrowed);
         }
@@ -1930,18 +3021,39 @@ final class B1BytecodeEmit {
 
     /** A fast body entered without a frame (runLeaf, B1Analysis.leafEligible). B1RequestContext.enterLeaf records
      * the call, and the frame materializes only when something needs the frame chain; until then the current
-     * line and the parameters' trace values live in the context. */
+     * line and the parameters' trace values live in the context. When {@link #pure} is true, the function is
+     * read-only and its callers keep the arguments their variables hold (consumes=false), so CVs and B1Array
+     * iterators are borrowed with zero reference-count operations; a call handing over an owned temporary takes run.
+     */
     final class Leaf extends JvmLocal {
         /** enterLeaf's result: negative when the call takes the ordinary path (run); else the flags 1 (the caller
          * moved its arguments to the callee) and 2 (the caller discards the result). */
         int flags = -1;
+        final boolean pure;
+        final BitSet[] arrays;
 
-        Leaf(Facts facts) { super(facts); }
+        Leaf(Facts facts) {
+            super(facts);
+            this.pure = B1Analysis.pureLeaf(cfg, facts, fragments.plainThis);
+            this.arrays = pure ? B1Analysis.leafArrayGuards(cfg, facts) : null;
+        }
 
         @Override boolean prologue(ClassDesc cls, String dispatcher) {
             Label entered = c.newLabel();
-            flags = c.allocateLocal(TypeKind.INT);
-            c.aload(0).aload(2).invokevirtual(CTX,"enterLeaf",sig(CD_int,CALLABLE)).dup().istore(flags).ifge(entered);
+            if (pure) {
+                c.aload(0).aload(2).aload(4).aload(5).aload(6)
+                        .invokevirtual(CTX, "enterLeaf", sig(CD_boolean, CALLABLE, CD_Object, CD_Object, CD_Object))
+                        .ifne(entered);
+            } else {
+                flags = c.allocateLocal(TypeKind.INT);
+                if (f.requiredParams() < f.params().size()) {
+                    c.aload(0).aload(2).aload(4).aload(5).aload(6)
+                            .invokevirtual(CTX,"enterLeafVar",sig(CD_int,CALLABLE,CD_Object,CD_Object,CD_Object));
+                } else {
+                    c.aload(0).aload(2).invokevirtual(CTX,"enterLeaf",sig(CD_int,CALLABLE));
+                }
+                c.dup().istore(flags).ifge(entered);
+            }
             for (int i = 0; i < 7; i++) c.aload(i);
             c.invokestatic(cls,"run",RUN3).areturn();
             c.labelBinding(entered);
@@ -1952,18 +3064,101 @@ final class B1BytecodeEmit {
             return true;
         }
 
-        /** A leaf call's exactly passed, untyped parameters take their arguments. */
+        /** A leaf call's passed positional arguments (already type-checked at invokeN) take their CVs; omitted
+         * optional parameters take their Literal defaults. */
         @Override void bind() {
             line(f.at().line());
+            int required = f.requiredParams();
             for (int i = 0; i < f.params().size(); i++) {
-                c.aload(0).aload(4 + i).iload(flags).invokestatic(FRAME,"takeArgument",sig(CD_Object,CTX,CD_Object,CD_int)).astore(cvs[i]);
-                c.aload(0).loadConstant(i).aload(cvs[i]).invokevirtual(CTX,"leafArgument",sig(CD_void,CD_int,CD_Object));
+                if (i < required) {
+                    if (pure) {
+                        c.aload(4 + i).astore(cvs[i]);
+                    } else {
+                        c.aload(0).aload(4 + i).iload(flags).invokestatic(FRAME,"takeArgument",sig(CD_Object,CTX,CD_Object,CD_int)).astore(cvs[i]);
+                        c.aload(0).loadConstant(i).aload(cvs[i]).invokevirtual(CTX,"leafArgument",sig(CD_void,CD_int,CD_Object));
+                    }
+                } else {
+                    Label given = c.newLabel(), bound = c.newLabel();
+                    c.aload(4 + i).getstatic(CALLABLE,"OMITTED",CD_Object).if_acmpne(given);
+                    expr(f.params().get(i).defaultValue());
+                    c.astore(cvs[i]).goto_(bound).labelBinding(given);
+                    if (pure) {
+                        c.aload(4 + i).astore(cvs[i]);
+                    } else {
+                        c.aload(0).aload(4 + i).iload(flags).invokestatic(FRAME,"takeArgument",sig(CD_Object,CTX,CD_Object,CD_int)).astore(cvs[i]);
+                        c.aload(0).loadConstant(i).aload(cvs[i]).invokevirtual(CTX,"leafArgument",sig(CD_void,CD_int,CD_Object));
+                    }
+                    c.labelBinding(bound);
+                }
             }
+            unboxIntParams();
+        }
+
+        @Override void storeCv(int id) {
+            if (pure) { setCv(id); return; }
+            super.storeCv(id);
+        }
+        @Override void writeCv(int id, Expr expr, Runnable value) {
+            if (pure) { value.run(); setCv(id); return; }
+            super.writeCv(id, expr, value);
+        }
+        @Override void assignCv(int id, Runnable value) {
+            if (pure) { value.run(); c.dup(); setCv(id); return; }
+            super.assignCv(id, value);
+        }
+        @Override void storeTemp(int id, boolean owned, Runnable value) {
+            if (pure) {
+                value.run();
+                if (temps[id] >= 0) c.dup().astore(temps[id]);
+                return;
+            }
+            super.storeTemp(id, owned, value);
+        }
+        @Override void startEach(Each each) {
+            if (pure) {
+                c.aload(0); expr(each.source().value());
+                c.invokestatic(FRAME,"pureStartEach",sig(CD_Object,CTX,CD_Object)).astore(temps[each.iterator()]);
+                c.iconst_0().istore(positions.get(each.iterator()));
+                return;
+            }
+            super.startEach(each);
+        }
+        @Override void release(ReleaseTemps released, boolean unwind) {
+            if (pure) {
+                for (ReleaseTemp t : released.slots()) {
+                    int id = t.id();
+                    if (!positions.containsKey(id)) continue;
+                    c.aload(0).aload(temps[id]).aconst_null().astore(temps[id]);
+                    if (unwind) c.aload(pending).invokestatic(FRAME,"pureUnwind",sig(CD_Throwable,CTX,CD_Object,CD_Throwable)).astore(pending);
+                    else c.invokestatic(FRAME,"pureRelease",sig(CD_void,CTX,CD_Object));
+                }
+                return;
+            }
+            super.release(released, unwind);
         }
 
         /** The caller's discard first (beginLeave's order), then: never materialized, the call is unlinked and
-         * its CVs released here; otherwise its frame leaves as a fast frame does. */
+         * its non-scalar CVs released here; otherwise its frame leaves as a fast frame does. */
         @Override void leave() {
+            if (pure) {
+                if (keptBase >= 0) {
+                    c.aload(0).iload(keptBase).aload(pending)
+                            .invokevirtual(CTX,"unwindKept",sig(CD_Throwable,CD_int,CD_Throwable)).astore(pending);
+                }
+                Label slow = c.newLabel();
+                c.aload(pending).ifnonnull(slow);
+                c.aload(0).aload(2).invokevirtual(CTX,"exitLeafPure",sig(CD_boolean,CALLABLE)).ifeq(slow);
+                c.aload(result).areturn();
+                c.labelBinding(slow);
+                Label deferred = c.newLabel();
+                c.aload(0).aload(2).invokevirtual(CTX,"leafFrame",sig(FRAME,CALLABLE)).astore(frame);
+                c.aload(frame).ifnull(deferred);
+                c.aload(frame).aload(0).aload(pending).aload(result)
+                        .invokevirtual(FRAME,"leave0",sig(CD_Object,CTX,CD_Throwable,CD_Object)).areturn();
+                c.labelBinding(deferred);
+                c.aload(0).aload(pending).aload(result).invokestatic(FRAME,"leafResult",sig(CD_Object,CTX,CD_Throwable,CD_Object)).areturn();
+                return;
+            }
             Label kept = c.newLabel(), deferred = c.newLabel();
             c.iload(flags).iconst_2().iand().ifeq(kept).aload(pending).ifnonnull(kept);
             c.aload(0).aload(result).invokestatic(FRAME,"discarded",sig(CD_Throwable,CTX,CD_Object)).astore(pending)
@@ -1971,10 +3166,20 @@ final class B1BytecodeEmit {
             c.labelBinding(kept);
             c.aload(0).aload(2).invokevirtual(CTX,"leafFrame",sig(FRAME,CALLABLE)).astore(frame);
             c.aload(frame).ifnull(deferred);
-            super.leave();
+            if (pure) {
+                c.aload(frame).aload(0).aload(pending).aload(result)
+                        .invokevirtual(FRAME,"leave0",sig(CD_Object,CTX,CD_Throwable,CD_Object)).areturn();
+            } else {
+                super.leave();
+            }
             c.labelBinding(deferred);
-            for (int cv : cvs) c.aload(0).aload(cv).aload(pending)
-                    .invokestatic(FRAME,"unwindOwned",sig(CD_Throwable,CTX,CD_Object,CD_Throwable)).astore(pending);
+            if (!pure) {
+                for (int i = 0; i < cvs.length; i++) {
+                    if (scalarCvs.contains(i) || doubleSlots.containsKey(i) || longCvSlots.containsKey(i) || longs.containsKey(i)) continue;
+                    c.aload(0).aload(cvs[i]).aload(pending)
+                            .invokestatic(FRAME,"unwindOwned",sig(CD_Throwable,CTX,CD_Object,CD_Throwable)).astore(pending);
+                }
+            }
             c.aload(0).aload(pending).aload(result).invokestatic(FRAME,"leafResult",sig(CD_Object,CTX,CD_Throwable,CD_Object)).areturn();
         }
 
@@ -1988,6 +3193,45 @@ final class B1BytecodeEmit {
         @Override void epilogue() { for (int i = 0; i < fragments.leafPad; i++) c.nop(); }
     }
 
+    /** Outlined cold branch of a JVM-local method: borrows readCvs from its parameters, owns localCvs locally,
+     * cleans up localCvs on both normal and exceptional exit, and pads past FreqInlineSize so C2 compiles it
+     * independently without polluting the caller's hot path. */
+    final class Cold extends JvmLocal {
+        final ColdBranch cb;
+        Cold(Facts facts, ColdBranch cb) {
+            super(facts);
+            this.cb = cb;
+            for (int i = 0; i < cb.readCvs().length; i++) cvs[cb.readCvs()[i]] = 4 + i;
+        }
+        @Override boolean prologue(ClassDesc cls, String dispatcher) {
+            for (int id : cb.localCvs()) c.getstatic(FRAME, "UNDEF", CD_Object).astore(cvs[id]);
+            for (int t : temps) if (t >= 0) c.aconst_null().astore(t);
+            c.aconst_null().astore(scratchValue).aconst_null().astore(scratchOld);
+            c.aconst_null().astore(result).aconst_null().astore(pending);
+            initKept();
+            fallInto = cb.entry();
+            return true;
+        }
+        @Override void bind() {}
+        @Override void leave() {}
+        @Override void epilogue() {
+            c.labelBinding(labels[cb.merge()]);
+            for (int id : cb.localCvs()) {
+                c.aload(0).aload(cvs[id]).aload(pending)
+                        .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+            }
+            Label ok = c.newLabel();
+            c.aload(pending).ifnull(ok).aload(pending).athrow().labelBinding(ok).return_();
+            c.labelBinding(labels[cb.leaveBlock()]);
+            for (int id : cb.localCvs()) {
+                c.aload(0).aload(cvs[id]).aload(pending)
+                        .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+            }
+            c.aload(pending).athrow();
+            for (int i = 0; i < B1ClassFileEmitter.LEAF_INLINE_LIMIT; i++) c.nop();
+        }
+    }
+
     // ================================================================ fragments
 
     /** The helper methods of one class. A block too large even for its own region factors its expression trees
@@ -1996,7 +3240,8 @@ final class B1BytecodeEmit {
     static final class Fragments {
         final ClassDesc cls;
         final Set<Integer> blocks;
-        record Helper(String name, MethodTypeDesc signature, Consumer<B1BytecodeEmit> emit) {}
+        record Helper(String name, MethodTypeDesc signature, Consumer<B1BytecodeEmit> emit,
+                      java.util.function.BiConsumer<CodeBuilder, LineStores> cold) {}
         final List<Helper> methods = new ArrayList<>();
         final Map<Expr,String> ids = new IdentityHashMap<>();
         final B1Symbols symbols;
@@ -2004,17 +3249,30 @@ final class B1BytecodeEmit {
         final int leafPad;
         /** Methods of a final class with no parent, traits or __get: $this->prop never pushes to ctx.kept. */
         final boolean plainThis;
+        /** Declared instance property name -> slot index for classes with no parent and no traits. */
+        final Map<String, Integer> ownSlots;
+        /** Disabled when the bytecode budget is too small for coldBranch outlining. */
+        final boolean noCold;
 
-        Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis) {
+        Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
+                  Map<String, Integer> ownSlots, boolean noCold) {
             this.cls = cls;
             this.blocks = blocks;
             this.symbols = symbols;
             this.leafPad = leafPad;
             this.plainThis = plainThis;
+            this.ownSlots = ownSlots;
+            this.noCold = noCold;
         }
+        Integer ownSlot(String name) { return ownSlots.get(name); }
         String helper(MethodTypeDesc type, Consumer<B1BytecodeEmit> emit) {
             String name = "fragment" + methods.size();
-            methods.add(new Helper(name,type,emit));
+            methods.add(new Helper(name,type,emit,null));
+            return name;
+        }
+        String coldHelper(MethodTypeDesc type, java.util.function.BiConsumer<CodeBuilder, LineStores> cold) {
+            String name = "coldBranch" + methods.size();
+            methods.add(new Helper(name,type,null,cold));
             return name;
         }
         String value(Expr e) {

@@ -5,6 +5,8 @@ public abstract class B1Callable implements Cloneable {
     public static final Object OMITTED = new Object();
     private final boolean[] byRef;
     public boolean strictTypes, isStatic, evalBody, variadic;
+    /** True when any parameter (declared or variadic tail) is taken by reference. */
+    public boolean hasByRef;
     public int methodBudget, requiredParams;
     /** 1 public, 2 protected, 4 private (ZEND_ACC_* bits). */
     public int visibility = 1;
@@ -22,12 +24,33 @@ public abstract class B1Callable implements Cloneable {
     /** Generated callables and builtins take ownership of arguments a moving caller passes (see
      * B1RequestContext.moved); a call site php-src compiles frameless does not hand them to a builtin. */
     public boolean consumes;
+    /** A borrowing call site's test: consumes, or a diagnostic can run PHP code. A pure leaf then takes its frame
+     * path (B1RequestContext.enterLeaf), where that code could release the caller's holder of an argument, so the
+     * caller moves its arguments to it. */
+    public final boolean consumes(B1RequestContext ctx) { return consumes || ctx.diagnosticsRunCode(); }
+    /** The callee takes over arguments whose only holder is the caller's send temporary (a new object, a call's
+     * result): every generated callable and builtin. A pure leaf (consumes=false) then refuses its leaf entry and
+     * its frame path owns them, so a write to the parameter releases the value where php-src's callee does. */
+    public boolean takesOwned;
+    /** The parameters whose CVs a fast body's leave does not release (B1Analysis.unreleasedParams); null when none.
+     * After a failing parameter check the frame releases them with the others, in CV order (B1Frame.checkFast). */
+    public java.util.BitSet unreleasedParams;
     /** The function reads its called class (static::, new static, get_called_class(), forwarding self:: and
      * parent:: calls): static calls hand it over ({@link B1RequestContext#prepareStatic}). */
     public boolean usesCalled;
 
     @HotPath
     public final Object callSlice(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {
+        if (!hasByRef && length == 1) return invoke1(ctx, self, args.valueAt(offset));
+        if (hasByRef) return callSliceByRef(ctx, self, args, offset, length);
+        return switch (length) {
+            case 0 -> invoke0(ctx, self);
+            case 2 -> invoke2(ctx, self, args.valueAt(offset), args.valueAt(offset+1));
+            case 3 -> invoke3(ctx, self, args.valueAt(offset), args.valueAt(offset+1), args.valueAt(offset+2));
+            default -> invoke(ctx, self, arguments(ctx, args, offset, length));
+        };
+    }
+    private Object callSliceByRef(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {
         return switch (length) {
             case 0 -> invoke0(ctx, self);
             case 1 -> invoke1(ctx, self, forwarded(ctx,args,offset,0));
@@ -94,7 +117,7 @@ public abstract class B1Callable implements Cloneable {
         return java.util.Arrays.copyOf(values,highest);
     }
     final Object forwarded(B1RequestContext ctx,B1Array args,int offset,int param) {
-        if (byRef(param)) {
+        if (hasByRef && byRef(param)) {
             if (args.rawAt(offset) instanceof B1Ref ref && ref.reference()) return ref;
             ctx.diagnostic("Warning",display + "(): Argument #" + (param+1) + " ($" + paramName(param)
                     + ") must be passed by reference, value given");
@@ -110,6 +133,9 @@ public abstract class B1Callable implements Cloneable {
     protected B1Callable(boolean[] byRef, String[] locals) {
         this.byRef = byRef.clone();
         this.locals = locals.clone();
+        boolean anyRef = false;
+        for (boolean r : byRef) if (r) { anyRef = true; break; }
+        this.hasByRef = anyRef;
     }
     final int arity() { return byRef.length; }
     /** Arguments past the declared parameters are by reference too (a builtin's &...$vars, sscanf's). */

@@ -70,6 +70,7 @@ public final class B1Snapshot {
     }
     private static Object pureValue(Object value,IdentityHashMap<B1Array,B1Array> copies) {
         if (value instanceof B1Array array) return array.snapshot(copies);
+        if (value instanceof B1Bytes bytes) return bytes.sealed();
         requireScalar(value);
         return value;
     }

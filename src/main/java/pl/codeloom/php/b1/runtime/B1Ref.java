@@ -1,9 +1,15 @@
 package pl.codeloom.php.b1.runtime;
 
-import pl.codeloom.php.ir.OwnedSlot;
-
 /** A CV, alias, or property. Aliases share the slot's one count on its contents. */
-public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode {
+public final class B1Ref extends B1Counted implements B1GcNode {
+    protected Object value;
+    public final Object get() { return value; }
+    private void replace(B1RequestContext context, Object next) {
+        Object old = value;
+        B1Object.retain(next);
+        value = next;
+        B1Object.release(context, old);
+    }
     private boolean defined, reference;
     boolean defined() { return defined; }
     /** Takes ownership of a value without counting it again (boxing a fast CV). */
@@ -21,8 +27,6 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
                 "Cannot access uninitialized non-nullable property " + property + " by reference");
     }
     private boolean nullable() { return type.equals("mixed") || type.startsWith("?"); }
-    boolean inGcRoots;
-    int gcSlot = -1;
     private int bindings = 1;
 
     private String type, property, scope;
@@ -146,9 +150,34 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
         B1Array array = writable(ctx);
         return array.reference(ctx,append ? array.appendKey(ctx) : ctx.arrayKey(key));
     }
-    public void writeElement(B1RequestContext ctx,Object key,boolean append,Object value) {
-        if (!append && (get() instanceof B1Bytes || get() instanceof String)) {
-            byte[] bytes = B1Bytes.bytes(get());
+    /** Fast ++$ref[$key] / --$ref[$key] without boxing the element slot into a persistent B1Ref. */
+    public Object incrementElement(B1RequestContext ctx, Object key, boolean up, boolean prefix) {
+        if (value instanceof B1Array a && a.unique()) {
+            Object r = a.incrementInPlace(ctx, key, up, prefix);
+            if (r != B1Array.MISSING) return r;
+        }
+        return child(ctx, key, false).increment(ctx, up, prefix);
+    }
+    public void writeElement(B1RequestContext ctx, Object key, boolean append, Object val) {
+        if (value instanceof B1Array a && a.unique()) {
+            if (append) a.append(ctx, val); else a.put(ctx, key, val);
+            return;
+        }
+        writeElementRest(ctx, key, append, val);
+    }
+    private void writeElementRest(B1RequestContext ctx, Object key, boolean append, Object val) {
+        Object base = value;
+        if (base instanceof B1Array array) {
+            if (!append && array.sameAt(key, val)) return;
+            B1Array w = writable(ctx);
+            if (append) w.append(ctx, val); else w.put(ctx, key, val);
+            return;
+        }
+        writeElementSlow(ctx, base, key, append, val);
+    }
+    private void writeElementSlow(B1RequestContext ctx, Object base, Object key, boolean append, Object value) {
+        if (!append && (base instanceof B1Bytes || base instanceof String)) {
+            byte[] bytes = B1Bytes.bytes(base);
             Long offset = ctx.stringOffset(key,false);
             if (offset == null) throw ctx.error("TypeError","Cannot access offset of type " + ctx.typeName(key) + " on string");
             long index = offset < 0 ? offset + bytes.length : offset;
@@ -161,7 +190,7 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
             result[(int)index] = source[0];
             set(ctx,B1Bytes.of(result)); return;
         }
-        if (get() instanceof B1Object || get() instanceof B1Closure) { ctx.offsetSet(get(),append ? null : key,value); return; }
+        if (base instanceof B1Object || base instanceof B1Closure) { ctx.offsetSet(base,append ? null : key,value); return; }
         B1Array array = writable(ctx);
         if (append) array.append(ctx,value); else array.put(ctx,key,value);
     }
@@ -170,9 +199,10 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
     void bind() { bindings++; }
     void unbind(B1RequestContext ctx) {
         int remaining = --bindings;
+        if (remaining == 0 || !inGcRoots) unbindSlow(ctx, remaining);
+    }
+    private void unbindSlow(B1RequestContext ctx, int remaining) {
         if (inGcRoots != (remaining > 0)) ctx.cycles.dropped(ctx,this,remaining);
         if (remaining == 0) clear(ctx);
     }
-    @Override protected void retain(B1RequestContext ctx, Object value) { B1Object.retain(value); }
-    @Override protected void release(B1RequestContext ctx, Object value) { B1Object.release(ctx, value); }
 }

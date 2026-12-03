@@ -17,7 +17,7 @@ final class B1MathBuiltins extends B1Module {
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1MathBuiltins m = new B1MathBuiltins();
-        b.add("sqrt", m, SQRT);
+        b.add("sqrt", m, SQRT, B1BuiltinRegistry.INTRINSIC);
         b.add("max", m, MAX);
         b.add("min", m, MIN);
         b.add("abs", m, ABS);

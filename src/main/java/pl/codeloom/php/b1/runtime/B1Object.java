@@ -5,8 +5,10 @@ import java.util.List;
 /** A request-local instance. The registry tracks destructors independently of the JVM garbage collector.
  * Declared properties live in a flat slot array laid out by the class; dynamic ones follow in creation order. A
  * slot holds its value directly, or a B1Ref once it is typed, undefined, or fetched as a place (a reference). */
-public non-sealed class B1Object implements B1GcNode {
+public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private static final Object[] NO_SLOTS = {};
+    /** Ensure PhpResource is loaded before C2 compiles retain/release instanceof checks. */
+    private static final Class<?> RESOURCE_CLASS = pl.codeloom.php.core.PhpResource.class;
     final long id;
     final String type;
     private final B1RequestContext.ClassDef definition;
@@ -17,16 +19,22 @@ public non-sealed class B1Object implements B1GcNode {
     private Object[] dynValues;
     private int dynCount;
     private java.util.HashMap<String,Integer> dynIndex;
+    /** Frozen cache of get_object_vars() for unmodified dynamic-only scalar objects (e.g. stdClass rows). */
+    private B1Array cachedVars;
     private int count = 1; // NEW owns its result
     /**
      * Running builtins whose callback resolved to this object (zend_fcall_info_cache's uncounted object): see
      * {@link #pin}.
      */
     private int pins;
-    boolean inGcRoots;
-    int gcSlot = -1;
     private boolean destructed;
+    private boolean hasCounted;
     boolean constructing = true;
+
+    private static boolean counted(Object v) {
+        return v != null && !(v instanceof B1Bytes) && !(v instanceof Long)
+                && (v instanceof B1Counted || v instanceof pl.codeloom.php.core.PhpResource);
+    }
 
     B1Object(B1RequestContext ctx,long id, String type, B1RequestContext.ClassDef definition) {
         this.id = id;
@@ -35,7 +43,12 @@ public non-sealed class B1Object implements B1GcNode {
         layout = definition.sites();
         int n = layout.names.length;
         Object[] plain = layout.plainDefaults;
-        if (plain != null) { slots = n == 0 ? NO_SLOTS : plain.clone(); return; }
+        if (plain != null) {
+            slots = n == 0 ? NO_SLOTS : plain.clone();
+            if (getClass() != B1Object.class) hasCounted = true;
+            return;
+        }
+        hasCounted = true;
         slots = new Object[n];
         for (int i = 0; i < n; i++) {
             var prop = layout.declarations[i];
@@ -70,6 +83,7 @@ public non-sealed class B1Object implements B1GcNode {
         return -1;
     }
     private int addDynamic(String name, B1Bytes key, Object value) {
+        cachedVars = null;
         if (dynNames == null) {
             dynNames = new String[4]; dynKeys = new B1Bytes[4]; dynValues = new Object[4];
         } else if (dynCount == dynNames.length) {
@@ -80,6 +94,7 @@ public non-sealed class B1Object implements B1GcNode {
         }
         int i = dynCount++;
         dynNames[i] = name; dynKeys[i] = key; dynValues[i] = value;
+        if (counted(value)) hasCounted = true;
         if (dynIndex != null) dynIndex.put(name, i);
         else if (dynCount > 8) {
             dynIndex = new java.util.HashMap<>();
@@ -96,7 +111,9 @@ public non-sealed class B1Object implements B1GcNode {
     private boolean visible(B1RequestContext ctx, int slot) {
         if (layout.access[slot] == 1) return true;
         String owner = layout.owners[slot];
-        if ((owner == null ? type : owner).equals(ctx.scope())) return true;
+        String scope = ctx.scope();
+        String effective = owner == null ? type : owner;
+        if (effective == scope || effective.equals(scope)) return true;
         return reach(ctx, slot, layout.names[slot], true) == slot;
     }
 
@@ -310,6 +327,7 @@ public non-sealed class B1Object implements B1GcNode {
                 B1Ref emptied = v instanceof B1Ref ref ? ref.emptied() : unsetSlot();
                 emptied.markUnset();
                 slots[i] = emptied;
+                hasCounted = true;
                 if (v instanceof B1Ref ref) ref.unbind(ctx); else release(ctx, v);
                 return;
             }
@@ -328,6 +346,7 @@ public non-sealed class B1Object implements B1GcNode {
         }
     }
     private void removeDynamic(B1RequestContext ctx, int d) {
+        cachedVars = null;
         Object old = dynValues[d];
         int tail = dynCount - d - 1;
         System.arraycopy(dynNames, d + 1, dynNames, d, tail);
@@ -497,6 +516,161 @@ public non-sealed class B1Object implements B1GcNode {
         if (i >= 0 && visible(ctx, i) && defined(slots[i])) { assign(ctx, slots, i, value); return; }
         writeSlow(ctx, name, null, value);
     }
+    /** $obj->name[$key] = value or $obj->name[] = value at a call site, without boxing the property slot into B1Ref. */
+    public void writePropertyDim(B1RequestContext ctx, String name, int symbol, Object key, boolean append, Object value) {
+        int i = layout.slotAt(name, symbol);
+        if (i >= 0 && visible(ctx, i)) {
+            Object slot = slots[i];
+            if (!(slot instanceof B1Ref)) {
+                Object next = B1Frame.writeDim(ctx, slot, key, append, value);
+                slots[i] = next;
+                if (counted(next)) hasCounted = true;
+                return;
+            }
+        }
+        propertyAt(ctx, name, symbol).writeElement(ctx, key, append, value);
+    }
+    /** Direct unset($this->prop[$key]) on a plain declared property holding a B1Array without boxing into B1Ref. */
+    public void unsetPropertyDim(B1RequestContext ctx, String name, int symbol, Object key) {
+        int i = layout.slotAt(name, symbol);
+        if (i >= 0 && visible(ctx, i)) {
+            Object slot = slots[i];
+            if (slot instanceof B1Array a) {
+                Object canonical = ctx.arrayKey(key);
+                if (a.unique()) { a.removeCanonical(ctx, canonical); return; }
+                if (!a.contains(canonical)) return;
+                B1Array copy = a.writable();
+                try { copy.removeCanonical(ctx, canonical); }
+                catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(ctx, copy, ex)); throw ex; }
+                slots[i] = copy;
+                hasCounted = true;
+                a.release(ctx);
+                return;
+            }
+        }
+        propertyAt(ctx, name, symbol).unsetElement(ctx, key);
+    }
+    /** Non-volatile direct slot check for $this->prop inside the declaring class (17 B fast path). */
+    boolean matchesOwnSlot(String name, String owner, int slot) {
+        return layout.exactOwner == owner || matchesOwnSlotSub(name, owner, slot);
+    }
+    private boolean matchesOwnSlotSub(String name, String owner, int slot) {
+        return slot < slots.length && layout.names[slot] == name
+                && (layout.access[slot] == 1 || layout.owners[slot] == owner);
+    }
+    /** Non-volatile direct slot read for $this->prop inside the declaring class (handles plain and defined B1Ref). */
+    /** Side-effect-free probe: a missing/uninitialized slot must be resolved only by the fallback. */
+    Object peekThisSlot(String name, String owner, int slot) {
+        if (!matchesOwnSlot(name, owner, slot)) return B1Array.MISSING;
+        Object value = slots[slot];
+        return value instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : value;
+    }
+    public Object readThisSlot(B1RequestContext ctx, String name, String owner, int slot) {
+        if (layout.exactOwner == owner) {
+            Object v = slots[slot];
+            if (!(v instanceof B1Ref)) return v;
+            if (((B1Ref) v).defined()) return ((B1Ref) v).get();
+        }
+        return readSlow(ctx, name, false);
+    }
+    public Object quietThisSlot(B1RequestContext ctx, String name, String owner, int slot) {
+        if (layout.exactOwner == owner) {
+            Object v = slots[slot];
+            if (!(v instanceof B1Ref)) return v;
+            if (((B1Ref) v).defined()) return ((B1Ref) v).get();
+        }
+        return readSlow(ctx, name, true);
+    }
+    public void writeThisSlot(B1RequestContext ctx, String name, String owner, int slot, Object value) {
+        if (layout.exactOwner == owner && defined(slots[slot])) { assign(ctx, slots, slot, value); return; }
+        writeSlow(ctx, name, null, value);
+    }
+    public Object incrementThisSlot(B1RequestContext ctx, String name, String owner, int slot, boolean up, boolean prefix) {
+        if (layout.exactOwner == owner) {
+            Object raw = slots[slot];
+            if (raw instanceof Long old) {
+                long x = old.longValue();
+                if (up ? x != Long.MAX_VALUE : x != Long.MIN_VALUE) {
+                    Long next = B1Frame.boxLong(up ? x + 1L : x - 1L);
+                    slots[slot] = next;
+                    return prefix ? next : old;
+                }
+            }
+        }
+        return incrementSlow(ctx, name, up, prefix);
+    }
+    public void writePropertyDimSlot(B1RequestContext ctx, String name, String owner, int slot, Object key, boolean append, Object value) {
+        if (layout.exactOwner == owner && !append && slots[slot] instanceof B1Array a && a.unique() && key instanceof Long n) {
+            a.putLongSlow(ctx, n.longValue(), value);
+            if (counted(value)) hasCounted = true;
+            return;
+        }
+        writePropertyDimSlotSlow(ctx, name, owner, slot, key, append, value);
+    }
+    private void writePropertyDimSlotSlow(B1RequestContext ctx, String name, String owner, int slot, Object key, boolean append, Object value) {
+        if (matchesOwnSlot(name, owner, slot)) {
+            Object s = slots[slot];
+            if (!(s instanceof B1Ref)) {
+                Object next = B1Frame.writeDim(ctx, s, key, append, value);
+                slots[slot] = next;
+                if (counted(next)) hasCounted = true;
+                return;
+            }
+        }
+        property(ctx, name).writeElement(ctx, key, append, value);
+    }
+    /** Unboxed-long-key version of writePropertyDimSlot for non-append writes ($this->prop[$i] = $v). */
+    public void writePropertyDimSlotLong(B1RequestContext ctx, String name, String owner, int slot, long key, Object value) {
+        if (matchesOwnSlot(name, owner, slot)) {
+            Object s = slots[slot];
+            if (s instanceof B1Array a && a.unique()) {
+                a.put(ctx, key, value);
+                if (counted(value)) hasCounted = true;
+                return;
+            }
+            if (!(s instanceof B1Ref)) {
+                Object next = B1Frame.writeDim(ctx, s, B1Frame.boxLong(key), false, value);
+                slots[slot] = next;
+                if (counted(next)) hasCounted = true;
+                return;
+            }
+        }
+        property(ctx, name).writeElement(ctx, B1Frame.boxLong(key), false, value);
+    }
+    public void unsetPropertyDimSlot(B1RequestContext ctx, String name, String owner, int slot, Object key) {
+        if (matchesOwnSlot(name, owner, slot) && slots[slot] instanceof B1Array a) {
+            if (a.unique()) {
+                if (key instanceof Long n) { a.removeLong(ctx, n.longValue()); return; }
+                a.removeCanonical(ctx, ctx.arrayKey(key));
+                return;
+            }
+            Object canonical = ctx.arrayKey(key);
+            if (!a.contains(canonical)) return;
+            B1Array copy = a.writable();
+            try { copy.removeCanonical(ctx, canonical); }
+            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(ctx, copy, ex)); throw ex; }
+            slots[slot] = copy;
+            hasCounted = true;
+            a.release(ctx);
+            return;
+        }
+        property(ctx, name).unsetElement(ctx, key);
+    }
+    /** Unboxed-long-key version of unsetPropertyDimSlot: O(1) tail pop without boxing or arrayKey(). */
+    public void unsetPropertyDimSlotLong(B1RequestContext ctx, String name, String owner, int slot, long key) {
+        if (matchesOwnSlot(name, owner, slot) && slots[slot] instanceof B1Array a) {
+            if (a.unique()) { a.removeLong(ctx, key); return; }
+            if (!a.contains(key)) return;
+            B1Array copy = a.writable();
+            try { copy.removeLong(ctx, key); }
+            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(ctx, copy, ex)); throw ex; }
+            slots[slot] = copy;
+            hasCounted = true;
+            a.release(ctx);
+            return;
+        }
+        property(ctx, name).unsetElement(ctx, B1Frame.boxLong(key));
+    }
     /** FETCH_OBJ_R of a defined property declared visible from the current scope, or MISSING for every other case. */
     Object readVisible(B1RequestContext ctx, String name) {
         int i = slot(name);
@@ -522,12 +696,14 @@ public non-sealed class B1Object implements B1GcNode {
         if (!get || i >= 0 && uninit(slots[i])) return null;
         return overloadedPlace(ctx, name);
     }
-    private static B1Ref box(Object[] table, int i) {
+    private B1Ref box(Object[] table, int i) {
         Object v = table[i];
         if (v instanceof B1Ref ref) return ref;
         B1Ref ref = new B1Ref();
         ref.adopt(v);
         table[i] = ref;
+        hasCounted = true;
+        cachedVars = null;
         return ref;
     }
     /** FETCH_OBJ_W: the property's place (a new dynamic one), or __get's. */
@@ -646,12 +822,15 @@ public non-sealed class B1Object implements B1GcNode {
                 return displaced(previous);
             }
             slots[i] = retain(value);
+            if (counted(value)) hasCounted = true;
             return displaced(old);
         }
         int d = dynamicSlot(key);
         if (d >= 0) {
             Object old = dynValues[d];
+            cachedVars = null;
             dynValues[d] = retain(value);
+            if (counted(value)) hasCounted = true;
             return displaced(old);
         }
         addDynamic(dynamicName(key), B1Bytes.of(key.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)), retain(value));
@@ -685,21 +864,28 @@ public non-sealed class B1Object implements B1GcNode {
     /** zend_objects_clone_members: copy's slots take this object's values (a reference other holders share stays
      * shared, a singly held one is copied by value), its dynamic properties likewise, in order. */
     void copyMembers(B1RequestContext ctx, B1Object copy) {
+        if (hasCounted) copy.hasCounted = true;
         for (int i = 0; i < slots.length; i++) {
             Object v = slots[i], old = copy.slots[i];
             if (v instanceof B1Ref ref && ref.reference() && ref.shared()) {
                 ref.bind();
                 copy.slots[i] = ref;
+                copy.hasCounted = true;
             } else if (v instanceof B1Ref ref && !ref.defined()) {
                 if (!ref.wasUnset() && old instanceof B1Ref r && !r.defined()) continue;
                 copy.slots[i] = old instanceof B1Ref r ? r.emptied() : unsetSlot();
+                copy.hasCounted = true;
             } else {
                 Object value = value(v);
                 if (old instanceof B1Ref typed) {
                     B1Ref slot = typed.emptied();
                     slot.adopt(retain(value));
                     copy.slots[i] = slot;
-                } else copy.slots[i] = retain(value);
+                    copy.hasCounted = true;
+                } else {
+                    copy.slots[i] = retain(value);
+                    if (counted(value)) copy.hasCounted = true;
+                }
             }
             if (old instanceof B1Ref r) r.unbind(ctx); else release(ctx, old);
         }
@@ -788,6 +974,27 @@ public non-sealed class B1Object implements B1GcNode {
         return false;
     }
     private B1Array distinctProperties(B1RequestContext ctx) {
+        if (slots.length == 0 && !hasCounted) {
+            B1Array cached = cachedVars;
+            if (cached != null) return cached;
+            int n = dynCount;
+            if (n == 0) return new B1Array(0);
+            Object[] ks = new Object[n];
+            Object[] vs = java.util.Arrays.copyOf(dynValues, n);
+            long next = 0;
+            boolean hasInt = false;
+            for (int i = 0; i < n; i++) {
+                Object canonical = dynamicKey(i).arrayKey();
+                ks[i] = canonical;
+                if (canonical instanceof Long l && (!hasInt || l >= next)) {
+                    next = l == Long.MAX_VALUE ? l : l + 1;
+                    hasInt = true;
+                }
+            }
+            cached = B1Array.unindexedScalars(ks, vs, n, next, hasInt).freeze();
+            cachedVars = cached;
+            return cached;
+        }
         B1Array result = B1Array.unindexed(slots.length + dynCount);
 
         for (int i = 0; i < slots.length; i++) {
@@ -871,8 +1078,19 @@ public non-sealed class B1Object implements B1GcNode {
     }
     /** $obj->$name = value: the name is any PHP value; a string keeps its bytes as the property's array key. */
     public void writeNamed(B1RequestContext ctx, Object nameValue, Object value) {
-        if (nameValue instanceof B1Bytes bytes) writeResolved(ctx, bytes.toString(), layout.slotOf(bytes), bytes, value);
-        else writeConverted(ctx, nameValue, value);
+        if (nameValue instanceof B1Bytes bytes) {
+            int i = layout.slotOf(bytes);
+            if (i >= 0 && layout.access[i] == 1) {
+                Object old = slots[i];
+                if (!(old instanceof B1Ref)) {
+                    if (retainCheck(value)) hasCounted = true;
+                    slots[i] = value;
+                    release(ctx, old);
+                    return;
+                }
+            }
+            writeResolved(ctx, bytes.toString(), i, bytes, value);
+        } else writeConverted(ctx, nameValue, value);
     }
     /** $obj->$name with a name that must be converted. As in PHP the object and the value stay borrowed from their
      * variables while __toString runs, so code there that drops them runs their destructors at that point. PHP's
@@ -899,57 +1117,88 @@ public non-sealed class B1Object implements B1GcNode {
         }
         writeSlow(ctx, name, key, value);
     }
-    private static void assign(B1RequestContext ctx, Object[] table, int i, Object value) {
+    private void assign(B1RequestContext ctx, Object[] table, int i, Object value) {
+        if (table == dynValues) cachedVars = null;
         Object old = table[i];
         if (old instanceof B1Ref ref) { ref.setProperty(ctx, value); return; }
-        table[i] = retain(value);
+        if (retainCheck(value)) hasCounted = true;
+        table[i] = value;
         release(ctx, old);
     }
 
-    /** Scalars (null, int, string, bool, float) are not counted: one type test exits for the common ones. */
+    /** Retains value if counted and returns true iff value is counted (single check for container writes). <= 25 B. */
+    static boolean retainCheck(Object value) {
+        if (value == null || value instanceof B1Bytes || value instanceof Long) return false;
+        return retainCheckOther(value);
+    }
+    private static boolean retainCheckOther(Object value) {
+        if (value instanceof B1Array a) { a.retain(); return true; }
+        if (value instanceof B1Object o) { o.count++; return true; }
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource) { retainRare(value); return true; }
+        return false;
+    }
+
+    /** <= 25 B (C2 MaxInlineSize): uncounted scalars exit immediately via concrete final-class checks. */
     public static Object retain(Object value) {
-        if (value != null && !(value instanceof Long) && !(value instanceof B1Bytes)) retainCounted(value);
+        if (value == null || value instanceof B1Bytes || value instanceof Long) return value;
+        return retainOther(value);
+    }
+    private static Object retainOther(Object value) {
+        if (value instanceof B1Array a) a.retain();
+        else if (value instanceof B1Object o) o.count++;
+        else retainRare(value);
         return value;
     }
-    private static void retainCounted(Object value) {
-        if (value instanceof B1Array a) a.retain();
-        else if (value instanceof B1Object obj) obj.count++;
-        else if (value instanceof B1Ref ref) ref.bind();
+    private static void retainRare(Object value) {
+        if (value instanceof B1Ref ref) ref.bind();
         else if (value instanceof B1Closure c) c.retain();
         else if (value instanceof pl.codeloom.php.core.PhpResource r) r.retain();
     }
 
+    /** <= 24 B (C2 MaxInlineSize). */
     public static void release(B1RequestContext ctx, Object value) {
-        if (value == null || value instanceof Long || value instanceof B1Bytes || value instanceof Boolean) return;
-        releaseSlow(ctx, value);
+        if (value == null || value instanceof B1Bytes || value instanceof Long) return;
+        releaseOther(ctx, value);
     }
-    private static void releaseSlow(B1RequestContext ctx, Object value) {
+    /** <= 34 B (C2 MaxInlineSize). */
+    static void releaseOther(B1RequestContext ctx, Object value) {
         if (value instanceof B1Array a) a.release(ctx);
-        else if (value instanceof B1Object obj) obj.drop(ctx);
-        else if (value instanceof B1Ref ref) ref.unbind(ctx);
-        else if (value instanceof B1Closure c) c.release(ctx);
-        else if (!(value instanceof Double || value instanceof String)) releaseOther(ctx, value);
+        else if (value instanceof B1Object o) o.drop(ctx);
+        else if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource) releaseRare(ctx, value);
     }
-    private static void releaseOther(B1RequestContext ctx, Object value) {
-        // zend_list_free at a resource's last reference: its stream closes (B1Resources)
-        if (value instanceof pl.codeloom.php.core.PhpResource r) B1Resources.released(ctx, r);
-        else if (value instanceof B1Generator.Cursor it) {
-            try { release(ctx,it.generator); } finally { ctx.releaseObjectId(it.handle); }
-        }
-        else if (value instanceof B1IteratorCursor it) B1Thrown.propagate(it.release(ctx));
-        else if (value instanceof B1PropertyRefCursor it) release(ctx,it.object);
+    static void releaseCounted(B1RequestContext ctx, Object value) { releaseOther(ctx, value); }
+    private static void releaseRare(B1RequestContext ctx, Object value) {
+        if (value instanceof B1Ref ref) ref.unbind(ctx);
+        else if (value instanceof B1Closure c) c.release(ctx);
+        else if (value instanceof pl.codeloom.php.core.PhpResource r) B1Resources.released(ctx, r);
         else if (value instanceof B1Array.Cursor it) it.array.release(ctx);
         else if (value instanceof B1Array.RefCursor it) it.source.unbind(ctx);
-        else if (value instanceof java.util.Map<?, ?> map) releaseElements(ctx, map.values());
-        else if (value instanceof List<?> list) releaseElements(ctx, list);
+        else if (value instanceof B1Generator.Cursor it) {
+            try { release(ctx, it.generator); } finally { ctx.releaseObjectId(it.handle); }
+        }
+        else if (value instanceof B1IteratorCursor it) B1Thrown.propagate(it.release(ctx));
+        else if (value instanceof B1PropertyRefCursor it) release(ctx, it.object);
     }
 
     private void drop(B1RequestContext ctx) {
-        if (--count < 0) throw new IllegalStateException("negative PHP refcount");
-        if (count == 0) {
-            if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
-            disposeIfUnheld(ctx);
-        } else if (!inGcRoots) ctx.cycles.dropped(ctx,this,count);
+        int remaining = --count;
+        if (remaining == 0) dropZero(ctx);
+        else if (remaining < 0 || !inGcRoots) dropNonZero(ctx, remaining);
+    }
+    private void dropZero(B1RequestContext ctx) {
+        if (!hasCounted && pins == 0 && !inGcRoots && getClass() == B1Object.class && !definition.magic(B1Linkage.MAGIC_DESTRUCT)) {
+            ctx.releaseObjectId(id);
+            return;
+        }
+        dropSlow(ctx);
+    }
+    private void dropNonZero(B1RequestContext ctx, int remaining) {
+        if (remaining < 0) throw new IllegalStateException("negative PHP refcount");
+        ctx.cycles.dropped(ctx, this, remaining);
+    }
+    private void dropSlow(B1RequestContext ctx) {
+        if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
+        disposeIfUnheld(ctx);
     }
 
     private static void releaseElements(B1RequestContext ctx, Iterable<?> elements) {
@@ -963,14 +1212,23 @@ public non-sealed class B1Object implements B1GcNode {
 
     public int gcCount() { return count; }
     public void gcEdges(java.util.function.Consumer<Object> visit) {
+        if (!hasCounted) return;
         for (Object v : slots) visit.accept(v);
         for (int i = 0; i < dynCount; i++) visit.accept(dynValues[i]);
     }
     /** A value whose release and detach do nothing. */
     private static boolean uncounted(Object v) {
-        return v == null || v instanceof Long || v instanceof B1Bytes || v instanceof Boolean || v instanceof Double;
+        return !counted(v);
     }
     void clear(B1RequestContext ctx) {
+        cachedVars = null;
+        if (!hasCounted) {
+            java.util.Arrays.fill(slots, null);
+            if (dynCount != 0) java.util.Arrays.fill(dynValues, 0, dynCount, null);
+            dynCount = 0;
+            dynIndex = null;
+            return;
+        }
         boolean plain = true;
         for (int i = 0; plain && i < slots.length; i++) plain = uncounted(slots[i]);
         for (int i = 0; plain && i < dynCount; i++) plain = uncounted(dynValues[i]);
@@ -1066,6 +1324,7 @@ public non-sealed class B1Object implements B1GcNode {
     void destruct(B1RequestContext ctx) {
         if (destructed) return;
         destructed = true;
+        if (getClass() == B1Object.class && !definition.magic(B1Linkage.MAGIC_DESTRUCT)) return;
         ctx.forget(this);
         if (constructing || ctx.destructorsAborted()) return;
         var destructor = method(ctx,"__destruct");

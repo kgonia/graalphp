@@ -60,10 +60,16 @@ foreach ($engine in $jvmImages.Keys) {
 }
 
 Write-Host "=== Truffle-free build (JDK 25), runtime B1Lint, check on both JDKs ==="
-$build = 'set -e; rm -rf bench/b1-week2/build && mkdir -p bench/b1-week2/build/classes; S=src/main/java/pl/codeloom/php; ' +
-    '{ find $S/parser/zend $S/ir $S/b1 -name "*.java"; for f in parser/Ast.java parser/AstBody.java parser/JumpChecks.java parser/Names.java runtime/Phases.java; do echo $S/$f; done; } > bench/b1-week2/build/sources.txt; ' +
-    'javac --release 25 -proc:none -encoding UTF-8 -nowarn -d bench/b1-week2/build/classes @bench/b1-week2/build/sources.txt; ' +
-    'java -cp bench/b1-week2/build/classes pl.codeloom.php.b1.B1Lint bench/b1-week2/build/classes/pl/codeloom/php/b1/runtime'
+$mariadbSrc = Join-Path $env:USERPROFILE '.m2/repository/org/mariadb/jdbc/mariadb-java-client/3.5.1/mariadb-java-client-3.5.1.jar'
+$buildDir = "$root/bench/b1-week2/build"
+if (Test-Path $buildDir) { Remove-Item -Recurse -Force $buildDir }
+New-Item -ItemType Directory -Force -Path "$buildDir/classes" | Out-Null
+Copy-Item $mariadbSrc "$buildDir/mariadb.jar"
+$build = 'set -e; mkdir -p bench/b1-week2/build/classes/pl/codeloom/php/core; S=src/main/java/pl/codeloom/php; ' +
+    '{ find $S/parser/zend $S/ir $S/b1 $S/core $S/ffi -name "*.java" ! -name "NativeCallsFeature.java"; for f in parser/Ast.java parser/AstBody.java parser/JumpChecks.java parser/Names.java runtime/Phases.java; do echo $S/$f; done; } > bench/b1-week2/build/sources.txt; ' +
+    'javac --release 25 -proc:none -encoding UTF-8 -nowarn -cp bench/b1-week2/build/mariadb.jar -d bench/b1-week2/build/classes @bench/b1-week2/build/sources.txt; ' +
+    'cp src/main/resources/pl/codeloom/php/core/* bench/b1-week2/build/classes/pl/codeloom/php/core/; ' +
+    'for d in b1/runtime core ffi; do java -cp bench/b1-week2/build/classes:bench/b1-week2/build/mariadb.jar pl.codeloom.php.b1.B1Lint bench/b1-week2/build/classes/pl/codeloom/php/$d; done'
 Invoke-Docker $jvmImages["c2-25"] $build "$outDir/build.txt" | Write-Host
 foreach ($engine in $jvmImages.Keys) {
     $log = "$outRel/classload-$engine.log"

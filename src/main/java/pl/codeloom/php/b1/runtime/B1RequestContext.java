@@ -59,7 +59,7 @@ public final class B1RequestContext {
     // reads it through frame(), which first builds the leaf's frame exactly as an ordinary fast entry would have.
     /** The deferred leaf call, or null. Never two: a leaf calls no PHP code before its frame exists. */
     private B1Callable leaf;
-    private int leafLine;
+    private int leafLine, leafArity;
     private Object leafA0, leafA1, leafA2;
 
     /** The current PHP frame (a deferred leaf call gets its frame first). */
@@ -67,19 +67,47 @@ public final class B1RequestContext {
         if (leaf != null) materializeLeaf();
         return current;
     }
+    /** Materializes a deferred leaf frame on demand (used by cold return-type coercion/error paths in Leaf). */
+    public B1Frame ensureFrame() { return frame(); }
     private void materializeLeaf() {
         B1Callable fn = leaf;
         leaf = null;
         B1Frame f = enterFast(fn, fn.declaredFile, fn.display);
-        f.materialized(leafLine, fn.arity(), leafA0, leafA1, leafA2);
+        f.materialized(leafLine, leafArity, leafA0, leafA1, leafA2);
         leafA0 = leafA1 = leafA2 = null;
     }
     /** A leaf call's entry. -1: this call takes the ordinary frame path (a frame-based caller's sends, a fiber).
      * Otherwise flags: 1 the caller moved its arguments, 2 the caller discards the result. */
-    public int enterLeaf(B1Callable fn) {
+    /** Fast entry for pure read-only leaf functions: checks entry conditions and stores args in one call. */
+    public boolean enterLeaf(B1Callable fn, Object a0, Object a1, Object a2) {
         B1Frame caller = current;
-        // a caller-less call binding a closure (orphanClosure) takes the frame path, which binds it
-        if (leaf != null || currentFiber != null || (caller != null ? caller.hasOutgoing() : orphanClosure != null)) return -1;
+        if (leaf != null || currentFiber != null || diagnosticsRunCode || moved == fn
+                || (caller != null ? caller.hasOutgoing() || caller.hasDiscard() : orphanClosure != null)) return false;
+        if (caller != null) caller.nextClosure = null;
+        leafLine = fn.declaredLine;
+        leafArity = a2 != B1Callable.OMITTED ? 3 : a1 != B1Callable.OMITTED ? 2 : a0 != B1Callable.OMITTED ? 1 : 0;
+        leafA0 = a0; leafA1 = a1; leafA2 = a2;
+        leaf = fn;
+        return true;
+    }
+    /** Fast exit for pure read-only leaf functions when the frame never materialized and nothing threw. */
+    public boolean exitLeafPure(B1Callable fn) {
+        if (leaf != fn) return false;
+        leaf = null;
+        leafA0 = leafA1 = leafA2 = null;
+        return true;
+    }
+    public int enterLeaf(B1Callable fn) { return enterLeaf(fn, fn.arity()); }
+    public int enterLeafVar(B1Callable fn, Object a0, Object a1, Object a2) {
+        int arity = a2 != B1Callable.OMITTED ? 3 : a1 != B1Callable.OMITTED ? 2 : a0 != B1Callable.OMITTED ? 1 : 0;
+        return enterLeaf(fn, arity);
+    }
+    public int enterLeaf(B1Callable fn, int arity) {
+        B1Frame caller = current;
+        // a caller-less call binding a closure (orphanClosure) takes the frame path, which binds it;
+        // a diagnostic that can run PHP code (diagnosticsRunCode) takes the full frame path too.
+        if (leaf != null || currentFiber != null || diagnosticsRunCode
+                || (caller != null ? caller.hasOutgoing() : orphanClosure != null)) return -1;
         int flags = 0;
         if (moved == fn) { moved = null; flags = 1; }
         if (caller != null) {
@@ -87,6 +115,7 @@ public final class B1RequestContext {
             if (caller.takeDiscard(fn)) flags |= 2;
         }
         leafLine = fn.declaredLine;
+        leafArity = arity;
         leaf = fn;
         return flags;
     }
@@ -199,8 +228,9 @@ public final class B1RequestContext {
             visibility = Map.copyOf(visibility);
             properties = Map.copyOf(properties);
             interfaces = Set.copyOf(interfaces);
-            if (sites == null) sites = new MethodSites(props, visibility, properties);
             if (link == null) link = B1Linkage.plain(name, interfaces, methods);
+            if (sites == null) sites = new MethodSites(props, visibility, properties);
+            if (sites.exactOwner == null && sites.allUnowned) sites.exactOwner = link.lower;
         }
         /** The folded name. */
         public String lower() { return link.lower; }
@@ -215,6 +245,15 @@ public final class B1RequestContext {
         /** Whether the class has one of the B1Linkage.MAGIC_* hooks. */
         boolean magic(int bits) { return (link.magic & bits) != 0; }
         /** A method by its folded name and process-wide symbol id. Only found methods are cached. */
+        @HotPath
+        B1Callable methodAtBytes(B1RequestContext ctx, B1Bytes name, int symbol) {
+            B1Callable[] table = sites.table;
+            if (symbol < table.length) {
+                B1Callable fn = table[symbol];
+                if (fn != null) return fn;
+            }
+            return sites.link(methods, name.symbolKey(), symbol);
+        }
         @HotPath
         B1Callable methodAt(B1RequestContext ctx, String lower, int symbol) {
             B1Callable[] table = sites.table;
@@ -486,17 +525,27 @@ public final class B1RequestContext {
                 start = args.sliceStart((Long) offsetValue);
                 count = args.sliceLength(start, lengthValue == null ? Long.MAX_VALUE : (Long) lengthValue);
             }
-            if (value instanceof B1Bytes name && !scopedName(name)) return function(this, name.symbolKey(), name.symbol(this)).callSlice(this, null, args, start, count);
+            if (value instanceof B1Bytes name && !scopedName(name)) return functionBytes(name).callSlice(this, null, args, start, count);
             if (value instanceof B1Closure closure) {
-                frame().nextClosure = closure;
+                if (closure.hasCaptures()) frame().nextClosure = closure;
                 return closure.body.callSlice(this, closure.self, args, start, count);
             }
-            if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
-                // as stored: an object reached through a reference ([&$obj, 'method']) takes forwardSlow
-                Object receiver = pair.rawGet(0L);
-                if (receiver instanceof B1Object obj)
-                    return resolve(obj, name.symbolKey(), name.toString(), name.symbol(this)).callSlice(this, obj, args, start, count);
-                if (receiver instanceof B1Bytes) return callable(pair).callSlice(this, null, args, start, count);
+            if (value instanceof B1Array pair && pair.size() == 2) {
+                boolean packed = pair.packed();
+                Object fnName = packed ? pair.valueAt(1) : pair.get(1L);
+                if (fnName instanceof B1Bytes name) {
+                    // as stored: an object reached through a reference ([&$obj, 'method']) takes forwardSlow
+                    Object receiver = packed ? pair.rawAt(0) : pair.rawGet(0L);
+                    if (receiver instanceof B1Object obj)
+                        return resolveBytes(obj, name).callSlice(this, obj, args, start, count);
+                    if (receiver instanceof B1Bytes cls) {
+                        ClassDef def = classAtBytes(cls);
+                        B1Callable fn = def == null ? null : def.methodAtBytes(this, name, name.symbol(this));
+                        if (fn != null && fn.isStatic && !fn.usesCalled && (fn.visibility == 1 || callableFromScope(fn)))
+                            return fn.callSlice(this, null, args, start, count);
+                        return callable(pair).callSlice(this, null, args, start, count);
+                    }
+                }
             }
         }
         return forwardSlow(value, source, offsetValue, lengthValue, sliced);
@@ -718,13 +767,27 @@ public final class B1RequestContext {
     }
 
     public Object dim(Object base, Object key, boolean quiet) {
-        if (base instanceof B1Array a && (key instanceof Long || key instanceof B1Bytes)) {
-            Object v = a.getOrMissing(key instanceof B1Bytes text ? text.arrayKey() : key);
-            if (v != B1Array.MISSING) return v;
-        }
+        if (base instanceof B1Array a) return a.dim(this, key, quiet);
         return dimSlow(base, key, quiet);
     }
-    private Object dimSlow(Object base, Object key, boolean quiet) {
+    /** Fast array dim read for a compile-time B1Bytes literal key (avoids Long/Object dispatch in hot loops). */
+    public Object dimBytes(Object base, B1Bytes key, boolean quiet) {
+        if (base instanceof B1Array a) return a.dimBytes(this, key, quiet);
+        return dimSlow(base, key, quiet);
+    }
+    public Object dimLong(Object base, long key, boolean quiet) {
+        if (base instanceof B1Array a) return a.dimLong(this, key, quiet);
+        return dimSlow(base, Long.valueOf(key), quiet);
+    }
+    Object dimMissing(Object key, boolean quiet) {
+        if (!quiet) {
+            Object canonical = key instanceof Long ? key : key instanceof B1Bytes b ? b.arrayKey() : key;
+            diagnostic("Warning", "Undefined array key " +
+                    (canonical instanceof String || canonical instanceof B1Bytes ? "\"" + canonical + "\"" : canonical));
+        }
+        return null;
+    }
+    Object dimSlow(Object base, Object key, boolean quiet) {
         if (base instanceof B1Array a) {
             key = arrayKey(key);
             Object v = a.getOrMissing(key);
@@ -755,13 +818,48 @@ public final class B1RequestContext {
         return null;
     }
     /** ZEND_ISSET_ISEMPTY_DIM_OBJ for isset(): arrays check the table directly; ArrayAccess asks offsetExists. */
-    public boolean issetDim(Object base, Object key) {
-        if (base instanceof B1Array a) return issetArray(a, key);
+    public boolean issetDimBytes(Object base, B1Bytes key) {
+        if (base instanceof B1Array a) return a.issetBytes(this, key);
         return issetDimSlow(base, key);
     }
-    private boolean issetArray(B1Array a, Object key) {
-        Object canonical = key instanceof Long ? key : key instanceof B1Bytes text ? text.arrayKey() : arrayKey(key);
-        Object v = a.getOrMissing(canonical);
+    public boolean issetDim(Object base, Object key) {
+        if (base instanceof B1Array a) {
+            if (key instanceof B1Bytes text) return a.issetBytes(this, text);
+            return issetArrayNonBytes(a, key);
+        }
+        return issetDimSlow(base, key);
+    }
+    public boolean issetDimLong(Object base, long key) {
+        if (base instanceof B1Array a) { Object v = a.getLongOrMissing(key); return v != B1Array.MISSING && v != null; }
+        return issetDimSlow(base, Long.valueOf(key));
+    }
+    /** 1-entry array lookup cache: eliminates the second hash probe in isset($a[$k])/$a[$k] and array_key_exists/$a[$k]. */
+    B1Array lastArray;
+    B1Bytes lastKey;
+    int lastVersion, lastPos;
+    /** Small packed-array freelist (capacity 2..4) to recycle short-lived variadic/unshift arrays. */
+    private final B1Array[] smallArrayPool = new B1Array[4];
+    private int smallArrayTop;
+    B1Array borrowSmallArray() {
+        int top = smallArrayTop;
+        if (top > 0) {
+            B1Array a = smallArrayPool[--top];
+            smallArrayPool[top] = null;
+            smallArrayTop = top;
+            return a;
+        }
+        return new B1Array(2);
+    }
+    void recycleSmallArray(B1Array a) {
+        int top = smallArrayTop;
+        if (top < smallArrayPool.length) {
+            smallArrayPool[top] = a;
+            smallArrayTop = top + 1;
+        }
+    }
+
+    private boolean issetArrayNonBytes(B1Array a, Object key) {
+        Object v = key instanceof Long n ? a.getLongOrMissing(n.longValue()) : a.getOrMissing(arrayKey(key));
         return v != B1Array.MISSING && v != null;
     }
     private boolean issetDimSlow(Object base, Object key) {
@@ -915,7 +1013,16 @@ public final class B1RequestContext {
     }
     public static boolean identicalTest(Object a, Object b) {
         if (a instanceof Long x) return b instanceof Long y && x.longValue() == y.longValue();
+        if (a == null || b == null || a instanceof Boolean || b instanceof Boolean) return a == b;
         return identicalTestSlow(a, b);
+    }
+    /** Fast comparison of a boxed Object against an unboxed long (avoids boxing right in e.g. $a['n'] >= $count). */
+    public boolean testObjLong(Object left, long right, int opcode) {
+        if (left instanceof Long x) return testLongs(x.longValue(), right, opcode);
+        return test(left, B1Frame.boxLong(right), opcode);
+    }
+    public static boolean identicalObjLong(Object left, long right) {
+        return left instanceof Long x && x.longValue() == right;
     }
     private static boolean identicalTestSlow(Object a, Object b) {
         if (a == b) return !(a instanceof Double d && d.isNaN());
@@ -1169,7 +1276,7 @@ public final class B1RequestContext {
     public Object subtract(Object left, Object right) {
         if (left instanceof Long x && right instanceof Long y) {
             long a = x, b = y, diff = a - b;
-            if (((a ^ b) & (a ^ diff)) >= 0) return diff;
+            if (((a ^ b) & (a ^ diff)) >= 0) return B1Frame.boxLong(diff);
         } else if (left instanceof Double x && right instanceof Double y) return x - y;
         return subtractSlow(left, right);
     }
@@ -1719,6 +1826,15 @@ public final class B1RequestContext {
     public B1Callable file(String path) { return files.get(path); }
     /** Resolved direct-call targets by process-wide symbol id. A function, once declared, stays for the request. */
     private B1Callable[] functionSites = new B1Callable[256];
+    private B1Callable functionBytes(B1Bytes name) {
+        int symbol = name.symbol(this);
+        B1Callable[] sites = functionSites;
+        if (symbol < sites.length) {
+            B1Callable fn = sites[symbol];
+            if (fn != null) return fn;
+        }
+        return linkFunction(name.symbolKey(), symbol);
+    }
     @HotPath
     public static B1Callable function(B1RequestContext ctx, String lower, int symbol) {
         B1Callable[] sites = ctx.functionSites;
@@ -1753,6 +1869,14 @@ public final class B1RequestContext {
     private static ClassDef findClass(B1RequestContext ctx, String lower) { return ctx.classes.get(lower); }
     /** Declared classes by symbol id: a class, once declared, stays for the request. */
     private ClassDef[] classSites = new ClassDef[64];
+    private ClassDef classAtBytes(B1Bytes cls) {
+        int symbol = cls.symbol(this);
+        if (symbol < classSites.length) {
+            ClassDef def = classSites[symbol];
+            if (def != null) return def;
+        }
+        return classAt(cls.symbolKey(), symbol);
+    }
     ClassDef classAt(String lower, int symbol) {
         if (symbol < classSites.length) {
             ClassDef def = classSites[symbol];
@@ -1794,6 +1918,10 @@ public final class B1RequestContext {
         }
         /** No two declared slots share a name (get_object_vars can skip the key lookups). */
         final boolean distinctNames;
+        /** True when every declared slot had owner == null (simple uninherited class layout). */
+        final boolean allUnowned;
+        /** Non-null interned folded owner when every declared slot belongs to the exact same class (fast $this->prop). */
+        String exactOwner;
         /** Declared slot by property-name symbol: 0 unknown, 1 not declared, slot + 2. */
         private volatile int[] slotTable = new int[0];
         int slotAt(String name, int symbol) {
@@ -1856,6 +1984,14 @@ public final class B1RequestContext {
             }
             distinctNames = index.size() == n;
             plainDefaults = plainDefaults(declarations);
+            String single = n > 0 ? owners[0] : null;
+            boolean unowned = n > 0;
+            for (int i = 0; i < n; i++) {
+                if (owners[i] != null) unowned = false;
+                if (single != null && owners[i] != single) single = null;
+            }
+            allUnowned = unowned;
+            exactOwner = single;
             byteSlots = new int[Math.max(4, Integer.highestOneBit(Math.max(1, n) * 2) * 2)];
             for (int i = 0; i < n; i++) {
                 int mask = byteSlots.length - 1, s = keys[i].hashCode() & mask;
@@ -1866,11 +2002,21 @@ public final class B1RequestContext {
         /** Declared slot of a property name given as bytes ($obj->$name): built once, never written after. */
         private final int[] byteSlots;
         int slotOf(B1Bytes name) {
-            int mask = byteSlots.length - 1;
-            for (int s = name.hashCode() & mask;; s = (s + 1) & mask) {
-                int e = byteSlots[s];
+            int[] tab = byteSlots;
+            int mask = tab.length - 1;
+            int s = name.hashCode() & mask;
+            int e = tab[s];
+            if (e == 0) return -1;
+            if (keys[e - 1] == name) return e - 1;
+            return slotOfProbe(name, s, mask);
+        }
+        private int slotOfProbe(B1Bytes name, int s, int mask) {
+            int[] tab = byteSlots;
+            B1Bytes[] ks = keys;
+            for (;; s = (s + 1) & mask) {
+                int e = tab[s];
                 if (e == 0) return -1;
-                B1Bytes key = keys[e - 1];
+                B1Bytes key = ks[e - 1];
                 if (key == name || key.equals(name)) return e - 1;
             }
         }
@@ -1887,6 +2033,11 @@ public final class B1RequestContext {
     public B1Callable resolve(B1Object recv, String lowerName, String name, int symbol) {
         B1Callable target = recv.definition().methodAt(this, lowerName, symbol);
         if (target == null || target.access != 1) return methodAccess(recv, target, lowerName, name);
+        return target;
+    }
+    private B1Callable resolveBytes(B1Object recv, B1Bytes name) {
+        B1Callable target = recv.definition().methodAtBytes(this, name, name.symbol(this));
+        if (target == null || target.access != 1) return methodAccess(recv, target, name.symbolKey(), name.toString());
         return target;
     }
     public B1Callable resolve(B1Object recv, String lowerName, String name) {
@@ -1920,6 +2071,25 @@ public final class B1RequestContext {
         return ctor;
     }
 
+    /** Fast-path new Class at a static site using the per-request classSites cache. */
+    public B1Object allocateAt(String lower, String name, int symbol) {
+        ClassDef[] sites = classSites;
+        if (symbol < sites.length) {
+            ClassDef cls = sites[symbol];
+            if (cls != null && cls.link().fastNew && pendingStatics.isEmpty())
+                return new B1Object(this, acquireObjectId(), cls.lower(), cls);
+        }
+        return allocateAtSlow(lower, name, symbol);
+    }
+    private B1Object allocateAtSlow(String lower, String name, int symbol) {
+        B1Object obj = allocate(lower, name);
+        if (!lower.equals("self") && !lower.equals("parent") && !lower.equals("static") && !lower.contains("@anonymous")) {
+            ClassDef def = obj.definition();
+            if (symbol >= classSites.length) classSites = Arrays.copyOf(classSites, Math.max(symbol + 1, classSites.length * 2));
+            classSites[symbol] = def;
+        }
+        return obj;
+    }
     /** new Class (lower its folded name, or self, parent, static): the class autoloads; an abstract class, an
      * interface or a trait cannot be instantiated. */
     public B1Object allocate(String lower, String name) {
@@ -1969,21 +2139,30 @@ public final class B1RequestContext {
     /** A fast frame: CVs and temporaries live in the generated method. */
     public B1Frame enterFast(B1Callable fn, String file, String name) {
         // First: reading the caller can build a deferred leaf call's frame, which takes the pool slot below ours.
-        B1Frame caller = frame();
+        B1Frame caller = leaf == null ? current : frame();
         B1Frame[] pool = fastFrames;
         int depth = fastDepth;
+        B1Frame f;
+        if (depth < pool.length && (f = pool[depth]) != null) fastDepth = depth + 1;
+        else f = allocFastFrame(depth);
+        f.reenter(caller, file, name, fn);
+        if (caller != null) {
+            if (caller.nextClosure != null) { f.closure = caller.nextClosure; caller.nextClosure = null; }
+        } else enterFastOrphan(f);
+        current = f;
+        return f;
+    }
+    private B1Frame allocFastFrame(int depth) {
+        B1Frame[] pool = fastFrames;
         if (depth == pool.length) pool = fastFrames = java.util.Arrays.copyOf(pool, depth * 2);
         B1Frame f = pool[depth];
         if (f == null) f = pool[depth] = B1Frame.pooled();
         fastDepth = depth + 1;
-        f.reenter(caller, file, name, fn);
-        if (caller != null) {
-            f.closure = caller.nextClosure;
-            caller.nextClosure = null;
-        } else if (currentFiber != null) f.closure = currentFiber.entryClosure();
-        else if (orphanClosure != null) { f.closure = orphanClosure; orphanClosure = null; }
-        current = f;
         return f;
+    }
+    private void enterFastOrphan(B1Frame f) {
+        if (currentFiber != null) f.closure = currentFiber.entryClosure();
+        else if (orphanClosure != null) { f.closure = orphanClosure; orphanClosure = null; }
     }
     public B1Frame enter(B1Callable fn, String file, String name, int temps, boolean top) {
         // a file body included inside a function shares the caller's variables, as an eval'd body does
@@ -2041,6 +2220,19 @@ public final class B1RequestContext {
             if (slot != null) return slot;
         } else globalSites = Arrays.copyOf(globalSites, Math.max(symbol + 1, globalSites.length * 2));
         return globalSites[symbol] = global(name);
+    }
+    /** global $name for a non-superglobal: marks reference once on site miss, returns cached B1Ref directly on hit. */
+    B1Ref globalRefAt(String name, int symbol, boolean isSuper) {
+        if (globalSitesVersion == globalVersion && !globalSitesOff && symbol < globalSites.length) {
+            B1Ref slot = globalSites[symbol];
+            if (slot != null) {
+                if (!isSuper && !slot.reference()) slot.markReference(this);
+                return slot;
+            }
+        }
+        B1Ref slot = globalAt(name, symbol);
+        if (!isSuper) slot.markReference(this);
+        return slot;
     }
     public B1Ref findGlobal(String name) {
         B1Ref slot = globals.get(name);
@@ -2216,6 +2408,20 @@ public final class B1RequestContext {
     private long errorHandlerLevels = ErrorLevels.E_ALL;
     /** Bumped by set/restore_error_handler: a handler that installs another one while it runs keeps it. */
     private int errorHandlerEpoch;
+    /**
+     * Whether a diagnostic can run PHP code: a user error handler is installed, or an output buffer has a handler
+     * and a chunk size (a printed diagnostic that fills the chunk calls it). A leaf call then takes the frame path:
+     * a pure leaf borrows its locals, which that code could release. Kept up to date by every change to either
+     * ({@link #updateDiagnosticsRunCode}), so the leaf entry tests one field.
+     */
+    private boolean diagnosticsRunCode;
+    boolean diagnosticsRunCode() { return diagnosticsRunCode; }
+    /** Recomputes {@link #diagnosticsRunCode} after the error handler or the output buffer stack changed. */
+    void updateDiagnosticsRunCode() {
+        boolean chunked = false;
+        for (B1BuiltinState.OutputBuffer buffer : builtins.buffers) chunked |= buffer.callback != null && buffer.chunkSize > 0;
+        diagnosticsRunCode = errorHandler != null || chunked;
+    }
     /** set_error_handler(): installs callback (null: none) and returns the previous handler (owned). */
     Object setErrorHandler(Object callback, long levels) {
         Object previous = B1Object.retain(errorHandler);
@@ -2223,6 +2429,7 @@ public final class B1RequestContext {
         errorHandler = B1Object.retain(callback);
         errorHandlerLevels = levels;
         errorHandlerEpoch++;
+        updateDiagnosticsRunCode();
         return previous;
     }
     /** restore_error_handler(): the previous handler comes back; the replaced one is released. */
@@ -2232,6 +2439,7 @@ public final class B1RequestContext {
         errorHandler = previous == null ? null : previous.callback();
         errorHandlerLevels = previous == null ? ErrorLevels.E_ALL : previous.levels();
         errorHandlerEpoch++;
+        updateDiagnosticsRunCode();
         B1Object.release(this, old);
     }
     /** Releases every installed error handler (shutdown_executor, a snapshot restore). */
@@ -2243,6 +2451,7 @@ public final class B1RequestContext {
         errorHandlerLevels = ErrorLevels.E_ALL;
         errorHandlers.clear();
         errorHandlerEpoch++;
+        updateDiagnosticsRunCode();
         for (Object callback : held) pending = B1Thrown.released(this, callback, pending);
         return pending;
     }
@@ -2253,6 +2462,7 @@ public final class B1RequestContext {
         int epoch = ++errorHandlerEpoch;
         // the handler runs with no handler installed: an error it raises is displayed as PHP's own
         errorHandler = null;
+        updateDiagnosticsRunCode();
         Object result = null;
         try {
             B1Bytes text = B1Bytes.ofUtf8(message), where = B1Bytes.ofUtf8(file);
@@ -2261,6 +2471,7 @@ public final class B1RequestContext {
         } finally {
             if (errorHandlerEpoch == epoch) { errorHandler = handler; errorHandlerLevels = levels; }
             else B1Object.release(this, handler);
+            updateDiagnosticsRunCode();
             B1Object.release(this, result);
         }
     }
@@ -2881,8 +3092,27 @@ public final class B1RequestContext {
     }
 
     public Object concat(Object left, Object right) {
-        if (left instanceof B1Bytes l && right instanceof B1Bytes r) return B1Bytes.concat(l,r);
+        if (left instanceof B1Bytes l) {
+            if (right instanceof B1Bytes r) return B1Bytes.concat(l, r);
+            if (right instanceof Long n) return B1Bytes.concatLong(l, n.longValue());
+        }
         return B1Bytes.concat(stringBytes(left),stringBytes(right));
+    }
+    public Object concat3(Object a, Object b, Object c) {
+        if (a instanceof B1Bytes ba && c instanceof B1Bytes bc) {
+            if (b instanceof B1Bytes bb) return B1Bytes.concat3(ba, bb, bc);
+            if (b instanceof Long n) return B1Bytes.concatBytesLongBytes(ba, n.longValue(), bc);
+        }
+        return concat(concat(a, b), c);
+    }
+    public Object concatObjLong(Object left, long right) {
+        if (left instanceof B1Bytes l) return B1Bytes.concatLong(l, right);
+        return B1Bytes.concat(stringBytes(left), B1Bytes.ofLong(right).raw());
+    }
+    public Object concatLongObj(long left, Object right) {
+        B1Bytes l = B1Bytes.ofLong(left);
+        if (right instanceof B1Bytes r) return B1Bytes.concat(l, r);
+        return B1Bytes.concat(l.raw(), stringBytes(right));
     }
 
     private Number number(Object value, boolean leading) {
@@ -2925,8 +3155,16 @@ public final class B1RequestContext {
     }
 
     public Object castLong(Object value) {
+        return B1Frame.boxLong(castLongPrimitive(value));
+    }
+    public long castLongPrimitive(Object value) {
+        if (value instanceof Long l) return l.longValue();
+        if (value instanceof Double d) return floatToLong(d);
+        return castLongSlow(value);
+    }
+    private long castLongSlow(Object value) {
         if (value instanceof B1Array a) return a.size() == 0 ? 0L : 1L;
-        if (value instanceof pl.codeloom.php.core.PhpResource r) return (long) r.getId();
+        if (value instanceof pl.codeloom.php.core.PhpResource r) return r.getId();
         if (value instanceof B1Object || value instanceof B1Closure) {
             // curl_cast_object: (int) of a CurlHandle or CurlMultiHandle is its object id
             if (value instanceof B1InternalObject obj && B1CurlBuiltins.castsToId(obj)) return obj.id;
@@ -2936,7 +3174,6 @@ public final class B1RequestContext {
         Number n = value instanceof B1Bytes || value instanceof String
                 ? pl.codeloom.php.ir.PhpNumericString.parse(B1Bytes.bytes(value),true) : number(value,true);
         if (n instanceof Double d) {
-            if (value instanceof Double) return floatToLong(d);
             if (!Double.isFinite(d)) return 0L;
         }
         return n == null ? 0L : n.longValue();
@@ -2944,7 +3181,7 @@ public final class B1RequestContext {
     public Object multiply(Object left,Object right) {
         if (left instanceof Long x && right instanceof Long y) {
             long a = x, b = y, hi = Math.multiplyHigh(a, b), lo = a * b;
-            if ((hi == 0 && lo >= 0) || (hi == -1 && lo < 0)) return lo;
+            if ((hi == 0 && lo >= 0) || (hi == -1 && lo < 0)) return B1Frame.boxLong(lo);
         } else if (left instanceof Double x && right instanceof Double y) return x * y;
         return multiplySlow(left, right);
     }
@@ -2979,7 +3216,7 @@ public final class B1RequestContext {
         return n.longValue();
     }
     public Object mod(Object a,Object b) {
-        if (a instanceof Long x && b instanceof Long y && y != 0 && y != -1) return x % y;
+        if (a instanceof Long x && b instanceof Long y && y != 0 && y != -1) return B1Frame.boxLong(x % y);
         return modSlow(a, b);
     }
     private Object modSlow(Object a,Object b) {
@@ -2990,7 +3227,7 @@ public final class B1RequestContext {
     public Object add(Object left, Object right) {
         if (left instanceof Long x && right instanceof Long y) {
             long a = x, b = y, sum = a + b;
-            if (((a ^ sum) & (b ^ sum)) >= 0) return sum;
+            if (((a ^ sum) & (b ^ sum)) >= 0) return B1Frame.boxLong(sum);
         } else if (left instanceof Double x && right instanceof Double y) return x + y;
         return addSlow(left, right);
     }
@@ -3124,6 +3361,10 @@ public final class B1RequestContext {
         Throwable pending = null;
         try { callShutdownFunctions(); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         resetSilence();
+        lastArray = null;
+        lastKey = null;
+        Arrays.fill(smallArrayPool, null);
+        smallArrayTop = 0;
         globalSitesOff = true;
         globalVersion++;
         try {

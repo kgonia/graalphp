@@ -39,7 +39,9 @@ public final class B1Builtin extends B1Callable {
         display = name;
         variadic = signature.variadic();
         refTail = signature.variadic() && signature.refMask().endsWith("*");
+        if (refTail) hasByRef = true;
         consumes = true;
+        takesOwned = true;
     }
 
     private static boolean[] references(BuiltinMetadata.Signature signature) {

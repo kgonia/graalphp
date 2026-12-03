@@ -212,6 +212,7 @@ final class B1CfgLayout {
                 "pl/codeloom/php/b1/runtime/B1Frame.box", "pl/codeloom/php/b1/runtime/B1RequestContext.truth",
                 "pl/codeloom/php/b1/runtime/B1RequestContext.identicalTest", "pl/codeloom/php/b1/runtime/B1Builtins.isString",
                 "pl/codeloom/php/b1/runtime/B1Builtins.isObject", "pl/codeloom/php/b1/runtime/B1RequestContext.inFiber",
+                "pl/codeloom/php/b1/runtime/B1RequestContext.keptMark", "java/lang/Math.sqrt",
                 "pl/codeloom/php/b1/runtime/B1RequestContext.leafArgument", "pl/codeloom/php/b1/runtime/B1RequestContext.leafMirror",
                 "pl/codeloom/php/b1/runtime/B1Callable.positional");
 
@@ -239,7 +240,7 @@ final class B1CfgLayout {
     /** Builds the class for one partition: the chunks outlined as fragmentBlock methods, the blocks fragmented
      * at value boundaries, whether run may use JVM locals (fast) and the leaf entry, and the leaf's padding. */
     interface Build {
-        byte[] build(List<Chunk> chunks, Set<Integer> fragmented, boolean noFast, boolean noLeaf, int leafPad, List<byte[]> blobs);
+        byte[] build(List<Chunk> chunks, Set<Integer> fragmented, boolean noFast, boolean noLeaf, boolean noCold, int leafPad, List<byte[]> blobs);
     }
 
     /** Builds the class, measures every method and repartitions until each fits the budget: run (or a
@@ -250,18 +251,19 @@ final class B1CfgLayout {
         if (limit <= 0 || limit > 7500) throw new IllegalArgumentException("Invalid bytecode budget " + limit);
         List<Chunk> chunks = new ArrayList<>();
         Set<Integer> fragmented = new HashSet<>();
-        boolean noFast = false, noLeaf = false;
+        boolean noFast = false, noLeaf = false, noCold = limit <= LEAF_INLINE_LIMIT;
         int leafPad = 0;
         while (true) {
             List<byte[]> blobs = new ArrayList<>();
             byte[] bytes;
-            try { bytes = build.build(chunks, fragmented, noFast, noLeaf, leafPad, blobs); }
+            try { bytes = build.build(chunks, fragmented, noFast, noLeaf, noCold, leafPad, blobs); }
             catch (IllegalArgumentException ex) {
                 Matcher match = CODE_OVERFLOW.matcher(String.valueOf(ex.getMessage()));
                 if (!match.find()) throw ex;
                 // A fast function whose frame body (for fibers) does not fit stays on frames altogether.
                 if (match.group(2).equals("runFiber")) noFast = true;
                 else if (match.group(2).equals("runLeaf")) noLeaf = true;
+                else if (match.group(2).startsWith("coldBranch")) noCold = true;
                 else if (chunks.isEmpty()) chunks.add(new Chunk(1,cfg.blocks().size()));
                 else if (match.group(3) != null) split(chunks, fragmented, Integer.parseInt(match.group(3)), Integer.parseInt(match.group(1)), limit);
                 else throw ex;
@@ -282,6 +284,7 @@ final class B1CfgLayout {
                 String name = method.methodName().stringValue();
                 if (name.equals("runFiber")) { noFast = true; retry = true; }
                 else if (name.equals("runLeaf")) { noLeaf = true; retry = true; }
+                else if (name.startsWith("coldBranch")) { noCold = true; retry = true; }
                 else if (chunks.isEmpty() && (name.equals("run") || name.equals("resumeBody"))) next.add(new Chunk(1,cfg.blocks().size()));
                 else if (name.startsWith("fragmentBlock")) {
                     split(next,fragmented,Integer.parseInt(name.substring("fragmentBlock".length())),length,limit);

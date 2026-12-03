@@ -762,6 +762,10 @@ final class B1ArrayBuiltins extends B1Module {
         if (n < 0) throw ctx.error("ValueError", "array_fill(): Argument #2 ($count) must be greater than or equal to 0");
         if (n >= Integer.MAX_VALUE) throw ctx.error("ValueError", "array_fill(): Argument #2 ($count) is too large");
         if (n > 0 && first > Long.MAX_VALUE - (n - 1)) throw ctx.error("Error", B1Array.OCCUPIED);
+        if (first == 0 && n > 0) {
+            if (value instanceof Long l) return B1Array.filledLong((int) n, l.longValue());
+            if (value instanceof Double d) return B1Array.filledDouble((int) n, d.doubleValue());
+        }
         B1Array result = new B1Array((int) n);
         for (long i = 0; i < n; i++) {
             if (first == 0) result.append(ctx, value);
@@ -887,9 +891,9 @@ final class B1ArrayBuiltins extends B1Module {
                         + Long.toUnsignedString(calc - HT_MAX_SIZE + 1) + " elements: start=" + s + ", end=" + e
                         + ", step=" + by + ". Calculated size: " + Long.toUnsignedString(calc) + ". Maximum size: "
                         + HT_MAX_SIZE + ".");
-            B1Array result = new B1Array((int) calc + 1);
-            if (s <= e) for (long v = s; v <= e; v += by) { result.append(ctx, v); if (v > Long.MAX_VALUE - by) break; }
-            else for (long v = s; v >= e; v -= by) { result.append(ctx, v); if (v < Long.MIN_VALUE + by) break; }
+            B1Array result = new B1Array(0);
+            if (s <= e) for (long v = s; v <= e; v += by) { result.appendLong(ctx, v); if (v > Long.MAX_VALUE - by) break; }
+            else for (long v = s; v >= e; v -= by) { result.appendLong(ctx, v); if (v < Long.MIN_VALUE + by) break; }
             return result;
         }
         throw ctx.unsupported("range() of floats");

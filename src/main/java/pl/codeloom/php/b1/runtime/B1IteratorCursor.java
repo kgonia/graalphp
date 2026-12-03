@@ -5,7 +5,7 @@ package pl.codeloom.php.b1.runtime;
  * (after the first), valid() and current(); key() only when the loop names a key. The cursor owns the iterator
  * and the last current() and key() results, which the loop borrows.
  */
-final class B1IteratorCursor {
+final class B1IteratorCursor extends B1Counted {
     final B1Object iterator;
     /** The object handle php-src's zend_iterator_init takes for the iterator (freed after the iterated object). */
     private final long handle;
