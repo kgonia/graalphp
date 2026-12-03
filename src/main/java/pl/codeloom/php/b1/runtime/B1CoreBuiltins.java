@@ -13,7 +13,8 @@ final class B1CoreBuiltins extends B1Module {
             PROPERTY_EXISTS = 15, IS_A = 16, IS_SUBCLASS_OF = 17, GET_CLASS_METHODS = 18, PHPVERSION = 19,
             PHP_SAPI_NAME = 20, ZEND_VERSION = 21, EXTENSION_LOADED = 22, IS_CALLABLE = 23, ERROR_REPORTING = 24,
             INI_GET = 25, INI_SET = 26, SET_TIME_LIMIT = 27, HEADER = 28, HEADERS_SENT = 29, HTTP_RESPONSE_CODE = 30,
-            GC_ENABLED = 31, IGNORE_USER_ABORT = 32, HEADERS_LIST = 33, HEADER_REMOVE = 34;
+            GC_ENABLED = 31, IGNORE_USER_ABORT = 32, HEADERS_LIST = 33, HEADER_REMOVE = 34,
+            EXIT = 35, SET_ERROR_HANDLER = 36, RESTORE_ERROR_HANDLER = 37, TRIGGER_ERROR = 38, REGISTER_SHUTDOWN_FUNCTION = 39;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1CoreBuiltins m = new B1CoreBuiltins();
@@ -43,6 +44,13 @@ final class B1CoreBuiltins extends B1Module {
         b.add("header_remove", m, HEADER_REMOVE);
         b.add("gc_enabled", m, GC_ENABLED);
         b.add("ignore_user_abort", m, IGNORE_USER_ABORT);
+        b.add("exit", m, EXIT);
+        b.add("die", m, EXIT);
+        b.add("set_error_handler", m, SET_ERROR_HANDLER);
+        b.add("restore_error_handler", m, RESTORE_ERROR_HANDLER);
+        b.add("trigger_error", m, TRIGGER_ERROR);
+        b.add("user_error", m, TRIGGER_ERROR);
+        b.add("register_shutdown_function", m, REGISTER_SHUTDOWN_FUNCTION);
     }
 
     /**
@@ -167,7 +175,7 @@ final class B1CoreBuiltins extends B1Module {
             case EXTENSION_LOADED -> loaded(ctx, fn, B1Bytes.of(str(ctx, fn, args[0], 0)).toString());
             case ERROR_REPORTING -> {
                 long previous = state(ctx).errorReporting;
-                if (has(args, 0) && args[0] != null) state(ctx).errorReporting = lng(ctx, fn, args[0], 0);
+                if (has(args, 0) && args[0] != null) state(ctx).errorReporting = state(ctx).iniErrorReporting = lng(ctx, fn, args[0], 0);
                 yield previous;
             }
             case INI_GET -> ctx.iniGet(B1Bytes.of(str(ctx, fn, args[0], 0)).toString());
@@ -203,6 +211,41 @@ final class B1CoreBuiltins extends B1Module {
                 yield previous == 0 ? Boolean.FALSE : (Object) previous;
             }
             case GC_ENABLED -> Boolean.TRUE;
+            case EXIT -> {
+                Object status = has(args, 0) ? args[0] : null;
+                if (status instanceof Boolean flag) status = flag ? 1L : 0L;
+                else if (status == null && has(args, 0)) {
+                    ctx.diagnostic("Deprecated", fn.name + "(): Passing null to parameter #1 ($status) of type string|int is deprecated");
+                    status = 0L;
+                } else if (status instanceof Double) status = lng(ctx, fn, status, 0);
+                else if (status != null && !(status instanceof Long) && !(status instanceof B1Bytes) && !(status instanceof String))
+                    if (status instanceof B1Object object && object.definition().magic(B1Linkage.MAGIC_TO_STRING))
+                        status = B1Bytes.of(str(ctx, fn, status, 0));
+                    else throw ctx.error("TypeError", fn.name + "(): Argument #1 ($status) must be of type string|int, " + ctx.typeName(status) + " given");
+                ctx.exit(status);
+                yield null;
+            }
+            case SET_ERROR_HANDLER -> {
+                Object callback = args[0];
+                B1ArrayBuiltins.callback(ctx, fn, callback, 0, true);
+                long levels = has(args, 1) ? lng(ctx, fn, args[1], 1) : pl.codeloom.php.core.ErrorLevels.E_ALL;
+                yield ctx.setErrorHandler(callback, levels);
+            }
+            case RESTORE_ERROR_HANDLER -> { ctx.restoreErrorHandler(); yield Boolean.TRUE; }
+            case TRIGGER_ERROR -> {
+                String message = B1Bytes.of(str(ctx, fn, args[0], 0)).toString();
+                long level = has(args, 1) ? lng(ctx, fn, args[1], 1) : pl.codeloom.php.core.ErrorLevels.E_USER_NOTICE;
+                if (level != pl.codeloom.php.core.ErrorLevels.E_USER_ERROR && level != pl.codeloom.php.core.ErrorLevels.E_USER_WARNING
+                        && level != pl.codeloom.php.core.ErrorLevels.E_USER_NOTICE && level != pl.codeloom.php.core.ErrorLevels.E_USER_DEPRECATED)
+                    throw ctx.error("ValueError", fn.name + "(): Argument #2 ($error_level) must be one of E_USER_ERROR, E_USER_WARNING, E_USER_NOTICE, or E_USER_DEPRECATED");
+                ctx.userError((int) level, message, fn.name, java.util.Arrays.copyOf(args, has(args, 1) ? 2 : 1));
+                yield Boolean.TRUE;
+            }
+            case REGISTER_SHUTDOWN_FUNCTION -> {
+                B1ArrayBuiltins.callback(ctx, fn, args[0], 0, false);
+                ctx.registerShutdownFunction(args[0], java.util.Arrays.copyOfRange(args, 1, args.length));
+                yield null;
+            }
             case IGNORE_USER_ABORT -> {
                 if (has(args, 0) && args[0] != null) bool(ctx, fn, args[0], 0);
                 yield 0L;

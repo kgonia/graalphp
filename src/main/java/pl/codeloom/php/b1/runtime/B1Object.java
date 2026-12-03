@@ -252,6 +252,7 @@ public non-sealed class B1Object implements B1GcNode {
         } else if (!set) return;
         if (set) {
             if (!guarded(name, IN_SET)) {
+                ctx.finishDiagnostic();
                 release(ctx, callMagic(ctx, "__set", IN_SET, name, value, true));
                 return;
             }
@@ -354,7 +355,7 @@ public non-sealed class B1Object implements B1GcNode {
                 if (rw) {
                     if (ref.typed()) throw ctx.error("Error", "Typed property " + typedName(name) + " must not be accessed before initialization");
                     ref.setProperty(ctx, null);
-                    ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
+                    ctx.deferredDiagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
                 } else if (!ref.typed()) ref.setProperty(ctx, null);
                 return ref;
             }
@@ -366,9 +367,9 @@ public non-sealed class B1Object implements B1GcNode {
             if (!get || guarded(name, IN_GET)) {
                 if (d >= 0) removeDynamic(ctx, d);
                 B1Ref created = new B1Ref();
-                createDynamic(ctx, name, null, created);
+                createDynamic(ctx, name, null, created, false, !rw);
                 created.setProperty(ctx, null);
-                if (rw) ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
+                if (rw) ctx.deferredDiagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
                 return created;
             }
             return null;
@@ -396,7 +397,16 @@ public non-sealed class B1Object implements B1GcNode {
      * through __set. The result is borrowed. */
     public Object assignOpProperty(B1RequestContext ctx, String name, int opcode, Object value) {
         B1Ref place = placeOrNull(ctx, name, true);
-        if (place != null) return place.compound(ctx, opcode, value);
+        if (place != null) {
+            try {
+                Object result = place.compound(ctx, opcode, value);
+                ctx.finishDiagnostic();
+                return result;
+            } catch (Throwable failure) {
+                B1Thrown.propagate(ctx.failedDiagnostic(failure));
+                throw new AssertionError();
+            }
+        }
         Object old = readSlow(ctx, name, false);
         Object result = ctx.keep(ctx.arithmetic(opcode, old, value));
         writeSlow(ctx, name, null, result);
@@ -405,7 +415,10 @@ public non-sealed class B1Object implements B1GcNode {
     /** ZEND_PRE/POST_INC/DEC_OBJ past the fast path. */
     private Object incrementSlow(B1RequestContext ctx, String name, boolean up, boolean prefix) {
         B1Ref place = placeOrNull(ctx, name, true);
-        if (place != null) return place.increment(ctx, up, prefix);
+        if (place != null) {
+            if (ctx.hasDiagnostic()) return incrementDiagnostic(ctx, place, up, prefix);
+            return place.increment(ctx, up, prefix);
+        }
         Object old = retain(readSlow(ctx, name, false));
         Object next;
         try { next = ctx.keep(ctx.add(old, up ? 1L : -1L)); }
@@ -415,12 +428,30 @@ public non-sealed class B1Object implements B1GcNode {
         return prefix ? next : ctx.keep(old);
     }
 
+    /** A property fetch held an exception: finish the increment before propagating it. */
+    private static Object incrementDiagnostic(B1RequestContext ctx, B1Ref place, boolean up, boolean prefix) {
+        try {
+            Object result = place.increment(ctx, up, prefix);
+            ctx.finishDiagnostic();
+            return result;
+        } catch (Throwable failure) {
+            B1Thrown.propagate(ctx.failedDiagnostic(failure));
+            throw new AssertionError();
+        }
+    }
+
     boolean has(String name) { return slot(name) >= 0 || dynamic(name) >= 0; }
     public Object read(String name) {
         int i = slot(name);
         if (i >= 0) return value(slots[i]);
         int d = dynamic(name);
         return d < 0 ? null : value(dynValues[d]);
+    }
+    /** Engine writes to Throwable's declared slots bypass userland visibility checks. */
+    void writeInternal(B1RequestContext ctx, String name, Object next) {
+        int id = slot(name);
+        if (id < 0) throw new IllegalStateException("missing internal property " + name);
+        assign(ctx, slots, id, next);
     }
     boolean accessible(B1RequestContext ctx,String name) {
         int i = slot(name);
@@ -476,6 +507,7 @@ public non-sealed class B1Object implements B1GcNode {
     /** FETCH_OBJ_RW: an undefined property is created, then reported; __get's when the class has one. */
     public B1Ref propertyRW(B1RequestContext ctx,String name) {
         B1Ref place = placeOrNull(ctx, name, true);
+        ctx.finishDiagnostic();
         return place != null ? place : overloadedPlace(ctx, name);
     }
     /** FETCH_OBJ_UNSET: an existing property, __get's, or null. */
@@ -508,12 +540,16 @@ public non-sealed class B1Object implements B1GcNode {
     }
     /** The guards (and the deprecation, which can run no PHP code) come first; only then is the value counted. */
     private void createDynamic(B1RequestContext ctx, String name, B1Bytes key, Object value, boolean count) {
+        createDynamic(ctx, name, key, value, count, true);
+    }
+    private void createDynamic(B1RequestContext ctx, String name, B1Bytes key, Object value, boolean count, boolean finish) {
         if (!allowDynamicProperties())
             throw ctx.error("Error","Cannot create dynamic property " + definition.name() + "::$" + name);
         // PHP 8.2: user classes without #[AllowDynamicProperties] deprecate creation (stdClass allows it).
         if (definition.declaration() != null && !definition.allowDynamicProperties())
-            ctx.diagnostic("Deprecated","Creation of dynamic property " + definition.name() + "::$" + name + " is deprecated");
+            ctx.deferredDiagnostic("Deprecated","Creation of dynamic property " + definition.name() + "::$" + name + " is deprecated");
         addDynamic(name, key, count ? retain(value) : value);
+        if (finish) ctx.finishDiagnostic();
     }
     /**
      * The properties as php-src's property table lists them (zend_get_properties_for): the declared ones in layout

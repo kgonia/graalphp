@@ -1,0 +1,30 @@
+ErrorException: Undefined variable $u
+int(1)
+ErrorException: Undefined variable $u
+string(1) "x"
+ErrorException: Undefined variable $u
+int(2)
+ErrorException: Creation of dynamic property Declared::$undefProp is deprecated
+bool(true)
+int(1)
+ErrorException: Undefined variable $undef
+bool(false)
+ErrorException: Undefined variable $u
+int(1)
+ErrorException: Undefined variable $u
+string(1) "x"
+ErrorException: Undefined variable $u
+int(2)
+ErrorException: Creation of dynamic property Declared::$undefProp is deprecated
+bool(true)
+int(1)
+ErrorException: Undefined variable $undef
+bool(false)
+value: Undefined variable $v
+int(2)
+prefix: Undefined variable $w
+int(1)
+value: Undefined variable $v
+int(2)
+prefix: Undefined variable $w
+int(1)

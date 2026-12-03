@@ -42,24 +42,24 @@ class W3CoverageTest {
             {"<?php trait T {}", "lowered", "AST_CLASS(trait)"},
             {"<?php enum E {}", "AST_CLASS(enum)", "AST_CLASS(enum)"},
             {"<?php abstract class A {}", "lowered", "AST_CLASS(abstract)"},
-            {"<?php $x = new class {};", "AST_CLASS(anonymous)", "AST_CLASS(anonymous)"},
+            {"<?php $x = new class {};", "lowered", "AST_CLASS(anonymous)"},
             {"<?php class A implements Countable {}", "lowered", "AST_CLASS(implements)"},
-            {"<?php namespace Foo; echo 1;", "AST_NAMESPACE", "AST_NAMESPACE"},
-            {"<?php use Foo\\Bar;", "AST_USE", "AST_USE"},
-            {"<?php echo $_SERVER['x'];", "special variable $_SERVER", "special variable $_SERVER"},
+            {"<?php namespace Foo; echo 1;", "lowered", "AST_NAMESPACE"},
+            {"<?php use Foo\\Bar;", "lowered", "AST_USE"},
+            {"<?php echo $_SERVER['x'];", "lowered", "special variable $_SERVER"},
             {"<?php $a = 2 ** 3;", "AST_BINARY_OP(**)", "AST_BINARY_OP(**)"},
             {"<?php $a = 5 - 3;", "lowered", "AST_BINARY_OP(-)"},
             {"<?php $a = $b <=> $c;", "AST_BINARY_OP(<=>)", "AST_BINARY_OP(<=>)"},
-            {"<?php echo @$x;", "AST_UNARY_OP(@)", "AST_UNARY_OP(@)"},
+            {"<?php echo @$x;", "lowered", "AST_UNARY_OP(@)"},
             {"<?php $x = (object)[];", "lowered", "AST_CAST(object)"},
             {"<?php function f() { return compact('a'); }", "AST_CALL(compact)", "AST_CALL(unknown function)"},
             {"<?php function f($x = PHP_EOL) {}", "lowered", "AST_CONST(default value)"},
             {"<?php class A { public $x = [1, M_PI]; }", "lowered", "AST_CONST(default value)"},
-            {"<?php switch (1) { case $x: }", "AST_VAR(case label)", "AST_VAR(case label)"},
+            {"<?php switch (1) { case $x: }", "lowered", "AST_VAR(case label)"},
             {"<?php echo STDIN;", "AST_CONST(engine constant)", "AST_CONST"},
-            {"<?php echo \\Foo\\BAR;", "AST_CONST(namespaced)", "AST_CONST"},
-            {"<?php [$a, $b] = [1, 2];", "AST_ASSIGN(destructuring)", "AST_ASSIGN(destructuring)"},
-            {"<?php if (true) { function f() {} }", "AST_FUNC_DECL(nested)", "AST_FUNC_DECL(nested)"},
+            {"<?php echo \\Foo\\BAR;", "lowered", "AST_CONST"},
+            {"<?php [$a, $b] = [1, 2];", "lowered", "AST_ASSIGN(destructuring)"},
+            {"<?php if (true) { function f() {} }", "lowered", "AST_FUNC_DECL(nested)"},
             {"<?php function &f() { static $a; return $a; }", "AST_FUNC_DECL(return by reference)", "AST_FUNC_DECL(return by reference)"},
             {"<?php try {} catch (A | B $e) {}", "lowered", "AST_CATCH(several types)"},
             {"<?php try {} catch (InvalidArgumentException $e) {}", "lowered", "AST_CATCH(class)"},
@@ -78,8 +78,8 @@ class W3CoverageTest {
             {"<?php $o->$m();", "AST_METHOD_CALL(dynamic method)", "AST_METHOD_CALL(dynamic method)"},
             {"<?php echo $$x;", "AST_VAR(dynamic name)", "AST_VAR(dynamic name)"},
             {"<?php function f() { return $this; }", "AST_VAR($this outside class)", "AST_VAR($this outside class)"},
-            {"<?php $y = function() { static $z; };", "AST_STATIC(in closure)", "AST_STATIC"},
-            {"<?php echo __NAMESPACE__;", "AST_MAGIC_CONST(__NAMESPACE__)", "AST_MAGIC_CONST(__NAMESPACE__)"},
+            {"<?php $y = function() { static $z; };", "lowered", "AST_STATIC"},
+            {"<?php echo __NAMESPACE__;", "lowered", "AST_MAGIC_CONST(__NAMESPACE__)"},
             // Only the constants B1 lowers outside closures are declined "in closure"; the Truffle level declines __TRAIT__.
             {"<?php $f = function() { return __CLASS__; };", "AST_MAGIC_CONST(__CLASS__ in closure)", "AST_MAGIC_CONST(__CLASS__)"},
             {"<?php $f = function() { return __TRAIT__; };", "lowered", "AST_MAGIC_CONST(__TRAIT__)"},
@@ -185,19 +185,19 @@ class W3CoverageTest {
         assertEquals(report, scan(dir.resolve("again.md"), "--wordpress=" + wp));
         for (String row : List.of(
                 "| files | 8 | |",
-                "| `lowerB1File` lowered | 3 | 37.5% |",
-                "| `lowerB1File` unsupported | 3 | 37.5% |",
+                "| `lowerB1File` lowered | 4 | 50.0% |",
+                "| `lowerB1File` unsupported | 2 | 25.0% |",
                 "| `lowerB1File` compile_fatal | 1 | 12.5% |",
                 "| `lowerB1File` parse_error | 1 | 12.5% |",
                 "| `lowerB1File` other_error | 0 | 0.0% |",
-                "| lowered and `compileB1` clean | 3 | 37.5% |",
+                "| lowered and `compileB1` clean | 4 | 50.0% |",
                 "| lowered, compiled, no missing builtin call | 1 | 12.5% |",
-                "| `wp-includes/` | 4 | 1 | 3 | 0 | 0 | 0 |",
-                "| 1 | `AST_CLASS(enum)` | 2 | 66.7% | AST_CLASS@1 (enum) | `wp-includes/class-a.php` |",
-                "| 2 | `AST_NAMESPACE` | 1 | 33.3% | AST_NAMESPACE@1 | `wp-includes/ns.php` |",
+                // W3-4b: ns.php's namespace lowers
+                "| `wp-includes/` | 4 | 2 | 2 | 0 | 0 | 0 |",
+                "| 1 | `AST_CLASS(enum)` | 2 | 100.0% | AST_CLASS@1 (enum) | `wp-includes/class-a.php` |",
                 // Sorted by files, then call sites, then name. wp_helper and bar are declared by the corpus.
-                "| 1 | `metaphone()` | 2 | 2 | 1 |",
-                "| 2 | `soundex()` | 2 | 2 | 1 |",
+                "| 1 | `metaphone()` | 2 | 2 | 2 |",
+                "| 2 | `soundex()` | 2 | 2 | 2 |",
                 "| 3 | `acosh()` | 1 | 1 | 1 |",
                 "| 4 | `compact()` (frame-sensitive: declined as `AST_CALL(compact)`) | 1 | 1 | 0 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
@@ -226,10 +226,11 @@ class W3CoverageTest {
         String report = scan(dir.resolve("wp.md"), "--wordpress=" + wp);
         for (String row : List.of(
                 // sodium.php's \quoted_printable_encode(), global.php and other.php (twice); not imported.php's Sodium\quoted_printable_encode.
-                "| 1 | `quoted_printable_encode()` | 3 | 4 | 1 |",
+                // W3-4b: the namespaced files lower too
+                "| 1 | `quoted_printable_encode()` | 3 | 4 | 3 |",
                 "| 2 | `quoted_printable_decode()` | 1 | 1 | 1 |",
-                "| 3 | `soundex()` | 1 | 1 | 0 |",
-                "| 4 | `str_word_count()` | 1 | 1 | 0 |"))
+                "| 3 | `soundex()` | 1 | 1 | 1 |",
+                "| 4 | `str_word_count()` | 1 | 1 | 1 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
         assertTrue(report.contains("\n4 distinct missing functions; "), report);
         // up() is ucfirst(), which B1 registers; F\missing() is Foo\missing, namespaced and undeclared.

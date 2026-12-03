@@ -47,8 +47,14 @@ public final class Names {
         return new Names(name == null ? "" : name, Map.of(), Map.of(), Map.of());
     }
 
-    String namespace() {
+    public String namespace() {
         return namespace;
+    }
+
+    /** A use function/use const alias already bound in this namespace block. */
+    public boolean hasSymbolImport(int kind, String alias) {
+        return kind == USE_FUNCTION ? functions.containsKey(AsciiCase.lower(alias))
+                : kind == USE_CONST && constants.containsKey(alias);
     }
 
     /** With `use [function|const] target as alias` (alias null: the target's last segment). */
@@ -99,7 +105,7 @@ public final class Names {
         return symbolName(text, flags, functions, true);
     }
 
-    String[] constantName(String text, int flags) {
+    public String[] constantName(String text, int flags) {
         return symbolName(text, flags, constants, false);
     }
 

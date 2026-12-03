@@ -1,0 +1,26 @@
+3 2 3-x rd 6 1024
+1 0 3-x rd 6 1024
+4 2 30 12
+
+Warning: Constant LIMIT already defined, this will be an error in PHP 9 in /fixtures/w3_4b_misc.php on line 23
+3
+printed
+printed again
+int(1)
+or print
+side(1) side() bool(true)
+side(1) side(x) bool(false)
+side(0) side() bool(false)
+constant
+class constant
+call
+side(dyn) computed
+side(dyn) default
+123 12
+array(2) {
+  [0]=>
+  int(0)
+  [1]=>
+  int(1)
+}
+34

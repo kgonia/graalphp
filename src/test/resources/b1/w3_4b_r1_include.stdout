@@ -1,0 +1,5 @@
+bool(false)
+Error: Using $this when not in object context
+bool(false)
+Error: Using $this when not in object context
+Path must not be empty

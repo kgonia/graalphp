@@ -867,7 +867,7 @@ public final class B1ClassDecl {
             case IrUnit.Literal(Double d) -> pl.codeloom.php.ir.PhpFloatFormat.formatDouble(d, 17);
             case IrUnit.Literal(String s) -> "'" + (s.length() > 10 ? s.substring(0, 10) + "..." : s) + "'";
             case IrUnit.ArrayValue a -> a.items().isEmpty() ? "[]" : "[...]";
-            case IrUnit.Constant(String n) -> n;
+            case IrUnit.Constant(String n, String fallback) -> n;
             case IrUnit.ClassConstant(IrUnit.Expr cls, String n) when cls instanceof IrUnit.Literal(String c) -> c + "::" + n;
             default -> "<expression>";
         };

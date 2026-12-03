@@ -1,0 +1,18 @@
+caught in f: Undefined property: stdClass::$undef
+f continues
+f returned
+NULL
+caught top: Undefined property: stdClass::$next
+next top: Undefined variable $undefLater
+NULL
+nested: Undefined property: stdClass::$f
+next fn: Undefined variable $undefLater
+NULL
+this: Creation of dynamic property DynamicRW::$undef is deprecated
+counts: Undefined property: DynamicRW::$counts
+NULL
+NULL
+dynamic top: Creation of dynamic property DynamicRW::$top is deprecated
+NULL
+script end: Undefined property: stdClass::$last
+end

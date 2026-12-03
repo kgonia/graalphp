@@ -18,6 +18,7 @@ record B1Cfg(IrFunction function, int entry, int exit, List<Block> blocks, Set<I
     record Enter() implements Op {}
     record Execute(IrSourceSpan at, Action action) implements Op {}
     record Declare(int id, String name, IrSourceSpan at) implements Op {}
+    record DeclareFunction(int id, String name, IrSourceSpan at) implements Op {}
     record Cleanup(ReleaseTemps temps, boolean unwinding) implements Op {}
     record Catch(String type, int local) implements Op {}
     record TestBranch(Test test, int otherwise) implements Op {}

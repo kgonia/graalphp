@@ -3,7 +3,9 @@ param(
     [string] $Jdk = 'C:\Users\krzgo\AppData\Local\javm\jdk\temurin@25.0.4',
     [string] $PhpImage = 'php@sha256:dbf32b33595283b79fd1a37ebc1614bdf1b83d3750daad9a57d67dbb9b96ec16',
     # The same PHP 8.5.13 with ext/mysqli (no reference image has it): Dockerfile in target/w3-3b/agents/mysqli.
-    [string] $MysqliImage = 'w3-3b-php-mysqli:8.5'
+    [string] $MysqliImage = 'w3-3b-php-mysqli:8.5',
+    # The reference containers run on these CPUs (docker --cpuset-cpus).
+    [string] $Cpus = '0-13'
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -39,7 +41,7 @@ function Capture([string] $exe, [string] $arguments, [string] $file, [string] $d
 
 $version = & $javac -version
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '^javac 25\.0\.4$') { throw "Unexpected compiler: $version" }
-$phpVersion = & docker run --rm $PhpImage php -v
+$phpVersion = & docker run --rm --cpuset-cpus $Cpus $PhpImage php -v
 if ($LASTEXITCODE -ne 0 -or $phpVersion[0] -notmatch '^PHP 8\.5\.13 ') { throw "Unexpected PHP image: $phpVersion" }
 Write-Host "$version / $($phpVersion[0])"
 # The shared builtin core (pl.codeloom.php.core) and its FFM infrastructure are Truffle-free too; only the
@@ -76,6 +78,9 @@ $extended += @(Get-ChildItem $fixtures -Filter 'w3_3b_*.php' | Sort-Object Name 
 $extended += @('mysqli/offline')
 # W3-4a's OOP fixtures (classes, magic, ArrayAccess/Iterator/Countable, autoloading; w3_4a_fatal_* end in a fatal).
 $extended += @(Get-ChildItem $fixtures -Filter 'w3_4a_*.php' | Sort-Object Name | ForEach-Object BaseName)
+# W3-4b's lifecycle fixtures (namespaces, superglobals, include, error handlers, exit; w3_4b_fatal_* end in a fatal,
+# w3_4b_exit_code exits with 3).
+$extended += @(Get-ChildItem $fixtures -Filter 'w3_4b_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += $extended
 $cases += @(Get-ChildItem $fixtures -Filter 'w2_audit_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += @(Get-ChildItem (Join-Path $fixtures 'audit_d35') -Filter '*.php' | Sort-Object Name | ForEach-Object { 'audit_d35/' + $_.BaseName })
@@ -98,8 +103,20 @@ foreach ($name in $cases) {
     if ($name.StartsWith('mysqli/')) { $relative = $name.Substring(7) }
     $image = if ($name.StartsWith('mysqli/')) { $MysqliImage } else { $PhpImage }
     $script = Join-Path $dir "$relative.php"
-    $expectedExit = if ($name -eq 'w2_audit_callable_fatal' -or $name -like 'audit_d35/fatal_*' -or $name -like 'w3_4a_fatal_*') { 255 } else { 0 }
-    Capture 'docker' "run --rm -v ""${dir}:/fixtures:ro"" $image php /fixtures/$relative.php" $oracle $null $expectedExit
+    $expectedExit = if ($name -eq 'w3_4b_r2_fatal_exit') { 90 }
+        elseif ($name -eq 'w2_audit_callable_fatal' -or $name -like 'audit_d35/fatal_*' -or $name -like 'w3_4a_fatal_*' -or $name -like 'w3_4b_fatal_*' -or $name -like 'w3_4b_r1_fatal_*' -or $name -like 'w3_4b_r2_fatal_*') { 255 }
+        elseif ($name -eq 'w3_4b_exit_code') { 3 }
+        elseif ($name -eq 'w3_4b_r3_exit_string') { 3 }
+        elseif ($name -eq 'w3_4b_r1_exit_destructor') { 16 }
+        elseif ($name -eq 'w3_4b_r1_exit_buffer') { 32 }
+        elseif ($name -eq 'w3_4b_r1_exit_nested_buffer') { 28 }
+        elseif ($name -eq 'w3_4b_r1_exit_shutdown_buffer') { 29 }
+        elseif ($name -eq 'w3_4b_r1_exit_generator') { 23 }
+        elseif ($name -eq 'w3_4b_r1_exit_static') { 24 }
+        elseif ($name -eq 'w3_4b_r1_exit_cycle') { 25 }
+        elseif ($name -eq 'w3_4b_r1_exit_handler') { 26 }
+        elseif ($name -eq 'w3_4b_r1_exit_stops_phase') { 27 } else { 0 }
+    Capture 'docker' "run --rm --cpuset-cpus $Cpus -v ""${dir}:/fixtures:ro"" $image php /fixtures/$relative.php" $oracle $null $expectedExit
     $expected = [Convert]::ToBase64String([IO.File]::ReadAllBytes($oracle))
     if ($name -eq 'd17_fixture' -and (Get-Item $oracle).Length -ne 556) { throw 'Unexpected D17 transcript length' }
     $budgets = if ($name -in 'w1d35_outline','w2b_generators') { 7500,220 } else { 7500 }
@@ -134,6 +151,42 @@ foreach ($name in $cases) {
         Write-Host "$name ($budget B): $($hidden.Count) hidden classes, 0 Truffle loads, $((Get-Item $oracle).Length) bytes match PHP."
     }
 }
+# Gate 1: the seven WordPress kernels (bench/gate1/run.php all 2 dump) at B1's language level print PHP's bytes,
+# each result's rendering included; only the per-iteration nanoseconds column differs.
+$gate = Join-Path $root 'bench/gate1'
+if (!(Test-Path (Join-Path $gate 'corpus.php')) -or !(Test-Path (Join-Path $gate 'wordpress/wp-includes/plugin.php'))) {
+    throw "Gate 1's WordPress files and corpus are not fetched (bench/gate1/fetch.sh)"
+}
+$gateOracle = Join-Path $work 'gate1.php.stdout'
+$gateActual = Join-Path $work 'gate1.b1.stdout'
+$gateReport = Join-Path $work 'gate1.lint'
+Capture 'docker' "run --rm --cpuset-cpus $Cpus -v ""${gate}:/g:ro"" -w /g $PhpImage php run.php all 2 dump" $gateOracle $null
+$driver = Join-Path $gate 'run.php'
+Capture $java "--enable-native-access=ALL-UNNAMED -Db1.extended=true -XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -Xlog:class+load=info:file=gate1.log -cp ""$classPath"" pl.codeloom.php.b1.B1Main ""$driver"" ""$driver"" 7500 1 all 2 dump" $gateActual $gateReport
+if (Select-String -Path (Join-Path $work 'gate1.log') -Pattern 'com[./]oracle[./]truffle[./]' -Quiet) { throw 'Truffle class loaded by Gate 1' }
+function Get-Gate1Text([string] $file) {
+    # "kernel iteration nanoseconds checksum": the nanoseconds become T; the bytes are read as ISO-8859-1
+    $lines = [IO.File]::ReadAllText($file, [Text.Encoding]::GetEncoding(28591)).Split("`n")
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        $fields = $lines[$i].Split(' ')
+        if ($fields.Length -eq 4 -and $fields[2] -match '^\d+$' -and $fields[3].Contains(':')) { $fields[2] = 'T'; $lines[$i] = $fields -join ' ' }
+    }
+    return $lines -join "`n"
+}
+$gateExpected = Get-Gate1Text $gateOracle
+if ((Get-Gate1Text $gateActual) -cne $gateExpected) { throw 'Gate 1 output differs from PHP' }
+$kernelLines = @(([regex]::Matches($gateExpected, '(?m)^(hooks|escape|slugs|wpautop|wptexturize|blocks|kses) [12] T \d+:[0-9a-f]+$'))).Count
+if ($kernelLines -ne 14) { throw "Expected 14 Gate 1 kernel lines, found $kernelLines" }
+$stats = (Get-Content $gateReport -Raw).Trim()
+if ($stats -notmatch '^B1Lint: (\d+) hidden classes \((\d+) eval\), 0 violations; live destructibles: 0; outline helpers: (\d+); max Code: (\d+)$') {
+    throw "Invalid execution report for Gate 1. $stats"
+}
+$hidden = @(Select-String -Path (Join-Path $work 'gate1.log') -Pattern ' pl\.codeloom\.php\.b1\.Compiled\d+/0x[0-9a-f]+ source: __JVM_LookupDefineClass__')
+if ($hidden.Count -ne [int]$Matches[1]) { throw 'Hidden class count differs from lint count for Gate 1' }
+if ([int]$Matches[4] -gt 7500) { throw 'Method exceeds budget' }
+Write-Host $stats
+Write-Host "Gate 1: 7 kernels x 2 iterations, $((Get-Item $gateOracle).Length) bytes match PHP (timing column aside), 0 Truffle loads."
+
 # Check request reinitialization with a statement-bound class and a static initializer.
 $repeat = Join-Path $fixtures 'w2_audit_repeat.php'
 $repeatOut = Join-Path $work 'repeat.stdout'

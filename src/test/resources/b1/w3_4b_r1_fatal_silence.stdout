@@ -1,0 +1,9 @@
+
+Fatal error: Uncaught Exception: boom in /fixtures/w3_4b_r1_fatal_silence.php:3
+Stack trace:
+#0 /fixtures/w3_4b_r1_fatal_silence.php(5): boom()
+#1 {main}
+  thrown in /fixtures/w3_4b_r1_fatal_silence.php on line 3
+shutdown 30719
+
+Warning: Undefined variable $shown in /fixtures/w3_4b_r1_fatal_silence.php on line 4

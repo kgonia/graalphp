@@ -29,7 +29,7 @@ final class B1ClassFileEmitter {
 
     static ClassDesc runtime(String name) { return ClassDesc.of("pl.codeloom.php.b1.runtime." + name); }
     static final ClassDesc CALLABLE = runtime("B1Callable"), CTX = runtime("B1RequestContext");
-    static final ClassDesc FRAME = runtime("B1Frame"), OBJ = runtime("B1Object"), THROWN = runtime("B1Thrown");
+    static final ClassDesc FRAME = runtime("B1Frame"), OBJ = runtime("B1Object"), THROWN = runtime("B1Thrown"), EXIT = runtime("B1Exit");
     static final ClassDesc ARRAY = runtime("B1Array"), CLOSURE = runtime("B1Closure"), REF = runtime("B1Ref");
     static final DirectMethodHandleDesc LITERAL_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "bootstrap", CD_Object, CD_int);

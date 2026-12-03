@@ -5,6 +5,12 @@ public final class B1Closure implements B1GcNode {
     final B1Callable body;
     final long id;
     private final Object[] captures;
+    /** The closure object's own static variables, created by its first static statement. */
+    private java.util.LinkedHashMap<String, B1Ref> statics;
+    java.util.Map<String, B1Ref> statics() {
+        if (statics == null) statics = new java.util.LinkedHashMap<>();
+        return statics;
+    }
     B1Object self;
     /** The called class (static::) of a closure without $this whose body reads it: its creator's (called_scope). */
     final B1RequestContext.ClassDef called;
@@ -32,7 +38,8 @@ public final class B1Closure implements B1GcNode {
         info.put(ctx,"line",(long)body.declaredLine);
         if (captures.length > 0) {
             var values = new B1Array(captures.length);
-            for (int i = 0; i < captures.length; i++) values.put(ctx,body.locals[body.arity()+i],captures[i]);
+            for (int i = 0; i < captures.length; i++)
+                if (captures[i] != B1Frame.UNDEF) values.put(ctx,body.locals[body.arity()+i],captures[i]);
             info.put(ctx,"static",values);
             values.release(ctx);
         }
@@ -51,6 +58,7 @@ public final class B1Closure implements B1GcNode {
     public void gcEdges(java.util.function.Consumer<Object> visit) {
         visit.accept(self);
         for (var capture : captures) visit.accept(capture);
+        if (statics != null) for (B1Ref slot : statics.values()) visit.accept(slot);
     }
     void retain() { owners++; }
     void release(B1RequestContext ctx) {
@@ -66,6 +74,14 @@ public final class B1Closure implements B1GcNode {
             captures[i] = null;
             try { B1Object.release(ctx,old); }
             catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
+        }
+        if (statics != null) {
+            java.util.List<B1Ref> slots = java.util.List.copyOf(statics.values());
+            statics = null;
+            for (B1Ref slot : slots) {
+                try { slot.unbind(ctx); }
+                catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
+            }
         }
         var receiver = self;
         self = null;

@@ -49,9 +49,12 @@ public final class B1Ref extends OwnedSlot<B1RequestContext> implements B1GcNode
     private void assign(B1RequestContext ctx, Object next, boolean throughReference) {
         if (type != null && !type.equals("mixed") && !(next == null && nullable())) {
             Object coerced = B1Types.accept(ctx,next,type,ctx.strict(),scope);
-            if (coerced == B1Types.REJECT) throw ctx.error("TypeError","Cannot assign " + ctx.typeName(next)
+            if (coerced == B1Types.REJECT) {
+                ctx.finishDiagnostic();
+                throw ctx.error("TypeError","Cannot assign " + ctx.typeName(next)
                     + (throughReference ? " to reference held by property " : " to property ") + property + " of type "
                     + B1Types.display(ctx,type,scope));
+            }
             next = coerced;
         }
         defined = true;

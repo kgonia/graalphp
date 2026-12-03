@@ -41,7 +41,7 @@ final class B1GeneratorLowerer {
                 // Without a yield nothing is split. The other operations evaluate no expression (a foreach body
                 // has blocks of its own) or are the steps of a split expression, which this lowering adds.
                 case Execute _, TestBranch _, StartEach _, YieldPoint _, Receive _, ResolveCall _, SendCall _,
-                     InvokeCall _, Enter _, Declare _, Cleanup _, Catch _, NextEach _, Pass _, Suspend _, Resume _,
+                     InvokeCall _, Enter _, Declare _, DeclareFunction _, Cleanup _, Catch _, NextEach _, Pass _, Suspend _, Resume _,
                      Cancel _, Leave _ -> {}
             }
         }
@@ -104,6 +104,10 @@ final class B1GeneratorLowerer {
             case WriteNamedProperty w -> new WriteNamedProperty(spill(expression(w.receiver())),
                     spill(expression(w.name())),expression(w.value()));
             case WriteStatic w -> new WriteStatic(w.place(),expression(w.value()));
+            case WriteGlobal w -> {
+                Expr name = spill(expression(w.name()));
+                yield new WriteGlobal(name,expression(w.value()));
+            }
             case WriteDim w -> {
                 var keys = new ArrayList<Expr>();
                 for (int i=0;i<w.keys().size();i++) keys.add(w.early(i) ? spill(expression(w.keys().get(i))) : w.keys().get(i));
@@ -141,7 +145,7 @@ final class B1GeneratorLowerer {
             case Read _, QuietRead _, StaticProperty _, This _, Literal _, LoadTemp _, Yield _, ArrayValue _, IsSet _,
                  Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
-                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, QuietProperty _, ClassConstant _,
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, QuietProperty _, ClassConstant _,
                  Clone _ -> e;
             case NamedProperty p -> new NamedProperty(spill(expression(p.receiver())),spill(expression(p.name())),p.quiet());
         };
@@ -190,6 +194,9 @@ final class B1GeneratorLowerer {
             case NamedProperty p -> new NamedProperty(expression(p.receiver()),expression(p.name()),p.quiet());
             case Convert c -> new Convert(expression(c.value()),c.type());
             case Include i -> new Include(expression(i.path()),i.kind(),i.at());
+            case GlobalVar g -> new GlobalVar(expression(g.name()),g.quiet());
+            case Silence s -> new Silence(expression(s.value()));
+            case ListDim d -> new ListDim(spill(expression(d.base())),expression(d.key()));
             case ByReference r -> new ByReference(address(r.place()));
             case UpdatePlace u -> {
                 // The emitter's order: early keys, the value, then the RW fetches of the root and the path.

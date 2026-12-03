@@ -47,7 +47,7 @@ public final class B1Thrown extends RuntimeException {
         if (next instanceof B1Thrown newer && previous instanceof B1Thrown older) {
             var tail = pl.codeloom.php.ir.PhpExceptionChain.appendPoint(newer.exception, older.exception,
                     obj -> (B1Object) obj.read("previous"));
-            if (tail != null) tail.write(ctx, "previous", older.exception);
+            if (tail != null) tail.writeInternal(ctx, "previous", older.exception);
             B1Object.release(ctx, older.exception);
         } else {
             next.addSuppressed(previous);

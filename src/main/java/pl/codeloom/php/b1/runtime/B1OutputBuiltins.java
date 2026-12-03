@@ -86,7 +86,7 @@ final class B1OutputBuiltins extends B1Module {
      * throws, passing nothing). The result is released then: its destructor's throw is chained onto the
      * conversion's, and the converted bytes still pass on.
      */
-    private static Processed handle(B1RequestContext ctx, B1BuiltinState.OutputBuffer buffer, int mode) {
+    private static Processed handle(B1RequestContext ctx, B1BuiltinState.OutputBuffer buffer, int mode, boolean shutdown) {
         B1BuiltinState state = state(ctx);
         if (buffer.disabled) return Processed.NONE;
         byte[] input = buffer.data.toByteArray();
@@ -106,6 +106,9 @@ final class B1OutputBuiltins extends B1Module {
             try {
                 result = ctx.callChecked(buffer.target, buffer.self, buffer.callback,
                         new Object[] {B1Bytes.wrap(input), (long) flags});
+            } catch (B1Exit exit) {
+                buffer.disabled = true;
+                return new Processed(shutdown ? null : input, exit);
             } catch (Throwable thrown) {
                 buffer.disabled = true;
                 return new Processed(input, thrown);
@@ -125,7 +128,7 @@ final class B1OutputBuiltins extends B1Module {
     /** Passes the buffer at index through its handler down one level (ob_flush, a full chunk), then raises its throw. */
     private static void pass(B1RequestContext ctx, int index, int mode) {
         B1BuiltinState.OutputBuffer buffer = state(ctx).buffers.get(index);
-        Processed processed = handle(ctx, buffer, mode);
+        Processed processed = handle(ctx, buffer, mode, false);
         Throwable pending = processed.thrown();
         try { below(ctx, index, processed.output()); }
         catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
@@ -137,14 +140,15 @@ final class B1OutputBuiltins extends B1Module {
      * handler passed on written below unless discarded, then the handler freed; whatever the handler did, the level
      * goes and its callback is released before the handler's throw is raised.
      */
-    private static void end(B1RequestContext ctx, boolean flush) {
+    private static void end(B1RequestContext ctx, boolean flush) { end(ctx, flush, false); }
+    private static void end(B1RequestContext ctx, boolean flush, boolean shutdown) {
         java.util.ArrayList<B1BuiltinState.OutputBuffer> buffers = state(ctx).buffers;
         int index = buffers.size() - 1;
         B1BuiltinState.OutputBuffer buffer = buffers.get(index);
         Throwable pending = null;
         byte[] out = null;
         try {
-            Processed processed = handle(ctx, buffer, flush ? FINAL : CLEAN | FINAL);
+            Processed processed = handle(ctx, buffer, flush ? FINAL : CLEAN | FINAL, shutdown);
             out = processed.output();
             pending = processed.thrown();
         } catch (Throwable ex) { pending = ex; }
@@ -161,8 +165,16 @@ final class B1OutputBuiltins extends B1Module {
     static void endAll(B1RequestContext ctx) {
         Throwable pending = null;
         while (!state(ctx).buffers.isEmpty()) {
-            try { end(ctx, true); }
-            catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+            try { end(ctx, true, true); }
+            catch (B1Exit exit) {
+                pending = ctx.shutdownFailure(exit, pending);
+                // unwind_exit aborts php_output_end_all: remaining handlers are freed without being called.
+                while (!state(ctx).buffers.isEmpty()) {
+                    state(ctx).buffers.getLast().disabled = true;
+                    try { end(ctx, false, true); }
+                    catch (Throwable failure) { pending = ctx.shutdownFailure(failure, pending); }
+                }
+            } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
         B1Thrown.propagate(pending);
     }
@@ -256,7 +268,7 @@ final class B1OutputBuiltins extends B1Module {
                 if (none(ctx, "ob_clean(): Failed to delete buffer. No buffer to delete")) return Boolean.FALSE;
                 unlocked(ctx, fn);
                 // php_output_clean: the handler is told, what it returns is dropped
-                B1Thrown.propagate(handle(ctx, buffers.getLast(), CLEAN).thrown());
+                B1Thrown.propagate(handle(ctx, buffers.getLast(), CLEAN, false).thrown());
                 return Boolean.TRUE;
             }
             case OB_LIST_HANDLERS: {

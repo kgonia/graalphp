@@ -58,7 +58,11 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     /** A method's declaration: flags are its ZEND_ACC_* bits (visibility, static 16, final 32, abstract 64). */
     public record MethodSignature(String name, int flags, List<Param> params, String returnType, IrSourceSpan at) {}
     public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized) {}
-    public record Capture(int outer, int inner, boolean byRef) {}
+    /** implicit: an arrow function's by-value capture (zend_compile_implicit_binds); an undefined outer CV is not
+     * captured, so the inner one stays undefined. */
+    public record Capture(int outer, int inner, boolean byRef, boolean implicit) {
+        public Capture(int outer, int inner, boolean byRef) { this(outer, inner, byRef, false); }
+    }
     public record Param(String name, boolean byRef, String type, boolean variadic, Expr defaultValue, IrSourceSpan at) {}
     public record IrFunction(int id, String owner, String name, IrSourceSpan at, int endLine, String returnType, List<Param> params,
                              boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals, List<TempKind> temps, List<Statement> body,
@@ -87,6 +91,9 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record LoopExit(boolean again, int depth) implements Statement {}
     public record Finally(List<Statement> body, List<Statement> cleanup, int savedReturn) implements Statement {}
     public record ClassDeclaration(int id, String name, IrSourceSpan at) implements Statement {}
+    /** B1 level: a function declared where its statement runs (nested or conditional, ZEND_DECLARE_FUNCTION); id is
+     * its function. A top-level one binds before the file runs and has no statement. */
+    public record FunctionDeclaration(int id, String name, IrSourceSpan at) implements Statement {}
     /** Both exits of a statement release the initialized prefix of its owning temporaries. */
     public record Region(IrSourceSpan at, Action action, ReleaseTemps normal, ReleaseTemps exceptional)
             implements Statement {}
@@ -109,6 +116,9 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record WriteStatic(StaticProperty place, Expr value) implements Action {}
     public record StaticProperty(String owner, String name) implements Expr {}
     public record Global(int local) implements Action {}
+    /** B1 level: {@code $GLOBALS[name] = value} (a delayed FETCH_W with the global fetch type): the name, the value,
+     * then the global variable (created when missing) is assigned. */
+    public record WriteGlobal(Expr name, Expr value) implements Action {}
     /** B1 level: ZEND_BIND_STATIC. The initializer runs when the request first executes the statement. */
     public record StaticVar(int local, Expr init) implements Action {}
     public record WriteNamedProperty(Expr receiver, Expr name, Expr value) implements Action {}
@@ -198,8 +208,21 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record ByReference(Expr place) implements Expr {}
     /** (array) and (float) casts; the result is owned. */
     public record Convert(Expr value, String type) implements Expr {}
-    /** A constant the request defines at run time (define()); PHP's own constants are not resolved this way. */
-    public record Constant(String name) implements Expr {}
+    /** A constant the request defines at run time (define(), const); PHP's own constants are not resolved this way.
+     * fallback: for an unqualified name in a namespace, the global name PHP tries when the namespaced one is not
+     * defined (else null). */
+    public record Constant(String name, String fallback) implements Expr {
+        public Constant(String name) { this(name, null); }
+    }
     /** include/require[_once] (ZEND_INCLUDE..ZEND_REQUIRE_ONCE flags) of a file into the including scope. */
     public record Include(Expr path, int kind, IrSourceSpan at) implements Expr {}
+    /** {@code $GLOBALS[name]} (a FETCH with the global fetch type): the global variable the operand names, as a value
+     * (quiet: isset/??/empty, no warning) or a place. name null: {@code $GLOBALS} itself, a copy of the global symbol
+     * table (owned, read-only). */
+    public record GlobalVar(Expr name, boolean quiet) implements Expr {}
+    /** {@code @value} (ZEND_BEGIN_SILENCE / ZEND_END_SILENCE): error_reporting is reduced while value runs. */
+    public record Silence(Expr value) implements Expr {}
+    /** A list() / [...] = destructuring element (ZEND_FETCH_LIST_R): an array's element (a missing key warns), an
+     * ArrayAccess object's offsetGet, else null without a warning. */
+    public record ListDim(Expr base, Expr key) implements Expr {}
 }

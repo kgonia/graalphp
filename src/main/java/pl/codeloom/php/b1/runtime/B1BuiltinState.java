@@ -25,6 +25,9 @@ public final class B1BuiltinState implements AutoCloseable {
     int pendingExceptions;
     /** error_reporting(). */
     long errorReporting = ErrorLevels.E_ALL;
+    /** The error_reporting INI value: what error_reporting() last set, without the @ operators' changes (a fiber
+     * starts from it, zend_fiber_execute). */
+    long iniErrorReporting = ErrorLevels.E_ALL;
     /** http_response_code() as a script set it, or 0 (none set: false under the CLI). */
     long responseCode;
     /**
@@ -109,7 +112,7 @@ public final class B1BuiltinState implements AutoCloseable {
     /** Starts over from a baseline: what a script set before is gone (the compiled patterns stay). Buffers are closed. */
     void restore(Baseline baseline) {
         if (!buffers.isEmpty() || running != null) throw new IllegalStateException("output buffers are open");
-        errorReporting = baseline.errorReporting();
+        errorReporting = iniErrorReporting = baseline.errorReporting();
         responseCode = baseline.responseCode();
         clearLastError();
         core.restore(baseline.core());

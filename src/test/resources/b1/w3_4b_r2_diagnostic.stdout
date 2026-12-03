@@ -1,0 +1,13 @@
+0: Undefined variable $missing
+next: Undefined variable $undef2
+1: Undefined variable $undef
+next: Undefined variable $undef2
+2: Undefined variable $undef
+next: Undefined variable $undef2
+3: Undefined variable $undef
+next: Undefined variable $undef2
+4: Undefined variable $nope
+next: Undefined variable $undef2
+this: Undefined variable $absent
+top: Undefined variable $topMissing
+clean

@@ -1,0 +1,26 @@
+30719
+NULL
+coalesced
+NULL
+string(29) "Undefined array key "missing""
+4437
+30719
+inside: 4437
+NULL
+inside: 4437
+NULL
+30719
+thrower: 4437
+caught: 30719
+thrower: 4437
+caught deeper: 30719
+thrower: 4437
+inner catch: 4437
+30719
+30717
+quiet
+
+Warning: Undefined variable $nowWarned in /fixtures/w3_4b_silence.php on line 35
+handler(2, Undefined variable $silencedButHandled) er=4437
+handler(2, Undefined variable $handledLoudly) er=30719
+done

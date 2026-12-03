@@ -1,0 +1,6 @@
+
+Fatal error: Uncaught Exception: uncaught in /fixtures/w3_4b_r3_exit_uncaught.php:4
+Stack trace:
+#0 {main}
+  thrown in /fixtures/w3_4b_r3_exit_uncaught.php on line 4
+destructor exit

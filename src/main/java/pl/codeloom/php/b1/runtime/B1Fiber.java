@@ -17,6 +17,8 @@ public final class B1Fiber extends B1Object {
     /** The builtin call frame of the fiber's stack while it is suspended (a builtin's callback suspended it). */
     private B1ArgFrame parkedArgs;
     private B1RequestContext.KeptStack parkedKept;
+    /** The fiber's @ operators and error_reporting while another stack runs (null before it starts). */
+    private B1RequestContext.SilenceState parkedSilence;
 
     B1Fiber(B1RequestContext ctx,B1RequestContext.ClassDef cls) {
         super(ctx,ctx.acquireObjectId(),"fiber",cls);
@@ -62,9 +64,11 @@ public final class B1Fiber extends B1Object {
         B1Frame caller = context.swapFrame(parked);
         B1ArgFrame callerArgs = context.swapArgFrame(parkedArgs);
         B1RequestContext.KeptStack callerKept = context.swapKept(parkedKept);
+        B1RequestContext.SilenceState callerSilence = context.swapSilence(parkedSilence);
         parked = null;
         parkedArgs = null;
         parkedKept = null;
+        parkedSilence = null;
         context.currentFiber = this;
         state = Status.RUNNING;
         if (start == null) toFiber.open(); else start.assign(this);
@@ -72,6 +76,7 @@ public final class B1Fiber extends B1Object {
         parked = context.swapFrame(caller);
         parkedArgs = context.swapArgFrame(callerArgs);
         parkedKept = context.swapKept(callerKept);
+        parkedSilence = context.swapSilence(callerSilence);
         context.currentFiber = previous;
         return receive();
     }
@@ -124,8 +129,10 @@ public final class B1Fiber extends B1Object {
         super.destruct(ctx);
         if (state == Status.SUSPENDED) {
             closing = true;
-            error = new B1ForceClose();
-            release(ctx,transfer(null));
+            boolean aborted = ctx.destructorsAborted();
+            error = aborted ? new B1Exit(ctx.exitStatus()) : new B1ForceClose();
+            try { release(ctx,transfer(null)); }
+            catch (B1Exit exit) { if (!aborted) throw exit; }
         }
     }
     @Override void clear(B1RequestContext ctx) {

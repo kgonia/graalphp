@@ -65,7 +65,7 @@ final class B1CfgLowerer {
             case Each e -> visitMarks(e.body(),mark);
             case TryCatch t -> { visitMarks(t.body(),mark); visitMarks(t.handler(),mark); }
             case Finally t -> { visitMarks(t.body(),mark); visitMarks(t.cleanup(),mark); }
-            case Jump _, LoopExit _, ClassDeclaration _, Region _ -> {}
+            case Jump _, LoopExit _, ClassDeclaration _, FunctionDeclaration _, Region _ -> {}
         }
     }
 
@@ -126,6 +126,7 @@ final class B1CfgLowerer {
                 }
                 case ClassDeclaration decl ->
                         statementBound.contains(decl.id()) ? block(new Declare(decl.id(),decl.name(), decl.at()), next, handler) : next;
+                case FunctionDeclaration decl -> block(new DeclareFunction(decl.id(), decl.name(), decl.at()), next, handler);
                 case TryCatch tc -> {
                     int caught = sequence(tc.handler(), next, handler, exits);
                     int match = block(new Catch(tc.type(), tc.variable()), caught, handler);

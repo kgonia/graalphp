@@ -130,7 +130,7 @@ public final class TruffleIrAdapter {
                 boolean acyclic = switch (statement) {
                     case Branch branch -> straightLine(branch.yes()) && straightLine(branch.no());
                     case Region _ -> true;
-                    case Loop _, Each _, Jump _, Mark _, LoopExit _, Finally _, ClassDeclaration _, TryCatch _ -> false;
+                    case Loop _, Each _, Jump _, Mark _, LoopExit _, Finally _, ClassDeclaration _, FunctionDeclaration _, TryCatch _ -> false;
                 };
                 if (!acyclic) return false;
             }
@@ -325,6 +325,7 @@ public final class TruffleIrAdapter {
                                 endLine();
                             }
                         }
+                        case FunctionDeclaration decl -> throw new IllegalStateException("B1-only IR: " + decl);
                         case TryCatch tc -> tryCatch(tc);
                         case Region region -> region(region);
                         // statements() binds every label in its goto loop and passes the others here one by one.
@@ -531,6 +532,7 @@ public final class TruffleIrAdapter {
                     case WriteStatic(var p,var value) -> {
                         b.beginWriteRef(); expr(value); place(p); b.endWriteRef();
                     }
+                    case WriteGlobal w -> throw new IllegalStateException("B1-only IR: " + w);
                     case Global(var id) -> { if (!f.fileBody()) b.emitGlobal(locals[id],f.locals().get(id)); }
                     case Unset(var root,var key) -> {
                         if (root instanceof Property p) {
@@ -639,6 +641,9 @@ public final class TruffleIrAdapter {
                     case UpdatePlace ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case ByReference ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case Include ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case GlobalVar ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case Silence ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case ListDim ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case Constant ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case IrUnit.Convert ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case Yield(var key,var value,var delegate) -> {
@@ -930,7 +935,7 @@ public final class TruffleIrAdapter {
                     case Read r -> { if (f.fileBody()) fileVariable(r.local(),true); else b.emitRefVar(locals[r.local()]); }
                     case Dim d -> { b.beginRefRefNested(false); place(d.base()); expr(d.key()); b.endRefRefNested(); }
                     // The Truffle entry points never lower at the B1 language level (PhpIrLowerer.lowerB1*).
-                    case Assign _, InstanceOf _, UpdatePlace _, ByReference _, Include _, Constant _, IrUnit.Convert _,
+                    case Assign _, InstanceOf _, UpdatePlace _, ByReference _, Include _, GlobalVar _, Silence _, ListDim _, Constant _, IrUnit.Convert _,
                          ClassConstant _, IrUnit.Clone _, NamedProperty _ ->
                             throw new IllegalStateException("B1-only IR: " + p);
                     case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _,

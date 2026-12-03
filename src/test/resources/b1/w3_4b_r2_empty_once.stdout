@@ -1,0 +1,5 @@
+include_once(<cwd>): Failed to open stream: Inappropriate ioctl for device
+include_once(): Failed opening '' for inclusion (include_path='.:/usr/local/lib/php')
+bool(false)
+require_once(<cwd>): Failed to open stream: Inappropriate ioctl for device
+Error: Failed opening required '' (include_path='.:/usr/local/lib/php')

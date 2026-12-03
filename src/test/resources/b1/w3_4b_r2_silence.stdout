@@ -1,0 +1,9 @@
+dtor a sees 4437
+dtor c sees 4437
+dtor d sees 4437
+ddtor f sees 4437
+dtor g sees 4437
+dtor i sees 30719
+
+Warning: Undefined variable $warnInDtor in /fixtures/w3_4b_r2_silence.php on line 5
+after 30719 1 1

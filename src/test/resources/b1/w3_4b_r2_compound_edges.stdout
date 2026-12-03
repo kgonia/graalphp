@@ -1,0 +1,9 @@
+Creation of dynamic property R2CompoundEdges::$a is deprecated
+int(2)
+Creation of dynamic property R2CompoundEdges::$b is deprecated
+string(1) "x"
+Undefined property: R2CompoundEdges::$declared
+int(1)
+Undefined variable $undefined
+bool(true)
+clean

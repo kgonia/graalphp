@@ -1,0 +1,65 @@
+12
+int(12)
+array(2) {
+  ["a"]=>
+  int(1)
+  ["b"]=>
+  int(2)
+}
+string(12) "made in bump"
+array(3) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+  [2]=>
+  int(3)
+}
+bool(false)
+bool(false)
+string(7) "default"
+bool(true)
+bool(true)
+none
+
+Warning: Undefined global variable $undefined_one in /fixtures/w3_4b_superglobals.php on line 23
+NULL
+int(100)
+bool(false)
+array(1) {
+  ["a"]=>
+  string(2) "1x"
+}
+int(100)
+array(5) {
+  [0]=>
+  int(1)
+  [1]=>
+  bool(true)
+  [2]=>
+  bool(true)
+  [3]=>
+  bool(true)
+  [4]=>
+  bool(true)
+}
+array(1) {
+  ["from_function"]=>
+  string(3) "yes"
+}
+array(1) {
+  [0]=>
+  string(6) "posted"
+}
+array(0) {
+}
+array(0) {
+}
+array(0) {
+}
+int(1)
+int(1)
+bool(true)
+yes/1
+2
+yes 100

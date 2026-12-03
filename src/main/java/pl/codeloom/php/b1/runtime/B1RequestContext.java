@@ -243,6 +243,23 @@ public final class B1RequestContext {
             String name = B1Linkage.BUILTIN_NAMES.get(lower);
             shared.put(lower, new ClassDef(name, List.of("message", "file", "line", "code", "trace", "previous"), methods));
         }
+        Map<String, B1Callable> errorException = new HashMap<>(methods);
+        errorException.put("__construct", new ErrorExceptionMethod(true));
+        errorException.put("getseverity", new ErrorExceptionMethod(false));
+        List<String> exceptionProps = List.of("message", "string", "code", "file", "line", "trace", "previous", "severity");
+        Map<String,Integer> exceptionVisibility = Map.of("message", 2, "string", 4, "code", 2, "file", 2,
+                "line", 2, "trace", 4, "previous", 4, "severity", 2);
+        Map<String,Property> exceptionDefaults = Map.of("message", new Property(null, false, true, B1Bytes.ofUtf8("")),
+                "string", new Property(null, false, true, B1Bytes.ofUtf8("")), "code", new Property(null, false, true, 0L),
+                "severity", new Property(null, false, true, (long) ErrorLevels.E_ERROR));
+        List<B1Linkage.Slot> exceptionSlots = new ArrayList<>();
+        for (String prop : exceptionProps) {
+            boolean own = prop.equals("severity");
+            exceptionSlots.add(new B1Linkage.Slot(prop, exceptionVisibility.get(prop), own ? "errorexception" : "exception",
+                    own ? "ErrorException" : "Exception", null, exceptionDefaults.get(prop), false));
+        }
+        shared.put("errorexception", new ClassDef("ErrorException", exceptionProps, errorException, exceptionVisibility,
+                exceptionDefaults, null, Set.of(), false, new MethodSites(exceptionSlots, java.util.function.UnaryOperator.identity())));
         shared.put("stdclass", new ClassDef("stdClass", List.of(), Map.of()));
         shared.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
         for (ClassDef iface : B1Linkage.builtinInterfaces()) shared.put(iface.lower(), iface);
@@ -261,6 +278,7 @@ public final class B1RequestContext {
         B1BuiltinRegistry.installClasses(classes);
         // PHP forbids redeclaring a builtin: the request's function table starts as the registry's
         functions.putAll(B1BuiltinRegistry.table());
+        initializeSuperglobals();
     }
 
     /** The builtin functions this request links (folded names, sorted): {@link B1BuiltinRegistry}'s table, which the
@@ -783,6 +801,7 @@ public final class B1RequestContext {
         try { return truth(result instanceof B1Ref ref ? ref.get() : result); } finally { B1Object.release(this, result); }
     }
     void offsetSet(Object base, Object key, Object value) {
+        finishDiagnostic();
         B1Object.release(this, offsetCall(arrayAccess(base), "offsetset", key, value, true));
     }
     void offsetUnset(Object base, Object key) {
@@ -1280,6 +1299,8 @@ public final class B1RequestContext {
         if (name.contains("::")) throw error("ValueError","define(): Argument #1 ($constant_name) cannot be a class constant");
         if (caseInsensitive) diagnostic("Warning","define(): Argument #3 ($case_insensitive) is ignored since declaration of case-insensitive constants is no longer supported");
         if (value instanceof B1Object || value instanceof B1Closure) throw unsupported("object constants");
+        // zend_register_constant: the namespace part of the name is case-insensitive
+        name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
         if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
                 || pl.codeloom.php.core.CoreConstants.value(name) != null) {
             diagnostic("Warning","Constant " + name + " already defined, this will be an error in PHP 9");
@@ -1306,6 +1327,7 @@ public final class B1RequestContext {
             return c != null && (c.visibility() == 1 || classRuntime.visibleFrom(c.visibility(), c.owner(), scope()));
         }
         if (name.startsWith("\\")) name = name.substring(1);
+        name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
         if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
                 || pl.codeloom.php.core.CoreConstants.value(name) != null) return true;
         if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(name)) throw unsupported("defined() of the engine constant " + name);
@@ -1334,6 +1356,7 @@ public final class B1RequestContext {
     }
     /** A constant this request defined. PHP's own constants are resolved when lowering, or not at all. */
     public Object constant(String name) {
+        name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
         Object value = constants.get(name);
         if (value == null && !constants.containsKey(name)) {
             Object engine = engineConstant(name);
@@ -1359,7 +1382,7 @@ public final class B1RequestContext {
                 throw error("Error", "Undefined constant " + classRuntime.reference(cls, true).name() + "::" + constant);
             return B1Object.retain(classConstant(cls, constant));
         }
-        String lookup = name.startsWith("\\") ? name.substring(1) : name;
+        String lookup = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name.startsWith("\\") ? name.substring(1) : name);
         Object value = constants.get(lookup);
         if (value != null || constants.containsKey(lookup)) return B1Object.retain(value);
         Object engine = engineConstant(lookup);
@@ -1405,6 +1428,13 @@ public final class B1RequestContext {
      * logical directory name the real one. */
     private String logicalDirectory, realDirectory;
     public void mapScriptDirectory(String logical, String real) { logicalDirectory = logical; realDirectory = real; }
+    /** The logical name of a real file under the script's directory (its __FILE__ and diagnostics name), else itself. */
+    public String logicalPath(String real) {
+        if (realDirectory == null || !real.startsWith(realDirectory) || real.length() <= realDirectory.length()) return real;
+        char separator = real.charAt(realDirectory.length());
+        if (separator != '/' && separator != java.io.File.separatorChar) return real;
+        return logicalDirectory + real.substring(realDirectory.length()).replace(java.io.File.separatorChar, '/');
+    }
     /** An include path with the logical script directory replaced by the real one. */
     public String realIncludePath(String path) {
         if (logicalDirectory == null || !path.startsWith(logicalDirectory + "/")) return path;
@@ -1418,9 +1448,41 @@ public final class B1RequestContext {
         for (B1Frame f = top; f != null; f = f.caller) if (!f.isTop()) return false;
         return true;
     }
-    public Object include(Object path, int kind, int budget) {
-        return pl.codeloom.php.b1.B1Compiler.include(this, string(path), kind,
-                new pl.codeloom.php.ir.IrSourceSpan(frame().file, current.line), budget);
+    public Object include(Object path, int kind, int budget, B1Object self) {
+        String name = string(path);
+        if (name.isEmpty()) {
+            if (kind == 2 || kind == 8) throw error("ValueError", "Path must not be empty");
+            // *_once resolves the empty name to the current directory before opening it (zend_resolve_path).
+            return includeFailed(name, kind, builtins.files.currentDirectory().path(), "Inappropriate ioctl for device");
+        }
+        return pl.codeloom.php.b1.B1Compiler.include(this, name, kind,
+                new pl.codeloom.php.ir.IrSourceSpan(frame().file, current.line), budget, self);
+    }
+    /** The include path php-cli reports (the official image's default include_path). */
+    private static final String INCLUDE_PATH = ".:/usr/local/lib/php";
+    /** php_stream_open_for_zend failed: include warns and returns false; require throws. */
+    public Object includeFailed(String path, int kind) {
+        return includeFailed(path, kind, path, "No such file or directory");
+    }
+    private Object includeFailed(String path, int kind, String opened, String reason) {
+        String fn = switch (kind) { case 2 -> "include"; case 4 -> "include_once"; case 8 -> "require"; default -> "require_once"; };
+        diagnostic("Warning", fn + "(" + opened + "): Failed to open stream: " + reason);
+        if (kind == 8 || kind == 16)
+            throw error("Error", "Failed opening required '" + path + "' (include_path='" + INCLUDE_PATH + "')");
+        diagnostic("Warning", fn + "(): Failed opening '" + path + "' for inclusion (include_path='" + INCLUDE_PATH + "')");
+        return Boolean.FALSE;
+    }
+    public B1Object thisObject(B1Object self) {
+        if (self == null) throw error("Error", "Using $this when not in object context");
+        return self;
+    }
+    /** The next file body entered runs in the including function's scope (an include inside a function). */
+    private boolean scopedEntry;
+    /** Runs a file body included inside a function: its variables are the caller's, $this is self. Owned result. */
+    public Object executeScoped(B1Callable entry, B1Object self) {
+        scopedEntry = true;
+        try { return entry.invoke0(this, self); }
+        finally { scopedEntry = false; }
     }
     /** Runs a linked file body like a CLI script, without the request shutdown. Returns the owned result. */
     public Object execute(B1Callable entry) { return entry.invoke0(this, null); }
@@ -1483,10 +1545,75 @@ public final class B1RequestContext {
         }
     }
 
+    /** ErrorException::__construct($message, $code, $severity = E_ERROR, $filename, $line, $previous) and
+     * getSeverity(); its other methods are Exception's. */
+    private static final class ErrorExceptionMethod extends B1Callable {
+        private final boolean constructor;
+        ErrorExceptionMethod(boolean constructor) {
+            super(new boolean[constructor ? 6 : 0], constructor
+                    ? new String[]{"message", "code", "severity", "filename", "line", "previous"} : new String[0]);
+            this.constructor = constructor;
+        }
+        @Override public Object invoke0(B1RequestContext ctx, B1Object self) {
+            return execute(ctx, self, 0, OMITTED, OMITTED, OMITTED, OMITTED, OMITTED, OMITTED);
+        }
+        @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) {
+            return execute(ctx, self, 1, a, OMITTED, OMITTED, OMITTED, OMITTED, OMITTED);
+        }
+        @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) {
+            return execute(ctx, self, 2, a, b, OMITTED, OMITTED, OMITTED, OMITTED);
+        }
+        @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
+            return execute(ctx, self, args.length, at(args, 0), at(args, 1), at(args, 2), at(args, 3), at(args, 4), at(args, 5));
+        }
+        @Override Object sparse(B1RequestContext ctx, B1Object self, ShortNamed args) {
+            return execute(ctx, self, args.count(), args.at(0), args.at(1), args.at(2), args.at(3), args.at(4), args.at(5));
+        }
+        private static Object at(Object[] args, int i) { return i < args.length ? args[i] : OMITTED; }
+        private Object execute(B1RequestContext ctx, B1Object self, int count, Object message, Object code, Object severity,
+                               Object filename, Object line, Object previous) {
+            if (!constructor) {
+                if (count != 0) throw ctx.error("ArgumentCountError",
+                        "ErrorException::getSeverity() expects exactly 0 arguments, " + count + " given");
+                return B1Object.retain(self.read("severity"));
+            }
+            if (count > 6) throw ctx.error("ArgumentCountError",
+                    "ErrorException::__construct() expects at most 6 arguments, " + count + " given");
+            if (previous == OMITTED) previous = null;
+            String function = "ErrorException::__construct";
+            Object text = message == OMITTED ? "" : B1Bytes.of(pl.codeloom.php.core.CoreArgs.string(
+                    ctx.builtins.host, message, function, 1, "message"));
+            long number = code == OMITTED ? 0 : pl.codeloom.php.core.CoreArgs.integer(ctx.builtins.host, code, function, 2, "code");
+            long level = severity == OMITTED ? ErrorLevels.E_ERROR : pl.codeloom.php.core.CoreArgs.integer(
+                    ctx.builtins.host, severity, function, 3, "severity");
+            Object file = filename == OMITTED || filename == null ? null : B1Bytes.of(pl.codeloom.php.core.CoreArgs.string(
+                    ctx.builtins.host, filename, function, 4, "filename", "?string"));
+            Long lineNumber = line == OMITTED || line == null ? null : pl.codeloom.php.core.CoreArgs.integer(
+                    ctx.builtins.host, line, function, 5, "line", "?int");
+            if (previous != null && !(previous instanceof B1Object obj && B1Thrown.throwable(obj)))
+                throw ctx.error("TypeError", "ErrorException::__construct(): Argument #6 ($previous) must be of type ?Throwable, "
+                        + ctx.typeName(previous) + " given");
+            self.writeInternal(ctx, "message", text);
+            self.writeInternal(ctx, "code", number);
+            self.writeInternal(ctx, "severity", level);
+            boolean hasLine = line != OMITTED && line != null;
+            // zend ErrorException::__construct: a filename sets the file and the line (0 without one)
+            if (filename != OMITTED && filename != null) {
+                self.writeInternal(ctx, "file", file);
+                self.writeInternal(ctx, "line", hasLine ? lineNumber : 0L);
+            } else if (hasLine) self.writeInternal(ctx, "line", lineNumber);
+            if (previous != null) self.writeInternal(ctx, "previous", previous);
+            return null;
+        }
+    }
+
     public boolean hasFunction(String lower) { return functions.containsKey(lower); }
     public boolean hasClass(String lower) { return classes.containsKey(lower); }
+    private final Set<String> runtimeFunctions = new HashSet<>();
+    private final Set<String> runtimeClasses = new HashSet<>();
     public void declareClass(B1Callable entry, int id, String lowerName) {
         declare(entry.statementClasses.get(id));
+        runtimeClasses.add(lowerName);
     }
     /**
      * ZEND_DECLARE_CLASS (and early binding at install): links the declaration against this request's classes,
@@ -1517,7 +1644,7 @@ public final class B1RequestContext {
         if (def == null) throw error("Error", kind + " \"" + (name.startsWith("\\") ? name.substring(1) : name) + "\" not found");
         return def;
     }
-    private pl.codeloom.php.ir.PhpCompileFatal redeclaredClass(B1ClassDecl decl, ClassDef previous) {
+    private RuntimeException redeclaredClass(B1ClassDecl decl, ClassDef previous) {
         // zend_class_redeclaration_error: the class already declared names the kind; a user one also its location
         return redeclared((previous.isInterface() ? "interface " : previous.isTrait() ? "trait " : "class ") + previous.name(),
                 previous.declaration(), decl.at);
@@ -1549,25 +1676,45 @@ public final class B1RequestContext {
                         new pl.codeloom.php.ir.IrSourceSpan(path,next.declaredLine));
             }
         }
-        for (B1ClassDecl type : types) declare(type);
+        for (B1ClassDecl type : types) {
+            declare(type);
+            if (current != null || leaf != null) runtimeClasses.add(type.lower);
+        }
         functions.putAll(declarations);
+        if (current != null || leaf != null) runtimeFunctions.addAll(declarations.keySet());
+        for (B1ClassDecl late : entry.statementClasses.values())
+            if (late.lower.contains("@anonymous")) anonymousClasses.putIfAbsent(late.lower, late);
         files.put(path, entry);
     }
     /** A fatal error linking a class (the inheritance, interface and trait checks php-src reports as compile errors). */
     pl.codeloom.php.ir.PhpCompileFatal linkFatal(String message,pl.codeloom.php.ir.IrSourceSpan at) {
         B1Array trace = B1Exception.trace(this,frame());
-        try {
-            return new pl.codeloom.php.ir.PhpCompileFatal(message,at,B1Exception.traceString(this,trace));
-        } finally { trace.release(this); }
+        try { return new pl.codeloom.php.ir.PhpCompileFatal(message,at,B1Exception.traceString(this,trace)); }
+        finally { trace.release(this); }
     }
-    private pl.codeloom.php.ir.PhpCompileFatal redeclared(String name,pl.codeloom.php.ir.IrSourceSpan previous,
+    private RuntimeException redeclared(String name,pl.codeloom.php.ir.IrSourceSpan previous,
                                                            pl.codeloom.php.ir.IrSourceSpan at) {
         B1Array trace = B1Exception.trace(this,frame());
         try {
             String message = "Cannot redeclare " + name + (previous == null ? "" : " (previously declared in " +
                     previous.file() + ":" + previous.line() + ")");
-            return new pl.codeloom.php.ir.PhpCompileFatal(message,at,B1Exception.traceString(this,trace));
+            pl.codeloom.php.ir.PhpCompileFatal fatal = new pl.codeloom.php.ir.PhpCompileFatal(message,at,B1Exception.traceString(this,trace));
+            // Embedded hosts own compile-fatal reporting; php-cli reports the runtime fatal before shutdown.
+            if (current == null && leaf == null || !cli) return fatal;
+            if (displayErrors) echo(fatal.diagnostic());
+            abortDestructors = true;
+            uncaughtFatal = true;
+            exitStatus = 255;
+            return new B1Exit(255);
         } finally { trace.release(this); }
+    }
+    /** The anonymous classes of the installed units, declared by their first new (ZEND_DECLARE_ANON_CLASS). */
+    private final Map<String, B1ClassDecl> anonymousClasses = new HashMap<>();
+    private ClassDef declareAnonymous(String lower) {
+        B1ClassDecl template = anonymousClasses.get(lower);
+        if (template == null) return null;
+        declare(template);
+        return findClass(this, lower);
     }
     public B1Callable file(String path) { return files.get(path); }
     /** Resolved direct-call targets by process-wide symbol id. A function, once declared, stays for the request. */
@@ -1591,6 +1738,15 @@ public final class B1RequestContext {
     public static B1Callable function(B1RequestContext ctx, String lower) {
         var fn = ctx.functions.get(lower);
         if (fn == null) throw ctx.error("Error","Call to undefined function " + lower + "()");
+        return fn;
+    }
+    /** INIT_NS_FCALL_BY_NAME: an unqualified call in a namespace, the namespaced function else the global one (a
+     * namespaced name passes itself as the fallback, one probe). The Error names the function as written. Not a
+     * single-probe lookup: namespaced code (WordPress has none) pays the fallback's second probe. */
+    public static B1Callable namespacedFunction(B1RequestContext ctx, String lower, String fallback, String name) {
+        B1Callable fn = ctx.functions.get(lower);
+        if (fn == null && !fallback.equals(lower)) fn = ctx.functions.get(fallback);
+        if (fn == null) throw ctx.error("Error","Call to undefined function " + name + "()");
         return fn;
     }
     @HotPath(lookup = true)
@@ -1769,6 +1925,7 @@ public final class B1RequestContext {
     public B1Object allocate(String lower, String name) {
         ClassDef cls = lower.equals("self") || lower.equals("parent") || lower.equals("static")
                 ? classRuntime.reference(lower, false) : findClass(this, lower);
+        if (cls == null && lower.contains("@anonymous")) cls = declareAnonymous(lower);
         if (cls == null) cls = classRuntime.lookup(name, true);
         if (cls == null) throw error("Error", "Class \"" + name + "\" not found");
         lower = cls.lower();
@@ -1783,11 +1940,11 @@ public final class B1RequestContext {
         if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
         if (cls.link().throwable) {
             B1Frame at = frame();
-            obj.write(this, "line", at == null ? 0L : (long) at.line);
-            obj.write(this, "file", at == null ? "" : at.file);
-            if (obj.read("code") == null) obj.write(this, "code", 0L);
+            obj.writeInternal(this, "line", at == null ? 0L : (long) at.line);
+            obj.writeInternal(this, "file", at == null ? "" : at.file);
+            if (obj.read("code") == null) obj.writeInternal(this, "code", 0L);
             B1Array trace = B1Exception.trace(this,at);
-            obj.write(this, "trace",trace);
+            obj.writeInternal(this, "trace",trace);
             B1Object.release(this,trace);
         }
         return obj;
@@ -1829,16 +1986,21 @@ public final class B1RequestContext {
         return f;
     }
     public B1Frame enter(B1Callable fn, String file, String name, int temps, boolean top) {
-        if (top && !fn.evalBody) for (String var : fn.locals) globals.putIfAbsent(var, null);
-        B1Frame frame = new B1Frame(frame(), file, fn.evalBody ? "eval" : name, fn.locals, temps, top, fn.evalBody);
+        // a file body included inside a function shares the caller's variables, as an eval'd body does
+        boolean scoped = top && scopedEntry;
+        scopedEntry = false;
+        // like an eval'd body's frame it stays top (leave() does not unbind the caller's slots it borrowed)
+        if (top && !fn.evalBody && !scoped) for (String var : fn.locals) globals.putIfAbsent(var, null);
+        boolean eval = fn.evalBody || scoped;
+        B1Frame frame = new B1Frame(frame(), file, fn.evalBody ? "eval" : name, fn.locals, temps, top, eval);
         current = frame;
         frame.strictTypes = fn.strictTypes;
         frame.staticCall = fn.isStatic;
-        frame.scope = fn.evalBody && frame.caller != null ? frame.caller.scope : fn.scope;
+        frame.scope = eval && frame.caller != null ? frame.caller.scope : fn.scope;
         if (frame.caller != null) {
             frame.closure = frame.caller.nextClosure;
             frame.caller.nextClosure = null;
-            if (fn.evalBody) frame.attachEval(this, frame.caller);
+            if (eval) frame.attachEval(this, frame.caller);
         }
         if (frame.caller == null && currentFiber != null) frame.closure = currentFiber.entryClosure();
         else if (frame.caller == null && orphanClosure != null) { frame.closure = orphanClosure; orphanClosure = null; }
@@ -1856,7 +2018,14 @@ public final class B1RequestContext {
     long globalVersion;
     B1Ref bindGlobal(String name,B1Ref slot) { globalVersion++; return globals.put(name,slot); }
     B1Ref removeGlobal(String name) { globalVersion++; return globals.remove(name); }
-    B1Ref global(String name) { return globals.computeIfAbsent(name, unused -> new B1Ref()); }
+    B1Ref global(String name) {
+        B1Ref slot = globals.get(name);
+        if (slot != null) return slot;
+        slot = new B1Ref();
+        globals.put(name, slot);
+        if (B1Frame.superglobal(name)) initializeSuperglobal(name, slot);
+        return slot;
+    }
     /** global $name at a call site: the slot by symbol id, valid until a global is rebound or removed. */
     private B1Ref[] globalSites = new B1Ref[64];
     private long globalSitesVersion = -1;
@@ -1873,7 +2042,341 @@ public final class B1RequestContext {
         } else globalSites = Arrays.copyOf(globalSites, Math.max(symbol + 1, globalSites.length * 2));
         return globalSites[symbol] = global(name);
     }
-    public B1Ref findGlobal(String name) { return globals.get(name); }
+    public B1Ref findGlobal(String name) {
+        B1Ref slot = globals.get(name);
+        return slot == null && B1Frame.superglobal(name) ? global(name) : slot;
+    }
+    /** The CLI's arguments ($argv; the script first), or null when the host set none. */
+    private List<String> argv;
+    private String scriptPath;
+    /** php-cli's $argv and $argc (register_argc_argv), and the script $_SERVER describes. */
+    public void setArgv(String script, List<String> args) {
+        scriptPath = script;
+        argv = new ArrayList<>();
+        argv.add(script);
+        argv.addAll(args);
+        B1Array values = argvArray();
+        try { global("argv").set(this, values); } finally { values.release(this); }
+        global("argc").set(this, (long) argv.size());
+        B1Ref server = globals.get("_SERVER");
+        if (server != null) initializeSuperglobal("_SERVER", server);
+    }
+    private B1Array argvArray() {
+        B1Array values = new B1Array(0);
+        for (String arg : argv) values.append(this, B1Bytes.ofUtf8(arg));
+        return values;
+    }
+    private void initializeSuperglobals() {
+        for (String name : List.of("_GET", "_POST", "_COOKIE", "_FILES", "_SERVER"))
+            if (!globals.containsKey(name)) global(name);
+    }
+    /** A superglobal first used in the request: $_SERVER describes the CLI request, the others start empty. */
+    private void initializeSuperglobal(String name, B1Ref slot) {
+        B1Array value = new B1Array(0);
+        try {
+            if (name.equals("_SERVER") || name.equals("_ENV"))
+                for (Map.Entry<String,String> entry : System.getenv().entrySet())
+                    value.put(this, B1Bytes.ofUtf8(entry.getKey()), B1Bytes.ofUtf8(entry.getValue()));
+            if (name.equals("_SERVER")) {
+                long now = System.currentTimeMillis();
+                if (scriptPath != null) {
+                    for (String key : List.of("PHP_SELF", "SCRIPT_NAME", "SCRIPT_FILENAME", "PATH_TRANSLATED"))
+                        value.put(this, B1Bytes.ofUtf8(key), B1Bytes.ofUtf8(scriptPath));
+                }
+                value.put(this, B1Bytes.ofUtf8("DOCUMENT_ROOT"), B1Bytes.ofUtf8(""));
+                value.put(this, B1Bytes.ofUtf8("REQUEST_TIME_FLOAT"), now / 1000.0);
+                value.put(this, B1Bytes.ofUtf8("REQUEST_TIME"), now / 1000);
+                if (argv != null) {
+                    B1Array args = argvArray();
+                    try { value.put(this, B1Bytes.ofUtf8("argv"), args); } finally { args.release(this); }
+                    value.put(this, B1Bytes.ofUtf8("argc"), (long) argv.size());
+                }
+            }
+            if (!slot.defined()) {
+                // A fresh superglobal takes the array's initial ownership: no artificial GC candidate is created.
+                slot.adopt(value);
+                value = null;
+            } else slot.set(this, value);
+        } finally { if (value != null) value.release(this); }
+    }
+
+    // ================================================================ W3-4b request lifecycle
+
+    /** $GLOBALS read as a whole: PHP 8.1's read-only copy of the global symbol table. Owned. */
+    public B1Array globalsArray() {
+        B1Array copy = new B1Array(0);
+        for (Map.Entry<String,B1Ref> e : globals.entrySet()) {
+            B1Ref slot = e.getValue();
+            if (slot != null && slot.defined()) copy.put(this, B1Bytes.ofUtf8(e.getKey()), slot.get());
+        }
+        return copy;
+    }
+    private String globalName(Object key) { return key instanceof B1Bytes text ? text.toString() : string(key); }
+    /** $GLOBALS[key] (FETCH_R global): the borrowed value, or null with the undefined-global warning. */
+    public Object globalRead(Object key) {
+        String name = globalName(key);
+        B1Ref slot = findGlobal(name);
+        if (slot == null || !slot.defined()) { diagnostic("Warning", "Undefined global variable $" + name); return null; }
+        return slot.get();
+    }
+    /** $GLOBALS[key] under isset/??/empty (FETCH_IS global). Borrowed. */
+    public Object globalQuiet(Object key) {
+        B1Ref slot = findGlobal(globalName(key));
+        return slot == null ? null : slot.get();
+    }
+    /** $GLOBALS[key] as a place (FETCH_W global): the global's slot, created when missing. */
+    public B1Ref globalPlace(Object key) { return global(globalName(key)); }
+    /** $GLOBALS[key] read and written (FETCH_RW global): an undefined global warns, then is created. */
+    public B1Ref globalPlaceRW(Object key) {
+        String name = globalName(key);
+        B1Ref slot = findGlobal(name);
+        if (slot == null || !slot.defined()) diagnostic("Warning", "Undefined global variable $" + name);
+        return global(name);
+    }
+    /** unset($GLOBALS[key]). */
+    public void unsetGlobal(Object key) {
+        B1Ref old = removeGlobal(globalName(key));
+        if (old != null) old.unbind(this);
+    }
+    /** FETCH_LIST_R: an array's element (a missing key warns), an ArrayAccess offsetGet, else null (a scalar warns). Borrowed. */
+    public Object listDim(Object base, Object key) {
+        if (base instanceof B1Array) return dim(base, key, false);
+        if (base instanceof B1Object || base instanceof B1Closure) return offsetGet(arrayAccess(base), key);
+        // PHP 8.5: a scalar warns (null stays silent)
+        if (base != null) diagnostic("Warning", "Cannot use " + typeName(base) + " as array");
+        return null;
+    }
+
+    /** E_FATAL_ERRORS: the levels the @ operator leaves on. */
+    private static final int FATAL_ERRORS = ErrorLevels.E_ERROR | ErrorLevels.E_CORE_ERROR | ErrorLevels.E_COMPILE_ERROR
+            | ErrorLevels.E_USER_ERROR | ErrorLevels.E_RECOVERABLE_ERROR | ErrorLevels.E_PARSE;
+    /** The active @ operators, innermost last: the frame each began in and the error_reporting it saved. */
+    private B1Frame[] silenceFrames = new B1Frame[4];
+    private int[] silenceSaved = new int[4];
+    private int silenceDepth;
+    /** ZEND_BEGIN_SILENCE: returns the saved error_reporting; only the fatal levels stay reported. */
+    public int beginSilence() {
+        int saved = (int) builtins.errorReporting;
+        if (silenceDepth == silenceFrames.length) {
+            silenceFrames = Arrays.copyOf(silenceFrames, silenceDepth * 2);
+            silenceSaved = Arrays.copyOf(silenceSaved, silenceDepth * 2);
+        }
+        silenceFrames[silenceDepth] = frame();
+        silenceSaved[silenceDepth++] = saved;
+        if ((saved & ~FATAL_ERRORS) != 0) builtins.errorReporting = saved & FATAL_ERRORS;
+        return saved;
+    }
+    /** ZEND_END_SILENCE: restores the saved level unless the silenced expression changed error_reporting itself. */
+    public void endSilence(int saved) {
+        if (silenceDepth > 0) silenceFrames[--silenceDepth] = null;
+        restoreSilenced(saved);
+    }
+    private void restoreSilenced(int saved) {
+        if ((builtins.errorReporting & ~FATAL_ERRORS) == 0 && (saved & ~FATAL_ERRORS) != 0) builtins.errorReporting = saved;
+    }
+    /** A catch block took an exception: the @ operators it unwound (ZEND_LIVE_SILENCE live ranges) end. */
+    public void caught() { if (silenceDepth != 0) unwindSilence(frame()); }
+    private void unwindSilence(B1Frame catching) {
+        while (silenceDepth > 0 && !properAncestor(silenceFrames[silenceDepth - 1], catching)) {
+            silenceFrames[--silenceDepth] = null;
+            restoreSilenced(silenceSaved[silenceDepth]);
+        }
+    }
+    private static boolean properAncestor(B1Frame candidate, B1Frame of) {
+        for (B1Frame f = of == null ? null : of.caller; f != null; f = f.caller) if (f == candidate) return true;
+        return false;
+    }
+    /** A PHP stack's active @ operators and its error_reporting (zend_fiber_vm_state): each fiber has its own. */
+    record SilenceState(B1Frame[] frames, int[] saved, int depth, long errorReporting) {}
+    /** Installs a stack's @ operators and error_reporting (null: a fiber starting, with none and the INI level) and
+     * returns the running stack's. */
+    SilenceState swapSilence(SilenceState next) {
+        SilenceState running = new SilenceState(silenceFrames, silenceSaved, silenceDepth, builtins.errorReporting);
+        if (next == null) {
+            silenceFrames = new B1Frame[4];
+            silenceSaved = new int[4];
+            silenceDepth = 0;
+            builtins.errorReporting = builtins.iniErrorReporting;
+        } else {
+            silenceFrames = next.frames();
+            silenceSaved = next.saved();
+            silenceDepth = next.depth();
+            builtins.errorReporting = next.errorReporting();
+        }
+        return running;
+    }
+    /** The script exited or the request ended: every @ still active restores its level. */
+    private void resetSilence() { unwindSilence(null); }
+
+    /** set_error_handler's stack (EG(user_error_handlers)): the replaced handler and its levels. */
+    private record ErrorHandler(Object callback, long levels) {}
+    private final ArrayDeque<ErrorHandler> errorHandlers = new ArrayDeque<>();
+    /** The user error handler (an owned callable), or null. */
+    private Object errorHandler;
+    private long errorHandlerLevels = ErrorLevels.E_ALL;
+    /** Bumped by set/restore_error_handler: a handler that installs another one while it runs keeps it. */
+    private int errorHandlerEpoch;
+    /** set_error_handler(): installs callback (null: none) and returns the previous handler (owned). */
+    Object setErrorHandler(Object callback, long levels) {
+        Object previous = B1Object.retain(errorHandler);
+        errorHandlers.push(new ErrorHandler(errorHandler, errorHandlerLevels));
+        errorHandler = B1Object.retain(callback);
+        errorHandlerLevels = levels;
+        errorHandlerEpoch++;
+        return previous;
+    }
+    /** restore_error_handler(): the previous handler comes back; the replaced one is released. */
+    void restoreErrorHandler() {
+        Object old = errorHandler;
+        ErrorHandler previous = errorHandlers.poll();
+        errorHandler = previous == null ? null : previous.callback();
+        errorHandlerLevels = previous == null ? ErrorLevels.E_ALL : previous.levels();
+        errorHandlerEpoch++;
+        B1Object.release(this, old);
+    }
+    /** Releases every installed error handler (shutdown_executor, a snapshot restore). */
+    private Throwable dropErrorHandlers(Throwable pending) {
+        List<Object> held = new ArrayList<>();
+        if (errorHandler != null) held.add(errorHandler);
+        for (ErrorHandler h : errorHandlers) if (h.callback() != null) held.add(h.callback());
+        errorHandler = null;
+        errorHandlerLevels = ErrorLevels.E_ALL;
+        errorHandlers.clear();
+        errorHandlerEpoch++;
+        for (Object callback : held) pending = B1Thrown.released(this, callback, pending);
+        return pending;
+    }
+    /** zend_error_impl's user-space branch: true when the handler took the error (it returned anything but false). */
+    private boolean userErrorHandler(int type, String message, String file, int line) {
+        Object handler = errorHandler;
+        long levels = errorHandlerLevels;
+        int epoch = ++errorHandlerEpoch;
+        // the handler runs with no handler installed: an error it raises is displayed as PHP's own
+        errorHandler = null;
+        Object result = null;
+        try {
+            B1Bytes text = B1Bytes.ofUtf8(message), where = B1Bytes.ofUtf8(file);
+            result = callInternal(handler, new Object[] {(long) type, text, where, (long) line});
+            return !Boolean.FALSE.equals(result);
+        } finally {
+            if (errorHandlerEpoch == epoch) { errorHandler = handler; errorHandlerLevels = levels; }
+            else B1Object.release(this, handler);
+            B1Object.release(this, result);
+        }
+    }
+    /** The levels a user handler may take (zend_error_impl sends the others straight to php_error_cb). */
+    private static final int HANDLEABLE = ErrorLevels.E_WARNING | ErrorLevels.E_NOTICE | ErrorLevels.E_USER_ERROR
+            | ErrorLevels.E_USER_WARNING | ErrorLevels.E_USER_NOTICE | ErrorLevels.E_RECOVERABLE_ERROR
+            | ErrorLevels.E_DEPRECATED | ErrorLevels.E_USER_DEPRECATED;
+    /** The php_error_cb label of an E_* level. */
+    static String errorLabel(int type) {
+        return switch (type) {
+            case ErrorLevels.E_WARNING, ErrorLevels.E_USER_WARNING, ErrorLevels.E_CORE_WARNING, ErrorLevels.E_COMPILE_WARNING -> "Warning";
+            case ErrorLevels.E_NOTICE, ErrorLevels.E_USER_NOTICE -> "Notice";
+            case ErrorLevels.E_DEPRECATED, ErrorLevels.E_USER_DEPRECATED -> "Deprecated";
+            case ErrorLevels.E_RECOVERABLE_ERROR -> "Recoverable fatal error";
+            default -> "Fatal error";
+        };
+    }
+    /** trigger_error(): a user-level error, through the user handler; an unhandled E_USER_ERROR ends the script. */
+    void userError(int type, String message, String function, Object[] args) {
+        if (type == ErrorLevels.E_USER_ERROR)
+            diagnostic(ErrorLevels.E_DEPRECATED, "Deprecated", "Passing E_USER_ERROR to trigger_error() is deprecated since 8.4, throw an exception or call exit with a string message instead");
+        // a fatal error shows its backtrace (fatal_error_backtraces), from the internal function's own frame
+        String trace = type == ErrorLevels.E_USER_ERROR ? internalTrace(function, args) : null;
+        if (!diagnostic(type, errorLabel(type), message, trace) && type == ErrorLevels.E_USER_ERROR) {
+            // php_error_cb: a fatal error bails out; no destructor runs after it (zend_objects_store_mark_destructed)
+            abortDestructors = true;
+            uncaughtFatal = true;
+            exitStatus = 255;
+            throw new B1Exit(255);
+        }
+    }
+
+    /** The backtrace an internal function called from the current frame sees, as getTraceAsString() formats it. */
+    private String internalTrace(String function, Object[] args) {
+        B1Frame at = frame();
+        B1Array trace = new B1Array(4);
+        B1Array row = new B1Array(4);
+        row.put(this, "file", at == null ? "Unknown" : at.file);
+        row.put(this, "line", at == null ? 0L : (long) at.line);
+        row.put(this, "function", function);
+        B1Array passed = new B1Array(args.length);
+        for (Object arg : args) passed.append(this, arg);
+        row.put(this, "args", passed);
+        B1Object.release(this, passed);
+        trace.append(this, row);
+        B1Object.release(this, row);
+        B1Array frames = B1Exception.trace(this, at);
+        for (int i = 0; i < frames.size(); i++) trace.append(this, frames.valueAt(i));
+        B1Object.release(this, frames);
+        try { return B1Exception.traceString(this, trace); }
+        finally { B1Object.release(this, trace); }
+    }
+
+    /** register_shutdown_function's entries: the callable and its arguments, all owned. */
+    private final List<Object[]> shutdownFunctions = new ArrayList<>();
+    void registerShutdownFunction(Object callback, Object[] args) {
+        Object[] entry = new Object[args.length + 1];
+        entry[0] = B1Object.retain(callback);
+        for (int i = 0; i < args.length; i++) entry[i + 1] = B1Object.retain(args[i]);
+        shutdownFunctions.add(entry);
+    }
+    /** php_call_shutdown_functions: each runs in order (one registered meanwhile runs too); exit() in one ends them. */
+    private void callShutdownFunctions() {
+        for (int i = 0; i < shutdownFunctions.size(); i++) {
+            Object[] entry = shutdownFunctions.get(i);
+            try {
+                B1Object.release(this, callInternal(entry[0], Arrays.copyOfRange(entry, 1, entry.length)));
+            } catch (B1Thrown thrown) {
+                handleUncaught(thrown);
+                break;
+            } catch (B1Exit exit) {
+                exited(exit);
+                break;
+            }
+        }
+        Throwable pending = null;
+        for (Object[] entry : shutdownFunctions) for (Object value : entry) pending = B1Thrown.released(this, value, pending);
+        shutdownFunctions.clear();
+        B1Thrown.propagate(pending);
+    }
+
+    /** exit()'s status (EG(exit_status)); 255 after a fatal error. */
+    private int exitStatus;
+    public int exitStatus() { return exitStatus; }
+    private void exited(B1Exit exit) {
+        exitStatus = exit.status;
+        resetSilence();
+    }
+    /** exit()/die(): a string is printed, an int is the status; then the script unwinds (B1Exit). */
+    void exit(Object status) {
+        if (status == null) exitStatus = 0;
+        if (status instanceof Long code) exitStatus = (int) (long) code;
+        else if (status != null) echo(status);
+        throw new B1Exit(exitStatus);
+    }
+
+    /** The function a nested or conditional declaration declares when it runs (ZEND_DECLARE_FUNCTION). */
+    public void declareFunction(B1Callable from, int id, String lower) {
+        B1Callable fn = from.siblings[id];
+        B1Callable old = functions.get(lower);
+        if (old != null) throw redeclared("function " + fn.display + "()",
+                old.declaredFile == null ? null : new pl.codeloom.php.ir.IrSourceSpan(old.declaredFile, old.declaredLine),
+                new pl.codeloom.php.ir.IrSourceSpan(fn.declaredFile, fn.declaredLine));
+        functions.put(lower, fn);
+        runtimeFunctions.add(lower);
+    }
+    /** A namespaced constant read unqualified: the namespaced one, else the global fallback. */
+    public Object constant(String name, String fallback) {
+        String folded = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
+        if (constants.containsKey(folded)) return constants.get(folded);
+        if (fallback == null) throw error("Error", "Undefined constant \"" + name + "\"");
+        if (!constants.containsKey(fallback) && engineConstant(fallback) == null
+                && !pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(fallback))
+            throw error("Error", "Undefined constant \"" + name + "\"");
+        return constant(fallback);
+    }
 
     /** Declares the class's own static properties (an inherited one is its declaring class's slot, shared); a
      * constant-expression default waits in pending for {@link #updateStatics}. */
@@ -1967,6 +2470,15 @@ public final class B1RequestContext {
         if (current != null || leaf != null) throw new IllegalStateException("Cannot restore during PHP execution");
         Throwable pending = endRequest();
         abortDestructors = false;
+        exitStatus = 0;
+        uncaughtFatal = false;
+        clearDiagnostic();
+        for (String name : runtimeFunctions) functions.remove(name);
+        for (String name : runtimeClasses) classes.remove(name);
+        runtimeFunctions.clear();
+        runtimeClasses.clear();
+        Arrays.fill(functionSites, null);
+        Arrays.fill(classSites, null);
         globalSitesOff = false;
         LinkedHashMap<String,B1Ref> nextGlobals = new LinkedHashMap<>();
         LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();
@@ -1974,6 +2486,7 @@ public final class B1RequestContext {
         classes.forEach((name,cls) -> initializeStatics(nextStatics,nextPending,name,cls));
         snapshot.restore(this,nextGlobals,nextStatics);
         globals = nextGlobals;
+        initializeSuperglobals();
         globalVersion++;
         staticProperties = nextStatics;
         pendingStatics = nextPending;
@@ -2025,6 +2538,8 @@ public final class B1RequestContext {
     }
     /** Current mark on the magic-temp stack; paired with {@link #drainKept} / {@link #unwindKept}. */
     public int keptMark() { return keptSize; }
+    /** A borrowed @ result must outlive the operand temporaries consumed before END_SILENCE. */
+    public Object keepSilenceResult(Object value) { return keep(B1Object.retain(value)); }
     /** Releases any magic-handler results pushed since {@code mark} in FIFO order. */
     public void drainKept(int mark) {
         if (keptSize > mark) drainKeptSlow(mark);
@@ -2119,17 +2634,84 @@ public final class B1RequestContext {
         return value == null ? "null" : "bool";
     }
 
-    void diagnostic(String level, String message) {
+    private B1Thrown diagnosticException;
+    private B1Frame diagnosticFrame;
+    private final IdentityHashMap<B1Frame, B1Thrown> suspendedDiagnostics = new IdentityHashMap<>();
+    private void clearDiagnostic() {
+        B1Thrown held = diagnosticException;
+        diagnosticException = null;
+        diagnosticFrame = null;
+        if (held != null) B1Object.release(this, held.exception);
+        for (B1Thrown suspended : suspendedDiagnostics.values()) B1Object.release(this, suspended.exception);
+        suspendedDiagnostics.clear();
+    }
+    void deferDiagnosticException(B1Thrown thrown) {
+        B1Frame owner = frame();
+        if (diagnosticException != null && diagnosticFrame != owner) {
+            suspendedDiagnostics.put(diagnosticFrame, diagnosticException);
+            diagnosticException = null;
+        }
+        if (diagnosticException == null) { diagnosticException = thrown; diagnosticFrame = frame(); }
+        else diagnosticException = (B1Thrown) B1Thrown.chain(this, thrown, diagnosticException);
+    }
+    private B1Thrown takeDiagnostic() {
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return null;
+        if (diagnosticException == null || diagnosticFrame != frame()) return suspendedDiagnostics.remove(frame());
+        B1Thrown held = diagnosticException;
+        diagnosticException = null;
+        diagnosticFrame = null;
+        return held;
+    }
+    boolean hasDiagnostic() {
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return false;
+        return diagnosticException != null && diagnosticFrame == frame() || suspendedDiagnostics.containsKey(frame());
+    }
+    public Throwable failedDiagnostic(Throwable failure) {
+        B1Thrown earlier = takeDiagnostic();
+        if (earlier == null) return failure;
+        return B1Thrown.chain(this, failure, earlier);
+    }
+    /** A frame must never carry an opcode's deferred diagnostic into its caller or a later request. */
+    Throwable leavingDiagnostic(Throwable failure) {
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return failure;
+        B1Thrown held = takeDiagnostic();
+        return held == null ? failure : failure == null ? held : B1Thrown.chain(this, failure, held);
+    }
+    void deferredDiagnostic(String level, String message) {
+        // zend_error skips secondary diagnostics while this opcode holds a handler exception. The opcode
+        // still completes its mutation and consumes that exception via finishDiagnostic/failedDiagnostic.
+        // A nested PHP frame owns its own boundary and cannot overwrite its caller's held exception.
+        if (hasDiagnostic()) return;
+        try { diagnostic(level, message); }
+        catch (B1Thrown thrown) { deferDiagnosticException(thrown); }
+    }
+    /** The generated opcode has completed its mutation; now transfer the handler's exception. */
+    public void finishDiagnostic() {
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return;
+        B1Thrown thrown = takeDiagnostic();
+        if (thrown != null) throw thrown;
+    }
+    void diagnostic(String level, String message) { diagnostic(ErrorLevels.ofLabel(level), level, message); }
+    /** zend_error: the user error handler takes the error (returns true), or php_error_cb records and shows it. */
+    boolean diagnostic(int type, String level, String message) { return diagnostic(type, level, message, null); }
+    /** {@link #diagnostic(int,String,String)} of a fatal error shown with its backtrace (or null). */
+    boolean diagnostic(int type, String level, String message, String trace) {
         B1Frame at = frame();
+        // no PHP code runs (the request's shutdown, a restore): php_error_cb's "Unknown" and line 0
+        String file = at == null ? "Unknown" : at.file;
+        int line = at == null ? 0 : at.line;
+        // zend_error_impl: a user handler sees every error of its levels, whatever error_reporting (and @) say
+        if (errorHandler != null && (HANDLEABLE & type) == type && (errorHandlerLevels & type) != 0
+                && userErrorHandler(type, message, file, line)) return true;
         // php_error_cb records every error for error_get_last(), shown or not
         builtins.lastErrorLevel = level;
         builtins.lastErrorMessage = message;
-        builtins.lastErrorFile = at == null ? "Unknown" : at.file;
-        builtins.lastErrorLine = at == null ? 0 : at.line;
-        if (!displayErrors || (builtins.errorReporting & ErrorLevels.ofLabel(level)) == 0) return;
-        // no PHP code runs (the request's shutdown, a restore): php_error_cb's "Unknown" and line 0
-        echo("\n" + level + ": " + message + " in " + (at == null ? "Unknown" : at.file) + " on line "
-                + (at == null ? 0 : at.line) + "\n");
+        builtins.lastErrorFile = file;
+        builtins.lastErrorLine = line;
+        if (!displayErrors || (builtins.errorReporting & type) == 0) return false;
+        echo("\n" + level + ": " + message + " in " + file + " on line " + line + "\n"
+                + (trace == null ? "" : "Stack trace:\n" + trace + "\n"));
+        return false;
     }
 
     /** isset/?? on $recv->name at a call site. */
@@ -2474,6 +3056,7 @@ public final class B1RequestContext {
                 next = formatting;
             } finally {
                 uncaughtFatal = true;
+                exitStatus = 255;
                 try { B1Object.release(this, ex); }
                 catch (B1Thrown releasing) {
                     if (next == null) next = releasing;
@@ -2489,7 +3072,8 @@ public final class B1RequestContext {
     /** Runs a script and shuts the request down; an exception no handler catches propagates. */
     public void runScript(B1Callable entry) {
         try { B1Object.release(this, entry.invoke0(this, null)); }
-        catch (B1Thrown thrown) { handleUncaught(thrown); }
+        catch (B1Thrown thrown) { resetSilence(); handleUncaught(thrown); }
+        catch (B1Exit exit) { exited(exit); }
         finally { shutdown(); }
     }
     /** Runs a script as php-cli does: an exception no handler catches is reported as PHP's "Uncaught" fatal
@@ -2503,7 +3087,20 @@ public final class B1RequestContext {
         try { release.run(); }
         catch (B1Thrown thrown) {
             if (handleUncaught(thrown)) abortDestructors = true;
+        } catch (B1Exit exit) {
+            exited(exit);
+            abortDestructors = true;
         }
+    }
+
+    /** PHP unwind_exit terminates PHP callbacks, but never escapes request teardown to its host. */
+    Throwable shutdownFailure(Throwable failure, Throwable pending) {
+        if (failure instanceof B1Exit exit) {
+            exited(exit);
+            abortDestructors = true;
+            return pending;
+        }
+        return B1Thrown.chain(this, failure, pending);
     }
 
     public void shutdown() {
@@ -2523,27 +3120,31 @@ public final class B1RequestContext {
      * variables and constants freed, its cycles collected and what is left destructed. Returns the throw to raise.
      */
     private Throwable endRequest() {
+        // php_call_shutdown_functions, then the @ operators exit() left active restore their levels
+        Throwable pending = null;
+        try { callShutdownFunctions(); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
+        resetSilence();
         globalSitesOff = true;
         globalVersion++;
-        Throwable pending = null;
         try {
             pl.codeloom.php.ir.D17Shutdown.destruct(globals,
                     slot -> !slot.reference() && slot.get() instanceof B1Object obj && obj.uniquelyHeld(),
                     key -> shutdownStep(() -> globals.remove(key).unbind(this)), destructibles, obj -> shutdownStep(() -> obj.destruct(this)));
-        } catch (Throwable ex) { abortDestructors = true; pending = ex; }
+        } catch (Throwable ex) { abortDestructors = true; pending = shutdownFailure(ex,pending); }
         // php_request_shutdown: zend_call_destructors above, then php_output_end_all while the globals, statics and
         // constants are still there. An object a handler makes and leaves in one of them is never destructed:
         // zend_deactivate frees it with the executor off (EG(active)), so no PHP code runs for it.
-        try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
+        try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
         pending = abandonDestructors(pending);
         while (!globals.isEmpty()) {
             B1Ref slot = globals.pollLastEntry().getValue();
             if (slot == null) continue;
-            try { slot.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+            try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         }
         for (B1Ref slot : staticProperties.values()) {
-            try { slot.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
+            try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
         }
+        pending = dropErrorHandlers(pending);
         staticProperties.clear();
         pendingStatics.clear();
         pending = unwindKept(0, pending);
@@ -2551,10 +3152,10 @@ public final class B1RequestContext {
         pending = dropStaticVariables(pending);
         unboundStatics = new HashMap<>();
         pending = dropConstants(constants,pending);
-        try { collectCycles(); } catch (Throwable ex) { pending = B1Thrown.chain(this,ex,pending); }
+        try { collectCycles(); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
         while (!destructibles.isEmpty()) {
-            try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+            try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         }
-        return pending;
+        return pending instanceof B1Exit ? shutdownFailure(pending, null) : pending;
     }
 }

@@ -1,0 +1,39 @@
+6
+13
+undefined at creation
+
+Warning: Undefined variable $missing in /fixtures/w3_4b_arrow.php on line 16
+NULL
+2 2 1
+array(3) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+  [2]=>
+  int(3)
+}
+2
+6 no this
+U
+V
+object(Closure)#13 (5) {
+  ["name"]=>
+  string(38) "{closure:/fixtures/w3_4b_arrow.php:55}"
+  ["file"]=>
+  string(25) "/fixtures/w3_4b_arrow.php"
+  ["line"]=>
+  int(55)
+  ["static"]=>
+  array(1) {
+    ["shown"]=>
+    string(1) "S"
+  }
+  ["parameter"]=>
+  array(1) {
+    ["$param"]=>
+    string(10) "<required>"
+  }
+}
+A!,B!
+[[1],[2],[3]]

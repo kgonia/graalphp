@@ -369,7 +369,7 @@ class W3ModularEmitterTest {
                     case B1Cfg.ResolveCall r -> assertTrue(B1Analysis.walk(r.target().receiver(), noYield), where);
                     // An InvokeCall keeps the source arguments only for their slots: the SendCalls sent the values.
                     case B1Cfg.InvokeCall i -> assertTrue(B1Analysis.walk(i.call().target().receiver(), noYield), where);
-                    case B1Cfg.Receive _, B1Cfg.Enter _, B1Cfg.Declare _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.NextEach _,
+                    case B1Cfg.Receive _, B1Cfg.Enter _, B1Cfg.Declare _, B1Cfg.DeclareFunction _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.NextEach _,
                          B1Cfg.Pass _, B1Cfg.Suspend _, B1Cfg.Resume _, B1Cfg.Cancel _, B1Cfg.Leave _ -> {}
                 }
             }

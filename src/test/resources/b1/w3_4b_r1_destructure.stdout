@@ -1,0 +1,12 @@
+[]
+caught
+destruct elem
+end f
+after f
+[]
+caught top
+destruct elem
+[]
+caught each
+destruct elem
+[]

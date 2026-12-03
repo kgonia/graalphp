@@ -1,0 +1,54 @@
+int(1)
+int(2)
+string(1) "c"
+string(1) "d"
+string(6) "second"
+string(1) "X"
+string(1) "Y"
+int(1)
+int(2)
+int(4)
+swapped: 2 1
+
+Warning: Undefined array key 1 in /fixtures/w3_4b_destructure.php on line 14
+int(1)
+NULL
+
+Warning: Cannot use string as array in /fixtures/w3_4b_destructure.php on line 16
+
+Warning: Cannot use string as array in /fixtures/w3_4b_destructure.php on line 16
+
+Warning: Cannot use int as array in /fixtures/w3_4b_destructure.php on line 18
+NULL
+NULL
+NULL
+NULL
+array(2) {
+  [0]=>
+  string(4) "zero"
+  ["k"]=>
+  string(3) "kay"
+}
+object(stdClass)#1 (1) {
+  ["prop"]=>
+  string(8) "property"
+}
+get(0) get(1) 
+string(5) "first"
+string(2) "II"
+string(2) "v0"
+string(2) "v1"
+ann is 31
+bob is 42
+0: 31 x
+1: 42 y
+1=one
+2=two
+3
+7
+int(5)
+int(6)
+destruct 2
+kept 1
+destruct 1
+end

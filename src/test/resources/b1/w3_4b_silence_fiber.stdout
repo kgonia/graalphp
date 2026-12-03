@@ -1,0 +1,19 @@
+in fiber: 4437
+main: 30719 (s1)
+
+Warning: Undefined variable $undefinedInMain in /fixtures/w3_4b_silence_fiber.php on line 13
+resumed in fiber: 4437
+after @: 30719
+
+Warning: Undefined variable $warnsAgain in /fixtures/w3_4b_silence_fiber.php on line 10
+end: 30719
+main2: 30719
+caught: 30719
+main3: 30719
+fiber starts with 30719
+main after @start: 30719
+
+Warning: Undefined variable $loud in /fixtures/w3_4b_silence_fiber.php on line 22
+main keeps its own: 30719
+new fiber: 30717
+k: 30717

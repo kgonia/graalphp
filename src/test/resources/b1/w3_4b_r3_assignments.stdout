@@ -1,0 +1,18 @@
+static top: Undefined variable $undef
+NULL
+typed: Undefined variable $undef
+int(1)
+chain top: Undefined variable $undef
+outer: Undefined variable $x
+NULL
+magic top: Undefined variable $undef
+offset top: Undefined variable $undef
+static fn: Undefined variable $undef
+NULL
+chain fn: Undefined variable $undef
+outer: Undefined variable $x
+NULL
+magic fn: Undefined variable $undef
+offset fn: Undefined variable $undef
+late static: Undefined variable $undef
+NULL

@@ -1,0 +1,9 @@
+ErrorException:b
+Exception:a
+ErrorException:destructor
+Exception:unwind
+ErrorException:Undefined variable $undef
+Exception:first
+ErrorException:head
+ErrorException:middle
+Exception:tail

@@ -72,7 +72,7 @@ final class B1CfgLayout {
                 case B1Cfg.Resume(List<Integer> targets) -> { for (int t : targets) count[t] += 2; }
                 case B1Cfg.Suspend(int continuation) -> count[continuation] += 2;
                 case B1Cfg.YieldPoint _, B1Cfg.Receive _, B1Cfg.ResolveCall _, B1Cfg.SendCall _, B1Cfg.InvokeCall _,
-                     B1Cfg.Enter _, B1Cfg.Execute _, B1Cfg.Declare _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.StartEach _,
+                     B1Cfg.Enter _, B1Cfg.Execute _, B1Cfg.Declare _, B1Cfg.DeclareFunction _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.StartEach _,
                      B1Cfg.Pass _, B1Cfg.Cancel _, B1Cfg.Leave _ -> {}
             }
         }
@@ -96,7 +96,7 @@ final class B1CfgLayout {
             case B1Cfg.Pass _ -> Protection.NEUTRAL;
             case B1Cfg.Leave _, B1Cfg.Resume _ -> Protection.UNPROTECTED;
             case B1Cfg.YieldPoint _, B1Cfg.Receive _, B1Cfg.ResolveCall _, B1Cfg.SendCall _, B1Cfg.InvokeCall _,
-                 B1Cfg.Enter _, B1Cfg.Execute _, B1Cfg.Declare _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.TestBranch _,
+                 B1Cfg.Enter _, B1Cfg.Execute _, B1Cfg.Declare _, B1Cfg.DeclareFunction _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.TestBranch _,
                  B1Cfg.StartEach _, B1Cfg.NextEach _, B1Cfg.Suspend _, B1Cfg.Cancel _ -> Protection.PROTECTED;
         };
     }
@@ -135,7 +135,7 @@ final class B1CfgLayout {
         /** After a block that completed normally: a protected one extends the open range over its code (an empty
          * range is invalid, so a block that emitted nothing gets a nop). */
         void extend(B1Cfg.Block block, int emittedBefore) {
-            if (protection(block.op()) != Protection.PROTECTED) return;
+            if (protection(block.op()) != Protection.PROTECTED || block.exceptional() < 0) return;
             if (lines.emitted == emittedBefore) c.nop();
             end = c.newBoundLabel();
             lines.transparent.add(end);

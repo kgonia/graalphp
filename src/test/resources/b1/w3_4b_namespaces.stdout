@@ -1,0 +1,30 @@
+App\Util
+App\Util\helper in App\Util
+App\Util\helper in App\Util
+App\Util\helper in App\Util
+shadowed:3
+3
+---
+UPPER
+1.2 1.2 1.2
+loose loose
+30719 8 pi
+bool(true)
+bool(true)
+bool(false)
+string(3) "1.2"
+bool(true)
+bool(false)
+App\Util\Box App\Util\Box App\Util\Box::name / App\Util\Box::name
+bool(true)
+bool(true)
+App\Models\User admin
+bool(true)
+bool(true)
+bool(true)
+Exception boom
+{closure:/fixtures/w3_4b_namespaces.php:41}|App\Util
+shadowed:2
+Error: Call to undefined function App\Models\make_user()
+Call to undefined function App\Util\undefined_fn()
+Undefined constant "App\Util\MISSING"

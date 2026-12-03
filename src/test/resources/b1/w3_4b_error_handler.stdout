@@ -1,0 +1,43 @@
+NULL
+first: [2] Undefined variable $a at w3_4b_error_handler.php:8
+string(13) "first_handler"
+second: Undefined variable $b
+
+Warning: Undefined variable $b in /fixtures/w3_4b_error_handler.php on line 10
+bool(true)
+
+Warning: Undefined variable $c in /fixtures/w3_4b_error_handler.php on line 13
+first: [2] Undefined variable $d at w3_4b_error_handler.php:16
+bool(true)
+bool(true)
+bool(true)
+
+Warning: Undefined variable $e in /fixtures/w3_4b_error_handler.php on line 18
+notice-only: a user notice
+
+Warning: a user warning in /fixtures/w3_4b_error_handler.php on line 23
+
+Notice: plain notice in /fixtures/w3_4b_error_handler.php on line 27
+
+Deprecated: deprecated thing in /fixtures/w3_4b_error_handler.php on line 28
+
+Warning: warned in /fixtures/w3_4b_error_handler.php on line 29
+bool(true)
+ValueError: trigger_error(): Argument #2 ($error_level) must be one of E_USER_ERROR, E_USER_WARNING, E_USER_NOTICE, or E_USER_DEPRECATED
+ErrorException: Undefined array key "nope" severity 2 line 38
+DivisionByZeroError
+handling: Undefined variable $outer
+
+Warning: Undefined variable $insideHandler in /fixtures/w3_4b_error_handler.php on line 49
+replacing on: Undefined variable $one
+replacement: Undefined variable $two
+installed
+probe destructed
+restored
+array(2) {
+  [0]=>
+  string(22) "Undefined variable $m1"
+  [1]=>
+  string(22) "Undefined variable $m2"
+}
+end

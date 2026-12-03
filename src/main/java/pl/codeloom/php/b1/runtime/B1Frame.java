@@ -259,7 +259,8 @@ public final class B1Frame {
     /** global $x: the CV binds the request's global slot. */
     public static Object globalFast(B1RequestContext ctx, Object local, B1Frame frame, int id, int symbol) {
         B1Ref global = ctx.globalAt(frame.names[id], symbol);
-        global.markReference(ctx);
+        // an auto-global is the global itself in every scope, not a reference to it (no ZEND_BIND_GLOBAL)
+        if (!superglobal(frame.names[id])) global.markReference(ctx);
         if (local != global) global.bind();
         return global;
     }
@@ -294,6 +295,11 @@ public final class B1Frame {
     public static Object read(B1RequestContext ctx, Object local, B1Frame frame, int id) {
         if (local == UNDEF || local instanceof B1Ref) return readSlow(ctx, local, frame, id);
         return local;
+    }
+    /** ASSIGN consumes an undefined CV as null before propagating its diagnostic handler's exception. */
+    public static Object readDeferred(B1RequestContext ctx, Object local, B1Frame frame, int id) {
+        try { return read(ctx, local, frame, id); }
+        catch (B1Thrown thrown) { ctx.deferDiagnosticException(thrown); return null; }
     }
     private static Object readSlow(B1RequestContext ctx, Object local, B1Frame frame, int id) {
         if (local instanceof B1Ref ref) return ref.defined() ? ref.get() : undefined(ctx, frame, id);
@@ -397,6 +403,7 @@ public final class B1Frame {
     /** The leave of a fast frame, first half: the unused result is released, then the frame is unlinked.
      * The generated code then releases its CVs and temporaries, and calls {@link #endLeave}. */
     public Throwable beginLeave(B1RequestContext ctx, Throwable pending, Object returned) {
+        pending = ctx.leavingDiagnostic(pending);
         result = returned;
         if (discardReturn && pending == null) {
             result = null;
@@ -502,6 +509,7 @@ public final class B1Frame {
         for (int i = 0; i < names.length; i++) locals[i] = source.symbol(ctx,names[i]);
     }
     private B1Ref symbol(B1RequestContext ctx, String name) {
+        if (superglobal(name)) return ctx.global(name);
         for (int i = 0; i < names.length; i++) if (name.equals(names[i])) return slot(ctx,i);
         if (eval) return caller.symbol(ctx,name);
         if (top) return ctx.global(name);
@@ -516,6 +524,7 @@ public final class B1Frame {
     }
     public void bindCapture(B1RequestContext ctx, int id, int capture) {
         Object value = closure.capture(capture);
+        if (value == UNDEF) return;
         if (value instanceof B1Ref ref) { ref.bind(); locals[id] = ref; }
         else write(ctx, id, value);
     }
@@ -616,7 +625,7 @@ public final class B1Frame {
 
     public void bindGlobal(B1RequestContext ctx,int id) {
         B1Ref global = ctx.global(names[id]);
-        global.markReference(ctx);
+        if (!superglobal(names[id])) global.markReference(ctx);
         if (top && !eval) return;
         if (eval) { bind(ctx,id,global); return; }
         if (locals[id] == global) return;
@@ -625,7 +634,8 @@ public final class B1Frame {
     }
     /** ZEND_BIND_STATIC: the CV becomes a reference to the request's static slot. True when it was just created. */
     public boolean bindStatic(B1RequestContext ctx, int id, B1Callable fn) {
-        java.util.Map<String, B1Ref> map = ctx.staticVariables(fn);
+        // a closure's static variables are its own (zend_create_closure duplicates them for each closure object)
+        java.util.Map<String, B1Ref> map = closure != null && closure.body == fn ? closure.statics() : ctx.staticVariables(fn);
         B1Ref slot = map.get(names[id]);
         boolean created = slot == null;
         if (created) map.put(names[id], slot = new B1Ref());
@@ -636,8 +646,8 @@ public final class B1Frame {
         return created;
     }
     public void unset(B1RequestContext ctx, int id) {
-        if (eval) { caller.unsetSymbol(ctx,names[id]); locals[id] = caller.symbol(ctx,names[id]); return; }
-        B1Ref old = top ? ctx.removeGlobal(names[id]) : locals[id];
+        if (eval && !names[id].startsWith("#")) { caller.unsetSymbol(ctx,names[id]); locals[id] = caller.symbol(ctx,names[id]); return; }
+        B1Ref old = top && !names[id].startsWith("#") ? ctx.removeGlobal(names[id]) : locals[id];
         locals[id] = null;
         if (old != null) old.unbind(ctx);
     }
@@ -648,15 +658,16 @@ public final class B1Frame {
     }
 
     public Object increment(B1RequestContext ctx, int id, boolean up, boolean prefix) {
-        Object old = read(ctx, id);
+        Object old = readDeferred(ctx, id);
         Object value = ctx.add(old, up ? 1L : -1L);
         write(ctx, id, value);
+        ctx.finishDiagnostic();
         return prefix ? value : old;
     }
 
     private B1Ref slot(B1RequestContext ctx, int id) {
-        if (eval) return caller.symbol(ctx,names[id]);
-        if (top) {
+        if (eval && !names[id].startsWith("#")) return caller.symbol(ctx,names[id]);
+        if (top && !names[id].startsWith("#")) {
             refreshGlobalCache(ctx);
             if (locals[id] == null) locals[id] = ctx.global(names[id]);
             return locals[id];
@@ -666,19 +677,45 @@ public final class B1Frame {
     }
     private void refreshGlobalCache(B1RequestContext ctx) {
         if (globalVersion != ctx.globalVersion) {
-            java.util.Arrays.fill(locals, null);
+            for (int i = 0; i < locals.length; i++) if (!names[i].startsWith("#")) locals[i] = null;
             globalVersion = ctx.globalVersion;
         }
     }
-    public Object read(B1RequestContext ctx, int id) {
+    /** An arrow function's implicit capture of CV id: its borrowed value, or UNDEF when undefined (no warning). */
+    public Object implicit(B1RequestContext ctx, int id) {
         B1Ref ref;
-        if (top && !eval) {
+        if (top && !eval && !names[id].startsWith("#")) {
             refreshGlobalCache(ctx);
             if (locals[id] == null) locals[id] = ctx.findGlobal(names[id]);
             ref = locals[id];
-        } else ref = eval ? caller.symbol(ctx,names[id]) : locals[id];
+        } else ref = eval && !names[id].startsWith("#") ? caller.symbol(ctx,names[id]) : locals[id];
+        return ref == null || !ref.defined() ? UNDEF : ref.get();
+    }
+    /** {@link #implicit(B1RequestContext,int)} of a fast frame's CV local. */
+    public static Object implicit(Object local) {
+        if (local instanceof B1Ref ref) return ref.defined() ? ref.get() : UNDEF;
+        return local;
+    }
+    /** The auto-globals every scope sees ($GLOBALS itself is lowered apart). */
+    public static boolean superglobal(String name) {
+        return switch (name) {
+            case "_GET", "_POST", "_COOKIE", "_FILES", "_SERVER", "_ENV", "_REQUEST", "_SESSION" -> true;
+            default -> false;
+        };
+    }
+    public Object read(B1RequestContext ctx, int id) {
+        B1Ref ref;
+        if (top && !eval && !names[id].startsWith("#")) {
+            refreshGlobalCache(ctx);
+            if (locals[id] == null) locals[id] = ctx.findGlobal(names[id]);
+            ref = locals[id];
+        } else ref = eval && !names[id].startsWith("#") ? caller.symbol(ctx,names[id]) : locals[id];
         if (ref == null || !ref.defined()) { ctx.diagnostic("Warning", "Undefined variable $" + names[id]); return null; }
         return ref.get();
+    }
+    public Object readDeferred(B1RequestContext ctx, int id) {
+        try { return read(ctx, id); }
+        catch (B1Thrown thrown) { ctx.deferDiagnosticException(thrown); return null; }
     }
     public void write(B1RequestContext ctx, int id, Object value) { slot(ctx, id).set(ctx, value); }
     /** ZEND_ASSIGN used as a value. The result is retained before the write, whose release of the old value can
@@ -887,13 +924,15 @@ public final class B1Frame {
     }
 
     public Object leave(B1RequestContext ctx, Throwable pending, Object returned) {
+        pending = ctx.leavingDiagnostic(pending);
         if (discardReturn && pending == null) {
             Object unused = returned;
             returned = null;
             try { B1Object.release(ctx, unused); } catch (Throwable ex) { pending = ex; }
         }
         ctx.pop(this); // PHP unlinks the callee before destructing its CVs and extras.
-        if (!top) for (int i = 0; i < locals.length; i++) {
+        for (int i = 0; i < locals.length; i++) {
+            if (top && !names[i].startsWith("#")) continue;
             B1Ref slot = locals[i];
             locals[i] = null;
             if (slot == null) continue;

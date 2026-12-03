@@ -1,0 +1,28 @@
+string(0) ""
+ErrorException::__construct(): Argument #2 ($code) must be of type int, string given
+ErrorException::__construct(): Argument #1 ($message) must be of type string, array given
+ErrorException::__construct(): Argument #3 ($severity) must be of type int, array given
+ErrorException::__construct(): Argument #4 ($filename) must be of type ?string, array given
+ErrorException::__construct(): Argument #5 ($line) must be of type ?int, array given
+ErrorException::__construct(): Argument #6 ($previous) must be of type ?Throwable, int given
+m:2:3:custom.php:42
+exit(): Argument #1 ($status) must be of type string|int, array given
+object(ErrorException)#3 (8) {
+  ["message":protected]=>
+  string(0) ""
+  ["string":"Exception":private]=>
+  string(0) ""
+  ["code":protected]=>
+  int(0)
+  ["file":protected]=>
+  string(38) "/fixtures/w3_4b_r1_error_exception.php"
+  ["line":protected]=>
+  int(11)
+  ["trace":"Exception":private]=>
+  array(0) {
+  }
+  ["previous":"Exception":private]=>
+  NULL
+  ["severity":protected]=>
+  int(1)
+}

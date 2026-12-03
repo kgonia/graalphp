@@ -278,7 +278,10 @@ public final class B1Generator extends B1Object {
         closing = true;
         if (state == State.NEW) { ctx.attach(frame); finish(ctx,null,null); }
         else if (state == State.SUSPENDED) {
-            try { advance(ctx,null,new B1ForceClose()); } catch (B1ForceClose expected) { /* finally ran */ }
+            boolean aborted = ctx.destructorsAborted();
+            try { advance(ctx,null,aborted ? new B1Exit(ctx.exitStatus()) : new B1ForceClose()); }
+            catch (B1ForceClose expected) { /* finally ran */ }
+            catch (B1Exit exit) { if (!aborted) throw exit; }
         }
     }
     @Override void clear(B1RequestContext ctx) {

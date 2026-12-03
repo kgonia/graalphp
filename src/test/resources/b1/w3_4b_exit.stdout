@@ -1,0 +1,9 @@
+open global
+open local
+about to exit
+exit message
+close local
+shutdown 1 (arg)
+shutdown 2
+shutdown 3, registered during shutdown
+close global

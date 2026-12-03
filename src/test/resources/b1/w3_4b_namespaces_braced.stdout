@@ -1,0 +1,11 @@
+[]
+hi sub from Lib
+Lib\Sub\Circle thing
+bool(true)
+Lib\Sub\run
+hi global from Lib
+hi thing
+Lib\Sub\Circle
+4
+bool(true)
+bool(true)

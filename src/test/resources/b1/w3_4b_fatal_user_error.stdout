@@ -1,0 +1,9 @@
+before
+
+Deprecated: Passing E_USER_ERROR to trigger_error() is deprecated since 8.4, throw an exception or call exit with a string message instead in /fixtures/w3_4b_fatal_user_error.php on line 7
+
+Fatal error: stop here in /fixtures/w3_4b_fatal_user_error.php on line 7
+Stack trace:
+#0 /fixtures/w3_4b_fatal_user_error.php(7): trigger_error('stop here', 256)
+#1 {main}
+shutdown runs

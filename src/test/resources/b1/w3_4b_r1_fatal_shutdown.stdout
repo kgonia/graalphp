@@ -1,0 +1,7 @@
+s1 throws
+
+Fatal error: Uncaught Exception: from shutdown in /fixtures/w3_4b_r1_fatal_shutdown.php:2
+Stack trace:
+#0 [internal function]: {closure:/fixtures/w3_4b_r1_fatal_shutdown.php:2}()
+#1 {main}
+  thrown in /fixtures/w3_4b_r1_fatal_shutdown.php on line 2

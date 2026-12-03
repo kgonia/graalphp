@@ -158,7 +158,7 @@ final class B1ClassRuntime {
             case IrUnit.Literal(Object v) when v instanceof String s -> B1Bytes.ofUtf8(s);
             case IrUnit.Literal(Object v) when v instanceof byte[] b -> B1Bytes.of(b);
             case IrUnit.Literal(Object v) -> v;
-            case IrUnit.Constant(String name) -> B1Object.retain(ctx.constant(name));
+            case IrUnit.Constant(String name, String fallback) -> B1Object.retain(fallback == null ? ctx.constant(name) : ctx.constant(name, fallback));
             case IrUnit.ClassConstant(IrUnit.Expr cls, String name) -> {
                 String ref = (String) ((IrUnit.Literal) cls).value();
                 B1RequestContext.ClassDef def = switch (ref) {

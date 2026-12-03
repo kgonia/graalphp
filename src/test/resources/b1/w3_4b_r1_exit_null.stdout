@@ -1,0 +1,2 @@
+
+Deprecated: exit(): Passing null to parameter #1 ($status) of type string|int is deprecated in /fixtures/w3_4b_r1_exit_null.php on line 1

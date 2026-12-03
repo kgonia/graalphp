@@ -71,19 +71,20 @@ public final class B1Compiler {
         }
     }
 
-    /** include/require[_once] (ZEND_INCLUDE_OR_EVAL flags 2, 4, 8, 16). Inside a function only a file whose top
-     * level uses no variables (a class file an autoloader requires): it cannot observe the including scope, so
-     * running it as its own top level is exact. Variable-using files there wait for function-scoped include. */
-    public static Object include(B1RequestContext ctx, String path, int kind, IrSourceSpan caller, int budget) {
+    /** include/require[_once] (ZEND_INCLUDE_OR_EVAL flags 2, 4, 8, 16). Inside a function the file runs in the
+     * including scope: its variables are the function's, and $this and the class scope are the caller's. A file that
+     * cannot be opened warns; include then returns false, require throws. */
+    public static Object include(B1RequestContext ctx, String path, int kind, IrSourceSpan caller, int budget,
+                                 pl.codeloom.php.b1.runtime.B1Object self) {
         Path file = resolve(ctx.realIncludePath(path), new IrSourceSpan(ctx.realIncludePath(caller.file()), caller.line()));
-        if (file == null) throw ctx.unsupported("including a file that cannot be opened (" + path + ")");
-        return load(ctx, file, kind, budget, !ctx.atTopLevel());
+        if (file == null) return ctx.includeFailed(path, kind);
+        return load(ctx, file, kind, budget, !ctx.atTopLevel(), self);
     }
 
     /** Runs a script at the B1 language level like a CLI request would, without the request shutdown (the host
      * calls it). Linked through the context's code cache when it has one. Returns the script's owned result. */
     public static Object runScript(B1RequestContext ctx, Path file, int budget) {
-        return load(ctx, file.toAbsolutePath(), 8, budget, false);
+        return load(ctx, file.toAbsolutePath(), 8, budget, false, null);
     }
 
     /** Links only the named top-level declarations of an unmodified file ({@link PhpIrLowerer#lowerB1Declarations}). */
@@ -101,7 +102,8 @@ public final class B1Compiler {
         return compile(unit,ctx,budget,false,true,key);
     }
 
-    private static Object load(B1RequestContext ctx, Path file, int kind, int budget, boolean scoped) {
+    private static Object load(B1RequestContext ctx, Path file, int kind, int budget, boolean scoped,
+                               pl.codeloom.php.b1.runtime.B1Object self) {
         String real;
         byte[] bytes;
         try {
@@ -112,12 +114,12 @@ public final class B1Compiler {
         if (once && ctx.wasIncluded(real)) return Boolean.TRUE;
         B1CodeCache cache = ctx.codeCache();
         String source = new String(bytes,StandardCharsets.ISO_8859_1);
-        IrUnit unit = cache == null ? PhpIrLowerer.lowerB1File(real,bytes,ctx::hasFunction,ctx::hasClass)
-                : cache.unit(real,source,() -> PhpIrLowerer.lowerB1File(real,bytes,ignored -> false,ignored -> false));
-        if (scoped && !unit.functions().getFirst().locals().isEmpty())
-            throw ctx.unsupported("include of a variable-using file inside a function scope");
+        String name = ctx.logicalPath(real); // __FILE__ and diagnostics: the logical name of a file under the script's
+        IrUnit unit = cache == null ? PhpIrLowerer.lowerB1File(name,bytes,ctx::hasFunction,ctx::hasClass)
+                : cache.unit(name,source,() -> PhpIrLowerer.lowerB1File(name,bytes,ignored -> false,ignored -> false));
         ctx.markIncluded(real);
-        return ctx.execute(compile(unit,ctx,budget,false,true,source).entry());
+        B1Callable entry = compile(unit,ctx,budget,false,true,source).entry();
+        return scoped ? ctx.executeScoped(entry, self) : ctx.execute(entry);
     }
 
     /** Absolute paths, then (like php_resolve_path without include_path entries other than ".") the working
@@ -158,8 +160,10 @@ public final class B1Compiler {
         Set<String> hoisted = new HashSet<>();
         Set<String> seenClasses = new HashSet<>();
         Set<String> deferredNames = new HashSet<>();
+        Set<Integer> nested = nestedDeclarations(unit, true);
         for (IrUnit.IrClass cls : unit.classes()) {
             String name = lower(cls.name());
+            if (nested.contains(cls.id()) || name.contains("@anonymous")) { statementBound.add(cls.id()); deferredNames.add(name); continue; }
             boolean early = !ctx.hasClass(name) && seenClasses.add(name) && cls.interfaces().isEmpty() && cls.traits().isEmpty()
                     && cls.methods().stream().noneMatch(id -> unit.functions().get(id).name().equalsIgnoreCase("__toString"))
                     && (cls.parent() == null || ctx.hasClass(lower(cls.parent())) || hoisted.contains(lower(cls.parent())))
@@ -171,6 +175,26 @@ public final class B1Compiler {
             }
         }
         return statementBound;
+    }
+    /** The classes (or functions) the unit declares by a statement that is not at the file's top level: in a block
+     * (if (!function_exists(...)) function f() {}) or in a function body. Those are declared when the statement runs. */
+    private static Set<Integer> nestedDeclarations(IrUnit unit, boolean classes) {
+        Set<Integer> found = new HashSet<>();
+        for (IrUnit.IrFunction f : unit.functions()) collectDeclarations(f.body(), !f.fileBody(), classes, found);
+        return found;
+    }
+    private static void collectDeclarations(List<IrUnit.Statement> body, boolean nested, boolean classes, Set<Integer> found) {
+        for (IrUnit.Statement s : body) switch (s) {
+            case IrUnit.ClassDeclaration d -> { if (classes && nested) found.add(d.id()); }
+            case IrUnit.FunctionDeclaration d -> { if (!classes) found.add(d.id()); }
+            case IrUnit.Branch b -> { collectDeclarations(b.yes(), true, classes, found); collectDeclarations(b.no(), true, classes, found); }
+            case IrUnit.Loop l -> { collectDeclarations(l.init(), true, classes, found); collectDeclarations(l.body(), true, classes, found);
+                collectDeclarations(l.step(), true, classes, found); }
+            case IrUnit.Each e -> collectDeclarations(e.body(), true, classes, found);
+            case IrUnit.TryCatch t -> { collectDeclarations(t.body(), true, classes, found); collectDeclarations(t.handler(), true, classes, found); }
+            case IrUnit.Finally t -> { collectDeclarations(t.body(), true, classes, found); collectDeclarations(t.cleanup(), true, classes, found); }
+            default -> {}
+        }
     }
     /** Whether a class's method signatures mention a class declared statement-bound earlier in the same unit. */
     private static boolean referencesDeferredType(IrUnit.IrClass cls, Set<String> deferredNames) {
@@ -273,8 +297,11 @@ public final class B1Compiler {
         var siblings = linked.toArray(B1Callable[]::new);
         for (var callable : siblings) callable.siblings = siblings;
         var functions = new HashMap<String, B1Callable>();
+        // a function declared by a statement (in a block or a function body) is declared when that statement runs
+        Set<Integer> declaredLater = nestedDeclarations(unit, false);
         for (var f : unit.functions()) {
-            if (!f.fileBody() && !f.closure() && f.owner() == null) functions.put(lower(f.name()).intern(), linked.get(f.id()));
+            if (!f.fileBody() && !f.closure() && f.owner() == null && !declaredLater.contains(f.id()))
+                functions.put(lower(f.name()).intern(), linked.get(f.id()));
         }
         List<B1ClassDecl> classes = new ArrayList<>();
         Map<Integer, B1ClassDecl> lateClasses = new HashMap<>();
@@ -283,7 +310,9 @@ public final class B1Compiler {
             if (statementBound.contains(cls.id())) lateClasses.put(cls.id(), template);
             else classes.add(template);
         }
-        linked.getFirst().statementClasses = java.util.Map.copyOf(lateClasses);
+        // every body of the unit can declare one of its classes (a nested declaration in a function body)
+        java.util.Map<Integer,B1ClassDecl> late = java.util.Map.copyOf(lateClasses);
+        for (B1Callable callable : siblings) callable.statementClasses = late;
         return new CompiledFile(linked.getFirst(), linked.size(), helpers, max, java.util.List.copyOf(sizes),
                 unit.file(), java.util.Map.copyOf(functions), java.util.List.copyOf(classes), symbols, unit.diagnostics());
     }

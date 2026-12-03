@@ -1,0 +1,19 @@
+bool(false)
+bool(false)
+later
+bool(false)
+Call to undefined function inner()
+bool(false)
+outer runs
+inner(2)
+hi from Made
+bool(true)
+bool(true)
+KindA A
+hi from KindB B
+declared in iteration 1
+no leak
+6 8 same class
+bool(true)
+bool(true)
+static::class ok

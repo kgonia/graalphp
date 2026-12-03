@@ -1,0 +1,8 @@
+declared
+close local
+
+Fatal error: Cannot redeclare function dup() (previously declared in /fixtures/w3_4b_r1_fatal_redeclare.php:3) in /fixtures/w3_4b_r1_fatal_redeclare.php on line 3
+Stack trace:
+#0 /fixtures/w3_4b_r1_fatal_redeclare.php(5): declare_twice()
+#1 {main}
+shutdown

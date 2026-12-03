@@ -1,0 +1,27 @@
+string(20) "sees $local=original"
+string(18) "changed by include"
+string(15) "set in vars.php"
+bool(false)
+Widget w1 widget Widget
+Gadget g1 widget Gadget
+string(15) "sees $local=top"
+string(18) "changed by include"
+string(15) "set in vars.php"
+once.php runs
+string(10) "once value"
+bool(true)
+bool(true)
+from_once
+plain.php falls off its end
+int(1)
+3 3
+
+Warning: include(/fixtures/w3_4b_include/does-not-exist.php): Failed to open stream: No such file or directory in /fixtures/w3_4b_include.php on line 44
+
+Warning: include(): Failed opening '/fixtures/w3_4b_include/does-not-exist.php' for inclusion (include_path='.:/usr/local/lib/php') in /fixtures/w3_4b_include.php on line 44
+bool(false)
+bool(false)
+
+Warning: require(/fixtures/w3_4b_include/nope.php): Failed to open stream: No such file or directory in /fixtures/w3_4b_include.php on line 52
+Error: Failed opening required '/fixtures/w3_4b_include/nope.php' (include_path='.:/usr/local/lib/php')
+end
