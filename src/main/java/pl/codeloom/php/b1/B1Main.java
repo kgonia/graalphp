@@ -3,8 +3,19 @@ package pl.codeloom.php.b1;
 import pl.codeloom.php.b1.runtime.B1RequestContext;
 import java.nio.file.Path;
 
+/**
+ * Runs a PHP script on the B1 runtime: {@code B1Main script.php [logical-name [budget [repetitions [args...]]]]}.
+ *
+ * <p>System properties: {@code -Db1.extended=true} lowers at the B1 language level;
+ * {@code -Db1.xml.backend=java|libxml2|auto|<name>} selects the XML backend (default {@code java}).
+ */
 public final class B1Main {
     public static void main(String[] args) throws Exception {
+        if (args.length == 0 || "--help".equals(args[0]) || "-h".equals(args[0])) {
+            System.err.println("usage: B1Main [-Db1.extended=true] [-Db1.xml.backend=java|libxml2|auto|<name>] "
+                    + "script.php [logical-name [budget [repetitions [args...]]]]");
+            System.exit(args.length == 0 ? 2 : 0);
+        }
         try { run(args); }
         catch (pl.codeloom.php.ir.PhpCompileFatal fatal) {
             System.out.write(fatal.diagnostic().getBytes(java.nio.charset.StandardCharsets.UTF_8));

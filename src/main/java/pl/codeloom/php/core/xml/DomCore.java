@@ -485,6 +485,98 @@ public final class DomCore {
         return doc.createFragment();
     }
 
+    // ---------------------------------------------------------------- standalone node constructors (new DOMElement, ...)
+
+    /** new DOMElement(string $qualifiedName, ?string $value = "", string $namespace = ""). */
+    public static XmlNode newStandaloneElement(LibxmlState state, byte[] qualifiedName, byte[] value, byte[] namespaceUri) {
+        String qn = XmlStrings.str(qualifiedName);
+        String uri = namespaceUri == null || namespaceUri.length == 0 ? null : XmlStrings.str(namespaceUri);
+        XmlNode e;
+        if (uri != null) {
+            DomTreeOps.QName parsed = DomTreeOps.validateQName(uri, qn, false);
+            e = new XmlNode(XmlNode.ELEMENT, null);
+            XmlDoc.setQualifiedName(e, parsed.qualified());
+            if ("xml".equals(parsed.prefix())) {
+                e.ns = XmlNamespace.XML;
+            } else {
+                e.ns = e.declareNamespace(parsed.prefix(), uri);
+            }
+        } else {
+            if (!XmlStrings.isName(qn)) {
+                throw new DomException(DomException.INVALID_CHARACTER_ERR);
+            }
+            e = new XmlNode(XmlNode.ELEMENT, null);
+            XmlDoc.setQualifiedName(e, qn);
+        }
+        if (value != null && value.length > 0) {
+            XmlEntities.appendDecodedValue(null, state, e, XmlStrings.str(value));
+        }
+        return e;
+    }
+
+    /** new DOMAttr(string $name, string $value = ""). */
+    public static XmlNode newStandaloneAttr(byte[] name, byte[] value) {
+        String n = XmlStrings.str(name);
+        if (!XmlStrings.isName(n)) {
+            throw new DomException(DomException.INVALID_CHARACTER_ERR);
+        }
+        XmlNode a = new XmlNode(XmlNode.ATTRIBUTE, null);
+        XmlDoc.setQualifiedName(a, n);
+        a.value = value == null ? "" : XmlStrings.str(value);
+        return a;
+    }
+
+    /** new DOMText(string $data = ""). */
+    public static XmlNode newStandaloneText(byte[] data) {
+        XmlNode t = new XmlNode(XmlNode.TEXT, null);
+        t.value = data == null ? "" : XmlStrings.str(data);
+        return t;
+    }
+
+    /** new DOMCdataSection(string $data). */
+    public static XmlNode newStandaloneCdata(byte[] data) {
+        XmlNode t = new XmlNode(XmlNode.CDATA, null);
+        t.value = data == null ? "" : XmlStrings.str(data);
+        return t;
+    }
+
+    /** new DOMComment(string $data = ""). */
+    public static XmlNode newStandaloneComment(byte[] data) {
+        XmlNode t = new XmlNode(XmlNode.COMMENT, null);
+        t.value = data == null ? "" : XmlStrings.str(data);
+        return t;
+    }
+
+    /** new DOMProcessingInstruction(string $name, string $value = ""). */
+    public static XmlNode newStandalonePi(byte[] target, byte[] data) {
+        String t = XmlStrings.str(target);
+        if (!XmlStrings.isName(t)) {
+            throw new DomException(DomException.INVALID_CHARACTER_ERR);
+        }
+        XmlNode p = new XmlNode(XmlNode.PI, null);
+        p.name = t;
+        p.localName = t;
+        p.value = data == null ? "" : XmlStrings.str(data);
+        return p;
+    }
+
+    /** new DOMEntityReference(string $name). */
+    public static XmlNode newStandaloneEntityRef(byte[] name) {
+        String n = XmlStrings.str(name);
+        if (!XmlStrings.isName(n)) {
+            throw new DomException(DomException.INVALID_CHARACTER_ERR);
+        }
+        XmlNode r = new XmlNode(XmlNode.ENTITY_REF, null);
+        r.name = n;
+        r.localName = n;
+        return r;
+    }
+
+    /** new DOMDocumentFragment(). */
+    public static XmlNode newStandaloneFragment() {
+        return new XmlNode(XmlNode.FRAGMENT, null);
+    }
+
     /** DOMDocumentFragment::appendXML(string $data): bool. */
     public static boolean appendXml(XmlBackend backend, LibxmlState state, XmlNode fragment, byte[] data) {
         if (fragment == null || fragment.type != XmlNode.FRAGMENT) {

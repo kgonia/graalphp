@@ -1,0 +1,36 @@
+ext: 1 1 1
+libxml consts: 20914 2.9.14 20914 256 16384 4 2 8192 4 3
+defined/constant: 1 1 1 1 3
+DOMNode consts: 1 2 4 8 16 32
+LibXMLError: exists=1 parent=none
+DOMException: exists=1 parent=Exception
+DOMImplementation: exists=1 parent=none
+DOMNode: exists=1 parent=none
+DOMDocument: exists=1 parent=DOMNode
+DOMDocumentFragment: exists=1 parent=DOMNode
+DOMDocumentType: exists=1 parent=DOMNode
+DOMElement: exists=1 parent=DOMNode
+DOMAttr: exists=1 parent=DOMNode
+DOMCharacterData: exists=1 parent=DOMNode
+DOMText: exists=1 parent=DOMCharacterData
+DOMCdataSection: exists=1 parent=DOMText
+DOMComment: exists=1 parent=DOMCharacterData
+DOMProcessingInstruction: exists=1 parent=DOMNode
+DOMEntityReference: exists=1 parent=DOMNode
+DOMNodeList: exists=1 parent=none
+DOMNamedNodeMap: exists=1 parent=none
+DOMXPath: exists=1 parent=none
+DOMNameSpaceNode: exists=1 parent=none
+SimpleXMLElement: exists=1 parent=none
+SimpleXMLIterator: exists=1 parent=SimpleXMLElement
+inst doc: 1 1 1
+inst el: 1 1 1 1
+inst attr: 1 1
+inst text: 1 1
+inst comment: 1 1
+inst cdata: 1 1 1
+inst pi: 1 0
+inst list: 1 1 1 1
+inst map: 1 1 1
+inst sxe: 1 1 1 1 1 0
+inst sit: 1 1 1

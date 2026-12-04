@@ -63,7 +63,9 @@ public final class B1Linkage {
     final Map<String, ConstDef> constants;
     final int magic;
     final boolean throwable;
-    /** Plain concrete class: no abstract/interface/trait, no __destruct, not Throwable/Fiber/Generator. */
+    /** Whether this class (or an ancestor) is an XML internal object class needing B1InternalObject allocation. */
+    final boolean internalXml;
+    /** Plain concrete class: no abstract/interface/trait, no __destruct, not Throwable/Fiber/Generator/XML. */
     final boolean fastNew;
     /** Method names as declared (folded name -> name), in php-src's function table order. */
     final Map<String, String> methodNames;
@@ -90,8 +92,9 @@ public final class B1Linkage {
         this.constants = Collections.unmodifiableMap(new LinkedHashMap<>(constants));
         this.magic = magic;
         this.throwable = throwable;
+        this.internalXml = isInternalXml(ancestors);
         this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT)) == 0 && (magic & MAGIC_DESTRUCT) == 0
-                && !throwable && !this.lower.equals("fiber") && !this.lower.equals("generator");
+                && !throwable && !internalXml && !this.lower.equals("fiber") && !this.lower.equals("generator");
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
         this.abstracts = Collections.unmodifiableMap(new LinkedHashMap<>(abstracts));
         this.diagnostics = List.copyOf(diagnostics);
@@ -122,7 +125,8 @@ public final class B1Linkage {
                 {"OutOfRangeException", "LogicException"}, {"RuntimeException", "Exception"},
                 {"OutOfBoundsException", "RuntimeException"}, {"OverflowException", "RuntimeException"},
                 {"RangeException", "RuntimeException"}, {"UnderflowException", "RuntimeException"},
-                {"UnexpectedValueException", "RuntimeException"}, {"mysqli_sql_exception", "RuntimeException"}};
+                {"UnexpectedValueException", "RuntimeException"}, {"mysqli_sql_exception", "RuntimeException"},
+                {"DOMException", "Exception"}};
         Map<String, String> map = new HashMap<>();
         Map<String, String> names = new HashMap<>();
         for (String[] entry : parents) {
@@ -215,6 +219,101 @@ public final class B1Linkage {
                 false, methodNames, abstracts, List.of(), false);
         return new B1RequestContext.ClassDef(name, List.of(), Map.of(), Map.of(), Map.of(), null, Set.copyOf(names.stream()
                 .map(AsciiCase::lower).toList()), false, null, link);
+    }
+
+    private static boolean isInternalXml(Set<String> ancestors) {
+        return ancestors.contains("domnode") || ancestors.contains("domimplementation")
+                || ancestors.contains("domnodelist") || ancestors.contains("domnamednodemap")
+                || ancestors.contains("domxpath") || ancestors.contains("simplexmlelement")
+                || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator");
+    }
+
+    /** Links a builtin class with inheritance, interfaces, constants and methods (for DOM / SimpleXML hierarchies). */
+    static B1RequestContext.ClassDef builtinSubClass(
+            String name, B1RequestContext.ClassDef parent, List<B1RequestContext.ClassDef> ifaces,
+            Map<String, B1Callable> ownMethods, Map<String, String> ownMethodNames,
+            Map<String, Object> ownConstants, List<String> props, int flags) {
+        String lower = AsciiCase.lower(name);
+        Set<String> ancestors = new LinkedHashSet<>();
+        ancestors.add(lower);
+        List<String> ifaceNames = new ArrayList<>();
+        Map<String, B1Callable> allMethods = new LinkedHashMap<>();
+        Map<String, String> allMethodNames = new LinkedHashMap<>();
+        Map<String, ConstDef> allConsts = new LinkedHashMap<>();
+        if (parent != null) {
+            ancestors.addAll(parent.link().ancestors);
+            ifaceNames.addAll(parent.link().interfaceNames);
+            allMethods.putAll(parent.methods());
+            allMethodNames.putAll(parent.link().methodNames);
+            allConsts.putAll(parent.link().constants);
+        }
+        for (B1RequestContext.ClassDef iface : ifaces) {
+            if (ancestors.add(iface.lower())) {
+                ifaceNames.add(iface.name());
+            }
+            for (String anc : iface.link().ancestors) {
+                ancestors.add(anc);
+            }
+            for (String iname : iface.link().interfaceNames) {
+                if (!ifaceNames.contains(iname)) {
+                    ifaceNames.add(iname);
+                }
+            }
+        }
+        allMethods.putAll(ownMethods);
+        allMethodNames.putAll(ownMethodNames);
+        for (Map.Entry<String, Object> e : ownConstants.entrySet()) {
+            allConsts.put(e.getKey(), new ConstDef(e.getKey(), lower, name, 1, false, e.getValue(), null));
+        }
+        Set<String> ifaceLowers = new LinkedHashSet<>();
+        for (String iname : ifaceNames) {
+            ifaceLowers.add(AsciiCase.lower(iname));
+        }
+        B1Linkage link = new B1Linkage(parent, parent == null ? null : parent.lower(), flags, lower, ancestors,
+                ifaceNames, List.of(), allConsts, magicOf(allMethods.keySet(), ancestors), false,
+                allMethodNames, Map.of(), List.of(), false);
+        return new B1RequestContext.ClassDef(name, props, allMethods, Map.of(), Map.of(), null,
+                ifaceLowers, true, null, link);
+    }
+
+    /** A builtin interface extending optional parent interfaces. */
+    static B1RequestContext.ClassDef builtinSubInterface(String name, List<B1RequestContext.ClassDef> parents,
+            String[][] methods) {
+        String lower = AsciiCase.lower(name);
+        Set<String> ancestors = new LinkedHashSet<>();
+        List<String> names = new ArrayList<>();
+        ancestors.add(lower);
+        Map<String, Abstract> abstracts = new LinkedHashMap<>();
+        Map<String, String> methodNames = new LinkedHashMap<>();
+        for (B1RequestContext.ClassDef p : parents) {
+            if (ancestors.add(p.lower())) {
+                names.add(p.name());
+            }
+            ancestors.addAll(p.link().ancestors);
+            for (String pn : p.link().interfaceNames) {
+                if (!names.contains(pn)) {
+                    names.add(pn);
+                }
+            }
+            abstracts.putAll(p.link().abstracts);
+            methodNames.putAll(p.link().methodNames);
+        }
+        for (String[] m : methods) {
+            List<IrUnit.Param> params = new ArrayList<>();
+            for (int i = 2; i < m.length; i++) {
+                params.add(new IrUnit.Param(m[i], false, null, false, null, null));
+            }
+            abstracts.put(AsciiCase.lower(m[0]), new Abstract(name, m[0], 1, params, m[1]));
+            methodNames.put(AsciiCase.lower(m[0]), m[0]);
+        }
+        Set<String> parentLowers = new LinkedHashSet<>();
+        for (String pn : names) {
+            parentLowers.add(AsciiCase.lower(pn));
+        }
+        B1Linkage link = new B1Linkage(null, null, INTERFACE, lower, ancestors, names, List.of(), Map.of(), 0,
+                false, methodNames, abstracts, List.of(), false);
+        return new B1RequestContext.ClassDef(name, List.of(), Map.of(), Map.of(), Map.of(), null,
+                parentLowers, false, null, link);
     }
 
     /** The builtin interfaces B1 declares: name, then per method its name, tentative return type and parameters. */

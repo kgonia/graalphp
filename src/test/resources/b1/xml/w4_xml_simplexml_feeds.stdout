@@ -1,0 +1,38 @@
+root=rss ver=2.0 items=2
+title=Hello World creator=Jane Doe encoded=<p>Body &amp; more</p>
+casts: int=42 float=4.5 boolItem=1 boolEmpty=0 boolMissing=0
+cmp: str=1 numStr=1 int=1 float=1
+isset: title=1 missing=0 attr=1 missingAttr=0
+coalesce: fallback / noattr
+docNs={"dc":"http:\/\/purl.org\/dc\/elements\/1.1\/","content":"http:\/\/purl.org\/rss\/1.0\/modules\/content\/"}
+usedNs={"dc":"http:\/\/purl.org\/dc\/elements\/1.1\/","content":"http:\/\/purl.org\/rss\/1.0\/modules\/content\/"}
+xpath creators=2: Jane Doe;John;
+mutated=<?xml version="1.0"?>
+<cart currency="USD"><item sku="A">1</item><item sku="B">2</item><note>rush &amp; fragile</note></cart>
+after unset=<?xml version="1.0"?>
+<cart><item sku="B">2</item><note>rush &amp; fragile</note></cart>
+orig=rush & fragile copy=cloned
+json={"@attributes":{"a":"1"},"k":["v1","v2"],"e":{}}
+arr={"@attributes":{"a":"1"},"k":["v1","v2"],"e":{}}
+vars={"@attributes":{"a":"1"},"k":["v1","v2"],"e":{}}
+SimpleXMLElement Object
+(
+    [@attributes] => Array
+        (
+            [a] => 1
+        )
+
+    [k] => Array
+        (
+            [0] => v1
+            [1] => v2
+        )
+
+    [e] => SimpleXMLElement Object
+        (
+        )
+
+)
+subclass=MySxe BOX childClass=MySxe
+iter: a hasChildren=1 -> a1
+iter: b hasChildren=0

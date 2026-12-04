@@ -41,7 +41,7 @@ public final class XmlEntities {
             return List.of();
         }
         if (value.indexOf('&') < 0) {
-            return List.of(doc.createText(value));
+            return List.of(createTextNode(doc, value));
         }
         List<XmlNode> out = new ArrayList<>(4);
         StringBuilder text = new StringBuilder(value.length());
@@ -90,18 +90,39 @@ public final class XmlEntities {
                 text.append(predef);
             } else {
                 if (!text.isEmpty()) {
-                    out.add(doc.createText(text.toString()));
+                    out.add(createTextNode(doc, text.toString()));
                     text.setLength(0);
                 }
-                XmlNode ref = doc.createEntityReference(name);
-                populateEntityChildren(doc, state, ref);
+                XmlNode ref = createEntityRefNode(doc, name);
+                if (doc != null) {
+                    populateEntityChildren(doc, state, ref);
+                }
                 out.add(ref);
             }
         }
         if (!text.isEmpty()) {
-            out.add(doc.createText(text.toString()));
+            out.add(createTextNode(doc, text.toString()));
         }
         return out;
+    }
+
+    private static XmlNode createTextNode(XmlDoc doc, String value) {
+        if (doc != null) {
+            return doc.createText(value);
+        }
+        XmlNode t = new XmlNode(XmlNode.TEXT, null);
+        t.value = value;
+        return t;
+    }
+
+    private static XmlNode createEntityRefNode(XmlDoc doc, String name) {
+        if (doc != null) {
+            return doc.createEntityReference(name);
+        }
+        XmlNode r = new XmlNode(XmlNode.ENTITY_REF, null);
+        r.name = name;
+        r.localName = name;
+        return r;
     }
 
     static void populateEntityChildren(XmlDoc doc, LibxmlState state, XmlNode ref) {

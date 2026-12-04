@@ -59,6 +59,10 @@ public final class CoreState implements AutoCloseable {
     /** strtok()'s position and setlocale()'s locales (SystemCore): a new request's again after restore(). */
     public final SystemCore.State system = new SystemCore.State();
 
+    // W3-3b xml
+    /** ext/libxml's per-request error list, last error, pending warnings, entity loader and streams context. */
+    public final pl.codeloom.php.core.xml.LibxmlState libxml = new pl.codeloom.php.core.xml.LibxmlState();
+
 
     /** The state of a request on a host whose frozen (immutable, unmarked) arrays {@code frozen} tells. */
     public CoreState(Predicate<Object> frozen) {
@@ -127,6 +131,9 @@ public final class CoreState implements AutoCloseable {
         random.reset();
         system.reset();
 
+        // W3-3b restore xml
+        libxml.reset();
+
     }
 
     /** Whether the request holds native memory (a PCRE2 engine) that {@link #close} frees. */
@@ -158,6 +165,9 @@ public final class CoreState implements AutoCloseable {
 
         // W3-3b holdsHandles random
 
+        // W3-3b holdsHandles xml
+        open |= libxml.holdsHandles();
+
 
         return open;
     }
@@ -182,6 +192,9 @@ public final class CoreState implements AutoCloseable {
         // W3-3b close misc
 
         // W3-3b close random
+
+        // W3-3b close xml
+        libxml.close();
 
 
         PcreCore engine = pcre;

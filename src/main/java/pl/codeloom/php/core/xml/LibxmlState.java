@@ -1,6 +1,7 @@
 package pl.codeloom.php.core.xml;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
@@ -47,6 +48,8 @@ public final class LibxmlState {
     public Object externalEntityLoader;
     /** libxml_set_streams_context()'s context (an adapter value, opaque here; used by the XML-4 stream layer). */
     public Object streamsContext;
+    /** Documents of this request that hold a backend native handle ({@link XmlDoc#nativeHandle}). */
+    private final IdentityHashMap<XmlDoc, Boolean> nativeDocs = new IdentityHashMap<>();
 
     /** libxml_use_internal_errors(?bool): returns the previous setting; null only reads. Turning it off drops the queue. */
     public boolean useInternalErrors(Boolean use) {
@@ -105,8 +108,50 @@ public final class LibxmlState {
         return externalEntityLoader instanceof ExternalEntityLoader l ? l : null;
     }
 
+    /** Registers a document holding a non-null {@link XmlDoc#nativeHandle} so {@link #holdsHandles} and {@link #close} see it. */
+    public void registerNativeDoc(XmlDoc doc) {
+        if (doc != null && doc.nativeHandle != null && !doc.isClosed()) {
+            nativeDocs.put(doc, Boolean.TRUE);
+        }
+    }
+
+    /** Unregisters a document once its native handle has been released. */
+    public void unregisterNativeDoc(XmlDoc doc) {
+        if (doc != null) {
+            nativeDocs.remove(doc);
+        }
+    }
+
+    /** Whether any document of this request still holds an unclosed {@link XmlDoc#nativeHandle}. */
+    public boolean holdsHandles() {
+        for (XmlDoc doc : nativeDocs.keySet()) {
+            if (!doc.isClosed() && doc.nativeHandle != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Closes any documents still holding native handles and resets per-request libxml state (idempotent). */
+    public void close() {
+        closeNativeDocs();
+        reset();
+    }
+
+    private void closeNativeDocs() {
+        if (nativeDocs.isEmpty()) {
+            return;
+        }
+        List<XmlDoc> toClose = new ArrayList<>(nativeDocs.keySet());
+        nativeDocs.clear();
+        for (XmlDoc doc : toClose) {
+            doc.close();
+        }
+    }
+
     /** A new request's state (CoreState.restore): internal errors off, no errors, default loader, no context. */
     public void reset() {
+        closeNativeDocs();
         useInternalErrors = false;
         errors.clear();
         pendingWarnings.clear();

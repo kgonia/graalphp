@@ -180,10 +180,72 @@ public final class CoreConstants {
 
     /**
      * A predefined constant's value: the core table's, else ext/curl's ({@link CurlConstants}, which Truffle PHP
-     * registers beside the table); null when the name is neither (names are case-sensitive).
+     * registers beside the table), else ext/libxml and ext/dom's constants; null when unknown (names are case-sensitive).
      */
     public static Object value(String name) {
         Object value = BASE.get(name);
-        return value != null ? value : CurlConstants.VALUES.get(name);
+        if (value != null) {
+            return value;
+        }
+        value = CurlConstants.VALUES.get(name);
+        return value != null ? value : xmlConstant(name);
+    }
+
+    /** ext/libxml and ext/dom predefined scalar constants (Long or String), or null. */
+    private static Object xmlConstant(String name) {
+        if ("LIBXML_LOADED_VERSION".equals(name)) {
+            return String.valueOf(pl.codeloom.php.core.xml.XmlOptions.LIBXML_LOADED_VERSION);
+        }
+        Object libxml = pl.codeloom.php.core.xml.XmlOptions.constant(name);
+        if (libxml != null) {
+            return libxml instanceof Integer n ? Long.valueOf(n.longValue()) : libxml;
+        }
+        return switch (name) {
+            case "XML_ELEMENT_NODE" -> 1L;
+            case "XML_ATTRIBUTE_NODE" -> 2L;
+            case "XML_TEXT_NODE" -> 3L;
+            case "XML_CDATA_SECTION_NODE" -> 4L;
+            case "XML_ENTITY_REF_NODE" -> 5L;
+            case "XML_ENTITY_NODE" -> 6L;
+            case "XML_PI_NODE" -> 7L;
+            case "XML_COMMENT_NODE" -> 8L;
+            case "XML_DOCUMENT_NODE" -> 9L;
+            case "XML_DOCUMENT_TYPE_NODE" -> 10L;
+            case "XML_DOCUMENT_FRAG_NODE" -> 11L;
+            case "XML_NOTATION_NODE" -> 12L;
+            case "XML_HTML_DOCUMENT_NODE" -> 13L;
+            case "XML_DTD_NODE" -> 14L;
+            case "XML_ELEMENT_DECL_NODE" -> 15L;
+            case "XML_ATTRIBUTE_DECL_NODE" -> 16L;
+            case "XML_ENTITY_DECL_NODE" -> 17L;
+            case "XML_NAMESPACE_DECL_NODE", "XML_LOCAL_NAMESPACE" -> 18L;
+            case "XML_ATTRIBUTE_CDATA" -> 1L;
+            case "XML_ATTRIBUTE_ID" -> 2L;
+            case "XML_ATTRIBUTE_IDREF" -> 3L;
+            case "XML_ATTRIBUTE_IDREFS" -> 4L;
+            case "XML_ATTRIBUTE_ENTITY" -> 6L;
+            case "XML_ATTRIBUTE_NMTOKEN" -> 7L;
+            case "XML_ATTRIBUTE_NMTOKENS" -> 8L;
+            case "XML_ATTRIBUTE_ENUMERATION" -> 9L;
+            case "XML_ATTRIBUTE_NOTATION" -> 10L;
+            case "DOM_PHP_ERR" -> 0L;
+            case "DOM_INDEX_SIZE_ERR" -> 1L;
+            case "DOMSTRING_SIZE_ERR" -> 2L;
+            case "DOM_HIERARCHY_REQUEST_ERR" -> 3L;
+            case "DOM_WRONG_DOCUMENT_ERR" -> 4L;
+            case "DOM_INVALID_CHARACTER_ERR" -> 5L;
+            case "DOM_NO_DATA_ALLOWED_ERR" -> 6L;
+            case "DOM_NO_MODIFICATION_ALLOWED_ERR" -> 7L;
+            case "DOM_NOT_FOUND_ERR" -> 8L;
+            case "DOM_NOT_SUPPORTED_ERR" -> 9L;
+            case "DOM_INUSE_ATTRIBUTE_ERR" -> 10L;
+            case "DOM_INVALID_STATE_ERR" -> 11L;
+            case "DOM_SYNTAX_ERR" -> 12L;
+            case "DOM_INVALID_MODIFICATION_ERR" -> 13L;
+            case "DOM_NAMESPACE_ERR" -> 14L;
+            case "DOM_INVALID_ACCESS_ERR" -> 15L;
+            case "DOM_VALIDATION_ERR" -> 16L;
+            default -> null;
+        };
     }
 }

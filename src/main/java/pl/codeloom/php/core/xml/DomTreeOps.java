@@ -144,7 +144,7 @@ final class DomTreeOps {
                         "A document may only contain one document type");
             }
         }
-        adoptUnownedDoctypes(child, owner);
+        adoptUnownedNodes(child, owner);
         if (child.doc != owner) {
             throw new DomException(DomException.WRONG_DOCUMENT_ERR);
         }
@@ -167,15 +167,28 @@ final class DomTreeOps {
         return 0;
     }
 
-    private static void adoptUnownedDoctypes(XmlNode child, XmlDoc owner) {
-        if (child.type == XmlNode.DOCTYPE && child.doc == null) {
-            child.doc = owner;
+    private static void adoptUnownedNodes(XmlNode child, XmlDoc owner) {
+        if (owner == null) {
+            return;
+        }
+        if (child.doc == null) {
+            assignDocRecursive(child, owner);
         } else if (child.type == XmlNode.FRAGMENT) {
             for (XmlNode k = child.firstChild; k != null; k = k.next) {
-                if (k.type == XmlNode.DOCTYPE && k.doc == null) {
-                    k.doc = owner;
+                if (k.doc == null) {
+                    assignDocRecursive(k, owner);
                 }
             }
+        }
+    }
+
+    private static void assignDocRecursive(XmlNode node, XmlDoc owner) {
+        node.doc = owner;
+        for (XmlNode a = node.firstAttr; a != null; a = a.next) {
+            assignDocRecursive(a, owner);
+        }
+        for (XmlNode c = node.firstChild; c != null; c = c.next) {
+            assignDocRecursive(c, owner);
         }
     }
 

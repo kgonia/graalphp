@@ -59,6 +59,10 @@ public final class B1BuiltinState implements AutoCloseable {
     String lastErrorLevel, lastErrorMessage, lastErrorFile;
     long lastErrorLine;
 
+    // W3-3b xml
+    /** Per-request XML wrapper D17 refcounts and held libxml PHP callbacks/contexts. */
+    final B1XmlState xml = new B1XmlState();
+
 
     B1BuiltinState(B1RequestContext ctx) {
         host = new B1CoreHost(ctx, core);
@@ -116,6 +120,7 @@ public final class B1BuiltinState implements AutoCloseable {
         responseCode = baseline.responseCode();
         clearLastError();
         core.restore(baseline.core());
+        xml.closeAll();
         nextResourceId = 4; // as a new php-cli request's: the previous request's resources are gone
     }
 
@@ -141,7 +146,11 @@ public final class B1BuiltinState implements AutoCloseable {
     @Override public void close() {
         // W3-3b: B1-only native/OS handles close here, before the core's (keep the marker)
         // W3-3b close
+        xml.closeAll();
         try { core.close(); }
         finally { patterns.close(); }
     }
+
+    /** Number of live XmlDocs currently held by wrappers in this request (0 after shutdown/restore). */
+    public int liveXmlDocCount() { return xml.liveDocCount(); }
 }

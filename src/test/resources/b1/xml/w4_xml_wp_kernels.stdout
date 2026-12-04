@@ -1,0 +1,4 @@
+oembed: video | Demo & Guide | 640x360 | <iframe src="https://example.com/embed/1"></iframe>
+headings: Intro, Summary
+rewritten: <?xml encoding="utf-8" ?><h2>Intro</h2><p>Read <a href="http://site.test/a">A</a> and <a href="https://ext.test/b" rel="noopener noreferrer" target="_blank">B</a>.</p><h2>Summary</h2>
+feed items=2: Post 1(https://site.test/1) Post 2(https://site.test/2) 
