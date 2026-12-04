@@ -111,6 +111,7 @@ public final class CoreState implements AutoCloseable {
         serialize.reset();
 
         // W3-3b restore date
+        date.reset();
 
         // W3-3b restore files
         files.restore();

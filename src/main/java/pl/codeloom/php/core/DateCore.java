@@ -20,10 +20,16 @@ public final class DateCore {
     private static final String[] GROUPS = {"Africa/", "America/", "Antarctica/", "Arctic/", "Asia/", "Atlantic/",
         "Australia/", "Europe/", "Indian/", "Pacific/", "UTC"};
 
-    /** ext/date's per-request state besides the default timezone: the default zone last looked up. */
+    /** ext/date's per-request state besides the default timezone: the default zone last looked up and last_errors. */
     public static final class State {
         private String defaultName;
         private DateZones.Tz defaultTz;
+        DateParser.Errors lastErrors;
+
+        /** Resets request-local parse diagnostics on snapshot restore. */
+        public void reset() {
+            lastErrors = null;
+        }
 
         /** php_date_parse_tzfile: the zone of a name, or null. */
         DateZones.Tz tz(String name) {
@@ -349,8 +355,8 @@ public final class DateCore {
     }
 
     /** zval_from_error_container's half: the count, and the messages by position (a later one replaces). */
-    private static void messages(PhpHost host, Object out, String countKey, String key,
-                                 java.util.List<DateParser.Message> messages) {
+    static void messages(PhpHost host, Object out, String countKey, String key,
+                         java.util.List<DateParser.Message> messages) {
         put(host, out, countKey, (long) messages.size());
         Object list = host.newArray(messages.size());
         for (DateParser.Message message : messages) {

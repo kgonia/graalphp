@@ -1,0 +1,51 @@
+=== Constants & Interface ===
+
+Deprecated: Constant DateTimeInterface::RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT in /fixtures/w4_date_datetime_core.php on line 5
+
+Deprecated: Constant DATE_RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT in /fixtures/w4_date_datetime_core.php on line 5
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+=== Construct, Format, Getters & Setters ===
+bool(true)
+string(29) "2024-03-15T10:20:30.123+01:00"
+string(62) "2024-03-15 10:20:30.123456 Europe/Warsaw CET +01:00 +0100 3600"
+int(1710494430)
+int(123456)
+int(3600)
+string(13) "Europe/Warsaw"
+after setDate/setTime: 2024-07-20 14:05:09.654321 CEST +02:00
+after setISODate(2024,1,1): 2024-01-01 14:05:09.654321
+after setISODate(2024,53,7): 2025-01-05
+after setISODate(2024,0,1): 2023-12-25
+int(42)
+string(6) "000042"
+int(1700000000)
+int(0)
+string(40) "2023-11-14 23:13:20.000000 Europe/Warsaw"
+NY: 2023-11-14 17:13:20 -05:00 America/New_York
+=== DateTimeImmutable Mutators Do Not Mutate $this ===
+imm0: 2024-03-31 00:30:00.500000 +01:00
+imm1 (+2h across DST): 2024-03-31 03:30:00.500000 +02:00
+imm2 (add PT2H): 2024-03-31 03:30:00.500000 +02:00
+imm3 (sub PT1H): 2024-03-31 01:30:00.500000 +01:00
+imm4: 2025-01-02 03:04:00.000999
+imm5: 2025-01-06 00:30:00.000777
+imm6: 1970-01-01 00:00:00.000000 UTC
+
+Warning: The return value of method DateTimeImmutable::setMicrosecond() should either be used or intentionally ignored by casting it as (void), as DateTimeImmutable::setMicrosecond() does not modify the object itself in /fixtures/w4_date_datetime_core.php on line 71

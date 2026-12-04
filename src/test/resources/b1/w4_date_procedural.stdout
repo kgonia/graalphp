@@ -1,0 +1,51 @@
+=== Procedural Aliases ===
+string(13) "Europe/Warsaw"
+string(2) "PL"
+int(3)
+DateTime 2024-01-10 10:00 +01:00 | DateTimeImmutable
+int(3600)
+int(3600)
+int(1704877200)
+string(13) "Europe/Warsaw"
+date/time set: 2024-05-20 15:30:45.123456 +02:00
+isodate set: 2024-01-10
+ts/tz set: 2023-11-14 22:13:20 UTC
+iv format: 3 days 4 hours
+after date_add: 2023-11-18 02:13:20
+after date_sub: 2023-11-17 02:13:20
+after date_modify: 2024-01-17 02:13:20
+date_diff: +6 days
+DateTime=2024-08-09 DateTimeImmutable=2024-08-09
+=== Procedural Failure & Warning Paths ===
+bool(false)
+bool(false)
+bool(true)
+bool(false)
+
+Warning: timezone_open(): Unknown or bad timezone (No/Such_Zone) in /fixtures/w4_date_procedural.php on line 52
+bool(false)
+
+Warning: date_modify(): Failed to parse time string (bogus modifier) at position 0 (b): The timezone could not be found in the database in /fixtures/w4_date_procedural.php on line 53
+bool(false)
+
+Warning: date_interval_create_from_date_string(): Unknown or bad format (bogus interval) at position 0 (b): The timezone could not be found in the database in /fixtures/w4_date_procedural.php on line 54
+bool(false)
+
+Warning: date_interval_create_from_date_string(): String '2024-01-01' contains non-relative elements in /fixtures/w4_date_procedural.php on line 55
+bool(false)
+
+Warning: date_sub(): Only non-special relative time specifications are supported for subtraction in /fixtures/w4_date_procedural.php on line 56
+TypeError: date_modify(): Argument #1 ($object) must be of type DateTime, DateTimeImmutable given
+TypeError: date_add(): Argument #1 ($object) must be of type DateTime, DateTimeImmutable given
+=== Invalid Serialization, Wakeup & Interval Comparison ===
+Error: Invalid serialization data for DateTime object
+Error: Invalid serialization data for DateTimeZone object
+Error: Unknown or bad format (bogus) at position 0 (b) while unserializing: The timezone could not be found in the database
+Error: Invalid serialization data for DatePeriod object
+empty interval unserialize y=-1
+
+Warning: Cannot compare DateInterval objects in /fixtures/w4_date_procedural.php on line 66
+bool(false)
+
+Deprecated: Method DateTime::__wakeup() is deprecated since 8.5, this method is obsolete, as serialization hooks are provided by __unserialize() and __serialize() in /fixtures/w4_date_procedural.php on line 68
+Error: Invalid serialization data for DateTime object

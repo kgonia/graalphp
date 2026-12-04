@@ -1,5 +1,9 @@
 package pl.codeloom.php.core;
 
+import pl.codeloom.php.ir.PhpFloatFormat;
+
+import java.util.List;
+
 /**
  * The logic of ext/date's classes over the shared timelib port, for a runtime that keeps a DateTime as its instant,
  * microseconds and zone name ({@link Value}; Truffle PHP's prelude, src/main/php/prelude/date.php): php_date.c's
@@ -108,6 +112,7 @@ public final class DateTimeCore {
         byte[] text = format == null && time.length == 0 ? DateCore.bytes("now") : time;
         DateParser parser = format != null ? DateParser.fromFormat(format, text, host.state().date)
                 : DateParser.strtotime(text, host.state().date);
+        host.state().date.lastErrors = parser.errors;
         if (!parser.errors.errors.isEmpty()) {
             return format != null ? null : parseFailure(text, parser.errors.errors.get(0));
         }
@@ -136,6 +141,7 @@ public final class DateTimeCore {
     /** php_date_modify: the DateTime a modifier makes, or the parse failure's message. */
     public static Object modify(PhpHost host, Value value, byte[] modifier) {
         DateParser parser = DateParser.strtotime(modifier, host.state().date);
+        host.state().date.lastErrors = parser.errors;
         if (!parser.errors.errors.isEmpty()) {
             return parseFailure(modifier, parser.errors.errors.get(0));
         }
@@ -232,5 +238,440 @@ public final class DateTimeCore {
     public static long[] diff(PhpHost host, Value from, Value to) {
         Timelib.Rel rt = Timelib.diff(time(host, from), time(host, to));
         return new long[] {rt.y, rt.m, rt.d, rt.h, rt.i, rt.s, rt.us, rt.invert, rt.days};
+    }
+
+    /** DateTime::getLastErrors() / date_get_last_errors(): false when empty, else the warning/error arrays. */
+    public static Object lastErrors(PhpHost host) {
+        DateParser.Errors err = host.state().date.lastErrors;
+        if (err == null || err.warnings.isEmpty() && err.errors.isEmpty()) {
+            return Boolean.FALSE;
+        }
+        Object out = host.newHash(4);
+        DateCore.messages(host, out, "warning_count", "warnings", err.warnings);
+        DateCore.messages(host, out, "error_count", "errors", err.errors);
+        return out;
+    }
+
+    /** php_date_isodate_set: replaces the wall clock's date by ISO year, week and day of week. */
+    public static Value setISODate(PhpHost host, Value value, long y, long w, long d) {
+        Timelib.Time t = time(host, value);
+        t.y = y;
+        t.m = 1;
+        t.d = 1 + Timelib.daynrFromWeeknr(y, w, d);
+        Timelib.updateTs(t, null);
+        return value(t);
+    }
+
+    /** DateTime::createFromTimestamp() / DateTimeImmutable::createFromTimestamp(). */
+    public static Value fromTimestamp(PhpHost host, String method, Number timestamp) {
+        if (timestamp instanceof Long sec) {
+            return new Value(sec, 0, "+00:00");
+        }
+        double d = timestamp.doubleValue();
+        if (!Double.isFinite(d) || !(d >= -0x1p63 && d < 0x1p63)) {
+            throw rangeErrorTimestamp(host, method, d);
+        }
+        double floored = Math.floor(d);
+        long sec = (long) floored;
+        long us = Math.round((d - floored) * 1_000_000.0);
+        if (us == 1_000_000L) {
+            if (sec == Long.MAX_VALUE) {
+                throw rangeErrorTimestamp(host, method, d);
+            }
+            sec++;
+            us = 0;
+        }
+        return new Value(sec, us, "+00:00");
+    }
+
+    private static RuntimeException rangeErrorTimestamp(PhpHost host, String method, double d) {
+        String given = PhpFloatFormat.doubleToRepr(d).replace("E+", "e+").replace("E-", "e-");
+        return host.error("DateRangeError", method + "(): Argument #1 ($timestamp) must be a finite number between "
+                + "-9223372036854775808 and 9223372036854775807.999999, " + given + " given");
+    }
+
+    /** Parses a DateTimeZone's name into [keptZoneName, null] or [null, errorMessage]. */
+    public static String[] parseZoneResult(PhpHost host, byte[] given) {
+        Timelib.Time t = new Timelib.Time();
+        String error = DateParser.parseTimezone(given, host.state().date, t);
+        if (error != null) {
+            return new String[] {null, error};
+        }
+        return new String[] {zoneName(t), null};
+    }
+
+    /** DateTimeZone::getLocation() / timezone_location_get(): the location array, or false for non-ID zones. */
+    public static Object location(PhpHost host, String zone) {
+        Timelib.Time t = new Timelib.Time();
+        parseZone(host, zone, t);
+        if (t.zoneType != Timelib.ZONETYPE_ID || t.tzInfo == null) {
+            return Boolean.FALSE;
+        }
+        DateZones.Location loc = DateZones.location(t.tzInfo);
+        Object out = host.newHash(4);
+        host.putOwned(out, host.string(DateCore.bytes("country_code")), host.string(DateCore.bytes(loc.countryCode())));
+        host.put(out, host.string(DateCore.bytes("latitude")), loc.latitude());
+        host.put(out, host.string(DateCore.bytes("longitude")), loc.longitude());
+        host.putOwned(out, host.string(DateCore.bytes("comments")),
+                host.string(loc.comments().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        return out;
+    }
+
+    /** DateTimeZone::getTransitions() / timezone_transitions_get(): transition list, or false for non-ID zones. */
+    public static Object transitions(PhpHost host, String zone, long begin, long end) {
+        Timelib.Time t = new Timelib.Time();
+        parseZone(host, zone, t);
+        if (t.zoneType != Timelib.ZONETYPE_ID || t.tzInfo == null) {
+            return Boolean.FALSE;
+        }
+        List<DateZones.Transition> list = DateZones.transitions(t.tzInfo, begin, end);
+        Object out = host.newArray(list.size());
+        Object kTs = host.string(DateCore.bytes("ts"));
+        Object kTime = host.string(DateCore.bytes("time"));
+        Object kOffset = host.string(DateCore.bytes("offset"));
+        Object kDst = host.string(DateCore.bytes("isdst"));
+        Object kAbbr = host.string(DateCore.bytes("abbr"));
+        Timelib.Time gmt = new Timelib.Time();
+        for (DateZones.Transition tr : list) {
+            Timelib.unixtime2gmt(gmt, tr.ts());
+            String iso = DateFormat.format("Y-m-d\\TH:i:sP", gmt, false);
+            Object row = host.newHash(5);
+            host.put(row, kTs, tr.ts());
+            host.putOwned(row, kTime, host.string(DateCore.bytes(iso)));
+            host.put(row, kOffset, (long) tr.offset());
+            host.put(row, kDst, tr.dst());
+            host.putOwned(row, kAbbr, host.string(DateCore.bytes(tr.abbr())));
+            host.appendOwned(out, row);
+        }
+        return out;
+    }
+
+    /** Parses an ISO 8601 duration (P1Y2M3W4DT5H6M7S or P0001-02-03T04:05:06) into {y, m, d, h, i, s}, or null. */
+    public static long[] parseIsoDuration(byte[] raw) {
+        if (raw.length < 2 || raw[0] != 'P') {
+            return null;
+        }
+        for (byte b : raw) {
+            if (b == 0) {
+                return null;
+            }
+        }
+        String s = DateCore.latin1(raw);
+        if (s.length() == 20 && s.charAt(5) == '-' && s.charAt(8) == '-' && s.charAt(11) == 'T'
+                && s.charAt(14) == ':' && s.charAt(17) == ':') {
+            long y = digits(s, 1, 5);
+            long m = digits(s, 6, 8);
+            long d = digits(s, 9, 11);
+            long h = digits(s, 12, 14);
+            long mi = digits(s, 15, 17);
+            long sec = digits(s, 18, 20);
+            if (y >= 0 && m >= 0 && d >= 0 && h >= 0 && mi >= 0 && sec >= 0) {
+                return new long[] {y, m, d, h, mi, sec};
+            }
+            return null;
+        }
+        return parseStandardIsoDuration(s);
+    }
+
+    private static long digits(String s, int from, int to) {
+        long val = 0;
+        for (int i = from; i < to; i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1;
+            }
+            val = val * 10 + (c - '0');
+        }
+        return val;
+    }
+
+    private static long[] parseStandardIsoDuration(String s) {
+        int n = s.length();
+        int p = 1;
+        boolean inTime = false;
+        boolean any = false;
+        boolean anyTime = false;
+        int lastDateOrder = 0;
+        int lastTimeOrder = 0;
+        long y = 0;
+        long m = 0;
+        long w = 0;
+        long d = 0;
+        long h = 0;
+        long mi = 0;
+        long sec = 0;
+        while (p < n) {
+            if (s.charAt(p) == 'T') {
+                if (inTime) {
+                    return null;
+                }
+                inTime = true;
+                p++;
+                if (p == n) {
+                    return null;
+                }
+                continue;
+            }
+            int start = p;
+            long val = 0;
+            while (p < n && s.charAt(p) >= '0' && s.charAt(p) <= '9') {
+                int digit = s.charAt(p) - '0';
+                if (val > (Long.MAX_VALUE - digit) / 10) {
+                    return null;
+                }
+                val = val * 10 + digit;
+                p++;
+            }
+            if (p == start || p == n) {
+                return null;
+            }
+            char unit = s.charAt(p++);
+            any = true;
+            if (!inTime) {
+                int order = switch (unit) {
+                    case 'Y' -> 1;
+                    case 'M' -> 2;
+                    case 'W' -> 3;
+                    case 'D' -> 4;
+                    default -> 0;
+                };
+                if (order <= lastDateOrder) {
+                    return null;
+                }
+                lastDateOrder = order;
+                switch (unit) {
+                    case 'Y' -> y = val;
+                    case 'M' -> m = val;
+                    case 'W' -> w = val;
+                    case 'D' -> d = val;
+                    default -> {
+                        return null;
+                    }
+                }
+            } else {
+                anyTime = true;
+                int order = switch (unit) {
+                    case 'H' -> 1;
+                    case 'M' -> 2;
+                    case 'S' -> 3;
+                    default -> 0;
+                };
+                if (order <= lastTimeOrder) {
+                    return null;
+                }
+                lastTimeOrder = order;
+                switch (unit) {
+                    case 'H' -> h = val;
+                    case 'M' -> mi = val;
+                    case 'S' -> sec = val;
+                    default -> {
+                        return null;
+                    }
+                }
+            }
+        }
+        if (!any || inTime && !anyTime) {
+            return null;
+        }
+        return new long[] {y, m, d + 7 * w, h, mi, sec};
+    }
+
+    /** DateInterval::createFromDateString(): returns a Timelib.Rel copy, or the error message String. */
+    public static Object parseRelativeInterval(PhpHost host, byte[] text) {
+        return parseRelativeInterval(host, text, false);
+    }
+
+    /** DateInterval::createFromDateString() / __unserialize(): returns a Timelib.Rel copy, or the error String. */
+    public static Object parseRelativeInterval(PhpHost host, byte[] text, boolean unserializing) {
+        DateParser parser = DateParser.strtotime(text, host.state().date);
+        host.state().date.lastErrors = parser.errors;
+        if (!parser.errors.errors.isEmpty()) {
+            DateParser.Message first = parser.errors.errors.get(0);
+            char c = first.character() != 0 ? (char) first.character() : ' ';
+            return "Unknown or bad format (" + DateCore.latin1(text) + ") at position " + first.position() + " ("
+                    + c + ")" + (unserializing ? " while unserializing: " : ": ") + first.message();
+        }
+        Timelib.Time t = parser.time;
+        if (t.haveDate != 0 || t.haveTime != 0 || t.haveZone != 0) {
+            return unserializing ? "Invalid serialization data for DateInterval object"
+                    : "String '" + DateCore.latin1(text) + "' contains non-relative elements";
+        }
+        Timelib.Rel rel = new Timelib.Rel();
+        rel.copyFrom(t.relative);
+        return rel;
+    }
+
+    /** DateTime::add() / sub() over a full Timelib.Rel; returns null if sub() receives a special relative interval. */
+    public static Value addRel(PhpHost host, Value value, Timelib.Rel rel, boolean civil, int sign) {
+        if (sign < 0 && (rel.haveWeekdayRelative || rel.haveSpecialRelative)) {
+            return null;
+        }
+        Timelib.Time t = time(host, value);
+        return value(civil ? Timelib.addCivil(t, rel, sign) : Timelib.addWall(t, rel, sign));
+    }
+
+    /** DatePeriod's step: timelib_add_wall when invert == 0, timelib_sub_wall when invert != 0. */
+    public static Value stepPeriod(PhpHost host, Value current, Timelib.Rel rel) {
+        Timelib.Time t = time(host, current);
+        return value(Timelib.addWall(t, rel, rel.invert != 0 ? -1 : 1));
+    }
+
+    /** Reconstructs a DateTimeZone's kept zone name from serialized (timezone_type, timezone), or null if invalid. */
+    public static String unserializeZone(PhpHost host, long tzType, byte[] tzBytes) {
+        for (byte b : tzBytes) {
+            if (b == 0) {
+                return null;
+            }
+        }
+        String tzStr = DateCore.latin1(tzBytes);
+        if (tzType == Timelib.ZONETYPE_ID) {
+            DateZones.Tz tz = DateZones.tz(tzStr);
+            return tz == null ? null : tz.name();
+        }
+        if (tzType == Timelib.ZONETYPE_ABBR && "UTC".equalsIgnoreCase(tzStr)) {
+            return UTC_ABBREVIATION;
+        }
+        if (tzType == Timelib.ZONETYPE_OFFSET || tzType == Timelib.ZONETYPE_ABBR) {
+            Timelib.Time t = new Timelib.Time();
+            String err = DateParser.parseTimezone(tzBytes, host.state().date, t);
+            if (err != null || t.zoneType != tzType) {
+                return null;
+            }
+            return zoneName(t);
+        }
+        return null;
+    }
+
+    /** Reconstructs a DateTime's Value from serialized (date, timezone_type, timezone), or null if invalid. */
+    public static Value unserializeDate(PhpHost host, byte[] dateBytes, long tzType, byte[] tzBytes) {
+        String zone = unserializeZone(host, tzType, tzBytes);
+        if (zone == null) {
+            return null;
+        }
+        for (byte b : dateBytes) {
+            if (b == 0) {
+                return null;
+            }
+        }
+        DateParser parser = DateParser.strtotime(dateBytes, host.state().date);
+        if (!parser.errors.errors.isEmpty() || parser.time.haveDate == 0) {
+            return null;
+        }
+        Timelib.Time t = new Timelib.Time();
+        parseZone(host, zone, t);
+        Timelib.Time parsed = parser.time;
+        t.y = parsed.y;
+        t.m = parsed.m;
+        t.d = parsed.d;
+        t.h = parsed.h == Timelib.UNSET ? 0 : parsed.h;
+        t.i = parsed.i == Timelib.UNSET ? 0 : parsed.i;
+        t.s = parsed.s == Timelib.UNSET ? 0 : parsed.s;
+        t.us = parsed.us == Timelib.UNSET ? 0 : parsed.us;
+        Timelib.updateTs(t, t.tzInfo);
+        Timelib.updateFromSse(t);
+        return value(t);
+    }
+
+    /** Parsed ISO 8601 repeating interval for DatePeriod. */
+    public record IsoPeriod(Value start, long[] duration, Value end, long recurrences) {
+    }
+
+    /** Parses an ISO 8601 period string into IsoPeriod, or returns the DateMalformedPeriodStringException message. */
+    public static Object parseIsoPeriod(PhpHost host, byte[] raw, String caller) {
+        for (byte b : raw) {
+            if (b == 0) {
+                return "Unknown or bad format (" + DateCore.latin1(raw) + ")";
+            }
+        }
+        String spec = DateCore.latin1(raw);
+        String[] parts = spec.split("/", -1);
+        if (parts.length == 2) {
+            Value s = parseIsoEndpoint(host, parts[0]);
+            Value e = parseIsoEndpoint(host, parts[1]);
+            if (s != null && e != null) {
+                return caller + "(): ISO interval must contain an interval, \"" + spec + "\" given";
+            }
+            return "Unknown or bad format (" + spec + ")";
+        }
+        if (parts.length != 3) {
+            return "Unknown or bad format (" + spec + ")";
+        }
+        if (parts[0].startsWith("R")) {
+            if (parts[0].length() < 2) {
+                return "Unknown or bad format (" + spec + ")";
+            }
+            long rec = digits(parts[0], 1, parts[0].length());
+            if (rec < 0) {
+                return "Unknown or bad format (" + spec + ")";
+            }
+            Value start = parseIsoEndpoint(host, parts[1]);
+            if (start == null) {
+                return "Unknown or bad format (" + spec + ")";
+            }
+            if (!parts[2].startsWith("P")) {
+                if (parseIsoEndpoint(host, parts[2]) != null) {
+                    return caller + "(): ISO interval must contain an interval, \"" + spec + "\" given";
+                }
+                return "Unknown or bad format (" + spec + ")";
+            }
+            long[] dur = parseIsoDuration(DateCore.bytes(parts[2]));
+            if (dur == null) {
+                return "Unknown or bad format (" + spec + ")";
+            }
+            if (rec == 0) {
+                return caller + "(): ISO interval must contain an end date or a recurrence count, \"" + spec
+                        + "\" given";
+            }
+            if (rec > 2147483639L) {
+                return caller + "(): Recurrence count must be greater or equal to 1 and lower than 2147483640";
+            }
+            return new IsoPeriod(start, dur, null, rec);
+        }
+        Value start = parseIsoEndpoint(host, parts[0]);
+        if (start == null) {
+            return "Unknown or bad format (" + spec + ")";
+        }
+        if (!parts[1].startsWith("P")) {
+            return "Unknown or bad format (" + spec + ")";
+        }
+        long[] dur = parseIsoDuration(DateCore.bytes(parts[1]));
+        if (dur == null) {
+            return "Unknown or bad format (" + spec + ")";
+        }
+        Value end = parseIsoEndpoint(host, parts[2]);
+        if (end == null) {
+            return "Unknown or bad format (" + spec + ")";
+        }
+        return new IsoPeriod(start, dur, end, 0);
+    }
+
+    private static Value parseIsoEndpoint(PhpHost host, String text) {
+        if (text.isEmpty()) {
+            return null;
+        }
+        byte[] bytes = DateCore.bytes(text);
+        DateParser parser = DateParser.strtotime(bytes, host.state().date);
+        if (!parser.errors.errors.isEmpty() || parser.time.haveDate == 0) {
+            return null;
+        }
+        Timelib.Time parsed = parser.time;
+        if (parsed.haveZone == 0) {
+            Timelib.setTimezoneFromOffset(parsed, 0);
+        }
+        if (parsed.h == Timelib.UNSET) {
+            parsed.h = 0;
+        }
+        if (parsed.i == Timelib.UNSET) {
+            parsed.i = 0;
+        }
+        if (parsed.s == Timelib.UNSET) {
+            parsed.s = 0;
+        }
+        if (parsed.us == Timelib.UNSET) {
+            parsed.us = 0;
+        }
+        Timelib.updateTs(parsed, parsed.tzInfo);
+        Timelib.updateFromSse(parsed);
+        return value(parsed);
     }
 }

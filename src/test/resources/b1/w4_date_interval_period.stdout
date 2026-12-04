@@ -1,0 +1,84 @@
+=== DateInterval Construct, Properties, createFromDateString & Format ===
+i1: + 01-02-25 05:06:07.000000 ((unknown))
+i2: + 02-03-04 05:06:07
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(false)
+i1 mutated: - 4-2-26 5:6:7.375000
+object(DateInterval)#1 (10) {
+  ["y"]=>
+  int(4)
+  ["m"]=>
+  int(2)
+  ["d"]=>
+  int(26)
+  ["h"]=>
+  int(5)
+  ["i"]=>
+  int(6)
+  ["s"]=>
+  int(7)
+  ["f"]=>
+  float(0.375)
+  ["invert"]=>
+  int(1)
+  ["days"]=>
+  bool(false)
+  ["from_string"]=>
+  bool(false)
+}
+array(10) {
+  ["y"]=>
+  int(4)
+  ["m"]=>
+  int(2)
+  ["d"]=>
+  int(26)
+  ["h"]=>
+  int(5)
+  ["i"]=>
+  int(6)
+  ["s"]=>
+  int(7)
+  ["f"]=>
+  float(0.375)
+  ["invert"]=>
+  int(1)
+  ["days"]=>
+  bool(false)
+  ["from_string"]=>
+  bool(false)
+}
+ifs props: y=2 d=-3 h=4
+object(DateInterval)#3 (2) {
+  ["from_string"]=>
+  bool(true)
+  ["date_string"]=>
+  string(24) "2 years -3 days +4 hours"
+}
+array(2) {
+  ["from_string"]=>
+  bool(true)
+  ["date_string"]=>
+  string(24) "2 years -3 days +4 hours"
+}
+ifs unserialized: d=-3 h=4 ser=O:12:"DateInterval":2:{s:11:"from_string";b:1;s:11:"date_string";s:24:"2 years -3 days +4 hours";}
+i2 set_state: 02-03-04 05:06:07
+=== DatePeriod Constructors, ISO8601, Flags & Iteration ===
+bool(false)
+bool(true)
+NULL
+int(2)
+p1[0] = DateTimeImmutable 2024-01-03
+p1[1] = DateTimeImmutable 2024-01-05
+p2 rec=3 propRec=4
+nested foreach: 07-21/06-21
+p3 count=3 end=2024-04-01
+
+Deprecated: Calling DatePeriod::__construct(string $isostr, int $options = 0) is deprecated, use DatePeriod::createFromISO8601String() instead in /fixtures/w4_date_interval_period.php on line 54
+pDep count=3
+iterator: InternalIterator
+p2 unserialized count=4 rec=3
+bool(true)

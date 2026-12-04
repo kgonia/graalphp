@@ -1,0 +1,199 @@
+=== DateTimeZone Constants, Methods, Transitions & Location ===
+array(14) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+  [2]=>
+  int(4)
+  [3]=>
+  int(8)
+  [4]=>
+  int(16)
+  [5]=>
+  int(32)
+  [6]=>
+  int(64)
+  [7]=>
+  int(128)
+  [8]=>
+  int(256)
+  [9]=>
+  int(512)
+  [10]=>
+  int(1024)
+  [11]=>
+  int(2047)
+  [12]=>
+  int(4095)
+  [13]=>
+  int(4096)
+}
+string(13) "Europe/Warsaw"
+string(6) "+02:30"
+string(4) "CEST"
+int(3600)
+int(7200)
+int(9000)
+array(4) {
+  ["country_code"]=>
+  string(2) "PL"
+  ["latitude"]=>
+  float(52.25)
+  ["longitude"]=>
+  float(21)
+  ["comments"]=>
+  string(0) ""
+}
+bool(false)
+bool(false)
+array(3) {
+  [0]=>
+  array(5) {
+    ["ts"]=>
+    int(1711800000)
+    ["time"]=>
+    string(25) "2024-03-30T12:00:00+00:00"
+    ["offset"]=>
+    int(3600)
+    ["isdst"]=>
+    bool(false)
+    ["abbr"]=>
+    string(3) "CET"
+  }
+  [1]=>
+  array(5) {
+    ["ts"]=>
+    int(1711846800)
+    ["time"]=>
+    string(25) "2024-03-31T01:00:00+00:00"
+    ["offset"]=>
+    int(7200)
+    ["isdst"]=>
+    bool(true)
+    ["abbr"]=>
+    string(4) "CEST"
+  }
+  [2]=>
+  array(5) {
+    ["ts"]=>
+    int(1729990800)
+    ["time"]=>
+    string(25) "2024-10-27T01:00:00+00:00"
+    ["offset"]=>
+    int(3600)
+    ["isdst"]=>
+    bool(false)
+    ["abbr"]=>
+    string(3) "CET"
+  }
+}
+array(2) {
+  [0]=>
+  array(5) {
+    ["ts"]=>
+    int(1711846800)
+    ["time"]=>
+    string(25) "2024-03-31T01:00:00+00:00"
+    ["offset"]=>
+    int(7200)
+    ["isdst"]=>
+    bool(true)
+    ["abbr"]=>
+    string(4) "CEST"
+  }
+  [1]=>
+  array(5) {
+    ["ts"]=>
+    int(1711846800)
+    ["time"]=>
+    string(25) "2024-03-31T01:00:00+00:00"
+    ["offset"]=>
+    int(7200)
+    ["isdst"]=>
+    bool(true)
+    ["abbr"]=>
+    string(4) "CEST"
+  }
+}
+array(1) {
+  [0]=>
+  array(5) {
+    ["ts"]=>
+    int(1711846900)
+    ["time"]=>
+    string(25) "2024-03-31T01:01:40+00:00"
+    ["offset"]=>
+    int(7200)
+    ["isdst"]=>
+    bool(true)
+    ["abbr"]=>
+    string(4) "CEST"
+  }
+}
+array(3) {
+  [0]=>
+  array(5) {
+    ["ts"]=>
+    int(2524608000)
+    ["time"]=>
+    string(25) "2050-01-01T00:00:00+00:00"
+    ["offset"]=>
+    int(3600)
+    ["isdst"]=>
+    bool(false)
+    ["abbr"]=>
+    string(3) "CET"
+  }
+  [1]=>
+  array(5) {
+    ["ts"]=>
+    int(2531955600)
+    ["time"]=>
+    string(25) "2050-03-27T01:00:00+00:00"
+    ["offset"]=>
+    int(7200)
+    ["isdst"]=>
+    bool(true)
+    ["abbr"]=>
+    string(4) "CEST"
+  }
+  [2]=>
+  array(5) {
+    ["ts"]=>
+    int(2550704400)
+    ["time"]=>
+    string(25) "2050-10-30T01:00:00+00:00"
+    ["offset"]=>
+    int(3600)
+    ["isdst"]=>
+    bool(false)
+    ["abbr"]=>
+    string(3) "CET"
+  }
+}
+bool(false)
+bool(false)
+int(144)
+array(3) {
+  ["dst"]=>
+  bool(false)
+  ["offset"]=>
+  int(0)
+  ["timezone_id"]=>
+  string(13) "Etc/Universal"
+}
+array(1) {
+  [0]=>
+  string(13) "Europe/Warsaw"
+}
+bool(true)
+bool(false)
+bool(false)
+int(1)
+bool(true)
+bool(true)
+DateException: Cannot compare two different kinds of DateTimeZone objects
+tz clone: Europe/Warsaw | ser: O:12:"DateTimeZone":2:{s:13:"timezone_type";i:3;s:8:"timezone";s:13:"Europe/Warsaw";}
+tz unserialize: +02:30
+subzone: CustomZone Europe/Warsaw warsaw

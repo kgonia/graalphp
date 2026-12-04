@@ -1087,6 +1087,8 @@ public final class B1RequestContext {
             return lhs ? order(casted, value) : order(value, casted);
         }
         if (a == b) return 0;
+        if (a instanceof B1Object x && b instanceof B1Object y && B1DateState.handlesCompare(x, y))
+            return B1DateState.compare(this, x, y);
         if (!(a instanceof B1Object x) || !(b instanceof B1Object y) || x.definition() != y.definition()) return 1;
         return x.compareMembers(this, y);
     }
@@ -1569,7 +1571,13 @@ public final class B1RequestContext {
         Object value = constants.get(lookup);
         if (value != null || constants.containsKey(lookup)) return B1Object.retain(value);
         Object engine = engineConstant(lookup);
-        if (engine != null) return engine;
+        if (engine != null) {
+            if ("DATE_RFC7231".equals(lookup)) {
+                diagnostic("Deprecated",
+                        "Constant DATE_RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT");
+            }
+            return engine;
+        }
         switch (pl.codeloom.php.ir.AsciiCase.lower(lookup)) {
             case "true": return Boolean.TRUE;
             case "false": return Boolean.FALSE;
@@ -2267,6 +2275,13 @@ public final class B1RequestContext {
         if (lower.equals("sensitiveparametervalue")) {
             B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls, new SensitiveValueState(this));
             obj.constructing = true;
+            return obj;
+        }
+        if (B1DateClasses.needsDateState(cls)) {
+            B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls,
+                    B1DateClasses.newUninitState(this, cls));
+            obj.constructing = true;
+            if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
             return obj;
         }
         var obj = new B1Object(this,acquireObjectId(), lower, cls);
@@ -3209,6 +3224,30 @@ public final class B1RequestContext {
             if (state.isInitialized()) cloned.init(state.peek());
             return allocateInternal("SensitiveParameterValue", cloned);
         }
+        if (obj instanceof B1InternalObject internal && internal.internal() instanceof B1DateState dateState) {
+            B1Callable clone = obj.method(this, "__clone");
+            if (clone != null && !callableFromScope(clone)) {
+                String scope = scopeName();
+                throw error("Error", "Call to " + (clone.visibility == 2 ? "protected" : "private") + " method "
+                        + cls.name() + "::__clone() from " + scope);
+            }
+            B1InternalObject copy = new B1InternalObject(this, acquireObjectId(), obj.type, cls,
+                    dateState.copyState(this));
+            if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+            obj.copyMembers(this, copy);
+            if (clone != null) {
+                boolean ro = copy.hasReadonly();
+                if (ro) copy.setReinitable(true);
+                try { B1Object.release(this, clone.invoke0(this, copy)); }
+                catch (Throwable ex) {
+                    if (ro) copy.setReinitable(false);
+                    B1Thrown.propagate(B1Thrown.released(this, copy, ex));
+                    throw ex;
+                }
+                if (ro) copy.setReinitable(false);
+            }
+            return copy;
+        }
         if (obj.getClass() != B1Object.class || cls.link().throwable)
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
         B1Callable clone = obj.method(this, "__clone");
@@ -3257,7 +3296,7 @@ public final class B1RequestContext {
     }
     /** (array) $object: its property table, mangled names as keys (a numeric one an integer key). Owned. */
     private B1Array objectToArray(B1Object obj) {
-        Object[] table = obj.propertyTable();
+        Object[] table = obj.propertyTable(this);
         B1Array result = new B1Array(table.length / 2);
         for (int i = 0; i < table.length; i += 2) {
             Object raw = table[i + 1];

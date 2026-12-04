@@ -18,28 +18,18 @@ public final class B1Thrown extends RuntimeException {
 
     /** Whether the object implements Throwable (its class extends Exception or Error). */
     static boolean throwable(B1Object obj) { return obj.definition().link().throwable; }
-    static boolean throwable(String type) { return switch (type) {
-        case "exception", "closedgeneratorexception", "jsonexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror",
-             "random\\randomerror", "random\\brokenrandomengineerror" -> true;
-        default -> false;
-    }; }
+    static boolean throwable(String type) { return B1Linkage.BUILTIN_PARENTS.containsKey(type); }
 
     public static boolean matches(Throwable pending, String type) {
         return pending instanceof B1Thrown thrown && thrown.exception.definition().isA(type);
     }
     /** The built-in Throwable hierarchy: whether instances of the folded class {@code type} are {@code target}s. */
     static boolean subtype(String type, String target) {
-        if (type.equals("mysqli_sql_exception"))
-            return target.equals(type) || target.equals("runtimeexception") || target.equals("exception")
-                    || target.equals("throwable");
-        return type.equals(target) || target.equals("throwable")
-                || target.equals("exception") && (type.equals("closedgeneratorexception") || type.equals("jsonexception"))
-                || target.equals("error") && !type.equals("exception") && !type.equals("closedgeneratorexception")
-                        && !type.equals("jsonexception")
-                || target.equals("compileerror") && type.equals("parseerror")
-                || target.equals("arithmeticerror") && type.equals("divisionbyzeroerror")
-                || target.equals("typeerror") && type.equals("argumentcounterror")
-                || target.equals("random\\randomerror") && type.equals("random\\brokenrandomengineerror");
+        if (!B1Linkage.BUILTIN_PARENTS.containsKey(type)) return false;
+        if (target.equals("throwable") || target.equals("stringable") || type.equals(target)) return true;
+        for (String p = B1Linkage.BUILTIN_PARENTS.get(type); p != null; p = B1Linkage.BUILTIN_PARENTS.get(p))
+            if (p.equals(target)) return true;
+        return false;
     }
 
     public static Throwable chain(B1RequestContext ctx, Throwable next, Throwable previous) {

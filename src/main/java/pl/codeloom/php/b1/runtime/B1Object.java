@@ -212,6 +212,11 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (uninit(v)) return uninitialized(ctx, i, name, quiet, true);
             typed = v instanceof B1Ref ref && ref.typed();
         } else if (i == DYNAMIC) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null) {
+                Object virt = ds.readVirtual(ctx, this, name, quiet);
+                if (virt != B1DateState.UNHANDLED) return virt;
+            }
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return value(dynValues[d]);
         } else if (!get) return null;
@@ -267,6 +272,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             Object v = slots[i];
             if (!set || defined(v) || uninit(v)) return assignValue(ctx, slots, i, value);
         } else if (i == DYNAMIC) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null && ds.writeVirtual(ctx, this, name, value)) return value;
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return assignValue(ctx, dynValues, d, value);
         } else if (!set) return value;
@@ -293,6 +300,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             Object v = slots[i];
             if (!set || defined(v) || uninit(v)) { assign(ctx, slots, i, value); return; }
         } else if (i == DYNAMIC) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null && ds.writeVirtual(ctx, this, name, value)) return;
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) { assign(ctx, dynValues, d, value); return; }
         } else if (!set) return;
@@ -315,6 +324,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = offset(ctx, name, true);
         if (i >= 0) return defined(slots[i]);
         if (i != DYNAMIC) return false;
+        B1DateState ds = B1DateState.of(this);
+        if (ds != null && ds.hasVirtualProperty(name)) return true;
         int d = dynamic(name);
         return d >= 0 && defined(dynValues[d]);
     }
@@ -327,6 +338,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (defined(v)) return found(value(v), empty);
             if (uninit(v)) return false;
         } else if (i == DYNAMIC) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null && ds.hasVirtualProperty(name)) return found(ds.readVirtual(ctx, this, name, true), empty);
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return found(value(dynValues[d]), empty);
         }
@@ -381,6 +394,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 return;
             } else if (v instanceof B1Ref ref && !ref.wasUnset()) { ref.markUnset(); return; }
         } else if (i == DYNAMIC) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null && ds.unsetVirtual(ctx, this, name)) return;
             int d = dynamic(name);
             if (d >= 0) {
                 boolean was = defined(dynValues[d]);
@@ -451,6 +466,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             return null;
         }
         if (i == DYNAMIC) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null && ds.hasVirtualProperty(name)) return null;
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return box(dynValues, d);
             if (!get || guarded(name, IN_GET)) {
@@ -791,6 +808,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             return box(slots, i);
         }
         if (i == DYNAMIC) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null && ds.hasVirtualProperty(name)) return null;
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return box(dynValues, d);
         }
@@ -823,7 +842,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (!allowDynamicProperties())
             throw ctx.error("Error","Cannot create dynamic property " + printed(definition.name()) + "::$" + name);
         // PHP 8.2: user classes without #[AllowDynamicProperties] deprecate creation (stdClass allows it).
-        if (definition.declaration() != null && !definition.allowDynamicProperties())
+        if (definition.declaration() != null && !definition.allowDynamicProperties()
+                || definition.declaration() == null && B1DateClasses.deprecatesDynamicProperties(definition.lower()))
             ctx.deferredDiagnostic("Deprecated","Creation of dynamic property " + printed(definition.name()) + "::$" + name + " is deprecated");
         addDynamic(name, key, count ? retain(value) : value);
         if (finish) ctx.finishDiagnostic();
@@ -833,7 +853,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
      * order, a protected one's name mangled "\0*\0name" and a private one's "\0Class\0name", then the dynamic
      * ones; name (the key's bytes as ISO-8859-1 chars), raw slot value, ... An undefined declared one isn't there.
      */
-    Object[] propertyTable() {
+    Object[] rawPropertyTable() {
         Object[] table = new Object[(slots.length + dynCount) * 2];
         int n = 0;
         for (int i = 0; i < slots.length; i++) {
@@ -847,6 +867,23 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             table[n++] = dynValues[i];
         }
         return n == table.length ? table : java.util.Arrays.copyOf(table, n);
+    }
+
+    B1Array rawDynamicAndDeclaredArray(B1RequestContext ctx) {
+        Object[] table = rawPropertyTable();
+        B1Array result = new B1Array(table.length / 2);
+        for (int i = 0; i < table.length; i += 2) {
+            Object raw = table[i + 1];
+            if (raw instanceof B1Ref ref) raw = ref.get();
+            result.put(ctx, B1Bytes.of(((String) table[i]).getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)), raw);
+        }
+        return result;
+    }
+
+    Object[] propertyTable(B1RequestContext ctx) {
+        Object[] base = rawPropertyTable();
+        B1DateState ds = B1DateState.of(this);
+        return ds != null ? B1DateState.withVirtualTable(ctx, ds, base) : base;
     }
 
     // ---- serialize()'s and unserialize()'s properties by property-table key (B1CoreHost, W3-3b serialize) ----
@@ -1026,7 +1063,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 }
                 return 0;
             }
-            Object[] t1 = propertyTable(), t2 = other.propertyTable();
+            Object[] t1 = propertyTable(ctx), t2 = other.propertyTable(ctx);
             if (t1.length != t2.length) return t1.length < t2.length ? -1 : 1;
             java.util.HashMap<Object, Object> second = new java.util.HashMap<>();
             for (int i = 0; i < t2.length; i += 2) second.put(t2[i], t2[i + 1]);
@@ -1050,9 +1087,13 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
 
     B1Array publicProperties(B1RequestContext ctx) {
+        B1DateState ds = B1DateState.of(this);
         // Declared names of one layout are distinct, and so are dynamic names; distinct names are distinct
         // array keys. A mix of both builds the indexed array, which merges like PHP's hash would.
-        if (slots.length == 0 || dynCount == 0 && layout.distinctNames) return distinctProperties(ctx);
+        if (slots.length == 0 || dynCount == 0 && layout.distinctNames) {
+            B1Array distinct = distinctProperties(ctx);
+            return ds != null && ds.exposesInObjectVars() ? B1DateState.withObjectVars(ctx, ds, distinct) : distinct;
+        }
         B1Array result = B1Array.hashed(slots.length + dynCount);
 
         for (int i = 0; i < slots.length; i++) {
@@ -1066,7 +1107,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
             result.put(ctx,dynamicKey(i),v);
         }
-        return result;
+        return ds != null && ds.exposesInObjectVars() ? B1DateState.withObjectVars(ctx, ds, result) : result;
     }
     /**
      * foreach's properties (get_object_vars'). A dynamic property unserialize() named with a mangled key
@@ -1132,7 +1173,13 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             } finally { release(ctx,result); }
             return;
         }
-        long count = 0;
+        B1DateState ds = B1DateState.of(this);
+        java.util.List<Object> virt = null;
+        if (ds != null) {
+            virt = new java.util.ArrayList<>(20);
+            ds.appendVirtualEntries(ctx, virt);
+        }
+        long count = virt != null ? virt.size() / 2 : 0;
         for (Object v : slots) if (defined(v)) count++;
         for (int i = 0; i < dynCount; i++) if (defined(dynValues[i])) count++;
         ctx.echo("object(" + definition.name() + ")#" + id + " (" + count + ") {\n");
@@ -1156,6 +1203,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             dumpName(ctx, dynamicKey(i).raw());
             ctx.echo("]=>\n");
             dump.value(dynValues[i],depth+1);
+        }
+        if (virt != null) {
+            for (int i = 0; i < virt.size(); i += 2) {
+                ctx.echo(indent + "[\"" + virt.get(i) + "\"]=>\n");
+                dump.value(virt.get(i + 1), depth + 1);
+            }
         }
         ctx.echo("  ".repeat(depth) + "}\n");
     }

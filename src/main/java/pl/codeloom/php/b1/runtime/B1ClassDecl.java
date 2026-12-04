@@ -195,6 +195,8 @@ public final class B1ClassDecl {
                 if (!iface.isInterface()) throw fatal(name + " cannot implement " + iface.name() + " - it is not an interface", at);
                 if (iface.lower().equals("throwable") && !isInterface() && (parentDef == null || !parentDef.link().throwable))
                     throw fatal("Class " + name + " cannot implement interface Throwable, extend Exception or Error instead", at);
+                if (iface.isA("datetimeinterface") && !isInterface() && (parentDef == null || !parentDef.isA("datetimeinterface")))
+                    throw fatal("DateTimeInterface can't be implemented by user classes", at);
             }
             for (B1RequestContext.ClassDef trait : traitDefs)
                 if (!trait.isTrait()) throw fatal(name + " cannot use " + trait.name() + " - it is not a trait", at);

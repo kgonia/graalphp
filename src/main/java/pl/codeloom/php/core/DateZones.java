@@ -51,6 +51,14 @@ public final class DateZones {
     public record Offset(int offset, boolean dst, String abbr, long transition) {
     }
 
+    /** An entry of DateTimeZone::getTransitions(): timestamp, UTC offset, DST flag and abbreviation. */
+    public record Transition(long ts, int offset, boolean dst, String abbr) {
+    }
+
+    /** DateTimeZone::getLocation(): ISO 3166-1 country code, coordinates and comments. */
+    public record Location(String countryCode, double latitude, double longitude, String comments) {
+    }
+
     /** An entry of timelib_timezone_lookup or of the fallback map: abbreviation, DST flag, UTC offset, identifier. */
     public record Abbr(String name, int dst, int offset, String id) {
     }
@@ -112,7 +120,7 @@ public final class DateZones {
         }
 
         /** timelib_get_transitions_for_year: the year's two transitions in order. */
-        private void year(Zone zone, long year, long[] times, int[] types, int at) {
+        void year(Zone zone, long year, long[] times, int[] types, int at) {
             long begin = date(dst, year) - zone.offsets()[stdType];
             long end = date(std, year) - zone.offsets()[dstType];
             boolean beginFirst = begin < end;
@@ -334,5 +342,106 @@ public final class DateZones {
     /** timelib_get_time_zone_info: the offset, DST flag, abbreviation and period start at a moment. */
     public static Offset info(Tz tz, long ts) {
         return Tables.ZONES[tz.index()].info(ts);
+    }
+
+    /** DateTimeZone::getLocation() of an identifier zone. */
+    public static Location location(Tz tz) {
+        int i = tz.index();
+        return new Location(Tables.COUNTRIES[i], Locations.LATITUDES[i], Locations.LONGITUDES[i],
+                Locations.COMMENTS[i]);
+    }
+
+    /** DateTimeZone::getTransitions() of an identifier zone in [begin, end]. */
+    public static List<Transition> transitions(Tz tz, long begin, long end) {
+        Zone zone = Tables.ZONES[tz.index()];
+        List<Transition> out = new ArrayList<>();
+        Offset initial = zone.info(begin);
+        out.add(new Transition(begin, initial.offset(), initial.dst(), initial.abbr()));
+        if (begin > end) {
+            return out;
+        }
+        long[] times = zone.times();
+        int[] types = zone.types();
+        int low = 0;
+        int high = times.length - 1;
+        int start = times.length;
+        while (low <= high) {
+            int mid = (low + high) >>> 1;
+            if (times[mid] >= begin) {
+                start = mid;
+                high = mid - 1;
+            } else {
+                low = mid + 1;
+            }
+        }
+        long listedEnd = zone.rule() != null ? Math.min(end, zone.rule().from() - 1) : end;
+        for (int i = start; i < times.length && times[i] <= listedEnd; i++) {
+            int t = types[i];
+            out.add(new Transition(times[i], zone.offsets()[t], zone.dsts()[t], zone.abbrs()[t]));
+        }
+        Rule rule = zone.rule();
+        if (rule != null && end >= rule.from()) {
+            long ruleStart = Math.max(begin, rule.from());
+            long startYear = Timelib.dateFromEpochDays(Math.floorDiv(ruleStart, 86_400L))[0] - 1;
+            long endYear = Timelib.dateFromEpochDays(Math.floorDiv(end, 86_400L))[0] + 1;
+            long[] yrTimes = new long[2];
+            int[] yrTypes = new int[2];
+            for (long y = startYear; y <= endYear; y++) {
+                rule.year(zone, y, yrTimes, yrTypes, 0);
+                for (int k = 0; k < 2; k++) {
+                    if (yrTimes[k] >= ruleStart && yrTimes[k] <= end) {
+                        int t = yrTypes[k];
+                        out.add(new Transition(yrTimes[k], zone.offsets()[t], zone.dsts()[t], zone.abbrs()[t]));
+                    }
+                }
+                if (y == Long.MAX_VALUE) {
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Lazy location coordinates and comments from tz-locations.txt (one line per Tables.IDS entry). */
+    private static final class Locations {
+        static final double[] LATITUDES;
+        static final double[] LONGITUDES;
+        static final String[] COMMENTS;
+
+        static {
+            String[] lines = new String(Resources.read("tz-locations.txt"), StandardCharsets.UTF_8).split("\n", -1);
+            int count = Tables.IDS.length;
+            LATITUDES = new double[count];
+            LONGITUDES = new double[count];
+            COMMENTS = new String[count];
+            for (int i = 0; i < count; i++) {
+                String[] parts = lines[i].split("\t", 3);
+                LATITUDES[i] = Double.parseDouble(parts[0]);
+                LONGITUDES[i] = Double.parseDouble(parts[1]);
+                COMMENTS[i] = unescape(parts[2]);
+            }
+        }
+
+        private static String unescape(String s) {
+            if (s.indexOf('\\') < 0) {
+                return s;
+            }
+            StringBuilder out = new StringBuilder(s.length());
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c == '\\' && i + 1 < s.length()) {
+                    char next = s.charAt(++i);
+                    out.append(switch (next) {
+                        case 'n' -> '\n';
+                        case 'r' -> '\r';
+                        case 't' -> '\t';
+                        default -> next;
+                    });
+                } else {
+                    out.append(c);
+                }
+            }
+            return out.toString();
+        }
     }
 }
