@@ -91,7 +91,7 @@ final class B1Spl {
 
     /** Copies an object's declared and dynamic properties into an owned PHP array (for __debugInfo / __serialize). */
     static B1Array memberProperties(B1RequestContext ctx, B1Object obj) {
-        Object[] table = obj.propertyTable();
+        Object[] table = obj.propertyTable(ctx);
         B1Array out = new B1Array(table.length / 2);
         for (int i = 0; i < table.length; i += 2) {
             String rawKey = (String) table[i];

@@ -87,7 +87,7 @@ public final class B1ClassDecl {
                        List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
                        UnaryOperator<B1Bytes> intern) {
         this(name, flags, parent, interfaces, traits, methods, signatures, props, constants, at, allowDynamicProperties,
-                intern, List.of(), Map.of(), null, List.of());
+                intern, List.of(), Map.of());
     }
     public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
                        LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,

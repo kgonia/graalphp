@@ -126,6 +126,17 @@ final class B1DatePeriod {
         };
     }
 
+    static Object dispatchPeriodIter(B1RequestContext ctx, B1DateState.PeriodIterObj it, int op) {
+        return switch (op) {
+            case 0 -> { iterRewind(ctx, it); yield null; }
+            case 1 -> Boolean.valueOf(it.valid);
+            case 2 -> iterCurrent(ctx, it);
+            case 3 -> Long.valueOf(it.index);
+            case 4 -> { iterNext(ctx, it); yield null; }
+            default -> throw new IllegalStateException("unknown InternalIterator op " + op);
+        };
+    }
+
     private static B1DateState.PeriodObj periodState(B1RequestContext ctx, B1Object self) {
         if (!(B1DateState.of(self) instanceof B1DateState.PeriodObj p)) {
             throw ctx.error("DateObjectError", "Object of type " + ctx.typeName(self) + " is not a DatePeriod");

@@ -159,7 +159,7 @@ class W3ExtensionsTest {
      */
     @org.junit.jupiter.api.Test void serializeDeclinesWhatB1DoesNotModel() {
         String[][] cases = {
-            {"builtin.php", "<?php\nunserialize('O:11:\"ArrayObject\":0:{}');\n", "the built-in class ArrayObject"},
+            {"builtin.php", "<?php\nunserialize('O:7:\"WeakMap\":0:{}');\n", "the built-in class WeakMap"},
             {"enum.php", "<?php\nunserialize('E:29:\"RoundingMode:HalfAwayFromZero\";');\n", "the built-in class RoundingMode"},
             {"exception.php", "<?php\nserialize([new Exception('x')]);\n", "Exception objects"},
             {"quantity.php", "<?php\nini_set('unserialize_max_depth', '1K');\n", "unserialize_max_depth"},

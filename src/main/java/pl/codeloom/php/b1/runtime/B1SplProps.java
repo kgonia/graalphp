@@ -90,13 +90,13 @@ final class B1SplProps {
     }
 
     /** json_encode's property table for ArrayObject/ArrayIterator: storage entries unless STD_PROP_LIST is set. */
-    static Object[] jsonTable(B1InternalObject obj, B1SplArrayState st) {
+    static Object[] jsonTable(B1RequestContext ctx, B1InternalObject obj, B1SplArrayState st) {
         if (!st.initialized() || (st.flags & B1SplArrayState.STD_PROP_LIST) != 0) {
-            return obj.propertyTable();
+            return obj.propertyTable(ctx);
         }
         B1SplArrayState r = st.root();
         if (r.backingObject != null) {
-            return r.backingObject.propertyTable();
+            return r.backingObject.propertyTable(ctx);
         }
         B1Array array = r.storage;
         Object[] table = new Object[array.size() * 2];

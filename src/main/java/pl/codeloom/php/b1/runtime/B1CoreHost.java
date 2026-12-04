@@ -79,7 +79,7 @@ public final class B1CoreHost implements PhpHost {
     }
     @Override public Object[] propertyTable(Object object) {
         if (object instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState spl) {
-            return B1SplProps.jsonTable(in, spl);
+            return B1SplProps.jsonTable(ctx, in, spl);
         }
         if (object instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyTable(ctx, sxe);
