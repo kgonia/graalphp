@@ -59,6 +59,56 @@ public final class B1BuiltinState implements AutoCloseable {
     String lastErrorLevel, lastErrorMessage, lastErrorFile;
     long lastErrorLine;
 
+    // W4 filter
+    B1Array filterGet, filterPost, filterCookie, filterServer, filterEnv;
+    boolean cgiInput;
+
+    B1Array filterInput(B1RequestContext ctx, int type) {
+        return switch (type) {
+            case 0 -> filterPost;
+            case 1 -> filterGet;
+            case 2 -> filterCookie;
+            case 4 -> {
+                if (filterEnv == null && !cgiInput) {
+                    B1Array env = new B1Array(0);
+                    for (java.util.Map.Entry<String, String> entry : System.getenv().entrySet()) {
+                        env.put(ctx, B1Bytes.ofUtf8(entry.getKey()), B1Bytes.ofUtf8(entry.getValue()));
+                    }
+                    filterEnv = env;
+                }
+                yield filterEnv;
+            }
+            case 5 -> {
+                if (filterServer == null && !cgiInput) {
+                    filterServer = ctx.cliServerInput();
+                }
+                yield filterServer;
+            }
+            default -> null;
+        };
+    }
+
+    void clearFilterServer(B1RequestContext ctx) {
+        B1Array prev = filterServer;
+        filterServer = null;
+        if (prev != null) B1Object.release(ctx, prev);
+    }
+
+    void clearFilterInput(B1RequestContext ctx) {
+        B1Array g = filterGet;
+        B1Array p = filterPost;
+        B1Array c = filterCookie;
+        B1Array s = filterServer;
+        B1Array e = filterEnv;
+        filterGet = filterPost = filterCookie = filterServer = filterEnv = null;
+        cgiInput = false;
+        if (g != null) B1Object.release(ctx, g);
+        if (p != null) B1Object.release(ctx, p);
+        if (c != null) B1Object.release(ctx, c);
+        if (s != null) B1Object.release(ctx, s);
+        if (e != null) B1Object.release(ctx, e);
+    }
+
 
     B1BuiltinState(B1RequestContext ctx) {
         host = new B1CoreHost(ctx, core);

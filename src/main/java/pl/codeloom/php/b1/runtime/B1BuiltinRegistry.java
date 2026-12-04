@@ -150,6 +150,9 @@ public final class B1BuiltinRegistry {
         B1ArrayExtraBuiltins.register(builder);
         B1SystemBuiltins.register(builder);
 
+        // W4 filter
+        B1FilterBuiltins.register(builder);
+
         return builder;
     }
 

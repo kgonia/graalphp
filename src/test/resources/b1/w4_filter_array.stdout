@@ -1,0 +1,208 @@
+-- options & array flags
+
+Warning: filter_var(): Unknown filter with ID 0 in /fixtures/w4_filter_array.php on line 16
+bool(false)
+bool(false)
+bool(true)
+NULL
+NULL
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  array(2) {
+    [0]=>
+    int(2)
+    [1]=>
+    NULL
+  }
+}
+bool(false)
+NULL
+bool(false)
+NULL
+array(1) {
+  [0]=>
+  int(1)
+}
+array(1) {
+  [0]=>
+  int(1)
+}
+array(1) {
+  [0]=>
+  NULL
+}
+array(0) {
+}
+array(1) {
+  ["a"]=>
+  array(1) {
+    ["b"]=>
+    array(1) {
+      ["c"]=>
+      int(3)
+    }
+  }
+}
+string(1) "x"
+string(1) "x"
+string(1) "x"
+-- references & cyclic arrays
+array(3) {
+  [0]=>
+  &int(5)
+  [1]=>
+  int(6)
+  ["n"]=>
+  &array(1) {
+    [0]=>
+    int(7)
+  }
+}
+int(5)
+array(1) {
+  [0]=>
+  int(7)
+}
+array(3) {
+  [0]=>
+  &int(5)
+  [1]=>
+  string(1) "6"
+  ["n"]=>
+  &array(1) {
+    [0]=>
+    int(7)
+  }
+}
+int(2)
+int(9)
+int(9)
+
+Warning: filter_var_array(): Unknown filter with ID 1 in /fixtures/w4_filter_array.php on line 52
+array(2) {
+  ["v"]=>
+  int(8)
+  ["w"]=>
+  string(1) "x"
+}
+-- filter_var_array
+array(9) {
+  ["id"]=>
+  int(42)
+  ["email"]=>
+  string(13) "a@example.com"
+  ["bad"]=>
+  int(-1)
+  ["list"]=>
+  array(3) {
+    [0]=>
+    int(1)
+    [1]=>
+    int(2)
+    [2]=>
+    bool(false)
+  }
+  ["url"]=>
+  array(1) {
+    [0]=>
+    string(12) "http://e.com"
+  }
+  ["flag"]=>
+  bool(true)
+  ["missing"]=>
+  NULL
+  ["nested"]=>
+  array(1) {
+    ["a"]=>
+    array(1) {
+      ["b"]=>
+      string(1) "7"
+    }
+  }
+  ["scalar-list"]=>
+  NULL
+}
+array(1) {
+  ["id"]=>
+  int(42)
+}
+array(8) {
+  ["id"]=>
+  int(42)
+  ["email"]=>
+  bool(false)
+  ["bad"]=>
+  bool(false)
+  ["list"]=>
+  array(3) {
+    [0]=>
+    int(1)
+    [1]=>
+    int(2)
+    [2]=>
+    bool(false)
+  }
+  ["url"]=>
+  bool(false)
+  ["flag"]=>
+  bool(false)
+  [5]=>
+  bool(false)
+  ["nested"]=>
+  array(1) {
+    ["a"]=>
+    array(1) {
+      ["b"]=>
+      int(7)
+    }
+  }
+}
+array(0) {
+}
+array(1) {
+  ["list"]=>
+  bool(false)
+}
+array(1) {
+  ["a"]=>
+  int(1)
+}
+array(1) {
+  ["a"]=>
+  string(1) "1"
+}
+
+Warning: filter_var_array(): Unknown filter with ID 12345 in /fixtures/w4_filter_array.php on line 85
+array(1) {
+  ["a"]=>
+  string(1) "1"
+}
+
+Warning: Object of class Plain could not be converted to int in /fixtures/w4_filter_array.php on line 86
+
+Warning: filter_var_array(): Unknown filter with ID 1 in /fixtures/w4_filter_array.php on line 86
+
+Warning: Object of class Plain could not be converted to int in /fixtures/w4_filter_array.php on line 86
+array(1) {
+  ["a"]=>
+  string(1) "1"
+}
+
+Warning: filter_var_array(): Unknown filter with ID 12345 in /fixtures/w4_filter_array.php on line 87
+bool(false)
+TypeError: filter_var_array(): Argument #2 ($options) must contain only string keys
+ValueError: filter_var_array(): Argument #2 ($options) cannot contain empty keys
+TypeError: filter_var_array(): Argument #2 ($options) must contain only string keys
+Filter\FilterFailedException: filter validation failed: filter int not satisfied by 'x'
+ValueError: filter_var_array(): Argument #2 ($options) cannot use both FILTER_NULL_ON_FAILURE and FILTER_THROW_ON_FAILURE
+TypeError: filter_var_array(): Argument #1 ($array) must be of type array, string given
+TypeError: filter_var_array(): Argument #2 ($options) must be of type array|int, string given
+TypeError: filter_var_array(): Argument #3 ($add_empty) must be of type bool, array given
+array(1) {
+  ["a"]=>
+  string(1) "1"
+}
+array(0) {
+}

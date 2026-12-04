@@ -119,6 +119,8 @@ public final class B1Linkage {
                 {"UnhandledMatchError", "Error"}, {"FiberError", "Error"}, {"ClosedGeneratorException", "Exception"},
                 {"JsonException", "Exception"}, {"Random\\RandomError", "Error"},
                 {"Random\\BrokenRandomEngineError", "Random\\RandomError"},
+                {"Filter\\FilterException", "Exception"},
+                {"Filter\\FilterFailedException", "Filter\\FilterException"},
                 {"LogicException", "Exception"}, {"BadFunctionCallException", "LogicException"},
                 {"BadMethodCallException", "BadFunctionCallException"}, {"DomainException", "LogicException"},
                 {"InvalidArgumentException", "LogicException"}, {"LengthException", "LogicException"},
@@ -153,6 +155,11 @@ public final class B1Linkage {
     /** The linkage of a class built without inheritance (the builtins, and the B1 internal classes): its builtin
      * parents and its interfaces with theirs. */
     static B1Linkage plain(String name, Set<String> interfaces, Map<String, B1Callable> methods) {
+        return plain(name, interfaces, methods, null);
+    }
+
+    static B1Linkage plain(String name, Set<String> interfaces, Map<String, B1Callable> methods,
+                           B1RequestContext.ClassDef parent) {
         String lower = AsciiCase.lower(name);
         Set<String> ancestors = new LinkedHashSet<>();
         ancestors.add(lower);
@@ -171,7 +178,7 @@ public final class B1Linkage {
         for (String m : methods.keySet()) methodNames.put(m, m);
         int flags = BUILTIN_NAMES.containsKey(lower) && !BUILTIN_PARENTS.containsKey(lower) ? INTERFACE
                 : lower.equals("sensitiveparametervalue") ? FINAL : 0;
-        return new B1Linkage(null, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), Map.of(),
+        return new B1Linkage(parent, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), Map.of(),
                 magicOf(methods.keySet(), ancestors), throwable, methodNames, Map.of(), List.of(), false);
     }
     private static void addInterface(String lower, Set<String> ancestors, List<String> names) {

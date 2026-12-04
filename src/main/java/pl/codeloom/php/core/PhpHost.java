@@ -332,6 +332,11 @@ public interface PhpHost {
     /** Whether a stored value is a reference ($a[0] = &$x, a property bound by reference). */
     boolean isReference(Object value);
 
+    /** Whether a stored array element is a PHP reference (Z_TYPE_P == IS_REFERENCE, not an internal slot box). */
+    default boolean isPhpReference(Object element) {
+        return isReference(element);
+    }
+
     /**
      * Whether more than one holder counts a value (an array, an object or a reference: php-src's refcount above 1;
      * an immutable array is always shared). A host that doesn't count holders says true.
@@ -547,6 +552,25 @@ public interface PhpHost {
 
     /** A defined constant's value as a string (zend_get_constant, then convert_to_string), or null when undefined. */
     byte[] constantString(String name);
+
+    // W4 filter
+    /** The request's PCRE2 engine (for FILTER_VALIDATE_REGEXP and FILTER_VALIDATE_EMAIL). */
+    PcreCore pcre();
+
+    /**
+     * php_filter_get_storage: the request's input array for an INPUT_* source (0 POST, 1 GET, 2 COOKIE, 4 ENV,
+     * 5 SERVER), borrowed, or null when no variables were registered for it.
+     */
+    Object filterInput(int type);
+
+    /** ZVAL_DUP of an array: a new owned shallow copy whose shared reference elements stay references. */
+    Object copyArray(Object array);
+
+    /**
+     * SEPARATE_ARRAY for php_zval_filter_recursive: separates the array held by rawElement (directly at key in
+     * container, or through a reference element) when shared or frozen, and returns the borrowed writable array.
+     */
+    Object separateElementArray(Object container, Object key, Object rawElement);
 
     // ------------------------------------------------------------------ request state
 

@@ -1,0 +1,90 @@
+-- callback forms
+string(3) "ABC"
+string(3) "ABC"
+array(2) {
+  [0]=>
+  string(1) "A"
+  [1]=>
+  array(1) {
+    [0]=>
+    string(1) "B"
+  }
+}
+array(2) {
+  [0]=>
+  string(3) "abc"
+  [1]=>
+  int(3)
+}
+NULL
+string(4) "'12'"
+string(3) "ABC"
+bool(false)
+string(5) "ab|ab"
+string(5) "ab|ab"
+string(5) "ab|ab"
+string(5) "ab|ab"
+string(12) "mcall:dyn:ab"
+string(15) "mstatic:sdyn:ab"
+string(15) "mstatic:sdyn:ab"
+-- callback invalid & throwing
+TypeError: filter_var(): Option must be a valid callback
+TypeError: filter_var(): Option must be a valid callback
+TypeError: filter_var(): Option must be a valid callback
+TypeError: filter_var(): Option must be a valid callback
+TypeError: filter_var(): Option must be a valid callback
+  previous TypeError: filter_var(): Option must be a valid callback
+  previous TypeError: filter_var(): Option must be a valid callback
+LogicException: stop:a
+array(1) {
+  [0]=>
+  string(1) "a"
+}
+-- D17 callback receiver lifetime
+string(6) "[h1:x]"
++cb:h1,-cb:h1
+string(9) "dropped:z"
++cb:h2,in:dropRef:z,after_null:dropRef:h2,before_unset_valArr,-cb:h2
+-- D17 invokable callback returning destructibles & abandoning on throw
++cb:inv,+ret_p,+ret_q,have_res,-ret_p,-ret_q,-cb:inv
+RuntimeException: abort_after_two
++part_ok1,+part_ok2,-part_ok1,-part_ok2
+-- D17 options by reference mutated mid-array
+array(3) {
+  [0]=>
+  string(9) "first:one"
+  [1]=>
+  string(7) "cb2:two"
+  [2]=>
+  string(9) "cb2:three"
+}
+cb1:one
+-- D17 Stringable & PlainObj conversions and destructor throws
+int(99)
+bool(false)
+NULL
+object(Tracked)#5 (3) {
+  ["tag"]=>
+  string(4) "def1"
+  ["val"]=>
+  string(1) "7"
+  ["throwOnDtor"]=>
+  bool(false)
+}
++t1,str:t1,-t1,+plain:p1,-plain:p1,+plain:p2,-plain:p2,+plain:p3,+def1,-plain:p3,-def1
+RuntimeException: tostr:ts1
++thr:ts1,+thr:ts2,thr:ts1,-thr:ts1,-thr:ts2
+RuntimeException: dtor:fid
++fid,str:fid,-fid
+
+Warning: filter_input(): Unknown filter with ID 99999 in /fixtures/w4_filter_callback_d17.php on line 201
+RuntimeException: dtor:fin
++fin,str:fin,-fin
+-- D17 element replacement destructor throw
+RuntimeException: dtor:el1
+int(123)
+array(1) {
+  [0]=>
+  &int(123)
+}
++el1,str:el1,-el1

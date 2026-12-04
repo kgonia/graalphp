@@ -356,7 +356,13 @@ public final class TruffleCoreHost implements PhpHost {
     @Override
     @TruffleBoundary
     public void warning(String message) {
-        ErrorFunctions.raise(context(), ErrorFunctions.E_WARNING, Str.of(message), SourceLocation.current());
+        PhpContext c = context();
+        if (c.isExceptionPending()) {
+            ErrorFunctions.raiseWithPendingException(c, ErrorFunctions.E_WARNING, Str.of(message),
+                    SourceLocation.current());
+            return;
+        }
+        ErrorFunctions.raise(c, ErrorFunctions.E_WARNING, Str.of(message), SourceLocation.current());
     }
 
     @Override
@@ -545,6 +551,11 @@ public final class TruffleCoreHost implements PhpHost {
     @Override
     public void exceptionPending(boolean pending) {
         context().exceptionPending(pending);
+    }
+
+    @Override
+    public boolean exceptionPending() {
+        return context().isExceptionPending();
     }
 
     /** A PHP exception the collector frees; anything else (an engine failure) still goes on. */
@@ -1023,6 +1034,43 @@ public final class TruffleCoreHost implements PhpHost {
     public byte[] constantString(String name) {
         Object value = context().findConstant(name);
         return value == null ? null : Str.readBytes(Convert.toStr(value));
+    }
+
+    // W4 filter
+    @Override
+    @TruffleBoundary
+    public pl.codeloom.php.core.PcreCore pcre() {
+        PhpContext c = context();
+        return c.builtinState().pcre(c);
+    }
+
+    @Override
+    @TruffleBoundary
+    public Object filterInput(int type) {
+        FilterFunctions.Input input = context().builtinState().filterInput;
+        return switch (type) {
+            case 0 -> input.post;
+            case 1 -> input.get;
+            case 2 -> input.cookie;
+            case 4 -> input.env;
+            case 5 -> input.server();
+            default -> null;
+        };
+    }
+
+    @Override
+    @TruffleBoundary
+    public Object copyArray(Object array) {
+        return ((PhpArray) array).copy();
+    }
+
+    @Override
+    @TruffleBoundary
+    public Object separateElementArray(Object container, Object key, Object rawElement) {
+        if (rawElement instanceof PhpRef ref) {
+            return ref.arrayForWrite();
+        }
+        return ((PhpArray) container).arrayForWrite(ArrayKey.of(key));
     }
 
     @Override

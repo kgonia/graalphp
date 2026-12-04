@@ -1,0 +1,67 @@
+bool(true)
+bool(false)
+int(42)
+string(25) "&#60;b&#62;hi&#60;/b&#62;"
+array(2) {
+  [0]=>
+  int(10)
+  [1]=>
+  int(20)
+}
+array(4) {
+  ["q"]=>
+  int(42)
+  ["msg"]=>
+  string(21) "&lt;b&gt;hi&lt;/b&gt;"
+  ["arr"]=>
+  array(2) {
+    [0]=>
+    int(10)
+    [1]=>
+    int(20)
+  }
+  ["absent"]=>
+  NULL
+}
+bool(true)
+string(27) "&#60;b&#62;post&#60;/b&#62;"
+array(3) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+  [2]=>
+  bool(false)
+}
+array(2) {
+  ["p"]=>
+  string(11) "<b>post</b>"
+  ["ids"]=>
+  array(3) {
+    [0]=>
+    int(1)
+    [1]=>
+    int(2)
+    [2]=>
+    bool(false)
+  }
+}
+bool(true)
+string(10) "cookie+val"
+string(5) "a b+c"
+array(2) {
+  ["c"]=>
+  string(10) "cookie+val"
+  ["enc"]=>
+  string(5) "a b+c"
+}
+bool(true)
+string(11) "orig_header"
+bool(false)
+bool(true)
+string(12) "env_orig_val"
+string(11) "mutated_get"
+string(12) "mutated_post"
+string(14) "mutated_cookie"
+string(14) "mutated_server"
+string(11) "mutated_env"

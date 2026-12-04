@@ -20,7 +20,7 @@ public final class B1Thrown extends RuntimeException {
     static boolean throwable(B1Object obj) { return obj.definition().link().throwable; }
     static boolean throwable(String type) { return switch (type) {
         case "exception", "closedgeneratorexception", "jsonexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror",
-             "random\\randomerror", "random\\brokenrandomengineerror" -> true;
+             "random\\randomerror", "random\\brokenrandomengineerror", "filter\\filterexception", "filter\\filterfailedexception" -> true;
         default -> false;
     }; }
 
@@ -32,6 +32,11 @@ public final class B1Thrown extends RuntimeException {
         if (type.equals("mysqli_sql_exception"))
             return target.equals(type) || target.equals("runtimeexception") || target.equals("exception")
                     || target.equals("throwable");
+        if (type.equals("filter\\filterfailedexception"))
+            return target.equals(type) || target.equals("filter\\filterexception") || target.equals("exception")
+                    || target.equals("throwable");
+        if (type.equals("filter\\filterexception"))
+            return target.equals(type) || target.equals("exception") || target.equals("throwable");
         return type.equals(target) || target.equals("throwable")
                 || target.equals("exception") && (type.equals("closedgeneratorexception") || type.equals("jsonexception"))
                 || target.equals("error") && !type.equals("exception") && !type.equals("closedgeneratorexception")

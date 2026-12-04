@@ -59,6 +59,10 @@ public final class CoreState implements AutoCloseable {
     /** strtok()'s position and setlocale()'s locales (SystemCore): a new request's again after restore(). */
     public final SystemCore.State system = new SystemCore.State();
 
+    // W4 filter
+    /** ext/filter's per-request cached host keys and e-mail regex patterns (FilterCore). */
+    public final FilterCore.State filter = new FilterCore.State();
+
 
     /** The state of a request on a host whose frozen (immutable, unmarked) arrays {@code frozen} tells. */
     public CoreState(Predicate<Object> frozen) {

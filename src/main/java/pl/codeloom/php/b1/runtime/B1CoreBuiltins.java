@@ -70,13 +70,15 @@ final class B1CoreBuiltins extends B1Module {
             // W3-3b misc
             // W3-3b random
             , "random"
+            // W4 filter
+            , "filter"
             );
     /**
      * The reference's other extensions: B1 registers none of their functions, so it stops rather than answer
      * (true would be PHP's answer, and the script would go on to call what B1 doesn't have).
      */
     private static final java.util.Set<String> UNMODELED = java.util.Set.of(
-            "dom", "fileinfo", "filter", "iconv", "lexbor", "libxml",
+            "dom", "fileinfo", "iconv", "lexbor", "libxml",
             "mysqlnd",
             "openssl", "pdo", "pdo_sqlite", "phar", "posix",
             "readline", "reflection", "session", "simplexml", "sodium", "sqlite3", "tokenizer", "uri", "xml",

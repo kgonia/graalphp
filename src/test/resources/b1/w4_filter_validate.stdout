@@ -1,0 +1,723 @@
+-- extension & ini
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+string(10) "unsafe_raw"
+string(0) ""
+bool(false)
+bool(false)
+-- constants
+INPUT_POST=0 defined=1
+INPUT_GET=1 defined=1
+INPUT_COOKIE=2 defined=1
+INPUT_ENV=4 defined=1
+INPUT_SERVER=5 defined=1
+FILTER_FLAG_NONE=0 defined=1
+FILTER_REQUIRE_SCALAR=33554432 defined=1
+FILTER_REQUIRE_ARRAY=16777216 defined=1
+FILTER_FORCE_ARRAY=67108864 defined=1
+FILTER_NULL_ON_FAILURE=134217728 defined=1
+FILTER_THROW_ON_FAILURE=268435456 defined=1
+FILTER_VALIDATE_INT=257 defined=1
+FILTER_VALIDATE_BOOLEAN=258 defined=1
+FILTER_VALIDATE_BOOL=258 defined=1
+FILTER_VALIDATE_FLOAT=259 defined=1
+FILTER_VALIDATE_REGEXP=272 defined=1
+FILTER_VALIDATE_DOMAIN=277 defined=1
+FILTER_VALIDATE_URL=273 defined=1
+FILTER_VALIDATE_EMAIL=274 defined=1
+FILTER_VALIDATE_IP=275 defined=1
+FILTER_VALIDATE_MAC=276 defined=1
+FILTER_DEFAULT=516 defined=1
+FILTER_UNSAFE_RAW=516 defined=1
+FILTER_SANITIZE_ENCODED=514 defined=1
+FILTER_SANITIZE_SPECIAL_CHARS=515 defined=1
+FILTER_SANITIZE_FULL_SPECIAL_CHARS=522 defined=1
+FILTER_SANITIZE_EMAIL=517 defined=1
+FILTER_SANITIZE_URL=518 defined=1
+FILTER_SANITIZE_NUMBER_INT=519 defined=1
+FILTER_SANITIZE_NUMBER_FLOAT=520 defined=1
+FILTER_SANITIZE_ADD_SLASHES=523 defined=1
+FILTER_CALLBACK=1024 defined=1
+FILTER_FLAG_ALLOW_OCTAL=1 defined=1
+FILTER_FLAG_ALLOW_HEX=2 defined=1
+FILTER_FLAG_STRIP_LOW=4 defined=1
+FILTER_FLAG_STRIP_HIGH=8 defined=1
+FILTER_FLAG_STRIP_BACKTICK=512 defined=1
+FILTER_FLAG_ENCODE_LOW=16 defined=1
+FILTER_FLAG_ENCODE_HIGH=32 defined=1
+FILTER_FLAG_ENCODE_AMP=64 defined=1
+FILTER_FLAG_NO_ENCODE_QUOTES=128 defined=1
+FILTER_FLAG_EMPTY_STRING_NULL=256 defined=1
+FILTER_FLAG_ALLOW_FRACTION=4096 defined=1
+FILTER_FLAG_ALLOW_THOUSAND=8192 defined=1
+FILTER_FLAG_ALLOW_SCIENTIFIC=16384 defined=1
+FILTER_FLAG_PATH_REQUIRED=262144 defined=1
+FILTER_FLAG_QUERY_REQUIRED=524288 defined=1
+FILTER_FLAG_IPV4=1048576 defined=1
+FILTER_FLAG_IPV6=2097152 defined=1
+FILTER_FLAG_NO_RES_RANGE=4194304 defined=1
+FILTER_FLAG_NO_PRIV_RANGE=8388608 defined=1
+FILTER_FLAG_GLOBAL_RANGE=536870912 defined=1
+FILTER_FLAG_HOSTNAME=1048576 defined=1
+FILTER_FLAG_EMAIL_UNICODE=1048576 defined=1
+deprecated constants:
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+
+Deprecated: Constant FILTER_SANITIZE_STRING is deprecated since 8.1, use htmlspecialchars() instead in /fixtures/w4_filter_validate.php on line 63
+
+Deprecated: Constant FILTER_SANITIZE_STRIPPED is deprecated since 8.1, use htmlspecialchars() instead in /fixtures/w4_filter_validate.php on line 63
+int(513)
+int(513)
+eh[8192]: Constant FILTER_SANITIZE_STRING is deprecated since 8.1, use htmlspecialchars() instead
+int(513)
+int(513)
+-- filter_list & filter_id
+int(21)
+0:int=>257
+1:boolean=>258
+2:float=>259
+3:validate_regexp=>272
+4:validate_domain=>277
+5:validate_url=>273
+6:validate_email=>274
+7:validate_ip=>275
+8:validate_mac=>276
+9:string=>513
+10:stripped=>513
+11:encoded=>514
+12:special_chars=>515
+13:full_special_chars=>522
+14:unsafe_raw=>516
+15:email=>517
+16:url=>518
+17:number_int=>519
+18:number_float=>520
+19:add_slashes=>523
+20:callback=>1024
+bool(false)
+bool(false)
+int(257)
+bool(false)
+bool(false)
+ArgumentCountError: filter_list() expects exactly 0 arguments, 1 given
+ArgumentCountError: filter_id() expects exactly 1 argument, 0 given
+TypeError: filter_id(): Argument #1 ($name) must be of type string, array given
+-- exceptions hierarchy
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+Filter\FilterFailedException:custom fail:7
+-- validate int
+"123": int(123)
+int(123)
+" 123 ": int(123)
+int(123)
+"\t\n 42\r\u000b": int(42)
+int(42)
+"+0": int(0)
+int(0)
+"-0": int(0)
+int(0)
+"0": int(0)
+int(0)
+"00": bool(false)
+int(0)
+"-1": int(-1)
+int(-1)
+"+7": int(7)
+int(7)
+"007": bool(false)
+int(7)
+"1e3": bool(false)
+bool(false)
+"12abc": bool(false)
+bool(false)
+"": bool(false)
+bool(false)
+"  ": bool(false)
+bool(false)
+"9223372036854775807": int(9223372036854775807)
+int(9223372036854775807)
+"9223372036854775808": bool(false)
+bool(false)
+"-9223372036854775808": int(-9223372036854775808)
+int(-9223372036854775808)
+"-9223372036854775809": bool(false)
+bool(false)
+"123456789012345678901": bool(false)
+bool(false)
+"1.0": bool(false)
+bool(false)
+"0x1A": bool(false)
+int(26)
+"0X1a": bool(false)
+int(26)
+"-0x10": bool(false)
+bool(false)
+"+0x10": bool(false)
+bool(false)
+"0x": bool(false)
+bool(false)
+"0o17": bool(false)
+int(15)
+"0O17": bool(false)
+int(15)
+"017": bool(false)
+int(15)
+"-017": bool(false)
+bool(false)
+"0b11": bool(false)
+bool(false)
+"- 1": bool(false)
+bool(false)
+"\u0663": bool(false)
+bool(false)
+hex bounds: int(9223372036854775807)
+int(-1)
+bool(false)
+bool(false)
+octal bounds: int(9223372036854775807)
+int(-1)
+bool(false)
+bool(false)
+bool(false)
+int range & default: int(5)
+int(1)
+int(10)
+bool(false)
+bool(false)
+int(0)
+bool(false)
+int(-5)
+int(3)
+NULL
+int(3)
+array(1) {
+  [0]=>
+  int(1)
+}
+int scalars: int(12)
+int(0)
+int(1)
+bool(false)
+int(1)
+bool(false)
+bool(false)
+NULL
+-- validate bool
+"1": bool(true)
+bool(true)
+"0": bool(false)
+bool(false)
+"true": bool(true)
+bool(true)
+"TRUE": bool(true)
+bool(true)
+"False": bool(false)
+bool(false)
+"on": bool(true)
+bool(true)
+"On": bool(true)
+bool(true)
+"off": bool(false)
+bool(false)
+"yes": bool(true)
+bool(true)
+"YES": bool(true)
+bool(true)
+"no": bool(false)
+bool(false)
+"No": bool(false)
+bool(false)
+"": bool(false)
+bool(false)
+" ": bool(false)
+bool(false)
+" yes ": bool(true)
+bool(true)
+"\ttrue\n": bool(true)
+bool(true)
+"2": bool(false)
+NULL
+"y": bool(false)
+NULL
+"n": bool(false)
+NULL
+"none": bool(false)
+NULL
+"truee": bool(false)
+NULL
+"-1": bool(false)
+NULL
+"0.0": bool(false)
+NULL
+" off  ": bool(false)
+bool(false)
+bool scalars: bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(false)
+NULL
+string(8) "fallback"
+-- validate float
+"1.5": float(1.5)
+float(1.5)
+" 1.5 ": float(1.5)
+float(1.5)
+"1": float(1)
+float(1)
+"-1.5e3": float(-1500)
+float(-1500)
+"+.5": float(0.5)
+float(0.5)
+"5.": float(5)
+float(5)
+".": bool(false)
+bool(false)
+"1e": bool(false)
+bool(false)
+"1e+": bool(false)
+bool(false)
+"e5": bool(false)
+bool(false)
+"1.5.5": bool(false)
+bool(false)
+"1,000": bool(false)
+float(1000)
+"1,000.25": bool(false)
+float(1000.25)
+"1.000,25": bool(false)
+bool(false)
+"1,00": bool(false)
+bool(false)
+"12,345,678.9": bool(false)
+float(12345678.9)
+"1'000": bool(false)
+float(1000)
+"1e400": bool(false)
+bool(false)
+"-1e400": bool(false)
+bool(false)
+"1e-400": bool(false)
+bool(false)
+"0.0": float(0)
+float(0)
+"-0": float(0)
+float(0)
+"0e5": bool(false)
+bool(false)
+"99999999999999999999": float(1.0E+20)
+float(1.0E+20)
+"1.5abc": bool(false)
+bool(false)
+"": bool(false)
+bool(false)
+"1 000": bool(false)
+bool(false)
+"0x1A": bool(false)
+bool(false)
+"\u0661": bool(false)
+bool(false)
+float options: float(1.5)
+float(1000.5)
+float(1000.5)
+float(1000000)
+bool(false)
+float(2)
+float(1.25)
+float(7)
+bool(false)
+ValueError: filter_var(): "decimal" option must be one character long
+ValueError: filter_var(): "decimal" option must be one character long
+ValueError: filter_var(): "thousand" option must not be empty
+-- validate regexp
+regexp: string(3) "abc"
+bool(false)
+string(3) "ÄB"
+bool(false)
+string(3) "def"
+
+Warning: filter_var(): No ending delimiter '/' found in /fixtures/w4_filter_validate.php on line 183
+bad pattern: bool(false)
+int(1)
+
+Warning: filter_var(): Unknown modifier 'Q' in /fixtures/w4_filter_validate.php on line 184
+bad modifier: bool(false)
+
+Warning: filter_var(): Compilation failed: missing closing parenthesis at offset 4 in /fixtures/w4_filter_validate.php on line 185
+bad group: bool(false)
+ValueError: filter_var(): "regexp" option is missing
+ValueError: filter_var(): "regexp" option is missing
+
+Warning: filter_var(): Empty regular expression in /fixtures/w4_filter_validate.php on line 188
+bool(false)
+-- validate domain
+"example.com": string(11) "example.com"
+string(11) "example.com"
+"example.com.": string(12) "example.com."
+string(12) "example.com."
+"a": string(1) "a"
+string(1) "a"
+"": string(0) ""
+bool(false)
+".": bool(false)
+bool(false)
+"a..b": bool(false)
+bool(false)
+"-a.com": string(6) "-a.com"
+bool(false)
+"a-.com": string(6) "a-.com"
+bool(false)
+"a-": string(2) "a-"
+bool(false)
+"a-.": string(3) "a-."
+string(3) "a-."
+"a_b.com": string(7) "a_b.com"
+bool(false)
+"xn--bcher-kva.ch": string(16) "xn--bcher-kva.ch"
+string(16) "xn--bcher-kva.ch"
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com": string(67) "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"
+string(67) "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com": bool(false)
+bool(false)
+"a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a": string(253) "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a"
+string(253) "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a"
+"a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.": string(254) "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a."
+string(254) "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a."
+"a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a": bool(false)
+bool(false)
+"1.2.3.4": string(7) "1.2.3.4"
+string(7) "1.2.3.4"
+"ex ample.com": string(12) "ex ample.com"
+bool(false)
+"a.b-.c": string(6) "a.b-.c"
+bool(false)
+"a.-b.c": string(6) "a.-b.c"
+bool(false)
+"b\u00fccher.ch": string(10) "bücher.ch"
+bool(false)
+-- validate url
+"http:\/\/example.com": string(18) "http://example.com"
+bool(false)
+bool(false)
+"https:\/\/example.com\/path?q=1#frag": string(33) "https://example.com/path?q=1#frag"
+string(33) "https://example.com/path?q=1#frag"
+string(33) "https://example.com/path?q=1#frag"
+"http:\/\/example.com.": string(19) "http://example.com."
+bool(false)
+bool(false)
+"http:\/\/ex_ample.com": bool(false)
+bool(false)
+bool(false)
+"http:\/\/-example.com": bool(false)
+bool(false)
+bool(false)
+"http:\/\/example": string(14) "http://example"
+bool(false)
+bool(false)
+"http:\/\/localhost:8080\/": string(22) "http://localhost:8080/"
+string(22) "http://localhost:8080/"
+bool(false)
+"http:\/\/127.0.0.1\/": string(17) "http://127.0.0.1/"
+string(17) "http://127.0.0.1/"
+bool(false)
+"http:\/\/[::1]\/": string(13) "http://[::1]/"
+string(13) "http://[::1]/"
+bool(false)
+"http:\/\/[2001:db8::1]:80\/x": string(25) "http://[2001:db8::1]:80/x"
+string(25) "http://[2001:db8::1]:80/x"
+bool(false)
+"http:\/\/[::1": bool(false)
+bool(false)
+bool(false)
+"http:\/\/[zz::1]\/": bool(false)
+bool(false)
+bool(false)
+"http:\/\/user:pass@example.com\/": string(29) "http://user:pass@example.com/"
+string(29) "http://user:pass@example.com/"
+bool(false)
+"http:\/\/us%20er@example.com\/": string(27) "http://us%20er@example.com/"
+string(27) "http://us%20er@example.com/"
+bool(false)
+"http:\/\/us%2Ger@example.com\/": bool(false)
+bool(false)
+bool(false)
+"http:\/\/us%G2er@example.com\/": bool(false)
+bool(false)
+bool(false)
+"http:\/\/us{er@example.com\/": bool(false)
+bool(false)
+bool(false)
+"http:\/\/user:p@ss@example.com\/": bool(false)
+bool(false)
+bool(false)
+"ftp:\/\/ftp.example.com\/file": string(26) "ftp://ftp.example.com/file"
+string(26) "ftp://ftp.example.com/file"
+bool(false)
+"mailto:someone@example.com": string(26) "mailto:someone@example.com"
+string(26) "mailto:someone@example.com"
+bool(false)
+"news:comp.lang.php": string(18) "news:comp.lang.php"
+string(18) "news:comp.lang.php"
+bool(false)
+"file:\/\/\/etc\/passwd": string(18) "file:///etc/passwd"
+string(18) "file:///etc/passwd"
+bool(false)
+"foo:bar": bool(false)
+bool(false)
+bool(false)
+"\/\/example.com\/path": bool(false)
+bool(false)
+bool(false)
+"example.com": bool(false)
+bool(false)
+bool(false)
+"\/path\/only": bool(false)
+bool(false)
+bool(false)
+"http:\/\/": bool(false)
+bool(false)
+bool(false)
+"http:\/\/\/path": bool(false)
+bool(false)
+bool(false)
+"http:\/\/exa mple.com": bool(false)
+bool(false)
+bool(false)
+"http:\/\/example.com\/\u00e4": bool(false)
+bool(false)
+bool(false)
+"http:\/\/example.com\/\u0001": bool(false)
+bool(false)
+bool(false)
+"javascript:alert(1)": bool(false)
+bool(false)
+bool(false)
+"http:\/\/example.com:65536\/": bool(false)
+bool(false)
+bool(false)
+"http:\/\/example.com:abc\/": bool(false)
+bool(false)
+bool(false)
+"http:\/\/a.b": string(10) "http://a.b"
+bool(false)
+bool(false)
+"HTTP:\/\/EXAMPLE.COM": string(18) "HTTP://EXAMPLE.COM"
+bool(false)
+bool(false)
+"http:\/\/1.2.3": string(12) "http://1.2.3"
+bool(false)
+bool(false)
+"https:\/\/xn--bcher-kva.ch\/": string(25) "https://xn--bcher-kva.ch/"
+string(25) "https://xn--bcher-kva.ch/"
+bool(false)
+"http:\/\/example.com\/?a[]=1": string(25) "http://example.com/?a[]=1"
+string(25) "http://example.com/?a[]=1"
+string(25) "http://example.com/?a[]=1"
+"http:\/\/example.com\/#a#b": string(23) "http://example.com/#a#b"
+string(23) "http://example.com/#a#b"
+bool(false)
+"telnet:\/\/192.0.2.16:80\/": string(23) "telnet://192.0.2.16:80/"
+string(23) "telnet://192.0.2.16:80/"
+bool(false)
+"ldap:\/\/[2001:db8::7]\/c=GB?objectClass?one": string(41) "ldap://[2001:db8::7]/c=GB?objectClass?one"
+string(41) "ldap://[2001:db8::7]/c=GB?objectClass?one"
+string(41) "ldap://[2001:db8::7]/c=GB?objectClass?one"
+"urn:oasis:names:specification:docbook:dtd:xml:4.1.2": bool(false)
+bool(false)
+bool(false)
+"http:\/\/www.example.com\/a b": bool(false)
+bool(false)
+bool(false)
+"irc:\/\/irc.example.com": string(21) "irc://irc.example.com"
+bool(false)
+bool(false)
+"http:\/\/x:y": bool(false)
+bool(false)
+bool(false)
+"http:\/\/a.com:80:90": bool(false)
+bool(false)
+bool(false)
+uri_parser_class: string(18) "http://example.com"
+string(18) "http://example.com"
+ValueError: filter_var(): "uri_parser_class" option has invalid value
+-- validate email
+"user@example.com": string(16) "user@example.com"
+string(16) "user@example.com"
+"first.last@sub.example.co.uk": string(28) "first.last@sub.example.co.uk"
+string(28) "first.last@sub.example.co.uk"
+"user+tag@example.com": string(20) "user+tag@example.com"
+string(20) "user+tag@example.com"
+"user@localhost": bool(false)
+bool(false)
+"user@example": bool(false)
+bool(false)
+"@example.com": bool(false)
+bool(false)
+"user@": bool(false)
+bool(false)
+"user": bool(false)
+bool(false)
+"us er@example.com": bool(false)
+bool(false)
+"\"us er\"@example.com": bool(false)
+bool(false)
+"user@[127.0.0.1]": string(16) "user@[127.0.0.1]"
+string(16) "user@[127.0.0.1]"
+"user@[IPv6:2001:db8::1]": string(23) "user@[IPv6:2001:db8::1]"
+string(23) "user@[IPv6:2001:db8::1]"
+"user@[300.0.0.1]": bool(false)
+bool(false)
+"a..b@example.com": bool(false)
+bool(false)
+".a@example.com": bool(false)
+bool(false)
+"a.@example.com": bool(false)
+bool(false)
+"user@-example.com": bool(false)
+bool(false)
+"user@example-.com": bool(false)
+bool(false)
+"user@ex_ample.com": bool(false)
+bool(false)
+"\u00fcser@example.com": bool(false)
+string(17) "üser@example.com"
+"user@ex\u00e4mple.com": bool(false)
+bool(false)
+"user@xn--exmple-cua.com": string(23) "user@xn--exmple-cua.com"
+string(23) "user@xn--exmple-cua.com"
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com": string(76) "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+string(76) "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com": bool(false)
+bool(false)
+"a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.com": string(69) "a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.com"
+string(69) "a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.com"
+"a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.com": bool(false)
+bool(false)
+"a@b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.com": bool(false)
+bool(false)
+"!#$%&'*+-\/=?^_`{|}~@example.com": string(31) "!#$%&'*+-/=?^_`{|}~@example.com"
+string(31) "!#$%&'*+-/=?^_`{|}~@example.com"
+"user@EXAMPLE.COM": string(16) "user@EXAMPLE.COM"
+string(16) "user@EXAMPLE.COM"
+"USER@example.com": string(16) "USER@example.com"
+string(16) "USER@example.com"
+"user@123.com": string(12) "user@123.com"
+string(12) "user@123.com"
+"user@example.123": bool(false)
+bool(false)
+"user@example.c0m": string(16) "user@example.c0m"
+string(16) "user@example.c0m"
+"\"\\\"\"@example.com": string(16) ""\""@example.com"
+string(16) ""\""@example.com"
+"user@example.com\n": bool(false)
+bool(false)
+"user@example.com ": bool(false)
+bool(false)
+-- validate ip
+"127.0.0.1": ok ok - ok - - -
+"192.168.0.1": ok ok - - ok - -
+"10.1.2.3": ok ok - - ok - -
+"172.16.0.1": ok ok - - ok - -
+"172.32.0.1": ok ok - ok ok ok ok
+"8.8.8.8": ok ok - ok ok ok ok
+"0.0.0.0": ok ok - ok - - -
+"0.1.2.3": ok ok - ok - - -
+"100.64.0.1": ok ok - ok ok - ok
+"169.254.1.1": ok ok - ok - - -
+"192.0.0.1": ok ok - ok ok - ok
+"192.0.2.1": ok ok - ok ok - ok
+"192.88.99.1": ok ok - ok ok ok ok
+"198.18.0.1": ok ok - ok ok - ok
+"198.51.100.1": ok ok - ok ok - ok
+"203.0.113.1": ok ok - ok ok - ok
+"224.0.0.1": ok ok - ok ok ok ok
+"240.0.0.1": ok ok - ok - - -
+"255.255.255.255": ok ok - ok - - -
+"256.1.1.1": - - - - - - -
+"1.2.3": - - - - - - -
+"1.2.3.4.5": - - - - - - -
+"01.2.3.4": - - - - - - -
+"1.2.3.04": - - - - - - -
+"1.2.3.0": ok ok - ok ok ok ok
+" 1.2.3.4": - - - - - - -
+"1.2.3.4 ": - - - - - - -
+"1.2..3": - - - - - - -
+"::1": ok - ok ok - - -
+"::": ok - ok ok - - -
+"::ffff:127.0.0.1": ok - ok ok - - -
+"::ffff:8.8.8.8": ok - ok ok - - -
+"2001:db8::1": ok - ok ok ok - ok
+"2001:4860:4860::8888": ok - ok ok ok ok ok
+"fe80::1": ok - ok ok - - -
+"fc00::1": ok - ok - ok - -
+"fd12:3456::1": ok - ok - ok - -
+"64:ff9b::1.2.3.4": ok - ok ok - - -
+"64:ff9b::8.8.8.8": ok - ok ok - - -
+"2002::1": ok - ok ok ok - ok
+"100::1": ok - ok ok ok - ok
+"2001::1": ok - ok ok ok - ok
+"2001:0:1::1": ok - ok ok ok - ok
+"1:2:3:4:5:6:7:8": ok - ok ok ok ok ok
+"1:2:3:4:5:6:7:8:9": - - - - - - -
+"1::2::3": - - - - - - -
+":1:2:3:4:5:6:7": - - - - - - -
+"1:2:3:4:5:6:7:": - - - - - - -
+"1:2:3:4:5:6::": ok - ok ok ok ok ok
+"::2:3:4:5:6:7:8": ok - ok ok ok ok ok
+"1:2:3:4:5:6:7::": ok - ok ok ok ok ok
+"12345::1": - - - - - - -
+"g::1": - - - - - - -
+"1:2:3:4:5:6:1.2.3.4": ok - ok ok - - -
+"1:2:3:4:5:1.2.3.4": - - - - - - -
+"::1.2.3.4": ok - ok ok - - -
+"1.2.3.4::": - - - - - - -
+"::1.2.3": - - - - - - -
+"a:b:c:d:e:f:0:1": ok - ok ok ok ok ok
+"A:B:C:D:E:F:0:1": ok - ok ok ok ok ok
+"localhost": - - - - - - -
+"": - - - - - - -
+":": - - - - - - -
+"1.2.3.4:80": - - - - - - -
+-- validate mac
+"01-23-45-67-89-ab": string(17) "01-23-45-67-89-ab"
+"01:23:45:67:89:AB": string(17) "01:23:45:67:89:AB"
+"0123.4567.89ab": string(14) "0123.4567.89ab"
+"01-23-45-67-89": bool(false)
+"01-23-45:67-89-ab": bool(false)
+"0g-23-45-67-89-ab": bool(false)
+"01-23-45-67-89-ab-cd": bool(false)
+"0123.4567.89aG": bool(false)
+"01234567890a": bool(false)
+"": bool(false)
+"01_23_45_67_89_ab": bool(false)
+"0123-4567-89ab": bool(false)
+mac separator: string(17) "01-23-45-67-89-ab"
+bool(false)
+string(14) "0123.4567.89ab"
+ValueError: filter_var(): "separator" option must be one character long
+-- throw on failure
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a2066696c74657220696e74206e6f7420736174697366696564206279202761626327
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a2066696c74657220626f6f6c65616e206e6f742073617469736669656420627920276127
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a2066696c7465722076616c69646174655f6970206e6f74207361746973666965642062792027312e322e3327
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a2066696c7465722076616c69646174655f656d61696c206e6f742073617469736669656420627920276e6f706527
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a2066696c7465722076616c69646174655f75726c206e6f742073617469736669656420627920277827
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a206e6f742061207363616c61722076616c75652028676f7420616e20617272617929
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a206f626a656374206f66207479706520737464436c61737320686173206e6f205f5f746f537472696e672829206d6574686f64
+Filter\FilterFailedException (Filter\FilterException): 66696c7465722076616c69646174696f6e206661696c65643a2066696c74657220666c6f6174206e6f74207361746973666965642062792027ff27
+thrown default ok: int(12)
+Filter\FilterFailedException: filter validation failed: filter int not satisfied by 'x'
+ValueError: filter_var(): Argument #3 ($options) cannot use both FILTER_NULL_ON_FAILURE and FILTER_THROW_ON_FAILURE
+Filter\FilterFailedException: filter validation failed: not an array (got string)
