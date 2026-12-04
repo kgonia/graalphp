@@ -114,6 +114,16 @@ final class B1ClassRuntime {
         frame.calledThis = self;
         nextCalled = null;
     }
+    /** Consumes the called class prepared for a builtin static method (usesCalled = true), or fallbackLower. */
+    B1RequestContext.ClassDef takeStaticCalled(B1Object self, String fallbackLower) {
+        B1RequestContext.ClassDef c = nextCalled;
+        nextCalled = null;
+        if (self != null) return self.definition();
+        if (c != null) return c;
+        B1RequestContext.ClassDef active = calledOrNull();
+        if (active != null && active.isA(fallbackLower)) return active;
+        return ctx.classDefinition(fallbackLower);
+    }
 
     // ------------------------------------------------------------------ constants and constant expressions
 
@@ -294,6 +304,10 @@ final class B1ClassRuntime {
     }
     Object value(B1Linkage.ConstDef c) {
         if (c.isEnumCase()) return enumCase(ctx.classDefinition(c.owner()), c.name(), true);
+        if ("datetimeinterface".equals(c.owner()) && "RFC7231".equals(c.name())) {
+            ctx.diagnostic("Deprecated",
+                    "Constant DateTimeInterface::RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT");
+        }
         if (c.evaluated()) return c.value();
         Object value = constants.get(c);
         if (value != null || constants.containsKey(c)) return value;

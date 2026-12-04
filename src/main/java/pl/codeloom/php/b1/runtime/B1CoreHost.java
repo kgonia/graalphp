@@ -81,7 +81,7 @@ public final class B1CoreHost implements PhpHost {
         if (object instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyTable(ctx, sxe);
         }
-        return object instanceof B1Object obj ? obj.propertyTable() : new Object[0];
+        return object instanceof B1Object obj ? obj.propertyTable(ctx) : new Object[0];
     }
     @Override public boolean isEnum(Object object) { return object instanceof B1Object obj && obj.definition().isEnum(); }
     @Override public Object enumValue(Object object) {
@@ -224,10 +224,12 @@ public final class B1CoreHost implements PhpHost {
             return pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE | pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;
         if (def.isEnum()) return pl.codeloom.php.core.SerializeCore.CLASS_ENUM;
         boolean incomplete = lower.equals("__php_incomplete_class");
-        if (def.declaration() == null && !incomplete && !lower.equals("stdclass"))
+        boolean dateBuiltin = B1DateClasses.isSerializableDateBuiltin(lower);
+        if (def.declaration() == null && !incomplete && !lower.equals("stdclass") && !dateBuiltin)
             throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");
         int flags = incomplete ? pl.codeloom.php.core.SerializeCore.CLASS_INCOMPLETE : 0;
-        if (def.declaration() == null || def.allowDynamicProperties()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
+        if ((def.declaration() == null && !dateBuiltin) || def.allowDynamicProperties())
+            flags |= pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
         if (def.isReadonly()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_FORBIDS_DYNAMIC;
         if (def.methods().containsKey("__serialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE;
         if (def.methods().containsKey("__unserialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;
@@ -292,7 +294,7 @@ public final class B1CoreHost implements PhpHost {
         return ctx.classRuntime.enumCase(def, name, true);
     }
     @Override public Object[] serialProperties(Object object) {
-        return object instanceof B1Object obj ? obj.propertyTable() : new Object[0];
+        return object instanceof B1Object obj ? obj.propertyTable(ctx) : new Object[0];
     }
     @Override public int propertySlot(Object object, String key) { return ((B1Object) object).serialSlot(key); }
     @Override public Object slotValue(Object container, Object key) {
@@ -429,7 +431,7 @@ public final class B1CoreHost implements PhpHost {
     /** B1 has no inheritance: a protected or private property is accessible from its own class's scope only. */
     @Override public Object[] accessibleProperties(Object object) {
         if (!(object instanceof B1Object obj)) return new Object[0];
-        Object[] table = obj.propertyTable();
+        Object[] table = obj.propertyTable(ctx);
         boolean inScope = obj.type.equals(ctx.scope());
         int n = 0;
         for (int i = 0; i < table.length; i += 2) {

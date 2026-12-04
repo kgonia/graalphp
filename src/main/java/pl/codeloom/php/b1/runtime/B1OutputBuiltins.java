@@ -411,7 +411,7 @@ final class B1OutputBuiltins extends B1Module {
                 table[2 * i] = key instanceof Long ? key : new String(B1Bytes.bytes(key), StandardCharsets.ISO_8859_1);
                 table[2 * i + 1] = props.rawAt(i);
             }
-        } else table = obj.propertyTable();
+        } else table = obj.propertyTable(ctx);
         active.put(obj, Boolean.TRUE);
         try {
             spaces(out, indent);
@@ -515,7 +515,7 @@ final class B1OutputBuiltins extends B1Module {
             boolean standard = name.equalsIgnoreCase("stdClass");
             if (standard) ascii(out, "(object) array(\n");
             else { out.write('\\'); out.writeBytes(name.getBytes(StandardCharsets.UTF_8)); ascii(out, "::__set_state(array(\n"); }
-            Object[] table = obj.propertyTable();
+            Object[] table = obj.propertyTable(ctx);
             for (int i = 0; i < table.length; i += 2) {
                 String key = (String) table[i];
                 // zend_unmangle_property_name: "\0*\0name" and "\0Class\0name" print as name

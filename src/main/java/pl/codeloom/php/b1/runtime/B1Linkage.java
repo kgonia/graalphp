@@ -113,7 +113,10 @@ public final class B1Linkage {
         this.internalXml = isInternalXml(ancestors);
         this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT | ENUM)) == 0 && (magic & MAGIC_DESTRUCT) == 0
                 && !throwable && !internalXml && !this.lower.equals("fiber") && !this.lower.equals("generator")
-                && !this.lower.equals("sensitiveparametervalue");
+                && !this.lower.equals("sensitiveparametervalue")
+                && !this.ancestors.contains("datetimeinterface") && !this.ancestors.contains("datetimezone")
+                && !this.ancestors.contains("dateinterval") && !this.ancestors.contains("dateperiod")
+                && !this.lower.equals("internaliterator");
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
         this.abstracts = Collections.unmodifiableMap(new LinkedHashMap<>(abstracts));
         this.diagnostics = List.copyOf(diagnostics);
@@ -147,7 +150,13 @@ public final class B1Linkage {
                 {"OutOfBoundsException", "RuntimeException"}, {"OverflowException", "RuntimeException"},
                 {"RangeException", "RuntimeException"}, {"UnderflowException", "RuntimeException"},
                 {"UnexpectedValueException", "RuntimeException"}, {"mysqli_sql_exception", "RuntimeException"},
-                {"DOMException", "Exception"}};
+                {"DOMException", "Exception"},
+                {"DateError", "Error"}, {"DateObjectError", "DateError"}, {"DateRangeError", "DateError"},
+                {"DateException", "Exception"}, {"DateInvalidTimeZoneException", "DateException"},
+                {"DateInvalidOperationException", "DateException"},
+                {"DateMalformedStringException", "DateException"},
+                {"DateMalformedIntervalStringException", "DateException"},
+                {"DateMalformedPeriodStringException", "DateException"}};
         Map<String, String> map = new HashMap<>();
         Map<String, String> names = new HashMap<>();
         for (String[] entry : parents) {
@@ -155,7 +164,8 @@ public final class B1Linkage {
             names.put(AsciiCase.lower(entry[0]), entry[0]);
         }
         for (String iface : List.of("Traversable", "Iterator", "IteratorAggregate", "ArrayAccess", "Countable",
-                "Stringable", "Throwable", "JsonSerializable", "UnitEnum", "BackedEnum", "Serializable"))
+                "Stringable", "Throwable", "JsonSerializable", "UnitEnum", "BackedEnum", "Serializable",
+                "DateTimeInterface"))
             names.put(AsciiCase.lower(iface), iface);
         BUILTIN_PARENTS = Collections.unmodifiableMap(map);
         BUILTIN_NAMES = Collections.unmodifiableMap(names);
@@ -175,11 +185,21 @@ public final class B1Linkage {
     /** The linkage of a class built without inheritance (the builtins, and the B1 internal classes): its builtin
      * parents and its interfaces with theirs. */
     static B1Linkage plain(String name, Set<String> interfaces, Map<String, B1Callable> methods) {
-        return plain(name, interfaces, methods, null);
+        return plain(name, interfaces, methods, null, Map.of());
     }
 
     static B1Linkage plain(String name, Set<String> interfaces, Map<String, B1Callable> methods,
                            B1RequestContext.ClassDef parent) {
+        return plain(name, interfaces, methods, parent, Map.of());
+    }
+
+    static B1Linkage plain(String name, Set<String> interfaces, Map<String, B1Callable> methods,
+                           Map<String, ConstDef> constants) {
+        return plain(name, interfaces, methods, null, constants);
+    }
+
+    static B1Linkage plain(String name, Set<String> interfaces, Map<String, B1Callable> methods,
+                           B1RequestContext.ClassDef parent, Map<String, ConstDef> constants) {
         String lower = AsciiCase.lower(name);
         Set<String> ancestors = new LinkedHashSet<>();
         ancestors.add(lower);
@@ -197,8 +217,9 @@ public final class B1Linkage {
         Map<String, String> methodNames = new LinkedHashMap<>();
         for (String m : methods.keySet()) methodNames.put(m, m);
         int flags = BUILTIN_NAMES.containsKey(lower) && !BUILTIN_PARENTS.containsKey(lower) ? INTERFACE
-                : lower.equals("sensitiveparametervalue") || lower.equals("hashcontext") ? FINAL : 0;
-        return new B1Linkage(parent, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), Map.of(),
+                : lower.equals("sensitiveparametervalue") || lower.equals("hashcontext")
+                || lower.equals("internaliterator") ? FINAL : 0;
+        return new B1Linkage(parent, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), constants,
                 magicOf(methods.keySet(), ancestors), throwable, methodNames, Map.of(), List.of(), false);
     }
     private static void addInterface(String lower, Set<String> ancestors, List<String> names) {
@@ -229,6 +250,9 @@ public final class B1Linkage {
 
     /** A builtin interface: its methods' signatures (name, parameter names, tentative return type). */
     static B1RequestContext.ClassDef builtinInterface(String name, String[][] methods) {
+        return builtinInterface(name, methods, Map.of());
+    }
+    static B1RequestContext.ClassDef builtinInterface(String name, String[][] methods, Map<String, ConstDef> constants) {
         String lower = AsciiCase.lower(name);
         Set<String> ancestors = new LinkedHashSet<>();
         List<String> names = new ArrayList<>();
@@ -242,7 +266,7 @@ public final class B1Linkage {
             abstracts.put(AsciiCase.lower(m[0]), new Abstract(name, m[0], 1, params, m[1]));
             methodNames.put(AsciiCase.lower(m[0]), m[0]);
         }
-        B1Linkage link = new B1Linkage(null, null, INTERFACE, lower, ancestors, names, List.of(), Map.of(), 0,
+        B1Linkage link = new B1Linkage(null, null, INTERFACE, lower, ancestors, names, List.of(), constants, 0,
                 false, methodNames, abstracts, List.of(), false);
         return new B1RequestContext.ClassDef(name, List.of(), Map.of(), Map.of(), Map.of(), null, Set.copyOf(names.stream()
                 .map(AsciiCase::lower).toList()), false, null, link);
@@ -343,6 +367,23 @@ public final class B1Linkage {
                 parentLowers, false, null, link);
     }
 
+    static Map<String, ConstDef> dateTimeInterfaceConstants() {
+        String[][] entries = {
+                {"ATOM", "Y-m-d\\TH:i:sP"}, {"COOKIE", "l, d-M-Y H:i:s T"},
+                {"ISO8601", "Y-m-d\\TH:i:sO"}, {"ISO8601_EXPANDED", "X-m-d\\TH:i:sP"},
+                {"RFC822", "D, d M y H:i:s O"}, {"RFC850", "l, d-M-y H:i:s T"},
+                {"RFC1036", "D, d M y H:i:s O"}, {"RFC1123", "D, d M Y H:i:s O"},
+                {"RFC7231", "D, d M Y H:i:s \\G\\M\\T"}, {"RFC2822", "D, d M Y H:i:s O"},
+                {"RFC3339", "Y-m-d\\TH:i:sP"}, {"RFC3339_EXTENDED", "Y-m-d\\TH:i:s.vP"},
+                {"RSS", "D, d M Y H:i:s O"}, {"W3C", "Y-m-d\\TH:i:sP"}};
+        Map<String, ConstDef> out = new LinkedHashMap<>();
+        for (String[] e : entries) {
+            out.put(e[0], new ConstDef(e[0], "datetimeinterface", "DateTimeInterface", 1, false,
+                    B1Bytes.ofUtf8(e[1]), null));
+        }
+        return Collections.unmodifiableMap(out);
+    }
+
     /** The builtin interfaces B1 declares: name, then per method its name, tentative return type and parameters. */
     static List<B1RequestContext.ClassDef> builtinInterfaces() {
         return List.of(
@@ -361,7 +402,12 @@ public final class B1Linkage {
                 builtinInterface("Serializable", new String[][]{{"serialize", null}, {"unserialize", null, "data"}}),
                 builtinEnumInterface("UnitEnum", new String[][]{{"cases", "array"}}),
                 builtinEnumInterface("BackedEnum", new String[][]{{"from", "static", "value", "int|string"},
-                        {"tryFrom", "?static", "value", "int|string"}}));
+                        {"tryFrom", "?static", "value", "int|string"}}),
+                builtinInterface("DateTimeInterface", new String[][]{{"format", "string", "format"},
+                        {"getTimezone", "DateTimeZone|false"}, {"getOffset", "int"}, {"getTimestamp", "int"},
+                        {"getMicrosecond", "int"}, {"diff", "DateInterval", "targetObject", "absolute"},
+                        {"__wakeup", "void"}, {"__serialize", "array"}, {"__unserialize", "void", "data"}},
+                        dateTimeInterfaceConstants()));
     }
 
     /** Builtin enum interfaces (UnitEnum / BackedEnum) with public static methods and typed params. */

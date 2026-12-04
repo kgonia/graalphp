@@ -215,6 +215,8 @@ public final class B1ClassDecl {
                     throw fatal("Class " + name + " cannot implement interface Throwable, extend Exception or Error instead", at);
                 if (!isEnum() && !isInterface() && (iface.lower().equals("unitenum") || iface.lower().equals("backedenum")))
                     throw fatal("Non-enum class " + displayName() + " cannot implement interface " + iface.name(), at);
+                if (iface.isA("datetimeinterface") && !isInterface() && (parentDef == null || !parentDef.isA("datetimeinterface")))
+                    throw fatal("DateTimeInterface can't be implemented by user classes", at);
             }
             for (B1RequestContext.ClassDef trait : traitDefs)
                 if (!trait.isTrait()) throw fatal(name + " cannot use " + trait.name() + " - it is not a trait", at);

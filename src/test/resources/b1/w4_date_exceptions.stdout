@@ -1,0 +1,36 @@
+=== DateException & DateError Hierarchy ===
+DateError instanceof Error=true
+DateObjectError instanceof DateError=true
+DateRangeError instanceof DateError=true
+DateException instanceof Exception=true
+DateInvalidTimeZoneException instanceof DateException=true
+DateInvalidOperationException instanceof DateException=true
+DateMalformedStringException instanceof DateException=true
+DateMalformedIntervalStringException instanceof DateException=true
+DateMalformedPeriodStringException instanceof DateException=true
+DateObjectError: Object of type UninitDT (inheriting DateTime) has not been correctly initialized by calling parent::__construct() in its constructor
+DateObjectError: Trying to compare an incomplete DateTime or DateTimeImmutable object
+DateObjectError: Object of type UninitTZ (inheriting DateTimeZone) has not been correctly initialized by calling parent::__construct() in its constructor
+DateObjectError: Trying to compare uninitialized DateTimeZone objects
+DateObjectError: Object of type UninitDI (inheriting DateInterval) has not been correctly initialized by calling parent::__construct() in its constructor
+DateObjectError: Object of type UninitDP (inheriting DatePeriod) has not been correctly initialized by calling parent::__construct() in its constructor
+DateRangeError: DateTimeImmutable::createFromTimestamp(): Argument #1 ($timestamp) must be a finite number between -9223372036854775808 and 9223372036854775807.999999, INF given
+DateRangeError: DateTimeImmutable::createFromTimestamp(): Argument #1 ($timestamp) must be a finite number between -9223372036854775808 and 9223372036854775807.999999, 1.0e+30 given
+DateRangeError: DateTime::setMicrosecond(): Argument #1 ($microsecond) must be between 0 and 999999, -1 given
+DateRangeError: DateTime::setMicrosecond(): Argument #1 ($microsecond) must be between 0 and 999999, 1000000 given
+DateInvalidTimeZoneException: DateTimeZone::__construct(): Unknown or bad timezone (Invalid/Zone)
+
+Warning: The return value of method DateTimeImmutable::sub() should either be used or intentionally ignored by casting it as (void), as DateTimeImmutable::sub() does not modify the object itself in /fixtures/w4_date_exceptions.php on line 40
+DateInvalidOperationException: DateTimeImmutable::sub(): Only non-special relative time specifications are supported for subtraction
+DateMalformedStringException: Failed to parse time string (definitely bad date) at position 0 (d): The timezone could not be found in the database
+DateMalformedStringException: DateTime::modify(): Failed to parse time string (definitely bad mod) at position 0 (d): The timezone could not be found in the database
+DateMalformedIntervalStringException: Unknown or bad format (PT)
+DateMalformedIntervalStringException: Unknown or bad format (definitely bad interval) at position 0 (d): The timezone could not be found in the database
+DateMalformedIntervalStringException: String '2024-05-01' contains non-relative elements
+DateMalformedPeriodStringException: DatePeriod::__construct(): Recurrence count must be greater or equal to 1 and lower than 2147483640
+DateMalformedPeriodStringException: DatePeriod::createFromISO8601String(): ISO interval must contain an end date or a recurrence count, "R0/2024-01-01T00:00:00Z/P1D" given
+DateMalformedPeriodStringException: DatePeriod::createFromISO8601String(): ISO interval must contain an interval, "2024-01-01T00:00:00Z/2024-01-05T00:00:00Z" given
+DateMalformedPeriodStringException: Unknown or bad format (bad-iso)
+ValueError: DateTime::createFromFormat(): Argument #2 ($datetime) must not contain any null bytes
+Error: Cannot modify readonly property DatePeriod::$start
+Error: Cannot unset DatePeriod::$start

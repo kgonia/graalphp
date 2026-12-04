@@ -1,0 +1,46 @@
+MiniCarbon(2024-05-10 08:00:00.250000 Europe/Warsaw, locale=pl, mut=0, sec=top-secret)
+override format: [pl] 2024-05-10 08:00 | trait: [pl] 2024-05-10
+c1 unchanged: MiniCarbon(2024-05-10 08:00:00.250000 Europe/Warsaw, locale=pl, mut=0, sec=top-secret)
+c2 mutated:   MiniCarbon(2024-05-15 12:30:00.500000 Europe/Warsaw, locale=pl, mut=2, sec=top-secret)
+c3 cloned:    MiniCarbon(2024-05-15 12:30:00.500000 Europe/Warsaw, locale=pl, mut=3, sec=top-secret)
+=== Late Static Binding Factories on Subclasses ===
+MiniCarbon: 2025-01-15
+ChildCarbon: 2025-02-20
+ChildCarbon: 2025-03-01 11:00
+ChildCarbon: 2024-05-15 12:30:00.500000
+ChildCarbon: 2023-11-14 22:13:20.500000 +00:00
+MutableCarbon: 2024-05-15 12:30:00.500000 name=mut
+MutableCarbon: 2025-02-20
+ChildCarbon: 2026-12-04
+=== Cross-Class Comparisons, Diff & DatePeriod with Subclass ===
+bool(true)
+int(0)
+bool(true)
+bool(true)
+diff days: 5
+period start: 2024-05-10 (MiniCarbon)
+  step 0: DateTimeImmutable 2024-05-10
+  step 1: DateTimeImmutable 2024-05-11
+  step 2: DateTimeImmutable 2024-05-12
+=== Dump, Serialize & var_export on Subclass ===
+object(MiniCarbon)#3 (6) {
+  ["locale"]=>
+  string(2) "pl"
+  ["mutations":protected]=>
+  int(2)
+  ["secret":"MiniCarbon":private]=>
+  string(10) "top-secret"
+  ["date"]=>
+  string(26) "2024-05-15 12:30:00.500000"
+  ["timezone_type"]=>
+  int(3)
+  ["timezone"]=>
+  string(13) "Europe/Warsaw"
+}
+array(1) {
+  ["locale"]=>
+  string(2) "pl"
+}
+O:10:"MiniCarbon":6:{s:4:"date";s:26:"2024-05-15 12:30:00.500000";s:13:"timezone_type";i:3;s:8:"timezone";s:13:"Europe/Warsaw";s:6:"locale";s:2:"pl";s:12:"\0*\0mutations";i:2;s:18:"\0MiniCarbon\0secret";s:10:"top-secret";}
+unserialized: MiniCarbon(2024-05-15 12:30:00.500000 Europe/Warsaw, locale=pl, mut=2, sec=top-secret)
+set_state:    DateTimeImmutable 2024-05-15 12:30:00.500000 Europe/Warsaw

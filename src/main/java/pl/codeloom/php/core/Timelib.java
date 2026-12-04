@@ -41,7 +41,7 @@ public final class Timelib {
         public boolean haveWeekdayRelative;
         public boolean haveSpecialRelative;
 
-        void copyFrom(Rel o) {
+        public void copyFrom(Rel o) {
             y = o.y;
             m = o.m;
             d = o.d;
@@ -60,7 +60,7 @@ public final class Timelib {
             haveSpecialRelative = o.haveSpecialRelative;
         }
 
-        void clear() {
+        public void clear() {
             copyFrom(new Rel());
         }
     }

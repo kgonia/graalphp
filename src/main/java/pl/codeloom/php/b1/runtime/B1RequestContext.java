@@ -1281,6 +1281,8 @@ public final class B1RequestContext {
         }
         if (a == b) return 0;
         if (a instanceof B1Closure ca && b instanceof B1Closure cb) return ca.fakeEquals(cb) ? 0 : 1;
+        if (a instanceof B1Object x && b instanceof B1Object y && B1DateState.handlesCompare(x, y))
+            return B1DateState.compare(this, x, y);
         if (!(a instanceof B1Object x) || !(b instanceof B1Object y) || x.definition() != y.definition()) return 1;
         if (x.definition().isEnum()) return 1;
         return x.compareMembers(this, y);
@@ -1975,6 +1977,10 @@ public final class B1RequestContext {
         if (engine != null) {
             String dep = pl.codeloom.php.core.CoreConstants.deprecation(lookup);
             if (dep != null) diagnostic("Deprecated", dep);
+            if ("DATE_RFC7231".equals(lookup)) {
+                diagnostic("Deprecated",
+                        "Constant DATE_RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT");
+            }
             return engine;
         }
         switch (pl.codeloom.php.ir.AsciiCase.lower(lookup)) {
@@ -2691,6 +2697,13 @@ public final class B1RequestContext {
             B1InternalObject xmlObj = new B1InternalObject(this, acquireObjectId(), lower, cls, null);
             if (cls.methods.containsKey("__destruct")) destructibles.add(xmlObj);
             return xmlObj;
+        }
+        if (B1DateClasses.needsDateState(cls)) {
+            B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls,
+                    B1DateClasses.newUninitState(this, cls));
+            obj.constructing = true;
+            if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
+            return obj;
         }
         var obj = new B1Object(this,acquireObjectId(), lower, cls);
         if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
@@ -3715,6 +3728,7 @@ public final class B1RequestContext {
         if (end - mark == 1) {
             Object v = stack.items[mark];
             stack.items[mark] = null;
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             B1Object.release(this, v);
             return;
         }
@@ -3722,6 +3736,7 @@ public final class B1RequestContext {
         Arrays.fill(stack.items, mark, end, null);
         Throwable pending = null;
         for (Object v : batch) {
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             try { B1Object.release(this, v); }
             catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
         }
@@ -3739,12 +3754,14 @@ public final class B1RequestContext {
         if (end - mark == 1) {
             Object v = stack.items[mark];
             stack.items[mark] = null;
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             try { B1Object.release(this, v); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
             return pending;
         }
         Object[] batch = Arrays.copyOfRange(stack.items, mark, end);
         Arrays.fill(stack.items, mark, end, null);
         for (Object v : batch) {
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             try { B1Object.release(this, v); }
             catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
         }
@@ -4037,6 +4054,30 @@ public final class B1RequestContext {
             if (state.finalized()) throw error("ValueError", "Cannot clone a finalized HashContext");
             return allocateInternal("HashContext", state.copy());
         }
+        if (obj instanceof B1InternalObject internal && internal.internal() instanceof B1DateState dateState) {
+            B1Callable clone = obj.method(this, "__clone");
+            if (clone != null && !callableFromScope(clone)) {
+                String scope = scopeName();
+                throw error("Error", "Call to " + (clone.visibility == 2 ? "protected" : "private") + " method "
+                        + cls.name() + "::__clone() from " + scope);
+            }
+            B1InternalObject copy = new B1InternalObject(this, acquireObjectId(), obj.type, cls,
+                    dateState.copyState(this));
+            if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+            obj.copyMembers(this, copy);
+            if (clone != null) {
+                boolean ro = copy.hasReadonly();
+                if (ro) copy.setReinitable(true);
+                try { B1Object.release(this, clone.invoke0(this, copy)); }
+                catch (Throwable ex) {
+                    if (ro) copy.setReinitable(false);
+                    B1Thrown.propagate(B1Thrown.released(this, copy, ex));
+                    throw ex;
+                }
+                if (ro) copy.setReinitable(false);
+            }
+            return copy;
+        }
         if (obj.getClass() != B1Object.class || cls.link().throwable || cls.isEnum())
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
         B1Callable clone = obj.method(this, "__clone");
@@ -4088,7 +4129,7 @@ public final class B1RequestContext {
         if (obj instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyArray(this, sxe);
         }
-        Object[] table = obj.propertyTable();
+        Object[] table = obj.propertyTable(this);
         B1Array result = new B1Array(table.length / 2);
         for (int i = 0; i < table.length; i += 2) {
             Object raw = table[i + 1];

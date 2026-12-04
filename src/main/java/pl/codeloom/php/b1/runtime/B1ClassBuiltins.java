@@ -313,6 +313,14 @@ final class B1ClassBuiltins extends B1Module {
 
     /** properties_info has the name (a parent's private property is not the class's). */
     private static boolean declares(B1RequestContext.ClassDef cls, String property) {
+        if (cls.isA("dateperiod")) {
+            switch (property) {
+                case "start", "current", "end", "interval", "recurrences", "include_start_date", "include_end_date":
+                    return true;
+                default:
+                    break;
+            }
+        }
         B1RequestContext.Property stat = cls.properties().get(property);
         if (stat != null && stat.isStatic()) return stat.visibility() != 4 || stat.owner() == null || stat.owner().equals(cls.lower());
         B1RequestContext.MethodSites sites = cls.sites();
