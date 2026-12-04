@@ -54,12 +54,22 @@ public interface XmlBackend {
     XmlDoc parseXml(byte[] source, int options, LibxmlState state, String uri);
 
     /**
-     * Parses tolerant HTML 4 (DOMDocument::loadHTML / ::loadHTMLFile) into an {@link XmlNode#HTML_DOCUMENT}.
-     * TODO(XML-2): libxml2's HTMLparser semantics (implied html/body, auto-closing p/li/td..., entity table,
-     * {@code LIBXML_HTML_NOIMPLIED} / {@code LIBXML_HTML_NODEFDTD}, "Tag x invalid" errors code 801).
+     * Parses tolerant HTML 4 (DOMDocument::loadHTML / ::loadHTMLFile) into an {@link XmlNode#HTML_DOCUMENT} with
+     * libxml2's HTMLparser semantics: implied html/head/body/p ({@code LIBXML_HTML_NOIMPLIED} switches that off),
+     * auto-closing p/li/td/..., end-tag recovery, the HTML 4 entity table, charset sniffing, the default DOCTYPE
+     * ({@code LIBXML_HTML_NODEFDTD} switches it off) and "Tag x invalid" (801) style errors in {@code state}. The
+     * result is never null (php-src returns the document even when errors were reported).
      */
     default XmlDoc parseHtml(byte[] source, int options, LibxmlState state, String uri) {
-        throw new UnsupportedOperationException("TODO(XML-2): " + name() + " backend has no HTML parser yet");
+        throw new UnsupportedOperationException(name() + " backend has no HTML parser");
+    }
+
+    /**
+     * Serializes {@code node} (the whole document, with the output encoder, when null) as DOMDocument::saveHTML() /
+     * saveHTML($node) do, with libxml2's HTMLtree rules; {@code format} is DOMDocument::$formatOutput.
+     */
+    default byte[] serializeHtml(XmlDoc doc, XmlNode node, boolean format) {
+        return XmlSerializer.serializeHtml(doc, node, format);
     }
 
     /**

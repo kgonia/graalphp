@@ -17,7 +17,7 @@ import java.util.List;
  *
  * <p>Step 1 (vertical slice, working): loadXML, saveXML, node factories, appendChild / insertBefore / removeChild /
  * replaceChild / cloneNode / importNode, child and attribute reads and writes, textContent, getElementsByTagName.
- * TODO(XML-2): loadHTML / saveHTML, load / save (files through the streams layer), createElementNS / setAttributeNS /
+ * loadHTML / saveHTML are in (XML-2b). TODO(XML-2): load / save (files through the streams layer), createElementNS / setAttributeNS /
  * getElementsByTagNameNS / lookupNamespaceURI, getElementById, normalize, namespace reconciliation on moves, live
  * DOMNodeList / DOMNamedNodeMap views, C14N, validate / schemaValidate, the PHP 8.4 DOM\ classes.
  */
@@ -48,7 +48,13 @@ public final class DomCore {
         return backend.parseXml(source, (int) options, state, null);
     }
 
-    /** DOMDocument::loadHTML(string $source, int $options = 0): bool. TODO(XML-2). */
+    /**
+     * DOMDocument::loadHTML(string $source, int $options = 0): bool: libxml2's tolerant HTML 4 parser. Returns the
+     * newly parsed HTML document (the adapter makes it the DOMDocument's document; libxml2 diagnostics are in {@code
+     * state}); php-src returns true even when errors were reported.
+     *
+     * @throws IllegalArgumentException for an empty source (PHP ValueError)
+     */
     public static XmlDoc loadHtml(XmlBackend backend, LibxmlState state, byte[] source, long options) {
         if (source.length == 0) {
             throw new IllegalArgumentException("Argument #1 ($source) must not be empty");
@@ -66,6 +72,17 @@ public final class DomCore {
             throw new DomException(DomException.WRONG_DOCUMENT_ERR);
         }
         return backend.serialize(doc, node, (int) options, formatOutput);
+    }
+
+    /**
+     * DOMDocument::saveHTML(?DOMNode $node = null): string|false. {@code node} must belong to the document
+     * ({@link DomException#WRONG_DOCUMENT_ERR} otherwise); {@code formatOutput} is DOMDocument::$formatOutput.
+     */
+    public static byte[] saveHtml(XmlBackend backend, XmlDoc doc, XmlNode node, boolean formatOutput) {
+        if (node != null && node.doc != doc) {
+            throw new DomException(DomException.WRONG_DOCUMENT_ERR);
+        }
+        return backend.serializeHtml(doc, node, formatOutput);
     }
 
     /** DOMDocument::$documentElement. */
@@ -248,7 +265,7 @@ public final class DomCore {
             case XmlNode.COMMENT -> "#comment";
             case XmlNode.DOCUMENT, XmlNode.HTML_DOCUMENT -> "#document";
             case XmlNode.FRAGMENT -> "#document-fragment";
-            default -> n.name;
+            default -> n.name == null ? "" : n.name;
         });
     }
 

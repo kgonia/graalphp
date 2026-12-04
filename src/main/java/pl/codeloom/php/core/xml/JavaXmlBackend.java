@@ -19,5 +19,8 @@ public final class JavaXmlBackend implements XmlBackend {
         return JavaXmlParser.parse(source, options, state, uri);
     }
 
-    // TODO(XML-2): parseHtml: a tolerant HTML 4 tokenizer + libxml2 HTMLparser tree rules (see XmlBackend#parseHtml).
+    @Override
+    public XmlDoc parseHtml(byte[] source, int options, LibxmlState state, String uri) {
+        return JavaHtmlParser.parse(source, options, state, uri);
+    }
 }

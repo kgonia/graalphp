@@ -447,7 +447,19 @@ class XmlCoreTest {
         assertEquals("java", XmlBackend.select("auto").name(), "libxml2 provider is registered but unavailable");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> XmlBackend.select("libxml2"));
         assertTrue(e.getMessage().contains("b1.xml.backend=libxml2"));
-        assertThrows(UnsupportedOperationException.class, () -> B.parseHtml(b("<p>"), 0, new LibxmlState(), null));
+        assertTrue(B.parseHtml(b("<p>"), 0, new LibxmlState(), null).isHtml());
+        XmlBackend xmlOnly = new XmlBackend() {
+            @Override
+            public String name() {
+                return "stub";
+            }
+
+            @Override
+            public XmlDoc parseXml(byte[] source, int options, LibxmlState state, String uri) {
+                return null;
+            }
+        };
+        assertThrows(UnsupportedOperationException.class, () -> xmlOnly.parseHtml(b("<p>"), 0, new LibxmlState(), null));
         XmlDoc doc = new XmlDoc();
         int[] closed = new int[1];
         doc.nativeHandle = () -> closed[0]++;
