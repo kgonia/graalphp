@@ -1,13 +1,16 @@
 package pl.codeloom.php.b1.runtime;
 
+import pl.codeloom.php.core.Ascii;
 import pl.codeloom.php.core.HeldValues;
 import pl.codeloom.php.core.PdoConnection.Error;
 import pl.codeloom.php.core.PdoCursor;
+import pl.codeloom.php.core.PhpResource;
+import pl.codeloom.php.core.PhpStream;
+import pl.codeloom.php.core.StreamCore;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -18,7 +21,7 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
     final B1RequestContext ctx;
     final B1Pdo link;
     final PdoCursor cursor;
-    final String sql;
+    final byte[] sql;
     final B1InternalObject owner;
     private final B1InternalObject self;
     B1PdoRow lazyRow;
@@ -30,7 +33,7 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
     Object[] modeArgs = {};
     private boolean executed;
 
-    private B1PdoStatement(B1RequestContext ctx, B1InternalObject self, B1InternalObject owner, B1Pdo link, String sql) throws SQLException {
+    private B1PdoStatement(B1RequestContext ctx, B1InternalObject self, B1InternalObject owner, B1Pdo link, byte[] sql) throws SQLException {
         this.ctx = ctx;
         this.self = self;
         this.link = link;
@@ -54,14 +57,15 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
         throw ctx.error("TypeError", "PDO::ATTR_STATEMENT_CLASS must be an array with a PDOStatement subclass name and optional constructor arguments");
     }
 
-    static B1InternalObject create(B1RequestContext ctx, B1InternalObject owner, B1Pdo link, String sql, Object spec)
+    static B1InternalObject create(B1RequestContext ctx, B1InternalObject owner, B1Pdo link, byte[] sql, Object spec)
             throws SQLException {
         B1RequestContext.ClassDef type = statementType(ctx, spec);
         B1InternalObject obj = (B1InternalObject) ctx.allocate(type.lower(), type.name());
         try {
-            B1PdoStatement state = new B1PdoStatement(ctx, obj, owner, link, sql);
+            byte[] ownedSql = sql.clone();
+            B1PdoStatement state = new B1PdoStatement(ctx, obj, owner, link, ownedSql);
             obj.setInternal(state);
-            obj.serialReplace(ctx, "queryString", B1Bytes.ofUtf8(sql));
+            obj.serialReplace(ctx, "queryString", B1Bytes.wrap(ownedSql));
             return obj;
         } catch (SQLException | RuntimeException | java.lang.Error ex) {
             B1Object.release(ctx, obj);
@@ -115,8 +119,8 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
     private Object operation(Args a, B1InternalObject self) throws SQLException {
         switch (a.fn().name) {
             case "execute" -> {
-                if (a.get(0) != null) {
-                    B1Array supplied = a.array(0);
+                B1Array supplied = a.nullableArray(0);
+                if (supplied != null) {
                     B1Thrown.propagate(clear(parameters, null));
                     for (int i = 0; i < supplied.size(); i++) {
                         Object key = supplied.keyAt(i);
@@ -160,7 +164,7 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
             }
             case "fetchObject" -> {
                 String type = a.get(0) == null ? "stdClass" : a.string(0);
-                B1Array ctorArgs = a.count() > 1 ? a.array(1) : null;
+                B1Array ctorArgs = a.count() > 1 ? a.nullableArray(1) : null;
                 Object[] row = next();
                 return row == null ? false : B1PdoFetch.object(this, row, 0, type, ctorArgs, false);
             }
@@ -204,15 +208,35 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
             Binding binding = entry.getValue();
             Object value = binding.value instanceof B1Ref ref ? ref.get() : binding.value;
             Object sqlValue = null;
-            if (value != null && binding.type != PARAM_NULL) {
-                sqlValue = switch (binding.type & 0xffff) {
-                    case PARAM_INT -> ctx.coreHost().toLong(value);
-                    case PARAM_BOOL -> link.db.sqlite ? ctx.coreHost().toLong(value) : B1RequestContext.truth(value) ? 1L : 0L;
-                    case PARAM_LOB -> ctx.stringBytes(value);
-                    default -> ctx.string(value);
-                };
-                if (binding.value instanceof B1Ref ref && !(sqlValue instanceof byte[]))
-                    ref.set(ctx, sqlValue instanceof String str ? B1Bytes.ofUtf8(str) : sqlValue);
+            if (value != null && (binding.type & 0xffff) != PARAM_NULL) {
+                switch (binding.type & 0xffff) {
+                    case PARAM_INT -> {
+                        sqlValue = ctx.coreHost().toLong(value);
+                        if (binding.value instanceof B1Ref ref) ref.set(ctx, sqlValue);
+                    }
+                    case PARAM_BOOL -> {
+                        sqlValue = link.db.sqlite ? ctx.coreHost().toLong(value) : B1RequestContext.truth(value) ? 1L : 0L;
+                        if (binding.value instanceof B1Ref ref) ref.set(ctx, sqlValue);
+                    }
+                    case PARAM_LOB -> {
+                        byte[] bytes;
+                        if (value instanceof PhpResource res && !res.isClosed() && res.getHandle() instanceof PhpStream stream) {
+                            bytes = stream.readAll(-1);
+                            StreamCore.reported(ctx.coreHost(), "PDOStatement::execute", stream);
+                        } else {
+                            bytes = ctx.stringBytes(value);
+                        }
+                        if (binding.value instanceof B1Ref ref) ref.set(ctx, B1Bytes.of(bytes));
+                        sqlValue = new PdoCursor.Lob(bytes);
+                    }
+                    default -> {
+                        byte[] bytes = ctx.stringBytes(value);
+                        if (binding.value instanceof B1Ref ref && !(value instanceof B1Bytes)) {
+                            ref.set(ctx, B1Bytes.of(bytes));
+                        }
+                        sqlValue = bytes;
+                    }
+                }
             }
             cursor.bind(entry.getKey(), sqlValue);
         }
@@ -249,20 +273,25 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
 
     private void bound(Binding binding, Object value) {
         if (binding == null || !(binding.value instanceof B1Ref ref)) return;
-        if (value != null) value = switch (binding.type) {
-            case PARAM_INT -> ctx.coreHost().toLong(value);
-            case PARAM_BOOL -> B1RequestContext.truth(value);
-            case PARAM_STR -> B1Bytes.wrap(ctx.stringBytes(value));
-            case PARAM_NULL -> null;
-            default -> value;
-        };
-        ref.set(ctx, value);
+        if (value == null) {
+            ref.set(ctx, null);
+            return;
+        }
+        switch (binding.type & 0xffff) {
+            case PARAM_INT -> ref.set(ctx, ctx.coreHost().toLong(value));
+            case PARAM_BOOL -> ref.set(ctx, B1RequestContext.truth(value));
+            case PARAM_STR -> ref.set(ctx, B1Bytes.wrap(ctx.stringBytes(value)));
+            case PARAM_NULL -> ref.set(ctx, null);
+            case PARAM_LOB -> B1Module.assign(ctx, ref, StreamCore.memoryStream(ctx.coreHost(), ctx.stringBytes(value)));
+            default -> ref.set(ctx, value);
+        }
     }
+
     String label(int i) {
         String name = cursor.names()[i];
         return switch (link.letterCase) {
-            case CASE_LOWER -> name.toLowerCase(Locale.ROOT);
-            case CASE_UPPER -> name.toUpperCase(Locale.ROOT);
+            case CASE_LOWER -> Ascii.lower(name);
+            case CASE_UPPER -> Ascii.upper(name);
             default -> name;
         };
     }
@@ -310,7 +339,9 @@ final class B1PdoStatement implements AutoCloseable, HeldValues {
     }
 
     private void dump() {
-        ctx.echo("SQL: [" + sql.getBytes(StandardCharsets.UTF_8).length + "] " + sql + "\nParams:  " + parameters.size() + "\n");
+        ctx.echo("SQL: [" + sql.length + "] ");
+        ctx.echo(B1Bytes.of(sql));
+        ctx.echo("\nParams:  " + parameters.size() + "\n");
         for (Map.Entry<Object, Binding> entry : parameters.entrySet()) {
             Object key = entry.getKey();
             String name = key instanceof String str ? str : "";

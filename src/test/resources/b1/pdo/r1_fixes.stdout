@@ -1,0 +1,84 @@
+typed 00fffe80616263c328 SAME
+untyped 00fffe80616263c328 SAME
+txt 00fffe80616263c328 SAME
+blob,blob,text,9,00FFFE80616263C328,00FFFE80616263C328
+typed 00fffe80616263c328 SAME
+untyped 00fffe80616263c328 SAME
+txt 00fffe80616263c328 SAME
+text,text,text,0,00FFFE80616263C328,00FFFE80616263C328
+sql_byte=e9
+quote_hex=27e974e927
+exec_quote=e974e9
+string:74657874
+string:00ff
+integer:1
+int(14)
+string(49) "SQLSTATE[HY000] [14] unable to open database file"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(14)
+  [2]=>
+  string(28) "unable to open database file"
+}
+string(6) "0102FF"
+bool(false)
+string(6) "0102ff"
+string(6) "0304FE"
+bool(true)
+bool(true)
+array(7) {
+  ["timed_out"]=>
+  bool(false)
+  ["blocked"]=>
+  bool(true)
+  ["eof"]=>
+  bool(false)
+  ["stream_type"]=>
+  string(6) "MEMORY"
+  ["mode"]=>
+  string(2) "rb"
+  ["unread_bytes"]=>
+  int(0)
+  ["seekable"]=>
+  bool(true)
+}
+string(18) "00fffe80616263c328"
+array(5) {
+  ["1.5"]=>
+  string(3) "ann"
+  ["-0.25"]=>
+  string(3) "dee"
+  [""]=>
+  string(2) "cy"
+  [2]=>
+  string(3) "bob"
+  ["08"]=>
+  string(3) "oct"
+}
+array(1) {
+  ["1.5"]=>
+  string(3) "ann"
+}
+TypeError: PDOStatement::execute(): Argument #1 ($params) must be of type ?array, string given
+array(2) {
+  ["mixedcase"]=>
+  int(1)
+  ["Äbcss"]=>
+  int(2)
+}
+array(3) {
+  ["MIXEDCASE"]=>
+  int(1)
+  ["STRAßE"]=>
+  int(2)
+  ["ı"]=>
+  int(3)
+}
+TypeError: Attribute value must be of type int for selected attribute, string given
+TypeError: Attribute value must be of type bool for selected attribute, string given
+int(2)
+string(2) "ok"
+bool(true)
+bool(true)

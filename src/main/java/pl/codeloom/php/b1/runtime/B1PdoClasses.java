@@ -344,6 +344,12 @@ final class B1PdoClasses {
             if (get(i) instanceof B1Array arr) return arr;
             throw CoreArgs.typeError(ctx.coreHost(), fn.display, i + 1, fn.paramName(i), "array", get(i));
         }
+        B1Array nullableArray(int i) {
+            Object v = get(i);
+            if (v == null) return null;
+            if (v instanceof B1Array arr) return arr;
+            throw CoreArgs.typeError(ctx.coreHost(), fn.display, i + 1, fn.paramName(i), "?array", v);
+        }
         Object[] tail(int start) {
             Object[] values = new Object[Math.max(0, count - start)];
             for (int i = 0; i < values.length; i++) values[i] = get(start + i);

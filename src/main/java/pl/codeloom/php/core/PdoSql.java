@@ -1,45 +1,55 @@
 package pl.codeloom.php.core;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Maps PDO parameter names to JDBC positions, skipping SQL literals, quoted identifiers and comments. */
-public record PdoSql(String jdbc, List<String> parameters) {
-    public static PdoSql parse(String sql, boolean mysql) {
+/** Maps PDO parameter names to JDBC positions over raw SQL bytes, skipping literals, quoted identifiers and comments. */
+public record PdoSql(byte[] jdbc, List<String> parameters) {
+    public static PdoSql parse(byte[] sql, boolean mysql) {
         List<String> parameters = new ArrayList<>();
-        StringBuilder out = new StringBuilder(sql.length());
-        for (int i = 0; i < sql.length();) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(sql.length);
+        for (int i = 0; i < sql.length;) {
             int start = i;
-            char c = sql.charAt(i++);
+            int c = sql[i++] & 0xFF;
             if (c == '\'' || c == '"' || c == 96 || (!mysql && c == '[')) {
-                char end = c == '[' ? ']' : c;
-                while (i < sql.length()) {
-                    char ch = sql.charAt(i++);
-                    if (mysql && ch == '\\' && i < sql.length()) i++;
+                int end = c == '[' ? ']' : c;
+                while (i < sql.length) {
+                    int ch = sql[i++] & 0xFF;
+                    if (mysql && ch == '\\' && i < sql.length) i++;
                     else if (ch == end) {
-                        if (i == sql.length() || sql.charAt(i) != end || end == ']') break;
+                        if (i == sql.length || (sql[i] & 0xFF) != end || end == ']') break;
                         i++;
                     }
                 }
-            } else if (sql.startsWith("--", start) || (mysql && c == '#')) {
-                while (i < sql.length() && sql.charAt(i) != '\n' && sql.charAt(i) != '\r') i++;
-            } else if (sql.startsWith("/*", start)) {
-                int end = sql.indexOf("*/", i + 1);
-                i = end < 0 ? sql.length() : end + 2;
-            } else if (c == ':' && i < sql.length() && nameChar(sql.charAt(i))) {
-                while (i < sql.length() && nameChar(sql.charAt(i))) i++;
-                parameters.add(sql.substring(start, i));
-                out.append('?');
+            } else if ((c == '-' && i < sql.length && sql[i] == '-') || (mysql && c == '#')) {
+                while (i < sql.length && sql[i] != '\n' && sql[i] != '\r') i++;
+            } else if (c == '/' && i < sql.length && sql[i] == '*') {
+                i++;
+                while (i < sql.length) {
+                    if (sql[i] == '*' && i + 1 < sql.length && sql[i + 1] == '/') {
+                        i += 2;
+                        break;
+                    }
+                    i++;
+                }
+            } else if (c == ':' && i < sql.length && nameChar(sql[i] & 0xFF)) {
+                while (i < sql.length && nameChar(sql[i] & 0xFF)) i++;
+                parameters.add(new String(sql, start, i - start, StandardCharsets.US_ASCII));
+                out.write('?');
                 continue;
             } else if (c == '?') {
                 parameters.add("");
+                out.write('?');
+                continue;
             }
-            out.append(sql, start, i);
+            out.write(sql, start, i - start);
         }
-        return new PdoSql(out.toString(), List.copyOf(parameters));
+        return new PdoSql(out.toByteArray(), List.copyOf(parameters));
     }
 
-    private static boolean nameChar(char ch) {
+    private static boolean nameChar(int ch) {
         return ch == '_' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9';
     }
 }

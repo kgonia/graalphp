@@ -145,6 +145,11 @@ public final class StreamCore {
         return stream.resource;
     }
 
+    /** php_stream_memory_open(TEMP_STREAM_READONLY, ...): a read-only memory stream resource over a copy of bytes. */
+    public static PhpResource memoryStream(PhpHost host, byte[] contents) {
+        return resource(host, new PhpStreams.Memory("MEMORY", "rb", null, true, false, contents.clone()));
+    }
+
     /** php_stream_free: the stream closes, quietly as php-src's fclose returns true whatever close(2) says. */
     public static void close(PhpHost host, PhpStream stream) {
         host.state().files.untrack(stream);

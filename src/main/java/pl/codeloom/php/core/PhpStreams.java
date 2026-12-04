@@ -328,7 +328,7 @@ public final class PhpStreams {
 
         @Override
         public String wrapperType() {
-            return "PHP";
+            return uri == null ? null : "PHP";
         }
 
         @Override

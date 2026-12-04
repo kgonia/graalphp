@@ -1,8 +1,10 @@
 package pl.codeloom.php.b1.runtime;
 
+import pl.codeloom.php.core.CoreArgs;
 import pl.codeloom.php.core.HeldValues;
 import pl.codeloom.php.core.PdoConnection;
 import pl.codeloom.php.core.PdoConnection.Error;
+import pl.codeloom.php.ir.PhpNumericString;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -13,6 +15,10 @@ import static pl.codeloom.php.b1.runtime.B1PdoClasses.*;
 
 /** PDO's connection attributes and error handles. A statement holds a PHP reference to its connection. */
 final class B1Pdo implements AutoCloseable, HeldValues {
+    private static final byte[] BEGIN_SQL = "BEGIN".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] COMMIT_SQL = "COMMIT".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] ROLLBACK_SQL = "ROLLBACK".getBytes(StandardCharsets.US_ASCII);
+
     final B1RequestContext ctx;
     final PdoConnection db;
     int errmode = ERRMODE_EXCEPTION, fetchMode = FETCH_BOTH, letterCase, nulls;
@@ -74,12 +80,28 @@ final class B1Pdo implements AutoCloseable, HeldValues {
         if (!dsn.startsWith("mysql:") && !dsn.startsWith("sqlite:")) throw ctx.error("PDOException", "could not find driver");
         String user = args.get(1) == null ? "" : args.string(1);
         String password = args.get(2) == null ? "" : args.string(2);
-        B1Array opts = args.get(3) == null ? new B1Array(0) : args.array(3);
+        B1Array suppliedOpts = args.nullableArray(3);
+        B1Array opts = suppliedOpts == null ? new B1Array(0) : suppliedOpts;
         boolean sqlite = dsn.startsWith("sqlite:");
-        if (sqlite) dsn = "sqlite:" + ctx.realIncludePath(dsn.substring(7));
+        if (sqlite) {
+            String filename = dsn.substring(7);
+            if (!filename.isEmpty() && !filename.equals(":memory:")) {
+                if (filename.indexOf('\0') >= 0) throw ctx.error("ValueError",
+                        args.fn().display + "(): Argument #1 ($dsn) must not contain any null bytes");
+                try {
+                    filename = ctx.coreHost().files().file(filename).absolute().path();
+                } catch (IllegalArgumentException | SecurityException ex) {
+                    if (suppliedOpts == null) B1Object.release(ctx, opts);
+                    throw connectException(ctx, new Error("HY000", 14, "unable to open database file"));
+                }
+            }
+            dsn = "sqlite:" + filename;
+        }
         boolean factory = args.fn().isStatic;
-        if (!factory && ((B1InternalObject) self).internal() != null)
+        if (!factory && ((B1InternalObject) self).internal() != null) {
+            if (suppliedOpts == null) B1Object.release(ctx, opts);
             throw ctx.error("Error", "PDO object is already initialized");
+        }
         B1Pdo link = null;
         try {
             Properties properties = new Properties();
@@ -97,14 +119,23 @@ final class B1Pdo implements AutoCloseable, HeldValues {
                 Object timeout = opts.get((long) ATTR_TIMEOUT);
                 if (timeout != null) properties.setProperty("connectTimeout", Long.toString(ctx.coreHost().toLong(timeout) * 1000));
             }
-            link = new B1Pdo(ctx, PdoConnection.open(dsn, user, password, properties));
-            ctx.builtins().pdoConnections.add(link.db);
+            try {
+                link = new B1Pdo(ctx, PdoConnection.open(dsn, user, password, properties));
+                ctx.builtins().pdoConnections.add(link.db);
+                if (!sqlite && opts.get((long) MYSQL_ATTR_INIT_COMMAND) != null) {
+                    link.db.exec(ctx.stringBytes(opts.get((long) MYSQL_ATTR_INIT_COMMAND)));
+                }
+            } catch (SQLException sql) {
+                if (link != null) {
+                    try { link.close(); } catch (SQLException close) { sql.addSuppressed(close); }
+                    link = null;
+                }
+                throw connectException(ctx, Error.from(sql));
+            }
             link.persistent = B1RequestContext.truth(opts.get((long) ATTR_PERSISTENT));
             for (int i = 0; i < opts.size(); i++) {
                 if (opts.keyAt(i) instanceof Long key) link.setAttribute(key.intValue(), opts.valueAt(i));
             }
-            if (!sqlite && opts.get((long) MYSQL_ATTR_INIT_COMMAND) != null)
-                link.db.exec(ctx.string(opts.get((long) MYSQL_ATTR_INIT_COMMAND)));
             if (factory) return ctx.allocateInternal(sqlite ? "Pdo\\Sqlite" : "Pdo\\Mysql", link);
             ((B1InternalObject) self).setInternal(link);
             return null;
@@ -113,19 +144,19 @@ final class B1Pdo implements AutoCloseable, HeldValues {
             if (ex instanceof SQLException sql) throw exception(ctx, Error.from(sql));
             throw (RuntimeException) ex;
         } finally {
-            if (args.get(3) == null) B1Object.release(ctx, opts);
+            if (suppliedOpts == null) B1Object.release(ctx, opts);
         }
     }
 
-    private static String nonempty(Args args) {
-        String sql = args.string(0);
-        if (sql.isEmpty()) throw args.ctx().error("ValueError", args.fn().display + "(): Argument #1 ($"
+    private static byte[] nonempty(Args args) {
+        byte[] sql = args.bytes(0);
+        if (sql.length == 0) throw args.ctx().error("ValueError", args.fn().display + "(): Argument #1 ($"
                 + args.fn().paramName(0) + ") must not be empty");
         return sql;
     }
 
     private Object prepare(B1InternalObject owner, Args args, boolean query) throws SQLException {
-        String sql = nonempty(args);
+        byte[] sql = nonempty(args);
         Object spec = statementClass;
         if (!query && args.count() > 1) {
             Object value = args.array(1).get((long) ATTR_STATEMENT_CLASS);
@@ -152,7 +183,7 @@ final class B1Pdo implements AutoCloseable, HeldValues {
         boolean begin = method.equals("beginTransaction");
         if (db.inTransaction() == begin) throw ctx.error("PDOException",
                 begin ? "There is already an active transaction" : "There is no active transaction");
-        db.exec(begin ? "BEGIN" : method.equals("commit") ? "COMMIT" : "ROLLBACK");
+        db.exec(begin ? BEGIN_SQL : method.equals("commit") ? COMMIT_SQL : ROLLBACK_SQL);
         return true;
     }
 
@@ -202,30 +233,68 @@ final class B1Pdo implements AutoCloseable, HeldValues {
             case ATTR_CASE -> letterCase = range(val, 0, 2, "Case folding mode must be one of the PDO::CASE_* constants");
             case ATTR_ORACLE_NULLS -> nulls = range(val, 0, 2, "PDO::ATTR_ORACLE_NULLS must be one of the PDO::NULL_* constants");
             case ATTR_DEFAULT_FETCH_MODE -> {
-                int mode = (int) ctx.coreHost().toLong(val);
+                int mode = (int) longAttribute(val);
                 if (mode == FETCH_DEFAULT) throw ctx.error("ValueError",
                         "PDO::setAttribute(): Argument #2 ($value) Fetch mode must be a bitmask of PDO::FETCH_* constants");
                 fetchMode = mode;
             }
-            case ATTR_STRINGIFY_FETCHES -> stringify = B1RequestContext.truth(val);
+            case ATTR_STRINGIFY_FETCHES -> stringify = boolAttribute(val);
             case ATTR_STATEMENT_CLASS -> {
                 B1PdoStatement.statementType(ctx, val);
                 Object old = statementClass;
                 statementClass = B1Object.retain(val);
                 B1Object.release(ctx, old);
             }
-            case ATTR_TIMEOUT -> { if (!db.sqlite) return false; db.timeout(ctx.coreHost().toLong(val)); }
-            case ATTR_AUTOCOMMIT -> { if (db.sqlite) return false; db.autoCommit(B1RequestContext.truth(val)); }
-            case ATTR_DEFAULT_STR_PARAM -> { if (db.sqlite) return false; stringParam = (int) ctx.coreHost().toLong(val); }
-            case MYSQL_ATTR_USE_BUFFERED_QUERY -> { if (db.sqlite) return false; buffered = B1RequestContext.truth(val); }
-            case ATTR_EMULATE_PREPARES -> { if (db.sqlite) return false; emulate = B1RequestContext.truth(val); }
+            case ATTR_TIMEOUT -> {
+                long seconds = longAttribute(val);
+                if (!db.sqlite) return false;
+                db.timeout(seconds);
+            }
+            case ATTR_AUTOCOMMIT -> {
+                boolean enabled = boolAttribute(val);
+                if (db.sqlite) return false;
+                db.autoCommit(enabled);
+            }
+            case ATTR_DEFAULT_STR_PARAM -> {
+                int mode = (int) longAttribute(val);
+                if (db.sqlite) return false;
+                stringParam = mode;
+            }
+            case MYSQL_ATTR_USE_BUFFERED_QUERY -> {
+                boolean enabled = boolAttribute(val);
+                if (db.sqlite) return false;
+                buffered = enabled;
+            }
+            case ATTR_EMULATE_PREPARES -> {
+                boolean enabled = boolAttribute(val);
+                if (db.sqlite) return false;
+                emulate = enabled;
+            }
             default -> { return false; }
         }
         return true;
     }
 
+    private long longAttribute(Object val) {
+        if (val instanceof Long n) return n;
+        if (val instanceof Boolean b) return b ? 1L : 0L;
+        if (val instanceof B1Bytes || val instanceof String) {
+            Number parsed = PhpNumericString.parse(ctx.coreHost().bytes(val), false);
+            if (parsed instanceof Long n) return n;
+        }
+        throw ctx.error("TypeError", "Attribute value must be of type int for selected attribute, "
+                + CoreArgs.typeName(ctx.coreHost(), val) + " given");
+    }
+
+    private boolean boolAttribute(Object val) {
+        if (val instanceof Boolean b) return b;
+        if (val instanceof Long n) return n != 0;
+        throw ctx.error("TypeError", "Attribute value must be of type bool for selected attribute, "
+                + CoreArgs.typeName(ctx.coreHost(), val) + " given");
+    }
+
     private int range(Object val, int min, int max, String message) {
-        long n = ctx.coreHost().toLong(val);
+        long n = longAttribute(val);
         if (n < min || n > max) throw ctx.error("ValueError", "PDO::setAttribute(): Argument #2 ($value) " + message);
         return (int) n;
     }
@@ -241,6 +310,16 @@ final class B1Pdo implements AutoCloseable, HeldValues {
         thrown.exception.writeInternal(ctx, "code", e.state());
         B1Array details = e.number() != null && e.number() == 0
                 ? new B1Array(2).append(ctx, e.state()).append(ctx, 0L) : info(ctx, e);
+        try { thrown.exception.writeInternal(ctx, "errorInfo", details); }
+        finally { B1Object.release(ctx, details); }
+        return thrown;
+    }
+    static B1Thrown connectException(B1RequestContext ctx, Error e) {
+        long errno = e.number() == null ? 0L : e.number().longValue();
+        Error normalized = new Error("HY000", (int) errno, e.detail());
+        B1Thrown thrown = ctx.error("PDOException", normalized.connectMessage());
+        thrown.exception.writeInternal(ctx, "code", errno);
+        B1Array details = info(ctx, normalized);
         try { thrown.exception.writeInternal(ctx, "errorInfo", details); }
         finally { B1Object.release(ctx, details); }
         return thrown;

@@ -77,7 +77,7 @@ final class B1PdoFetch {
             while ((row = s.next()) != null) {
                 if (base == FETCH_KEY_PAIR) {
                     checkPair(row);
-                    result.put(s.ctx, row[0], row[1]);
+                    result.put(s.ctx, pairKey(s, row[0]), row[1]);
                 } else if (grouped) {
                     Object key = s.ctx.string(row[0]);
                     Object val;
@@ -131,11 +131,16 @@ final class B1PdoFetch {
             case FETCH_FUNC -> s.ctx.callInternal(args[0], Arrays.copyOfRange(row, start, row.length));
             case FETCH_KEY_PAIR -> {
                 checkPair(row);
-                yield new B1Array(1).put(s.ctx, row[0], row[1]);
+                yield new B1Array(1).put(s.ctx, pairKey(s, row[0]), row[1]);
             }
             case FETCH_LAZY -> s.lazy();
             default -> array(s, row, start, base);
         };
+    }
+
+    private static Object pairKey(B1PdoStatement s, Object raw) {
+        if (raw instanceof Long || raw instanceof B1Bytes) return raw;
+        return B1Bytes.wrap(s.ctx.stringBytes(raw));
     }
 
     private static void checkPair(Object[] row) throws SQLException {

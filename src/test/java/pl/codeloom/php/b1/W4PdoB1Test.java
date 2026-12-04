@@ -19,7 +19,7 @@ class W4PdoB1Test {
     private static final Path FIXTURES = Path.of("src/test/resources/b1/pdo");
 
     @ParameterizedTest
-    @ValueSource(strings = {"crud", "attributes", "bindings", "fetch", "iteration", "errors", "lifetime", "exit", "exception", "mysql"})
+    @ValueSource(strings = {"crud", "attributes", "bindings", "fetch", "iteration", "errors", "lifetime", "exit", "exception", "r1_fixes", "mysql"})
     void matchesOracleAcrossRestores(String fixture) throws Exception {
         String source = Files.readString(FIXTURES.resolve(fixture + ".php"));
         if (fixture.equals("mysql")) {
