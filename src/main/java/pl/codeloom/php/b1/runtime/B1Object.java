@@ -259,6 +259,32 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         return printed(i >= 0 ? ownerName(i) : definition.name()) + "::$" + name;
     }
 
+    /** zend_std_write_property past the fast path; returns the assigned (or coerced) value. */
+    Object writeSlowValue(B1RequestContext ctx, String name, B1Bytes key, Object value) {
+        boolean set = (magic() & B1Linkage.MAGIC_SET) != 0;
+        int i = offset(ctx, name, set);
+        if (i >= 0) {
+            Object v = slots[i];
+            if (!set || defined(v) || uninit(v)) return assignValue(ctx, slots, i, value);
+        } else if (i == DYNAMIC) {
+            int d = dynamic(name);
+            if (d >= 0 && defined(dynValues[d])) return assignValue(ctx, dynValues, d, value);
+        } else if (!set) return value;
+        if (set) {
+            if (!guarded(name, IN_SET)) {
+                ctx.finishDiagnostic();
+                release(ctx, callMagic(ctx, "__set", IN_SET, name, value, true));
+                return value;
+            }
+            if (i == WRONG) { offset(ctx, name, false); return value; }
+        }
+        if (i >= 0) return assignValue(ctx, slots, i, value);
+        int d = dynamic(name);
+        if (d >= 0) return assignValue(ctx, dynValues, d, value);
+        createDynamic(ctx, name, key, value, true);
+        return value;
+    }
+
     /** zend_std_write_property past the fast path; value borrowed, key the name's bytes when given as a string. */
     void writeSlow(B1RequestContext ctx, String name, B1Bytes key, Object value) {
         boolean set = (magic() & B1Linkage.MAGIC_SET) != 0;
@@ -572,6 +598,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (i >= 0 && visible(ctx, i) && defined(slots[i])) return box(slots, i).increment(ctx, up, prefix);
         return incrementSlow(ctx, name, up, prefix);
     }
+    /** $obj->name = value as an expression: returns the assigned (or coerced) value. */
+    public Object writeAtValue(B1RequestContext ctx, String name, int symbol, Object value) {
+        int i = layout.slotAt(name, symbol);
+        if (i >= 0 && visible(ctx, i) && defined(slots[i])) return assignValue(ctx, slots, i, value);
+        return writeSlowValue(ctx, name, null, value);
+    }
     /** $obj->name = value at a call site. */
     public void writeAt(B1RequestContext ctx, String name, int symbol, Object value) {
         int i = layout.slotAt(name, symbol);
@@ -642,6 +674,10 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (((B1Ref) v).defined()) return ((B1Ref) v).get();
         }
         return readSlow(ctx, name, true);
+    }
+    public Object writeThisSlotValue(B1RequestContext ctx, String name, String owner, int slot, Object value) {
+        if (layout.exactOwner == owner && defined(slots[slot])) return assignValue(ctx, slots, slot, value);
+        return writeSlowValue(ctx, name, null, value);
     }
     public void writeThisSlot(B1RequestContext ctx, String name, String owner, int slot, Object value) {
         if (layout.exactOwner == owner && defined(slots[slot])) { assign(ctx, slots, slot, value); return; }
@@ -1192,6 +1228,50 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         }
         writeSlow(ctx, name, key, value);
     }
+    public Object writeNamedValue(B1RequestContext ctx, Object nameValue, Object value) {
+        if (nameValue instanceof B1Bytes bytes) {
+            int i = layout.slotOf(bytes);
+            if (i >= 0 && layout.access[i] == 1) {
+                Object old = slots[i];
+                if (!(old instanceof B1Ref)) {
+                    if (retainCheck(value)) hasCounted = true;
+                    slots[i] = value;
+                    release(ctx, old);
+                    return value;
+                }
+            }
+            return writeResolvedValue(ctx, bytes.toString(), i, bytes, value);
+        }
+        return writeConvertedValue(ctx, nameValue, value);
+    }
+    private Object writeConvertedValue(B1RequestContext ctx, Object nameValue, Object value) {
+        retain(nameValue);
+        Throwable pending = null;
+        String name = null;
+        try { name = ctx.string(nameValue); }
+        catch (Throwable ex) { pending = ex; }
+        B1Thrown.propagate(B1Thrown.released(ctx, nameValue, pending));
+        if (count == 0 || value instanceof B1Object o && o.count == 0 || value instanceof B1Array a && a.gcCount() == 0
+                || value instanceof B1Closure f && f.gcCount() == 0) return value;
+        return writeResolvedValue(ctx, name, slot(name), null, value);
+    }
+    private Object writeResolvedValue(B1RequestContext ctx, String name, int i, B1Bytes key, Object value) {
+        if (i >= 0 && visible(ctx,i) && defined(slots[i])) return assignValue(ctx, slots, i, value);
+        if (i < 0) {
+            int d = dynamic(name);
+            if (d >= 0 && defined(dynValues[d])) return assignValue(ctx, dynValues, d, value);
+        }
+        return writeSlowValue(ctx, name, key, value);
+    }
+    private Object assignValue(B1RequestContext ctx, Object[] table, int i, Object value) {
+        if (table == dynValues) cachedVars = null;
+        Object old = table[i];
+        if (old instanceof B1Ref ref) return ref.setPropertyValue(ctx, value);
+        if (retainCheck(value)) hasCounted = true;
+        table[i] = value;
+        release(ctx, old);
+        return value;
+    }
     private void assign(B1RequestContext ctx, Object[] table, int i, Object value) {
         if (table == dynValues) cachedVars = null;
         Object old = table[i];
@@ -1253,6 +1333,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         }
         else if (value instanceof B1IteratorCursor it) B1Thrown.propagate(it.release(ctx));
         else if (value instanceof B1PropertyRefCursor it) release(ctx, it.object);
+        else if (value instanceof B1ArgCollector col) col.release(ctx);
     }
 
     private void drop(B1RequestContext ctx) {

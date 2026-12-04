@@ -1,0 +1,18 @@
+yielded: k1
+yielded: v1
+yielded: l
+yielded: r
+yielded: pv
+yielded: dk
+yielded: dv
+yielded: m
+yielded: ma1
+yielded: ma2
+yielded: sm
+yielded: sa1
+yielded: sa2
+yielded: u1
+yielded: u2
+yielded: cu1
+yielded: cu2
+return => [100,100,1,"hello",200,"A+B","S:C+D",{"0":1,"1":2,"2":3,"k":4},100,{"x":100,"y":200},"hello"]

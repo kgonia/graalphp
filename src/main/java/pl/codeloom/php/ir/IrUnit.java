@@ -190,7 +190,9 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Unset(Expr root, Expr key) implements Action {}
     public record Bind(int local, Expr place) implements Action {}
     public record WriteStatic(StaticProperty place, Expr value) implements Action {}
-    public record StaticProperty(String owner, String name) implements Expr {}
+    public record StaticProperty(String owner, String name, boolean quiet) implements Expr {
+        public StaticProperty(String owner, String name) { this(owner, name, false); }
+    }
     public record Global(int local) implements Action {}
     /** B1 level: {@code $GLOBALS[name] = value} (a delayed FETCH_W with the global fetch type): the name, the value,
      * then the global variable (created when missing) is assigned. */
@@ -214,8 +216,10 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Property(Expr receiver, String name) implements Expr {}
     /** SUB and later are produced only by the B1 extended lowering. */
     public enum Operator { ADD, MOD, CONCAT, IDENTICAL, NOT_IDENTICAL, LT, LE, GT, GE, EQ, NE, AND, OR, COALESCE, ELVIS, MUL,
-        SUB, DIV, SL, SR, BW_AND, BW_OR, BW_XOR }
-    public record Item(Expr key, Expr value) {}
+        SUB, DIV, SL, SR, BW_AND, BW_OR, BW_XOR, SPACESHIP }
+    public record Item(Expr key, Expr value, boolean unpack) {
+        public Item(Expr key, Expr value) { this(key, value, false); }
+    }
     public record ArrayValue(List<Item> items) implements Expr {}
     public record Prepared(List<StoreTemp> operands,Expr result) implements Expr {}
     public record LoadTemp(int id) implements Expr {}
@@ -253,10 +257,19 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Allocate(String className, IrSourceSpan at) implements Expr {}
     public enum Dispatch { FUNCTION, METHOD, CONSTRUCTOR, DYNAMIC, STATIC }
     /** Resolve before evaluating any arguments. A constructor receiver is the protected NEW temporary. */
-    public record Target(Dispatch kind, String name, Expr receiver) {}
+    public record Target(Dispatch kind, String name, Expr receiver, Expr dynamicName) {
+        public Target(Dispatch kind, String name, Expr receiver) { this(kind, name, receiver, null); }
+    }
     /** A variable can bind to the resolved parameter by reference. Other operands send their value. */
-    public record Argument(int slot, Expr value, boolean bindVariable) {}
-    public record Call(Target target, List<Argument> args, ReleaseTemps cleanup, boolean discardReturn, IrSourceSpan at) implements Expr {}
+    public record Argument(int slot, Expr value, boolean bindVariable, boolean unpack) {
+        public Argument(int slot, Expr value, boolean bindVariable) { this(slot, value, bindVariable, false); }
+    }
+    public record Call(Target target, List<Argument> args, ReleaseTemps cleanup, boolean discardReturn, IrSourceSpan at) implements Expr {
+        public boolean hasUnpack() {
+            for (Argument a : args) if (a.unpack()) return true;
+            return false;
+        }
+    }
 
     // Produced only by the B1 extended lowering (PhpIrLowerer.lowerB1*). The Truffle adapter never receives them.
     /** {@code $local = value} used as a value: the CV is written, the written value is the result. */
@@ -301,4 +314,10 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     /** A list() / [...] = destructuring element (ZEND_FETCH_LIST_R): an array's element (a missing key warns), an
      * ArrayAccess object's offsetGet, else null without a warning. */
     public record ListDim(Expr base, Expr key) implements Expr {}
+    /** {@code place = value} used as a value (property, named property, static property, global or dim chain):
+     * runs write and yields the assigned (or coerced) value. */
+    public record AssignAction(Action write) implements Expr {}
+    /** {@code place ??= value}: operands run once; quietRead is tested for non-null; if null, write runs and yields
+     * the assigned (or coerced) value. */
+    public record CoalesceAssign(List<StoreTemp> operands, Expr quietRead, Action write) implements Expr {}
 }

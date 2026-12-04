@@ -1,0 +1,8 @@
+[[1],[1]]
+
+Warning: Undefined variable $undef in /fixtures/w4_3_fatal_r1_place_byref.php on line 2
+
+Fatal error: Uncaught TypeError: Only arrays and Traversables can be unpacked, null given in /fixtures/w4_3_fatal_r1_place_byref.php:2
+Stack trace:
+#0 {main}
+  thrown in /fixtures/w4_3_fatal_r1_place_byref.php on line 2

@@ -368,10 +368,12 @@ class W3ModularEmitterTest {
                     case B1Cfg.TestBranch t -> assertTrue(B1Analysis.walk(t.test().value(), noYield), where);
                     case B1Cfg.StartEach s -> assertTrue(B1Analysis.walk(s.each().source().value(), noYield), where);
                     case B1Cfg.SendCall s -> assertTrue(B1Analysis.walk(s.arg().value(), noYield), where);
+                    case B1Cfg.ResolveClass r -> assertTrue(B1Analysis.walk(r.value(), noYield), where);
                     case B1Cfg.ResolveCall r -> assertTrue(B1Analysis.walk(r.target().receiver(), noYield), where);
                     // An InvokeCall keeps the source arguments only for their slots: the SendCalls sent the values.
                     case B1Cfg.InvokeCall i -> assertTrue(B1Analysis.walk(i.call().target().receiver(), noYield), where);
-                    case B1Cfg.Receive _, B1Cfg.Enter _, B1Cfg.Declare _, B1Cfg.DeclareFunction _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.NextEach _,
+                    case B1Cfg.AddArrayItem a -> assertTrue(B1Analysis.walk(a.item().key(), noYield) && B1Analysis.walk(a.item().value(), noYield), where);
+                    case B1Cfg.InitArray _, B1Cfg.Receive _, B1Cfg.Enter _, B1Cfg.Declare _, B1Cfg.DeclareFunction _, B1Cfg.Cleanup _, B1Cfg.Catch _, B1Cfg.NextEach _,
                          B1Cfg.Pass _, B1Cfg.Suspend _, B1Cfg.Resume _, B1Cfg.Cancel _, B1Cfg.Leave _ -> {}
                 }
             }
@@ -401,7 +403,7 @@ class W3ModularEmitterTest {
                 main.resolve("bytecode/TruffleIrAdapter.java"));
         String ir = Files.readString(main.resolve("ir/IrUnit.java"));
         for (String kind : List.of("Expr", "Action", "Statement", "Operator")) {
-            String probed = kind.equals("Operator") ? ir.replace("BW_AND, BW_OR, BW_XOR }", "BW_AND, BW_OR, BW_XOR, PROBE }")
+            String probed = kind.equals("Operator") ? ir.replace("BW_AND, BW_OR, BW_XOR, SPACESHIP }", "BW_AND, BW_OR, BW_XOR, SPACESHIP, PROBE }")
                     : ir.replaceFirst("\n    public record ReleaseTemps", "\n" + probes.get(kind).replace("$", "\\$") + "    public record ReleaseTemps");
             assertNotEquals(ir, probed, kind);
             Path dir = Files.createDirectories(tmp.resolve(kind));

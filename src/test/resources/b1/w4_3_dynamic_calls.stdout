@@ -1,0 +1,31 @@
+inst-basic => "hello world"
+inst-case => "hello PHP"
+inst-priv-inside => "priv:7"
+inst-prot-sub => "prot:8"
+inst-magic-missing => "call:unknown:1,2"
+inst-magic-invis => "call:priv:3"
+inst-plain-invis => THROW Error: Call to private method Plain::secret() from global scope
+inst-plain-undef => THROW Error: Call to undefined method Plain::nope()
+stat-named-cls => "Base:5"
+stat-self => "Sub:2"
+stat-static => "Sub:3"
+stat-parent => "Sub:4"
+stat-magic => "cstatic:Sub:missing:9"
+stat-var-cls-str => "Sub:6"
+stat-var-cls-obj => "Sub:7"
+stat-nonstatic-this => "inst:Sub"
+stat-nonstatic-magic => "call:missing:"
+stat-nonstatic-err => THROW Error: Non-static method Plain::nonStatic() cannot be called statically
+err-meth-int => THROW Error: Method name must be a string
+err-meth-null => THROW Error: Method name must be a string
+err-meth-strobj => THROW Error: Method name must be a string
+err-nonobj-str => THROW Error: Call to a member function greet() on null
+err-nonobj-int => THROW Error: Method name must be a string
+err-stat-int => THROW Error: Method name must be a string
+err-stat-strobj => THROW Error: Method name must be a string
+err-stat-missing-cls => THROW Error: Class "NoSuchCls" not found
+err-stat-null-cls => THROW Error: Class name must be a valid object or a string
+--- D17 dyn method invalid name ---
+~mname
+~recv
+caught: Method name must be a string

@@ -144,6 +144,8 @@ public final class B1RequestContext {
     }
     /** The callee about to receive owned arguments (set by a moving caller, cleared by the callee's entry). */
     public B1Callable moved;
+    /** Extra string-keyed arguments from argument unpacking for a variadic callee or __call/__callStatic. */
+    B1Array nextNamedExtras;
     /** The running builtin call's owned arguments when one is an object (see B1ArgFrame); null otherwise. */
     B1ArgFrame argFrame;
 
@@ -992,6 +994,14 @@ public final class B1RequestContext {
         }
         return compareSlow(a, b, opcode);
     }
+    public Object spaceship(Object a, Object b) {
+        if (a instanceof Long x && b instanceof Long y) {
+            int cmp = Long.compare(x.longValue(), y.longValue());
+            return cmp == 0 ? B1Frame.L0 : cmp > 0 ? B1Frame.L1 : Long.valueOf(-1L);
+        }
+        int cmp = order(a, b);
+        return cmp == 0 ? B1Frame.L0 : cmp > 0 ? B1Frame.L1 : Long.valueOf(-1L);
+    }
     /** A comparison in a branch condition. */
     public boolean test(Object a, Object b, int opcode) {
         if (a instanceof Long x && b instanceof Long y) return testLongs(x, y, opcode);
@@ -1081,6 +1091,24 @@ public final class B1RequestContext {
         return x.compareMembers(this, y);
     }
 
+    private int compareArrays(B1Array x, B1Array y) {
+        if (x.comparing > 0) throw error("Error", "Nesting level too deep - recursive dependency?");
+        if (x.size() != y.size()) return Integer.compare(x.size(), y.size());
+        boolean markX = !x.isFrozen();
+        if (markX) x.comparing++;
+        try {
+            for (int i = 0; i < x.size(); i++) {
+                Object key = x.keyAt(i);
+                if (!y.contains(key)) return 1;
+                int cmp = order(x.valueAt(i), y.get(key));
+                if (cmp != 0) return cmp;
+            }
+            return 0;
+        } finally {
+            if (markX) x.comparing--;
+        }
+    }
+
     int order(Object a, Object b) {
         if (a == b && !(a instanceof Double d && d.isNaN())) return 0;
         if (a instanceof B1Object || b instanceof B1Object || a instanceof B1Closure || b instanceof B1Closure) return compareObjects(a, b);
@@ -1091,20 +1119,12 @@ public final class B1RequestContext {
                     : Boolean.compare(truth(other),false); // zend_compare: null against a number compares as bool
             return a == null ? -cmp : cmp;
         }
-        if (a instanceof B1Array x && b instanceof B1Array y) {
-            if (x.size() != y.size()) return Integer.compare(x.size(),y.size());
-            for (int i = 0; i < x.size(); i++) {
-                Object key = x.keyAt(i);
-                if (!y.contains(key)) return 1;
-                int cmp = order(x.valueAt(i),y.get(key));
-                if (cmp != 0) return cmp;
-            }
-            return 0;
-        }
+        if (a instanceof B1Array x && b instanceof B1Array y) return compareArrays(x, y);
         if (a instanceof B1Array) return 1;
         if (b instanceof B1Array) return -1;
         if (a instanceof pl.codeloom.php.core.PhpResource || b instanceof pl.codeloom.php.core.PhpResource)
             return B1Resources.compare(this, a, b);
+        if (a instanceof Double d && d.isNaN() || b instanceof Double d2 && d2.isNaN()) return 1;
         Number x = number(a,false), y = number(b,false);
         if (x instanceof Long && y instanceof Long) return Long.compare(x.longValue(),y.longValue());
         if (x != null && y != null) {
@@ -1229,6 +1249,51 @@ public final class B1RequestContext {
     /** $class::method(): the class an object (its class) or a name string. */
     public B1Callable dynamicStaticMethod(Object cls, String lowerMethod, String method, B1Object self) {
         return staticMethodOf(dynamicClass(cls), lowerMethod, method, self);
+    }
+    /** Cls::$method(), self::$method(), parent::$method(), static::$method(). */
+    public B1Callable staticMethodDynamic(String cls, Object nameValue, B1Object self) {
+        ClassDef def = classRuntime.reference(cls, true);
+        if (!(nameValue instanceof B1Bytes || nameValue instanceof String))
+            throw error("Error", "Method name must be a string");
+        String name = nameValue.toString();
+        return staticMethodOf(def, nameValue instanceof B1Bytes b ? b.symbolKey() : folded(name), name, self);
+    }
+    /** Validates and resolves a dynamic class expression (ZEND_FETCH_CLASS) before evaluating method name. */
+    public Object fetchDynamicClass(Object cls) {
+        return dynamicClass(cls);
+    }
+    /** Resolves a dynamic static method against a pre-resolved class definition (from fetchDynamicClass). */
+    public B1Callable staticMethodOfClass(Object clsDef, Object nameValue, B1Object self) {
+        if (!(nameValue instanceof B1Bytes || nameValue instanceof String))
+            throw error("Error", "Method name must be a string");
+        String name = nameValue.toString();
+        return staticMethodOf((ClassDef) clsDef, nameValue instanceof B1Bytes b ? b.symbolKey() : folded(name), name, self);
+    }
+    /** $class::$method(): class checked first, then method name must be a string. */
+    public B1Callable dynamicStaticMethodDynamic(Object cls, Object nameValue, B1Object self) {
+        ClassDef def = dynamicClass(cls);
+        if (!(nameValue instanceof B1Bytes || nameValue instanceof String))
+            throw error("Error", "Method name must be a string");
+        String name = nameValue.toString();
+        return staticMethodOf(def, nameValue instanceof B1Bytes b ? b.symbolKey() : folded(name), name, self);
+    }
+    /** $obj->$method(): method name must be a string (no __toString), checked before receiver type. */
+    public B1Callable resolveDynamicMethod(Object rawRecv, Object nameValue) {
+        if (!(nameValue instanceof B1Bytes || nameValue instanceof String))
+            throw error("Error", "Method name must be a string");
+        String name = nameValue.toString();
+        if (rawRecv instanceof B1Closure closure) {
+            if (name.equalsIgnoreCase("__invoke")) return closure.body;
+            throw error("Error", "Call to undefined method Closure::" + name + "()");
+        }
+        if (!(rawRecv instanceof B1Object obj))
+            throw error("Error", "Call to a member function " + name + "() on " + typeName(rawRecv));
+        if (nameValue instanceof B1Bytes bytes) return resolveBytes(obj, bytes);
+        return resolve(obj, folded(name), name);
+    }
+    /** Receiver object for a dynamic method call (unwraps Closure::$self or returns the B1Object). */
+    public B1Object dynamicMethodReceiver(Object rawRecv) {
+        return rawRecv instanceof B1Closure closure ? closure.self : (B1Object) rawRecv;
     }
     private ClassDef dynamicClass(Object cls) {
         if (cls instanceof B1Object obj) return obj.definition();
@@ -2736,6 +2801,19 @@ public final class B1RequestContext {
         updateStatics(cls);
         return slot;
     }
+    /** Quiet read of Class::$name (for ?? and ??=): returns null if undeclared, inaccessible, or uninitialized. */
+    public Object quietStaticProperty(String owner, String name) {
+        ClassDef cls = classRuntime.reference(owner, true);
+        Property declaration = cls.properties().get(name);
+        if (declaration == null || !declaration.isStatic()) return null;
+        String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
+        if (declaration.visibility() != 1 && !(declaring.equals(scope())
+                || declaration.visibility() == 2 && classRuntime.visibleFrom(2, declaring, scope()))) return null;
+        B1Ref slot = staticProperties.get(declaring + "::$" + name);
+        if (slot == null) return null;
+        updateStatics(cls);
+        return slot.defined() ? slot.get() : null;
+    }
     /** isset(Class::$name): a declared, accessible static property holding a non-null value. */
     public boolean issetStaticProperty(String owner, String name) {
         ClassDef cls = classRuntime.reference(owner, true);
@@ -3083,11 +3161,27 @@ public final class B1RequestContext {
         Object visible = obj.readVisible(this, key);
         return visible != B1Array.MISSING ? visible != null : obj.hasProperty(this, key, false);
     }
+    /** $recv->name as a place (FETCH_OBJ_W). */
+    public B1Ref propertyPlace(Object receiver, String name, int symbol) {
+        if (receiver instanceof B1Object obj) return obj.propertyAt(this, name, symbol);
+        throw error("Error", "Attempt to modify property \"" + name + "\" on " + typeName(receiver));
+    }
     /** $recv->$name as a place (FETCH_OBJ_W). */
     public B1Ref namedPropertyPlace(Object receiver, Object name) {
         String key = propertyName(name);
         if (receiver instanceof B1Object obj) return obj.property(this, key);
         throw error("Error", "Attempt to modify property \"" + key + "\" on " + typeName(receiver));
+    }
+    /** $recv->name = value as an expression: returns the assigned (or coerced) value. */
+    public Object writePropertyValue(Object receiver, String name, int symbol, Object value) {
+        if (receiver instanceof B1Object obj) return obj.writeAtValue(this, name, symbol, value);
+        throw error("Error", "Attempt to assign property \"" + name + "\" on " + typeName(receiver));
+    }
+    /** $recv->$name = value as an expression: returns the assigned (or coerced) value. */
+    public Object writeNamedPropertyValue(Object receiver, Object nameValue, Object value) {
+        if (receiver instanceof B1Object obj) return obj.writeNamedValue(this, nameValue, value);
+        String key = propertyName(nameValue);
+        throw error("Error", "Attempt to assign property \"" + key + "\" on " + typeName(receiver));
     }
     /** $recv->$name op= value. */
     public Object assignOpNamedProperty(Object receiver, Object name, int opcode, Object value) {

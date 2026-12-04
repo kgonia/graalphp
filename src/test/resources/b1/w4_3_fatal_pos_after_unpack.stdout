@@ -1,0 +1,4 @@
+
+Fatal error: Cannot use positional argument after argument unpacking in /fixtures/w4_3_fatal_pos_after_unpack.php on line 3
+Stack trace:
+#0 {main}

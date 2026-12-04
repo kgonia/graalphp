@@ -63,6 +63,7 @@ public final class B1LiteralBlob {
             case ArrayValue a -> {
                 int count = a.items().size();
                 for (Item item : a.items()) {
+                    if (item.unpack()) yield -1;
                     int nested = weight(item.value());
                     if (nested < 0 || item.key() != null && (weight(item.key()) < 0 || !exactKey(item.key()))) yield -1;
                     count += nested;

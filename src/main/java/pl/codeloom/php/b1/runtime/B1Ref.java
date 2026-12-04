@@ -79,6 +79,42 @@ public final class B1Ref extends B1Counted implements B1GcNode {
     public void setProperty(B1RequestContext ctx, Object next) {
         assign(ctx,next,false);
     }
+    public Object setValue(B1RequestContext ctx, Object next) {
+        return assign(ctx,next,true);
+    }
+    public Object setPropertyValue(B1RequestContext ctx, Object next) {
+        return assign(ctx,next,false);
+    }
+    /** Writes through a CV alias binding and returns an owned (retained) copy of the stored/coerced value. */
+    public Object setOwned(B1RequestContext ctx, Object next) {
+        if (readonly) {
+            if (defined && !reinitable)
+                throw ctx.error("Error", "Cannot modify readonly property " + property);
+            checkReadonlyScope(ctx, "modify");
+        }
+        if (type != null && !type.equals("mixed") && !(next == null && nullable())) {
+            Object coerced = B1Types.accept(ctx, next, type, ctx.strict(), scope);
+            if (coerced == B1Types.REJECT) {
+                ctx.finishDiagnostic();
+                throw ctx.error("TypeError", "Cannot assign " + ctx.typeName(next)
+                        + " to reference held by property " + property + " of type "
+                        + B1Types.display(ctx, type, scope));
+            }
+            next = coerced;
+        }
+        defined = true;
+        unset = false;
+        reinitable = false;
+        B1Object.retain(next);
+        try {
+            replace(ctx, next);
+        } catch (Throwable ex) {
+            Throwable pending = ex;
+            try { B1Object.release(ctx, next); } catch (Throwable more) { pending = B1Thrown.chain(ctx, more, pending); }
+            B1Thrown.propagate(pending);
+        }
+        return next;
+    }
     /** unserialize() fills a declared typed/readonly property directly, bypassing scope and readonly reinit guards. */
     void setSerializedProperty(B1RequestContext ctx, Object next) {
         defined = true;
@@ -86,7 +122,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         reinitable = false;
         replace(ctx, next);
     }
-    private void assign(B1RequestContext ctx, Object next, boolean throughReference) {
+    private Object assign(B1RequestContext ctx, Object next, boolean throughReference) {
         if (readonly) {
             if (defined && !reinitable)
                 throw ctx.error("Error", "Cannot modify readonly property " + property);
@@ -106,6 +142,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         unset = false;
         reinitable = false;
         replace(ctx, next);
+        return next;
     }
     void detachProperty() { property = type = scope = rootScope = null; readonly = false; reinitable = false; }
     /** unset() cleared this property slot (php-src's IS_PROP_UNINIT is gone): __get and __set now apply to it. */
@@ -208,6 +245,38 @@ public final class B1Ref extends B1Counted implements B1GcNode {
             if (r != B1Array.MISSING) return r;
         }
         return child(ctx, key, false).increment(ctx, up, prefix);
+    }
+    public Object writeElementValue(B1RequestContext ctx, Object key, boolean append, Object val) {
+        if (value instanceof B1Array a && a.unique()) {
+            if (append) { a.append(ctx, val); return val; }
+            return a.putValue(ctx, key, val);
+        }
+        Object base = value;
+        if (base instanceof B1Array array) {
+            if (!append && array.sameAt(key, val)) return val;
+            B1Array w = writable(ctx);
+            if (append) { w.append(ctx, val); return val; }
+            return w.putValue(ctx, key, val);
+        }
+        if (!append && (base instanceof B1Bytes || base instanceof String)) {
+            byte[] bytes = B1Bytes.bytes(base);
+            Long offset = ctx.stringOffset(key,false);
+            if (offset == null) throw ctx.error("TypeError","Cannot access offset of type " + ctx.typeName(key) + " on string");
+            long index = offset < 0 ? offset + bytes.length : offset;
+            if (index < 0) { ctx.diagnostic("Warning","Illegal string offset " + offset); return null; }
+            byte[] source = ctx.stringBytes(val);
+            if (source.length == 0) throw ctx.error("Error","Cannot assign an empty string to a string offset");
+            if (source.length > 1) ctx.diagnostic("Warning","Only the first byte will be assigned to the string offset");
+            byte[] result = java.util.Arrays.copyOf(bytes,Math.max(bytes.length,Math.toIntExact(index + 1)));
+            if (index > bytes.length) java.util.Arrays.fill(result,bytes.length,(int)index,(byte)' ');
+            result[(int)index] = source[0];
+            set(ctx,B1Bytes.of(result));
+            return B1Bytes.of(new byte[]{source[0]});
+        }
+        if (base instanceof B1Object || base instanceof B1Closure) { ctx.offsetSet(base,append ? null : key,val); return val; }
+        B1Array array = writable(ctx);
+        if (append) { array.append(ctx, val); return val; }
+        return array.putValue(ctx, key, val);
     }
     public void writeElement(B1RequestContext ctx, Object key, boolean append, Object val) {
         if (value instanceof B1Array a && a.unique()) {

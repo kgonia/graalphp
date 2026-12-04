@@ -37,6 +37,8 @@ public final class B1Array extends B1Counted implements B1GcNode {
     private B1Array nextCursor;
     private int owners = 1;
     private boolean frozen;
+    int comparing;
+    boolean isFrozen() { return frozen; }
 
     private static boolean counted(Object v) {
         return v instanceof B1Counted || v instanceof pl.codeloom.php.core.PhpResource;
@@ -739,6 +741,24 @@ public final class B1Array extends B1Counted implements B1GcNode {
         B1Object.release(ctx, old);
         return this;
     }
+    /** Writes key => value and returns the stored (possibly coerced through a typed B1Ref) value. */
+    public Object putValue(B1RequestContext ctx, Object k, Object value) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        Object canonical = ctx == null ? key(k) : ctx.arrayKey(k);
+        if (longValues != null || doubleValues != null) {
+            if (canonical instanceof Long n) { put(ctx, n.longValue(), value); return value; }
+            promoteToObjects();
+        }
+        int pos = position(canonical);
+        if (pos < 0) pos = insert(canonical);
+        ownValues();
+        Object old = values[pos];
+        if (old instanceof B1Ref ref) return ref.setValue(ctx, value);
+        values[pos] = value;
+        if (B1Object.retainCheck(value)) hasCounted = true;
+        B1Object.release(ctx, old);
+        return value;
+    }
     /** Fast replace of an owned element on an already-packed Object[] unique array (nextPropertyDimSlot fast path). */
     void replacePackedSlot(B1RequestContext ctx, int pos, Object owned) {
         ownValues();
@@ -829,6 +849,49 @@ public final class B1Array extends B1Counted implements B1GcNode {
             hasIntegerKey = true;
         }
         return size++;
+    }
+
+    /** ZEND_ADD_ARRAY_UNPACK ({@code [...$source]}): int keys renumbered, string keys kept/overwritten,
+     * references preserved from arrays; Traversables iterated with int|string key validation. */
+    public B1Array unpack(B1RequestContext ctx, Object source) {
+        if (frozen) throw new IllegalStateException("Write to frozen literal");
+        if (source instanceof B1Array items) {
+            for (int p = 0; p < items.size(); p++) {
+                Object key = items.keyAt(p);
+                Object raw = items.rawAt(p);
+                Object elem = raw instanceof B1Ref ref && ref.reference() && ref.shared() ? ref : items.valueAt(p);
+                if (key instanceof Long) append(ctx, elem);
+                else putInit(ctx, key, elem);
+            }
+            return this;
+        }
+        return unpackTraversable(ctx, source);
+    }
+    private B1Array unpackTraversable(B1RequestContext ctx, Object source) {
+        if (!(source instanceof B1Object obj) || !ctx.instanceOf(obj, "traversable")) {
+            throw ctx.error(source instanceof B1Object || source instanceof B1Closure ? "TypeError" : "Error",
+                    "Only arrays and Traversables can be unpacked, " + ctx.typeName(source) + " given");
+        }
+        Object cursor = B1IteratorCursor.of(ctx, obj);
+        Throwable pending = null;
+        try {
+            while (true) {
+                Object val = B1Frame.nextValue(ctx, cursor);
+                if (val == B1Frame.UNDEF) break;
+                Object key = B1Frame.currentKey(ctx, cursor);
+                if (!(key instanceof Long || key instanceof B1Bytes || key instanceof String)) {
+                    throw ctx.error("Error", "Keys must be of type int|string during array unpacking");
+                }
+                Object canonical = ctx.arrayKey(key);
+                if (canonical instanceof Long) append(ctx, val);
+                else putInit(ctx, canonical, val);
+            }
+        } catch (Throwable ex) {
+            pending = ex;
+        }
+        pending = B1Thrown.released(ctx, cursor, pending);
+        B1Thrown.propagate(pending);
+        return this;
     }
 
     /** ZEND_ADD_ARRAY_ELEMENT with a key: a duplicate key replaces the earlier element, reference or not,

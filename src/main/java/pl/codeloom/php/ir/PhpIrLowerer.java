@@ -892,6 +892,7 @@ public final class PhpIrLowerer {
                     case 17, 19 -> a.longValue() != b.longValue();
                     case 20 -> a < b;
                     case 21 -> a <= b;
+                    case 170 -> Long.valueOf(Long.compare(a, b));
                     case 256 -> a > b;
                     case 257 -> a >= b;
                     default -> NOT_FOLDED;
@@ -911,6 +912,7 @@ public final class PhpIrLowerer {
                     case 19 -> a != b;
                     case 20 -> a < b;
                     case 21 -> a <= b;
+                    case 170 -> Long.valueOf(a == b ? 0L : a < b ? -1L : 1L);
                     case 256 -> a > b;
                     case 257 -> a >= b;
                     default -> NOT_FOLDED;
@@ -1138,6 +1140,10 @@ public final class PhpIrLowerer {
                 List<Item> items = new ArrayList<>();
                 for (Object element : n.children()) {
                     Ast e = node(element);
+                    if (extended && e.is("AST_UNPACK")) {
+                        items.add(new Item(null, constExpr(e.get("expr"), owner), true));
+                        continue;
+                    }
                     check(e.is("AST_ARRAY_ELEM") && e.flags == 0, e, "constant array element");
                     items.add(new Item(e.get("key") == null ? null : constExpr(e.get("key"), owner), constExpr(e.get("value"), owner)));
                 }
@@ -1530,6 +1536,7 @@ public final class PhpIrLowerer {
             case 9: return Operator.BW_OR;
             case 10: return Operator.BW_AND;
             case 11: return Operator.BW_XOR;
+            case 170: return Operator.SPACESHIP;
             default: break;
         }
         return switch (n.flags) {
@@ -1985,42 +1992,12 @@ public final class PhpIrLowerer {
                     yield new Return(expr(n.get("expr"),false));
                 }
                 case "AST_THROW" -> new Raise(expr(n.get("expr"), false));
-                case "AST_ASSIGN" -> {
-                    Ast place = n.node("var");
-                    if (place.is("AST_STATIC_PROP")) yield new WriteStatic(staticProperty(place),expr(n.get("expr"),false));
-                    if (place.is("AST_VAR")) yield new Write(local(name(place)), expr(n.get("expr"), false));
-                    if (place.is("AST_DIM")) {
-                        var path = new ArrayList<Ast>();
-                        while (place != null && place.is("AST_DIM")) { path.addFirst(place); place = place.node("expr"); }
-                        if (globalsVar(place)) {
-                            // $GLOBALS[name] = value: the name, the value, then the global (FETCH_W global) is assigned
-                            Expr global = globalName(path.removeFirst());
-                            if (path.isEmpty()) yield new WriteGlobal(global, expr(n.get("expr"), false));
-                            List<Expr> keys = new ArrayList<>();
-                            for (Ast dim : path) keys.add(dim.get("dim") == null ? null : expr(dim.get("dim"), false));
-                            yield new WriteDim(new GlobalVar(global, false), java.util.Collections.unmodifiableList(keys), hold(expr(n.get("expr"), false)));
-                        }
-                        if (!(place != null && (place.is("AST_VAR") || place.is("AST_PROP") || place.is("AST_STATIC_PROP"))))
-                            throw unsupported(n, "to AST_DIM of " + (place == null ? "a value" : place.kind));
-                        var keys = new ArrayList<Expr>();
-                        for (Ast dim : path) keys.add(dim.get("dim") == null ? null : expr(dim.get("dim"), false));
-                        yield new WriteDim(expr(place,false), java.util.Collections.unmodifiableList(keys), hold(expr(n.get("expr"), false)));
-                    }
-                    // [$a, $b] = ... and list(...) = ... are AST_ARRAY places.
-                    if (!place.is("AST_PROP")) throw unsupported(n, place.is("AST_ARRAY") ? "destructuring" : "to " + place.kind);
-                    if (!(place.get("prop") instanceof String)) {
-                        // ZEND_ASSIGN_OBJ: a receiver or name computed before the value is owned by a temporary, so
-                        // the value's side effects cannot free it; CVs and chains of them are fetched after the value.
-                        Expr recv = receiver(place), name = expr(place.get("prop"),false);
-                        yield new WriteNamedProperty(delayable(recv) ? recv : hold(recv), delayable(name) ? name : hold(name),
-                                expr(n.get("expr"),false));
-                    }
-                    yield new WriteProperty(receiver(place), (String) place.get("prop"), expr(n.get("expr"), false));
-                }
+                case "AST_ASSIGN" -> assignAction(n, false);
                 case "AST_CALL", "AST_METHOD_CALL", "AST_STATIC_CALL", "AST_NEW" -> new Evaluate(call(n, false, false));
                 case "AST_ASSIGN_OP" -> {
                     Ast place = n.node("var");
                     if (n.flags == 260) {
+                        if (extended) yield new Evaluate(coalesceAssign(n));
                         if (!(place.is("AST_DIM") && place.node("expr") != null && place.node("expr").is("AST_VAR")
                                 && place.get("dim") != null)) throw unsupported(n, "??= on " + placeKind(place));
                         yield new CoalesceDim(local(name(place.node("expr"))),hold(expr(place.get("dim"),false)),
@@ -2038,6 +2015,181 @@ public final class PhpIrLowerer {
             };
             var cleanup = new ReleaseTemps(List.copyOf(releases));
             return new Region(at(n), action, cleanup, cleanup);
+        }
+
+        /** Lowers an AST_ASSIGN target into its write Action (shared by statement and expression forms). */
+        Action assignAction(Ast n, boolean asValue) {
+            Ast place = n.node("var");
+            if (place.is("AST_STATIC_PROP")) return new WriteStatic(staticProperty(place), expr(n.get("expr"), false));
+            if (place.is("AST_VAR")) return new Write(local(name(place)), expr(n.get("expr"), false));
+            if (place.is("AST_DIM")) {
+                List<Ast> path = new ArrayList<>();
+                while (place != null && place.is("AST_DIM")) { path.addFirst(place); place = place.node("expr"); }
+                if (globalsVar(place)) {
+                    // $GLOBALS[name] = value: the name, the value, then the global (FETCH_W global) is assigned
+                    Expr global = globalName(path.removeFirst());
+                    if (path.isEmpty()) return new WriteGlobal(global, expr(n.get("expr"), false));
+                    List<Expr> keys = new ArrayList<>();
+                    for (Ast dim : path) keys.add(dim.get("dim") == null ? null : expr(dim.get("dim"), false));
+                    return new WriteDim(new GlobalVar(global, false), java.util.Collections.unmodifiableList(keys), hold(expr(n.get("expr"), false)));
+                }
+                if (!(place != null && (place.is("AST_VAR") || place.is("AST_PROP") || place.is("AST_STATIC_PROP"))))
+                    throw unsupported(n, (asValue ? "result used, " : "") + "to AST_DIM of " + (place == null ? "a value" : place.kind));
+                List<Expr> keys = new ArrayList<>();
+                for (Ast dim : path) keys.add(dim.get("dim") == null ? null : expr(dim.get("dim"), false));
+                return new WriteDim(expr(place, false), java.util.Collections.unmodifiableList(keys), hold(expr(n.get("expr"), false)));
+            }
+            // [$a, $b] = ... and list(...) = ... are AST_ARRAY places.
+            if (!place.is("AST_PROP")) throw unsupported(n, asValue ? "result used, to " + place.kind
+                    : place.is("AST_ARRAY") ? "destructuring" : "to " + place.kind);
+            if (!(place.get("prop") instanceof String)) {
+                // ZEND_ASSIGN_OBJ: a receiver or name computed before the value is owned by a temporary, so
+                // the value's side effects cannot free it; CVs and chains of them are fetched after the value.
+                Expr recv = receiver(place), propName = expr(place.get("prop"), false);
+                return new WriteNamedProperty(delayable(recv) ? recv : hold(recv), delayable(propName) ? propName : hold(propName),
+                        expr(n.get("expr"), false));
+            }
+            Expr recv = receiver(place);
+            if (asValue && !delayable(recv)) recv = hold(recv);
+            return new WriteProperty(recv, (String) place.get("prop"), expr(n.get("expr"), false));
+        }
+
+        /** Whether a property receiver can be fetched lazily (quietly then for writing) without duplicating calls. */
+        private boolean simplePropReceiver(Ast node) {
+            if (node == null) return false;
+            if (node.is("AST_VAR")) return !globalsVar(node);
+            return node.is("AST_PROP") && node.get("prop") instanceof String && simplePropReceiver(node.node("expr"));
+        }
+
+        /** B1 level: {@code place ??= value} on var, property, static property, global or dim chain. */
+        Expr coalesceAssign(Ast n) {
+            Ast place = n.node("var");
+            if (place.is("AST_VAR")) {
+                check(!"this".equals(name(place)), n, "??= on $this");
+                int id = local(name(place));
+                return new CoalesceAssign(List.of(), new QuietRead(id), new Write(id, expr(n.get("expr"), false)));
+            }
+            if (place.is("AST_STATIC_PROP")) {
+                StaticProperty sp = staticProperty(place);
+                return new CoalesceAssign(List.of(), new StaticProperty(sp.owner(), sp.name(), true),
+                        new WriteStatic(sp, expr(n.get("expr"), false)));
+            }
+            if (place.is("AST_PROP")) {
+                List<StoreTemp> operands = new ArrayList<>();
+                Ast recvAst = place.node("expr");
+                Expr quietRecv, writeRecv;
+                if (simplePropReceiver(recvAst)) {
+                    quietRecv = quiet(recvAst);
+                    writeRecv = expr(recvAst, false);
+                } else {
+                    Expr evaluated = receiver(place);
+                    if (evaluated instanceof Literal) { quietRecv = evaluated; writeRecv = evaluated; }
+                    else {
+                        StoreTemp tmp = (StoreTemp) hold(evaluated);
+                        operands.add(tmp);
+                        quietRecv = new LoadTemp(tmp.id());
+                        writeRecv = new LoadTemp(tmp.id());
+                    }
+                }
+                if (place.get("prop") instanceof String propName) {
+                    return new CoalesceAssign(List.copyOf(operands), new QuietProperty(quietRecv, propName),
+                            new WriteProperty(writeRecv, propName, expr(n.get("expr"), false)));
+                }
+                Expr propExpr = expr(place.get("prop"), false);
+                if (!(propExpr instanceof Read || propExpr instanceof Literal)) {
+                    StoreTemp tmp = (StoreTemp) hold(propExpr);
+                    operands.add(tmp);
+                    propExpr = new LoadTemp(tmp.id());
+                }
+                return new CoalesceAssign(List.copyOf(operands), new NamedProperty(quietRecv, propExpr, true),
+                        new WriteNamedProperty(writeRecv, propExpr, expr(n.get("expr"), false)));
+            }
+            if (place.is("AST_DIM")) {
+                List<Ast> path = new ArrayList<>();
+                Ast rootAst = place;
+                while (rootAst != null && rootAst.is("AST_DIM")) {
+                    if (rootAst.get("dim") == null)
+                        throw new PhpCompileFatal("Cannot use [] for reading", at(rootAst), "#0 {main}");
+                    path.addFirst(rootAst);
+                    rootAst = rootAst.node("expr");
+                }
+                List<StoreTemp> operands = new ArrayList<>();
+                if (globalsVar(rootAst)) {
+                    List<Expr> keys = new ArrayList<>(path.size());
+                    for (Ast dim : path) {
+                        Expr key = expr(dim.get("dim"), false);
+                        if (!(key instanceof Read || key instanceof Literal)) {
+                            StoreTemp tmp = (StoreTemp) hold(key);
+                            operands.add(tmp);
+                            key = new LoadTemp(tmp.id());
+                        }
+                        keys.add(key);
+                    }
+                    Expr gName = keys.removeFirst();
+                    Expr quietRead = new GlobalVar(gName, true);
+                    for (Expr k : keys) quietRead = new Dim(quietRead, k, true);
+                    Expr rhs = expr(n.get("expr"), false);
+                    Action write = keys.isEmpty() ? new WriteGlobal(gName, rhs)
+                            : new WriteDim(new GlobalVar(gName, false), List.copyOf(keys), hold(rhs));
+                    return new CoalesceAssign(List.copyOf(operands), quietRead, write);
+                }
+                if (!(rootAst != null && (rootAst.is("AST_VAR") && !"this".equals(name(rootAst))
+                        || rootAst.is("AST_PROP") || rootAst.is("AST_STATIC_PROP"))))
+                    throw unsupported(n, "??= on " + placeKind(place));
+                Expr quietRoot, writeRoot;
+                if (rootAst.is("AST_VAR")) {
+                    int id = local(name(rootAst));
+                    quietRoot = new QuietRead(id);
+                    writeRoot = new Read(id);
+                } else if (rootAst.is("AST_STATIC_PROP")) {
+                    StaticProperty sp = staticProperty(rootAst);
+                    quietRoot = new StaticProperty(sp.owner(), sp.name(), true);
+                    writeRoot = sp;
+                } else {
+                    Ast recvAst = rootAst.node("expr");
+                    Expr qRecv, wRecv;
+                    if (simplePropReceiver(recvAst)) { qRecv = quiet(recvAst); wRecv = expr(recvAst, false); }
+                    else {
+                        Expr evaluated = receiver(rootAst);
+                        if (evaluated instanceof Literal) { qRecv = evaluated; wRecv = evaluated; }
+                        else {
+                            StoreTemp tmp = (StoreTemp) hold(evaluated);
+                            operands.add(tmp);
+                            qRecv = new LoadTemp(tmp.id());
+                            wRecv = new LoadTemp(tmp.id());
+                        }
+                    }
+                    if (rootAst.get("prop") instanceof String propName) {
+                        quietRoot = new QuietProperty(qRecv, propName);
+                        writeRoot = new Property(wRecv, propName);
+                    } else {
+                        Expr propExpr = expr(rootAst.get("prop"), false);
+                        if (!(propExpr instanceof Read || propExpr instanceof Literal)) {
+                            StoreTemp tmp = (StoreTemp) hold(propExpr);
+                            operands.add(tmp);
+                            propExpr = new LoadTemp(tmp.id());
+                        }
+                        quietRoot = new NamedProperty(qRecv, propExpr, true);
+                        writeRoot = new NamedProperty(wRecv, propExpr, false);
+                    }
+                }
+                List<Expr> keys = new ArrayList<>(path.size());
+                for (Ast dim : path) {
+                    Expr key = expr(dim.get("dim"), false);
+                    if (!(key instanceof Read || key instanceof Literal)) {
+                        StoreTemp tmp = (StoreTemp) hold(key);
+                        operands.add(tmp);
+                        key = new LoadTemp(tmp.id());
+                    }
+                    keys.add(key);
+                }
+                Expr quietRead = quietRoot;
+                for (Expr k : keys) quietRead = new Dim(quietRead, k, true);
+                Expr rhs = expr(n.get("expr"), false);
+                return new CoalesceAssign(List.copyOf(operands), quietRead,
+                        new WriteDim(writeRoot, List.copyOf(keys), hold(rhs)));
+            }
+            throw unsupported(n, "??= on " + placeKind(place));
         }
 
         /** ZEND_ASSIGN_DIM_OP / ZEND_ASSIGN_OBJ_OP / ZEND_ASSIGN_STATIC_PROP_OP. */
@@ -2107,10 +2259,15 @@ public final class PhpIrLowerer {
                     // ZEND_ASSIGN's result is its own copy of the assigned value.
                     Ast place = n.node("var");
                     check(extended, n, "result used");
-                    if (!place.is("AST_VAR")) throw unsupported(n, "result used, to " + place.kind);
-                    check(!"this".equals(name(place)), n, "result used, to $this");
-                    int id = local(name(place));
-                    yield owned(new Assign(id, expr(n.get("expr"), false)));
+                    if (place.is("AST_VAR")) {
+                        check(!"this".equals(name(place)), n, "result used, to $this");
+                        int id = local(name(place));
+                        yield owned(new Assign(id, expr(n.get("expr"), false)));
+                    }
+                    if (place.is("AST_PROP") || place.is("AST_DIM") || place.is("AST_STATIC_PROP")) {
+                        yield owned(new AssignAction(assignAction(n, true)));
+                    }
+                    throw unsupported(n, "result used, to " + place.kind);
                 }
                 case "AST_MAGIC_CONST" -> {
                     // T_LINE, T_FILE, T_DIR; T_CLASS_C, T_METHOD_C and T_FUNC_C outside closures; T_TRAIT_C.
@@ -2160,9 +2317,13 @@ public final class PhpIrLowerer {
                 case "AST_ARRAY" -> {
                     ArrayValue pure = largeLiteral(n);
                     if (pure != null) yield owned(pure);
-                    var items = new ArrayList<Item>();
+                    List<Item> items = new ArrayList<>();
                     for (Object element : n.children()) {
                         Ast e = node(element);
+                        if (extended && e.is("AST_UNPACK")) {
+                            items.add(new Item(null, expr(e.get("expr"), false), true));
+                            continue;
+                        }
                         // A spread (...$a) is an AST_UNPACK element.
                         check(e.is("AST_ARRAY_ELEM"), e);
                         check(e.flags == 0 || extended && e.flags == 1, e, "by reference");
@@ -2216,6 +2377,7 @@ public final class PhpIrLowerer {
                 }
                 case "AST_ASSIGN_OP" -> {
                     Ast place = n.node("var");
+                    if (extended && n.flags == 260) yield owned(coalesceAssign(n));
                     if (extended && !place.is("AST_VAR") && n.flags != 260) yield owned(updatePlace(n));
                     if (!place.is("AST_VAR")) throw unsupported(n, form(n) + " on " + placeKind(place));
                     check(n.flags == 1 || n.flags == 8 || extended && n.flags >= 1 && n.flags <= 11,n);
@@ -2314,6 +2476,10 @@ public final class PhpIrLowerer {
                 return new NamedProperty(operand(quiet(n.get("expr"))), operand(expr(n.get("prop"), false)), true);
             if (value instanceof Ast n && n.is("AST_PROP") && n.get("prop") instanceof String name)
                 return new QuietProperty(quiet(n.get("expr")),name);
+            if (extended && value instanceof Ast n && n.is("AST_STATIC_PROP")) {
+                StaticProperty sp = staticProperty(n);
+                return new StaticProperty(sp.owner(), sp.name(), true);
+            }
             return expr(value, false);
         }
         Expr dim(Ast n, boolean quiet) {
@@ -2428,17 +2594,32 @@ public final class PhpIrLowerer {
             } else if (extended && n.is("AST_STATIC_CALL") && n.node("class") != null && !n.node("class").is("AST_NAME") && n.get("method") instanceof String method) {
                 // $class::method(): the class operand (a name string or an object) is held for the call
                 target = new Target(Dispatch.STATIC, method, new StoreTemp(slot(TempKind.RECEIVER), expr(n.get("class"), false)));
+            } else if (extended && n.is("AST_STATIC_CALL") && n.node("class") == null && n.get("method") instanceof String method) {
+                target = new Target(Dispatch.STATIC, method, new StoreTemp(slot(TempKind.RECEIVER), literalClass(n)));
+            } else if (extended && n.is("AST_STATIC_CALL")) {
+                Ast cls = n.node("class");
+                Expr clsExpr;
+                if (cls == null) clsExpr = new StoreTemp(slot(TempKind.RECEIVER), literalClass(n));
+                else if (cls.is("AST_NAME")) clsExpr = new Literal(staticClass(cls));
+                else clsExpr = new StoreTemp(slot(TempKind.RECEIVER), expr(cls, false));
+                Expr dynName = hold(expr(n.get("method"), false));
+                target = new Target(Dispatch.STATIC, null, clsExpr, dynName);
             } else if (n.is("AST_STATIC_CALL")) {
-                // Extended: what is left are dynamic classes and methods; otherwise only Fiber::suspend/getCurrent link.
+                // Non-extended: only Fiber::suspend/getCurrent link.
                 Ast cls = n.node("class");
                 check(cls != null && cls.is("AST_NAME"), n, "dynamic class");
-                if (extended) check(n.get("method") instanceof String, n, "dynamic method");
                 check(className(cls).equalsIgnoreCase("Fiber") && n.get("method") instanceof String method
                         && Set.of("suspend","getcurrent").contains(AsciiCase.lower(method)),n);
                 target = new Target(Dispatch.STATIC,(String)n.get("method"),new Literal("Fiber"));
             } else if (n.is("AST_METHOD_CALL")) {
-                check(n.get("method") instanceof String, n, "dynamic method");
-                target = new Target(Dispatch.METHOD, (String) n.get("method"), new StoreTemp(slot(TempKind.RECEIVER), receiver(n)));
+                if (extended && !(n.get("method") instanceof String)) {
+                    Expr recv = new StoreTemp(slot(TempKind.RECEIVER), receiver(n));
+                    Expr dynName = hold(expr(n.get("method"), false));
+                    target = new Target(Dispatch.METHOD, null, recv, dynName);
+                } else {
+                    check(n.get("method") instanceof String, n, "dynamic method");
+                    target = new Target(Dispatch.METHOD, (String) n.get("method"), new StoreTemp(slot(TempKind.RECEIVER), receiver(n)));
+                }
             } else {
                 Ast callee = n.node("expr");
                 if (callee == null || !callee.is("AST_NAME")) target = new Target(Dispatch.DYNAMIC, null, hold(expr(n.get("expr"), false)));
@@ -2468,12 +2649,45 @@ public final class PhpIrLowerer {
                     if (name.equalsIgnoreCase("call_user_func") && n.node("args").size() == 1)
                         return owned(new Forward(hold(expr(n.node("args").child(0),false)),owned(new ArrayValue(List.of())),null,null));
                     if (extended && name.equalsIgnoreCase("call_user_func") && n.node("args").is("AST_ARG_LIST") && n.node("args").size() > 1
-                            && n.node("args").children().stream().noneMatch(a -> a instanceof Ast arg && (arg.is("AST_UNPACK") || arg.is("AST_NAMED_ARG")))) {
-                        // call_user_func($f, $a, $b) passes its arguments by value, as call_user_func_array($f, [$a, $b]) does
+                            && !(n.node("args").child(0) instanceof Ast firstArg && (firstArg.is("AST_UNPACK") || firstArg.is("AST_NAMED_ARG")))
+                            && n.node("args").children().stream().noneMatch(a -> a instanceof Ast arg && arg.is("AST_NAMED_ARG"))) {
+                        boolean hasUnpack = false;
+                        for (int i = 1; i < n.node("args").size(); i++) {
+                            if (n.node("args").child(i) instanceof Ast a && a.is("AST_UNPACK")) { hasUnpack = true; break; }
+                        }
                         Expr callback = hold(expr(n.node("args").child(0), false));
-                        List<Item> items = new ArrayList<>();
-                        for (int i = 1; i < n.node("args").size(); i++) items.add(new Item(null, expr(n.node("args").child(i), false)));
-                        return owned(new Forward(callback, owned(new ArrayValue(List.copyOf(items))), null, null));
+                        if (!hasUnpack) {
+                            // call_user_func($f, $a, $b) passes its arguments by value, as call_user_func_array($f, [$a, $b]) does
+                            List<Item> items = new ArrayList<>();
+                            for (int i = 1; i < n.node("args").size(); i++) items.add(new Item(null, expr(n.node("args").child(i), false)));
+                            return owned(new Forward(callback, owned(new ArrayValue(List.copyOf(items))), null, null));
+                        }
+                        Target dynTarget = new Target(Dispatch.DYNAMIC, null, callback);
+                        List<Argument> dynArgs = new ArrayList<>();
+                        boolean seenUnpack = false;
+                        for (int i = 1; i < n.node("args").size(); i++) {
+                            Object rawArg = n.node("args").child(i);
+                            if (rawArg instanceof Ast a && a.is("AST_UNPACK")) {
+                                seenUnpack = true;
+                                Expr operand = expr(a.get("expr"), true);
+                                int id = operand instanceof StoreTemp res ? res.id() : slot(TempKind.SEND);
+                                dynArgs.add(new Argument(id, operand, false, true));
+                            } else {
+                                if (seenUnpack) throw new PhpCompileFatal("Cannot use positional argument after argument unpacking",
+                                        at(rawArg instanceof Ast a ? a : n), "#0 {main}");
+                                Expr operand = expr(rawArg, true);
+                                int id = operand instanceof StoreTemp res ? res.id() : slot(TempKind.SEND);
+                                dynArgs.add(new Argument(id, operand, false, false));
+                            }
+                        }
+                        List<ReleaseTemp> dynSlots = new ArrayList<>();
+                        for (Argument a : dynArgs) dynSlots.add(new ReleaseTemp(a.slot()));
+                        if (dynTarget.receiver() instanceof StoreTemp recv) dynSlots.add(new ReleaseTemp(recv.id()));
+                        ReleaseTemps dynClean = new ReleaseTemps(List.copyOf(dynSlots));
+                        releases.addAll(dynSlots);
+                        int res = slot(argument ? TempKind.SEND : TempKind.VALUE);
+                        if (!argument) releases.add(new ReleaseTemp(res));
+                        return new StoreTemp(res, new Call(dynTarget, List.copyOf(dynArgs), dynClean, !used, at(n)));
                     }
                     if (name.equalsIgnoreCase("call_user_func_array")) {
                         Ast args = n.node("args");
@@ -2503,8 +2717,20 @@ public final class PhpIrLowerer {
             if (target.kind() == Dispatch.FUNCTION && target.name().equalsIgnoreCase("set_exception_handler"))
                 check(arguments.size() == 1 && arguments.child(0) instanceof String callback
                         && functionNames.contains(AsciiCase.lower(callback)), n, "set_exception_handler callback");
-            var args = new ArrayList<Argument>();
+            List<Argument> args = new ArrayList<>();
+            boolean seenUnpack = false;
             for (Object arg : arguments.children()) {
+                if (extended && arg instanceof Ast a && a.is("AST_UNPACK")) {
+                    seenUnpack = true;
+                    Expr operand = expr(a.get("expr"), true);
+                    int id = operand instanceof StoreTemp result ? result.id() : slot(TempKind.SEND);
+                    args.add(new Argument(id, operand, operand instanceof Read, true));
+                    continue;
+                }
+                if (extended && seenUnpack && !(arg instanceof Ast a && a.is("AST_NAMED_ARG"))) {
+                    throw new PhpCompileFatal("Cannot use positional argument after argument unpacking",
+                            at(arg instanceof Ast a ? a : n), "#0 {main}");
+                }
                 Expr operand = expr(arg, true);
                 int id = operand instanceof StoreTemp result ? result.id() : slot(TempKind.SEND);
                 args.add(new Argument(id, operand, addressable(operand)));
@@ -2513,6 +2739,7 @@ public final class PhpIrLowerer {
             // arguments in order, followed by its receiver.
             var slots = new ArrayList<ReleaseTemp>();
             for (Argument arg : args) slots.add(new ReleaseTemp(arg.slot()));
+            if (target.dynamicName() instanceof StoreTemp dn) slots.add(new ReleaseTemp(dn.id()));
             if (target.receiver() instanceof StoreTemp recv) slots.add(new ReleaseTemp(recv.id()));
             var cleanup = new ReleaseTemps(List.copyOf(slots));
             releases.addAll(slots);

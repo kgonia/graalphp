@@ -1,0 +1,18 @@
+basic-unpack => {"5":"first","6":"a","k":"new","7":"b","m":"mid","8":"c","z":"end"}
+const-unpack => {"0":1,"1":10,"x":30,"y":40,"2":50}
+iter-unpack => {"k":"override","2":"two","3":"five","05":"zero-five"}
+gen-unpack => {"0":1,"1":"p","s":"q","2":2}
+ref-preserved => rx=77
+ref-overwrite => ry=10 k=20
+err-int => THROW Error: Only arrays and Traversables can be unpacked, int given
+err-null => THROW Error: Only arrays and Traversables can be unpacked, null given
+err-obj => THROW TypeError: Only arrays and Traversables can be unpacked, stdClass given
+err-closure => THROW TypeError: Only arrays and Traversables can be unpacked, Closure given
+err-float-key => THROW Error: Keys must be of type int|string during array unpacking
+--- D17 array unpack throw ---
+~e1
+~e2
+caught: mid
+--- D17 array unpack non-iterable ---
+~e3
+caught-err

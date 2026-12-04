@@ -22,6 +22,17 @@ final class B1MagicCall extends B1Callable {
 
     /** Runs the handler with the arguments' array, which it owns and releases. */
     private Object dispatch(B1RequestContext ctx, B1Object self, B1Array list) {
+        if (ctx.nextNamedExtras != null) {
+            B1Array extras = ctx.nextNamedExtras;
+            ctx.nextNamedExtras = null;
+            try {
+                for (int i = 0; i < extras.size(); i++) {
+                    list.putInit(ctx, extras.keyAt(i), extras.valueAt(i));
+                }
+            } finally {
+                extras.release(ctx);
+            }
+        }
         Throwable pending = null;
         Object result = null;
         try { result = handler.invoke2(ctx, self, B1Bytes.ofUtf8(name), list); }

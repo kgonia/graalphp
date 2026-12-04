@@ -18,7 +18,9 @@ public final class B1Frame {
     boolean strictTypes, internalCall;
     private long globalVersion = -1;
     private java.util.LinkedHashMap<String, B1Ref> dynamic;
+    private static final Object[] NO_EXTRAS = {};
     private Object[] extras;
+    private B1Array namedExtras;
     private Object extra0;
     private boolean hasExtra0;
     private B1Callable discardedCall;
@@ -103,7 +105,7 @@ public final class B1Frame {
         result = null;
         file = function = scope = null;
         names = null;
-        if (hasExtra0 || extras != null || mirrors != null || closure != null || nextClosure != null
+        if (hasExtra0 || extras != null || namedExtras != null || mirrors != null || closure != null || nextClosure != null
                 || discardedCall != null || discardReturn || slowOutgoing || internalCall || outgoing.length != 0
                 || pending != null || suspended != null || called != null) {
             retireSlow();
@@ -112,6 +114,7 @@ public final class B1Frame {
     private void retireSlow() {
         mirrors = null;
         extras = null;
+        namedExtras = null;
         extra0 = null;
         hasExtra0 = false;
         closure = nextClosure = null;
@@ -167,7 +170,7 @@ public final class B1Frame {
         if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
         B1Frame from = caller;
         if (from != null && (!from.fast || from.discardedCall != null)) bindFastCallerFlags(fn, from);
-        if (args == null && !(first instanceof B1Callable.ShortNamed)) {
+        if (args == null && !(first instanceof B1Callable.ShortNamed) && ctx.nextNamedExtras == null) {
             int count = third != B1Callable.OMITTED ? 3 : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
             int arity = fn.arity() - (fn.variadic ? 1 : 0);
             sent = count;
@@ -229,6 +232,11 @@ public final class B1Frame {
                 if (!moved) B1Object.retain(extras[i]);
             }
         }
+        if (ctx.nextNamedExtras != null) {
+            namedExtras = ctx.nextNamedExtras;
+            ctx.nextNamedExtras = null;
+            if (extras == null) extras = NO_EXTRAS;
+        }
         if (fn.arity() > 4) mirrors = new Object[fn.arity() - 4];
     }
     /** The owned CV value of parameter i, or UNDEF when it was not passed. */
@@ -276,20 +284,34 @@ public final class B1Frame {
     }
     /** The variadic parameter's array of the extra arguments, as an owned CV. */
     public Object variadicFast(B1RequestContext ctx, int id) {
-        if (hasExtra0) {
-            return B1Array.variadic1(ctx, extra0);
+        if (namedExtras == null) {
+            if (hasExtra0) {
+                return B1Array.variadic1(ctx, extra0);
+            }
+            if (extras == null) return B1Array.EMPTY_FROZEN;
+            B1Array args = new B1Array(extras.length + 1);
+            for (Object extra : extras) args.append(ctx,extra);
+            return args;
         }
-        if (extras == null) return B1Array.EMPTY_FROZEN;
-        B1Array args = new B1Array(extras.length + 1);
-        for (Object extra : extras) args.append(ctx,extra);
+        B1Array args = new B1Array((extras == null ? 0 : extras.length) + namedExtras.size() + 1);
+        if (extras != null) for (Object extra : extras) args.append(ctx, extra);
+        for (int i = 0; i < namedExtras.size(); i++) {
+            Object raw = namedExtras.rawAt(i);
+            Object elem = raw instanceof B1Ref ref && ref.reference() ? ref : namedExtras.valueAt(i);
+            args.putInit(ctx, namedExtras.keyAt(i), elem);
+        }
         return args;
     }
     /** ZEND_RECV's checks on a fast CV. Returns the CV, replaced when a scalar parameter was coerced. */
     public Object checkFast(B1RequestContext ctx, Object local, int id, int required, int total, String type) {
         Object value, coerced;
         try {
-            if (local == UNDEF) throw ctx.error("ArgumentCountError", "Too few arguments to function " + function
-                    + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
+            if (local == UNDEF) {
+                if (passed > id) throw ctx.error("ArgumentCountError", function + "(): Argument #" + (id + 1)
+                        + " ($" + names[id] + ") not passed");
+                throw ctx.error("ArgumentCountError", "Too few arguments to function " + function
+                        + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
+            }
             if (type == null || type.equals("mixed")) return local;
             value = local instanceof B1Ref ref ? ref.get() : local;
             coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes,scope);
@@ -384,6 +406,12 @@ public final class B1Frame {
             Throwable pending = ex;
             try { B1Object.release(ctx, result); } catch (Throwable more) { pending = B1Thrown.chain(ctx, more, pending); }
             B1Thrown.propagate(pending);
+        }
+        if (next instanceof B1Ref ref && ref.typed() && ref.get() != result) {
+            Object coerced = ref.get();
+            B1Object.retain(coerced);
+            B1Object.release(ctx, result);
+            return coerced;
         }
         return result;
     }
@@ -821,6 +849,11 @@ public final class B1Frame {
         if (extras != null) for (Object extra : extras) {
             try { B1Object.release(ctx, extra); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
+        if (namedExtras != null) {
+            B1Array drop = namedExtras;
+            namedExtras = null;
+            try { drop.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        }
         Object returned = result;
         ctx.release(this);
         if (pending != null) {
@@ -836,6 +869,7 @@ public final class B1Frame {
         if (fast) {
             if (hasExtra0) visit.accept(extra0);
             if (extras != null) for (var extra : extras) visit.accept(extra);
+            if (namedExtras != null) visit.accept(namedExtras);
             return;
         }
         if (!top) for (var local : locals) visit.accept(local);
@@ -849,6 +883,7 @@ public final class B1Frame {
             else visit.accept(temp);
         }
         if (extras != null) for (var extra : extras) visit.accept(extra);
+        if (namedExtras != null) visit.accept(namedExtras);
         if (dynamic != null) dynamic.values().forEach(visit);
         visit.accept(result);
         if (pending instanceof B1Thrown thrown) visit.accept(thrown.exception);
@@ -1100,15 +1135,7 @@ public final class B1Frame {
     /** ZEND_ASSIGN used as a value. The result is retained before the write, whose release of the old value can
      * run a destructor that overwrites the CV again. Owned by the caller. */
     public Object assign(B1RequestContext ctx, int id, Object value) {
-        B1Object.retain(value);
-        try {
-            write(ctx, id, value);
-        } catch (Throwable ex) {
-            Throwable pending = ex;
-            try { B1Object.release(ctx, value); } catch (Throwable next) { pending = B1Thrown.chain(ctx, next, pending); }
-            B1Thrown.propagate(pending);
-        }
-        return value;
+        return slot(ctx, id).setOwned(ctx, value);
     }
     public Object send(B1RequestContext ctx, int id, B1Callable target, int index) {
         if (target != null && target.byRef(index)) {
@@ -1210,17 +1237,32 @@ public final class B1Frame {
                 }
             }
         }
+        if (ctx.nextNamedExtras != null) {
+            namedExtras = ctx.nextNamedExtras;
+            ctx.nextNamedExtras = null;
+        }
     }
 
     public void bindVariadic(B1RequestContext ctx,int id) {
-        B1Array args = new B1Array(extras == null ? 0 : extras.length);
+        B1Array args = new B1Array((extras == null ? 0 : extras.length) + (namedExtras == null ? 0 : namedExtras.size()));
         if (extras != null) for (Object extra : extras) args.append(ctx,extra);
+        if (namedExtras != null) {
+            for (int i = 0; i < namedExtras.size(); i++) {
+                Object raw = namedExtras.rawAt(i);
+                Object elem = raw instanceof B1Ref ref && ref.reference() ? ref : namedExtras.valueAt(i);
+                args.putInit(ctx, namedExtras.keyAt(i), elem);
+            }
+        }
         write(ctx,id,args); args.release(ctx);
     }
 
     public void checkParameter(B1RequestContext ctx, int id, int required, int total,String type) {
-        if (!supplied(id)) throw ctx.error("ArgumentCountError", "Too few arguments to function " + function
-                + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
+        if (!supplied(id)) {
+            if (passed > id) throw ctx.error("ArgumentCountError", function + "(): Argument #" + (id + 1)
+                    + " ($" + names[id] + ") not passed");
+            throw ctx.error("ArgumentCountError", "Too few arguments to function " + function
+                    + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
+        }
         Object value = locals[id].get();
         if (type == null || type.equals("mixed")) return;
         Object coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes,scope);
@@ -1333,6 +1375,11 @@ public final class B1Frame {
         }
         if (extras != null) for (Object extra : extras) {
             try { B1Object.release(ctx, extra); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        }
+        if (namedExtras != null) {
+            B1Array drop = namedExtras;
+            namedExtras = null;
+            try { drop.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
         for (int i = 0; i < temps.length; i++) pending = unwindTemp(ctx, i, pending);
         if (pending != null) {

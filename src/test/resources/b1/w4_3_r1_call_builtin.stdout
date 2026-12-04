@@ -1,0 +1,4 @@
+ArgumentCountError array_merge() does not accept unknown named parameters
+int(3)
+ArgumentCountError array_keys(): Argument #2 ($filter_value) must be passed explicitly, because the default value is not known
+ArgumentCountError sprintf() does not accept unknown named parameters

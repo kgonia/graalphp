@@ -1,0 +1,32 @@
+prop-basic => "val" (string)
+prop-chain => [42,42,42] (array)
+prop-if => true (boolean)
+prop-dyn => "dynval" (string)
+prop-int-coerce => 42 (integer)
+prop-float-coerce => 5 (double)
+__set(ghost)
+prop-magic-set => "hello" (string)
+prop-ro-init => 77 (integer)
+prop-ro-mod => THROW Error: Cannot modify readonly property Holder::$ro
+static-prop-coerce => 99 (integer)
+dim-key => 10 (integer)
+dim-append => 20 (integer)
+dim-nested => 30 (integer)
+dim-prop-arr => 40 (integer)
+dim-globals => [55,55] (array)
+dim-aa => ["raw","wrapped:raw"] (array)
+
+Warning: Only the first byte will be assigned to the string offset in /fixtures/w4_3_assign_value.php on line 59
+dim-str-offset => ["a","ayz"] (array)
+
+Warning: Illegal string offset -10 in /fixtures/w4_3_assign_value.php on line 60
+dim-str-neg-oob => null (NULL)
+eval-order => obj,val,key,val [ev,ev]
+--- D17 assign prop ---
+clear prop
+clear keep
+~p1
+--- D17 assign dim in call ---
+in-take
+~d1
+after-take

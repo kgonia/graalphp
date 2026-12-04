@@ -184,7 +184,8 @@ final class B1ClassRuntime {
                 for (IrUnit.Item item : a.items()) {
                     Object value = evaluate(item.value(), owner);
                     try {
-                        if (item.key() == null) array.append(ctx, value);
+                        if (item.unpack()) array.unpack(ctx, value);
+                        else if (item.key() == null) array.append(ctx, value);
                         else {
                             Object key = evaluate(item.key(), owner);
                             try { array.put(ctx, key, value); } finally { B1Object.release(ctx, key); }
@@ -235,6 +236,7 @@ final class B1ClassRuntime {
                     case IDENTICAL -> B1RequestContext.identical(left, right, true);
                     case NOT_IDENTICAL -> B1RequestContext.identical(left, right, false);
                     case LT, LE, GT, GE, EQ, NE -> ctx.compare(left, right, op.ordinal());
+                    case SPACESHIP -> ctx.spaceship(left, right);
                     default -> ctx.arithmetic(op.ordinal(), left, right);
                 };
             } finally { B1Object.release(ctx, right); }

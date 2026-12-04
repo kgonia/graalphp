@@ -40,8 +40,8 @@ final class B1GeneratorLowerer {
                 }
                 // Without a yield nothing is split. The other operations evaluate no expression (a foreach body
                 // has blocks of its own) or are the steps of a split expression, which this lowering adds.
-                case Execute _, TestBranch _, StartEach _, YieldPoint _, Receive _, ResolveCall _, SendCall _,
-                     InvokeCall _, Enter _, Declare _, DeclareFunction _, Cleanup _, Catch _, NextEach _, Pass _, Suspend _, Resume _,
+                case Execute _, TestBranch _, StartEach _, YieldPoint _, Receive _, ResolveClass _, ResolveCall _, SendCall _,
+                     InvokeCall _, InitArray _, AddArrayItem _, Enter _, Declare _, DeclareFunction _, Cleanup _, Catch _, NextEach _, Pass _, Suspend _, Resume _,
                      Cancel _, Leave _ -> {}
             }
         }
@@ -109,10 +109,17 @@ final class B1GeneratorLowerer {
                 yield new WriteGlobal(name,expression(w.value()));
             }
             case WriteDim w -> {
-                var keys = new ArrayList<Expr>();
+                Expr r = w.root();
+                while (r instanceof StoreTemp st) r = st.value();
+                boolean earlyRoot = hasYield(w.root())
+                        || (r instanceof Property p && !B1Analysis.delayable(p.receiver()))
+                        || (r instanceof NamedProperty np && (!B1Analysis.delayable(np.receiver()) || !B1Analysis.delayable(np.name())))
+                        || (r instanceof GlobalVar gv && gv.name() != null && !B1Analysis.delayable(gv.name()));
+                Expr root = earlyRoot ? address(w.root()) : null;
+                ArrayList<Expr> keys = new ArrayList<>();
                 for (int i=0;i<w.keys().size();i++) keys.add(w.early(i) ? spill(expression(w.keys().get(i))) : w.keys().get(i));
                 Expr v = spill(expression(w.value()));
-                yield new WriteDim(address(w.root()),keys,v);
+                yield new WriteDim(earlyRoot ? root : address(w.root()),keys,v);
             }
             case Bind b -> new Bind(b.local(),address(b.place()));
             case Unset u -> new Unset(address(u.root()),expression(u.key()));
@@ -139,15 +146,22 @@ final class B1GeneratorLowerer {
             }
             case StoreTemp t -> address(t.value());
             case Dim d -> new Dim(address(d.base()),spill(expression(d.key())),d.quiet());
-            case Property p -> new Property(spill(expression(p.receiver())),p.name());
+            case Property p -> new Property(
+                    B1Analysis.delayable(p.receiver()) ? p.receiver() : spill(expression(p.receiver())),
+                    p.name());
             // Places without operands (a CV, a static property), and the values that are no place: a by-reference
             // argument sends those by value.
             case Read _, QuietRead _, StaticProperty _, This _, Literal _, LoadTemp _, Yield _, ArrayValue _, IsSet _,
                  Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
-                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, QuietProperty _, ClassConstant _,
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, QuietProperty _, ClassConstant _,
                  Clone _ -> e;
-            case NamedProperty p -> new NamedProperty(spill(expression(p.receiver())),spill(expression(p.name())),p.quiet());
+            case GlobalVar g -> g.name() == null || B1Analysis.delayable(g.name())
+                    ? g : new GlobalVar(spill(expression(g.name())), g.quiet());
+            case NamedProperty p -> new NamedProperty(
+                    B1Analysis.delayable(p.receiver()) ? p.receiver() : spill(expression(p.receiver())),
+                    B1Analysis.delayable(p.name()) ? p.name() : spill(expression(p.name())),
+                    p.quiet());
         };
     }
 
@@ -160,6 +174,7 @@ final class B1GeneratorLowerer {
             case StoreTemp t when t.value() instanceof ArrayValue a -> arrayValue(a,t.id());
             case StoreTemp t when t.value() instanceof Binary b -> binary(b,t.id());
             case StoreTemp t when t.value() instanceof Choose c -> chooseExpr(c,t.id());
+            case StoreTemp t when t.value() instanceof CoalesceAssign ca -> coalesceAssign(ca,t.id());
             case StoreTemp t -> new StoreTemp(t.id(),expression(t.value()));
             case Binary b -> binary(b,-1);
             case Choose c -> chooseExpr(c,slot());
@@ -197,6 +212,8 @@ final class B1GeneratorLowerer {
             case GlobalVar g -> new GlobalVar(expression(g.name()),g.quiet());
             case Silence s -> new Silence(expression(s.value()));
             case ListDim d -> new ListDim(spill(expression(d.base())),expression(d.key()));
+            case AssignAction(Action w) -> new AssignAction(assignAction(w));
+            case CoalesceAssign ca -> coalesceAssign(ca,-1);
             case ByReference r -> new ByReference(address(r.place()));
             case UpdatePlace u -> {
                 // The emitter's order: early keys, the value, then the RW fetches of the root and the path.
@@ -245,7 +262,7 @@ final class B1GeneratorLowerer {
                 case OR -> choose(cond,new Literal(true),new Not(new Not(b.right())),condClean,dest);
                 case COALESCE, ELVIS -> choose(cond,left,b.right(),EMPTY,dest);
                 case ADD, MOD, CONCAT, IDENTICAL, NOT_IDENTICAL, LT, LE, GT, GE, EQ, NE, MUL, SUB, DIV, SL, SR, BW_AND,
-                     BW_OR, BW_XOR -> throw new IllegalStateException("not a short-circuit operator: " + b.op());
+                     BW_OR, BW_XOR, SPACESHIP -> throw new IllegalStateException("not a short-circuit operator: " + b.op());
             };
         }
         boolean leftOwned = b.left() instanceof StoreTemp;
@@ -267,27 +284,24 @@ final class B1GeneratorLowerer {
     }
 
     private Expr arrayValue(ArrayValue a,int target) {
-        var items = new ArrayList<Item>(a.items().size());
-        var toRelease = new ArrayList<ReleaseTemp>();
-        for (var i : a.items()) {
-            boolean keyOwned = i.key() instanceof StoreTemp;
-            boolean valOwned = i.value() instanceof StoreTemp;
-            Expr k = spill(expression(i.key()));
-            // A by-reference element stays a place: its operands are spilled, the fetch happens when the array is built.
-            Expr v = i.value() instanceof ByReference r ? new ByReference(address(r.place())) : spill(expression(i.value()));
-            items.add(new Item(k,v));
-            if (keyOwned && k instanceof LoadTemp kt) toRelease.add(new ReleaseTemp(kt.id()));
-            if (valOwned && v instanceof LoadTemp vt) toRelease.add(new ReleaseTemp(vt.id()));
+        int res = target >= 0 ? target : slot();
+        if (target >= 0) trackScratch(res);
+        emit(new InitArray(res, a.items().size()));
+        for (Item i : a.items()) {
+            Expr rawKey = i.key();
+            Expr k = rawKey == null ? null
+                    : (rawKey instanceof Read || rawKey instanceof QuietRead ? rawKey : spill(expression(rawKey)));
+            // A by-reference element stays a place: its operands are spilled, the fetch happens when the item is added.
+            Expr v = i.value() instanceof ByReference r ? new ByReference(address(r.place())) : expression(i.value());
+            if (k instanceof StoreTemp kt) trackScratch(kt.id());
+            if (v instanceof StoreTemp vt) trackScratch(vt.id());
+            emit(new AddArrayItem(at, res, new Item(k, v, i.unpack())));
+            ArrayList<ReleaseTemp> rel = new ArrayList<>(2);
+            if (i.key() != null && !(i.key() instanceof LoadTemp) && k instanceof LoadTemp kt) rel.add(new ReleaseTemp(kt.id()));
+            if (!(i.value() instanceof LoadTemp) && v instanceof LoadTemp vt) rel.add(new ReleaseTemp(vt.id()));
+            if (!rel.isEmpty()) emit(new Cleanup(new ReleaseTemps(List.copyOf(rel)), false));
         }
-        Expr built = new ArrayValue(items);
-        if (!toRelease.isEmpty()) {
-            int res = target >= 0 ? target : slot();
-            if (target >= 0) trackScratch(res);
-            emit(new Execute(at,new Evaluate(new StoreTemp(res,built))));
-            emit(new Cleanup(new ReleaseTemps(List.copyOf(toRelease)),false));
-            return new LoadTemp(res);
-        }
-        return target >= 0 ? new StoreTemp(target,built) : built;
+        return new LoadTemp(res);
     }
 
     private void collectCondTemps(Expr raw,Expr lowered,List<ReleaseTemp> out) {
@@ -331,17 +345,59 @@ final class B1GeneratorLowerer {
 
     private Expr call(Call call,int dest) {
         Target t = call.target();
-        Expr receiver = expression(t.receiver());
-        if (t.kind() == Dispatch.DYNAMIC) receiver = spill(receiver);
-        t = new Target(t.kind(),t.name(),receiver);
-        int callee = slot();
-        emit(new ResolveCall(t,callee));
-        int index = 0;
-        for (var arg : call.args()) {
-            Expr value = arg.bindVariable() ? address(arg.value()) : expression(arg.value());
-            emit(new SendCall(new Argument(arg.slot(),value,arg.bindVariable()),index++,callee));
+        boolean deferredMethodRecv = t.kind() == Dispatch.METHOD && t.dynamicName() != null
+                && t.receiver() instanceof StoreTemp st && st.value() instanceof Read;
+        Expr receiver;
+        Expr dynName;
+        if (deferredMethodRecv) {
+            dynName = hasYield(t.dynamicName()) ? spill(expression(t.dynamicName())) : t.dynamicName();
+            receiver = expression(t.receiver());
+            if (receiver instanceof StoreTemp rst) trackScratch(rst.id());
+        } else {
+            receiver = expression(t.receiver());
+            if (t.kind() == Dispatch.DYNAMIC || (t.dynamicName() != null && hasYield(t.dynamicName()))) receiver = spill(receiver);
+            else if (receiver instanceof StoreTemp rst) trackScratch(rst.id());
+            if (t.kind() == Dispatch.STATIC && !B1BytecodeEmit.fiberStatic(t)
+                    && !(t.receiver() instanceof Literal) && t.dynamicName() != null && hasYield(t.dynamicName())) {
+                emit(new ResolveClass(at, receiver));
+            }
+            dynName = t.dynamicName() == null ? null : (hasYield(t.dynamicName()) ? spill(expression(t.dynamicName())) : t.dynamicName());
         }
-        emit(new InvokeCall(new Call(t,call.args(),call.cleanup(),call.discardReturn(),call.at()),callee,dest));
+        if (dynName instanceof StoreTemp dst) trackScratch(dst.id());
+        t = new Target(t.kind(),t.name(),receiver,dynName);
+        int callee = slot();
+        int collector = call.hasUnpack() ? slot() : -1;
+        emit(new ResolveCall(t,callee,collector));
+        int index = 0;
+        for (Argument arg : call.args()) {
+            Expr value = arg.bindVariable() ? address(arg.value()) : expression(arg.value());
+            emit(new SendCall(new Argument(arg.slot(),value,arg.bindVariable(),arg.unpack()),index++,callee,collector));
+        }
+        emit(new InvokeCall(new Call(t,call.args(),call.cleanup(),call.discardReturn(),call.at()),callee,dest,collector));
         return new LoadTemp(dest);
+    }
+
+    private Action assignAction(Action w) {
+        if (w instanceof WriteProperty wp && !B1Analysis.delayable(wp.receiver())) {
+            Expr r = spill(expression(wp.receiver()));
+            return new WriteProperty(r, wp.name(), expression(wp.value()));
+        }
+        return action(w);
+    }
+
+    private Expr coalesceAssign(CoalesceAssign ca, int dest) {
+        for (StoreTemp op : ca.operands()) spill(expression(op));
+        Expr got = expression(ca.quietRead());
+        int target = dest >= 0 ? dest : slot();
+        if (dest >= 0) trackScratch(target);
+        emit(new Execute(at, new Evaluate(new StoreTemp(target, got))));
+        int done = label(), assign = label();
+        set(cursor, new TestBranch(new Test(at, new IsSet(new LoadTemp(target)), EMPTY), assign), done, handler);
+        cursor = assign;
+        Expr assigned = expression(new AssignAction(ca.write()));
+        emit(new Execute(at, new Evaluate(new StoreTemp(target, assigned))));
+        set(cursor, new Pass(), done, handler);
+        cursor = done;
+        return new LoadTemp(target);
     }
 }

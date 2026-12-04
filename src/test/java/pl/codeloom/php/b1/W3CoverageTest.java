@@ -49,7 +49,7 @@ class W3CoverageTest {
             {"<?php echo $_SERVER['x'];", "lowered", "special variable $_SERVER"},
             {"<?php $a = 2 ** 3;", "AST_BINARY_OP(**)", "AST_BINARY_OP(**)"},
             {"<?php $a = 5 - 3;", "lowered", "AST_BINARY_OP(-)"},
-            {"<?php $a = $b <=> $c;", "AST_BINARY_OP(<=>)", "AST_BINARY_OP(<=>)"},
+            {"<?php $a = $b <=> $c;", "lowered", "AST_BINARY_OP(<=>)"},
             {"<?php echo @$x;", "lowered", "AST_UNARY_OP(@)"},
             {"<?php $x = (object)[];", "lowered", "AST_CAST(object)"},
             {"<?php function f() { return compact('a'); }", "AST_CALL(compact)", "AST_CALL(unknown function)"},
@@ -75,7 +75,7 @@ class W3CoverageTest {
             {"<?php function f(Foo $x) {}", "lowered", "AST_NAME(type)"},
             {"<?php $x = parent::foo();", "lowered", "AST_NAME(parent)"},
             {"<?php $x = static::foo();", "lowered", "AST_NAME(static)"},
-            {"<?php $o->$m();", "AST_METHOD_CALL(dynamic method)", "AST_METHOD_CALL(dynamic method)"},
+            {"<?php $o->$m();", "lowered", "AST_METHOD_CALL(dynamic method)"},
             {"<?php echo $$x;", "AST_VAR(dynamic name)", "AST_VAR(dynamic name)"},
             {"<?php function f() { return $this; }", "AST_VAR($this outside class)", "AST_VAR($this outside class)"},
             {"<?php $y = function() { static $z; };", "lowered", "AST_STATIC"},
@@ -85,7 +85,7 @@ class W3CoverageTest {
             {"<?php $f = function() { return __TRAIT__; };", "lowered", "AST_MAGIC_CONST(__TRAIT__)"},
             {"<?php $x = isset(A::$b);", "lowered", "AST_STATIC_PROP(isset)"},
             {"<?php $b->c **= 2;", "AST_ASSIGN_OP(**=)", "AST_ASSIGN_OP(**= on AST_PROP)"},
-            {"<?php $a = ['x' => 1, ...$b];", "AST_UNPACK", "AST_UNPACK"},
+            {"<?php $a = ['x' => 1, ...$b];", "lowered", "AST_UNPACK"},
             {"<?php declare(ticks=1);", "AST_DECLARE(ticks)", "AST_DECLARE(ticks)"},
             {"<?php echo `ls`;", "compile diagnostics(E_DEPRECATED)", "compile diagnostics(E_DEPRECATED)"},
             {"<?php /** doc */ function f() {}", "lowered", "AST_FUNC_DECL(doc comment)"},
@@ -124,9 +124,10 @@ class W3CoverageTest {
         assertEquals("lowered", category(true, "<?php function f() { return func_get_args(); }"));
         assertEquals("AST_CALL(func_get_args)", category(true, "<?php function f() { return func_get_args(1); }"));
         assertEquals("lowered", category(true, "<?php call_user_func('f');"));
-        // W3-4a: call_user_func with arguments forwards them; an unpacked or named argument is still declined.
+        // W3-4a/W4-3: call_user_func with arguments or unpack lowers; a named argument is still declined.
         assertEquals("lowered", category(true, "<?php call_user_func('f', 1);"));
-        assertEquals("AST_CALL(call_user_func)", category(true, "<?php call_user_func('f', ...$a);"));
+        assertEquals("lowered", category(true, "<?php call_user_func('f', ...$a);"));
+        assertEquals("AST_CALL(call_user_func)", category(true, "<?php call_user_func('f', a: 1);"));
         // Not in the Truffle-level builtin list: only its own lowering accepts it.
         assertEquals("lowered", category(false, "<?php function f() {} call_user_func_array('f', []);"));
         for (String name : List.of("func_get_args", "call_user_func", "call_user_func_array"))

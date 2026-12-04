@@ -1,0 +1,45 @@
+fn-multi => [1,2,3]
+fn-empty => [1,20,30]
+ctor-unpack => [1,2,3,4]
+dyn-ctor-unpack => [5,6]
+std-ctor-unpack => "stdClass"
+method-unpack => 6
+static-unpack => 24
+closure-unpack => "x-y-z"
+dyn-call-unpack => [1,2,3]
+cuf-unpack => [1,2,3]
+builtin-unpack => [1,2,3,4]
+named-reorder => [1,20,3]
+named-then-unpack => [1,2,30]
+variadic-named => [1,{"x":2,"y":3}]
+magic-call-named => ["ghost",{"0":1,"a":2,"b":3}]
+magic-static-named => ["S:sghost",{"0":1,"k":9}]
+iter-named => [7,8,30]
+agg-unpack => [1,10,20]
+gen-unpack => [4,20,6]
+err-int => THROW TypeError: Only arrays and Traversables can be unpacked, int given
+err-null => THROW TypeError: Only arrays and Traversables can be unpacked, null given
+err-obj => THROW TypeError: Only arrays and Traversables can be unpacked, stdClass given
+err-std-named => THROW Error: Unknown named parameter $x
+err-pos-after-named => THROW Error: Cannot use positional argument after named argument during unpacking
+err-dup-named => THROW Error: Named parameter $a overwrites previous argument
+err-pos-dup-named => THROW Error: Named parameter $a overwrites previous argument
+err-unknown-named => THROW Error: Unknown named parameter $z
+err-hole-req => THROW ArgumentCountError: f3(): Argument #1 ($a) not passed
+err-bad-key => THROW Error: Keys must be of type int|string during argument unpacking
+ref-var-cow => [99,99,1]
+ref-temp => 99
+
+Warning: Cannot pass by-reference argument 1 of fref() by unpacking a Traversable, passing by-value instead in /fixtures/w4_3_unpack_call.php on line 92
+ref-gen => 99
+--- D17 inside callee ---
+~moved
+inside
+after
+--- D17 throw in later unpack ---
+~u1
+~u2
+caught: boom
+--- D17 throw in non-iterable after earlier arg ---
+~p1
+caught-te

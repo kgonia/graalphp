@@ -1,0 +1,25 @@
+vars => u=10 r1=30 r2=0 r3='' r4=f r5=[] rhsCalls=2
+props => p=set rp1=set ri=42(integer) rs=[11,11,33] rhsCalls=3
+ro-init-skip => [7,7] (array)
+ro-null-err => THROW Error: Cannot modify readonly property PropBox::$ro
+M::isset(x)
+M::set(x,A)
+m1=A
+M::isset(x)
+M::get(x)
+m2=A
+AA::exists(k)
+AA::set(k,V1)
+aa1=V1
+AA::exists(k)
+AA::get(k)
+aa2=V1
+AA::exists(n)
+AA::get(n)
+AA::set(n,V3)
+aa3=V3
+once => nested=100 arr=300 g=400 keyCount=5 objCount=1 rhsCalls=9
+--- D17 coalesce ---
+clearing
+~c1
+done
