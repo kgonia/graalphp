@@ -1,0 +1,6 @@
+abstract prototypes count
+
+Fatal error: Fancy::__construct() has #[\Override] attribute, but no matching parent method exists in /fixtures/w4_1_fatal_override_ctor.php on line 11
+Stack trace:
+#0 /fixtures/w4_1_fatal_override_ctor.php(14): declare_late()
+#1 {main}

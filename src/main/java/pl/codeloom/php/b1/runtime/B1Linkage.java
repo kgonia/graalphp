@@ -73,6 +73,8 @@ public final class B1Linkage {
     final boolean deferred;
     /** The methods' signatures (own, inherited and trait methods) for the inheritance checks, by folded name. */
     Map<String, B1ClassDecl.Sig> signatures = Map.of();
+    /** Own and composed trait properties' attributes by property name (for trait composition #[\Override] checks). */
+    Map<String, List<IrUnit.Attribute>> propertyAttributes = Map.of();
     /** The declaration linked into this class (null: a builtin class). */
     B1ClassDecl decl;
 
@@ -91,7 +93,8 @@ public final class B1Linkage {
         this.magic = magic;
         this.throwable = throwable;
         this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT)) == 0 && (magic & MAGIC_DESTRUCT) == 0
-                && !throwable && !this.lower.equals("fiber") && !this.lower.equals("generator");
+                && !throwable && !this.lower.equals("fiber") && !this.lower.equals("generator")
+                && !this.lower.equals("sensitiveparametervalue");
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
         this.abstracts = Collections.unmodifiableMap(new LinkedHashMap<>(abstracts));
         this.diagnostics = List.copyOf(diagnostics);
@@ -166,7 +169,8 @@ public final class B1Linkage {
         if (methods.containsKey("__tostring") && !throwable) addInterface("stringable", ancestors, names);
         Map<String, String> methodNames = new LinkedHashMap<>();
         for (String m : methods.keySet()) methodNames.put(m, m);
-        int flags = BUILTIN_NAMES.containsKey(lower) && !BUILTIN_PARENTS.containsKey(lower) ? INTERFACE : 0;
+        int flags = BUILTIN_NAMES.containsKey(lower) && !BUILTIN_PARENTS.containsKey(lower) ? INTERFACE
+                : lower.equals("sensitiveparametervalue") ? FINAL : 0;
         return new B1Linkage(null, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), Map.of(),
                 magicOf(methods.keySet(), ancestors), throwable, methodNames, Map.of(), List.of(), false);
     }

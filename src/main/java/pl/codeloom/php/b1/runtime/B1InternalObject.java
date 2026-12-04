@@ -24,6 +24,10 @@ public final class B1InternalObject extends B1Object {
     /** The builtin's state (null once freed). */
     public Object internal() { return internal; }
 
+    @Override boolean allowDynamicProperties() {
+        return !(internal instanceof B1RequestContext.SensitiveValueState);
+    }
+
     /**
      * free_obj: closes the state once. Releasing the PHP values it holds can run a destructor, whose throw goes on
      * chained onto the pending one; any other close failure is the handle's own (php-src's free handlers never

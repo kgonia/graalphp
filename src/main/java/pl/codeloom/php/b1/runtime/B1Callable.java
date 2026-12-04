@@ -38,6 +38,13 @@ public abstract class B1Callable implements Cloneable {
     /** The function reads its called class (static::, new static, get_called_class(), forwarding self:: and
      * parent:: calls): static calls hand it over ({@link B1RequestContext#prepareStatic}). */
     public boolean usesCalled;
+    /** The function's own #[...] attributes and each parameter's (empty when none has any): descriptor metadata
+     * for Reflection, which no call reads. */
+    public java.util.List<pl.codeloom.php.ir.IrUnit.Attribute> attributes = java.util.List.of();
+    public java.util.List<java.util.List<pl.codeloom.php.ir.IrUnit.Attribute>> paramAttributes = java.util.List.of();
+    /** The #[\SensitiveParameter] parameters (null: none): a trace shows their arguments as SensitiveParameterValue;
+     * past the declared parameters, the variadic one's. */
+    public java.util.BitSet sensitiveParams;
 
     @HotPath
     public final Object callSlice(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {

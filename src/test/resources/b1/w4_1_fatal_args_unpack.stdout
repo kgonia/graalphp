@@ -1,0 +1,4 @@
+
+Fatal error: Cannot use unpacking in attribute argument list in /fixtures/w4_1_fatal_args_unpack.php on line 2
+Stack trace:
+#0 {main}

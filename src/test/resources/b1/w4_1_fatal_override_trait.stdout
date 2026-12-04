@@ -1,0 +1,5 @@
+trait declared
+
+Fatal error: Lib\Greeter::greet() has #[\Override] attribute, but no matching parent method exists in /fixtures/w4_1_fatal_override_trait.php on line 7
+Stack trace:
+#0 {main}

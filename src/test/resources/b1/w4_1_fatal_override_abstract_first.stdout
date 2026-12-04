@@ -1,0 +1,4 @@
+
+Fatal error: Class SendMail contains 1 abstract method and must therefore be declared abstract or implement the remaining method (Job::handle) in /fixtures/w4_1_fatal_override_abstract_first.php on line 3
+Stack trace:
+#0 {main}

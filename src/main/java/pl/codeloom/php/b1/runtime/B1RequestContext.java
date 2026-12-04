@@ -300,6 +300,7 @@ public final class B1RequestContext {
         shared.put("errorexception", new ClassDef("ErrorException", exceptionProps, errorException, exceptionVisibility,
                 exceptionDefaults, null, Set.of(), false, new MethodSites(exceptionSlots, java.util.function.UnaryOperator.identity())));
         shared.put("stdclass", new ClassDef("stdClass", List.of(), Map.of()));
+        shared.put("sensitiveparametervalue", SensitiveValueMethod.definition());
         shared.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
         for (ClassDef iface : B1Linkage.builtinInterfaces()) shared.put(iface.lower(), iface);
         return Map.copyOf(shared);
@@ -1652,6 +1653,83 @@ public final class B1RequestContext {
         }
     }
 
+    /** SensitiveParameterValue's internal state: holds the wrapped value outside PHP's property table so (array),
+     * var_export() and get_object_vars() expose zero entries while D17 refcounting and cycle collection stay exact. */
+    static final class SensitiveValueState implements AutoCloseable, pl.codeloom.php.core.HeldValues {
+        private final B1RequestContext ctx;
+        private Object value;
+        private boolean initialized;
+        SensitiveValueState(B1RequestContext ctx) { this.ctx = ctx; }
+        void init(Object val) {
+            if (initialized) throw ctx.error("Error", "Cannot modify readonly property SensitiveParameterValue::$value");
+            value = B1Object.retain(val);
+            initialized = true;
+        }
+        Object get() {
+            if (!initialized) throw ctx.error("Error", "Typed property SensitiveParameterValue::$value must not be accessed before initialization");
+            return B1Object.retain(value);
+        }
+        Object peek() { return value; }
+        boolean isInitialized() { return initialized; }
+        @Override public void close() {
+            Object old = value;
+            value = null;
+            initialized = false;
+            B1Object.release(ctx, old);
+        }
+        @Override public void heldValues(java.util.function.Consumer<Object> visit) {
+            if (value != null) visit.accept(value);
+        }
+    }
+
+    /** SensitiveParameterValue (PHP 8.2): final class whose trace wrapper hides its private readonly value from
+     * (array), var_export(), var_dump(), print_r() and get_object_vars(); __construct($value), getValue(). */
+    private static final class SensitiveValueMethod extends B1Callable {
+        private final String method;
+        static ClassDef definition() {
+            String lower = "sensitiveparametervalue", name = "SensitiveParameterValue";
+            Map<String, B1Callable> methods = new HashMap<>();
+            for (String method : List.of("__construct", "getValue", "__debugInfo"))
+                methods.put(pl.codeloom.php.ir.AsciiCase.lower(method), new SensitiveValueMethod(method));
+            List<B1Linkage.Slot> slots = List.of(new B1Linkage.Slot("value", 4, lower, name, null,
+                    new Property("mixed", false, false, null, lower, 4), false));
+            return new ClassDef(name, List.of("value"), methods, Map.of("value", 4), Map.of(), null, Set.of(), false,
+                    new MethodSites(slots, java.util.function.UnaryOperator.identity()));
+        }
+        private SensitiveValueMethod(String method) {
+            super(new boolean[method.equals("__construct") ? 1 : 0], method.equals("__construct") ? new String[]{"value"} : new String[0]);
+            this.method = method;
+            display = "SensitiveParameterValue::" + method;
+        }
+        @Override public Object invoke0(B1RequestContext ctx, B1Object self) { return execute(ctx, self, 0, null); }
+        @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) { return execute(ctx, self, 1, a); }
+        @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) { return execute(ctx, self, 2, a); }
+        @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
+            return execute(ctx, self, args.length, args.length > 0 ? args[0] : null);
+        }
+        private Object execute(B1RequestContext ctx, B1Object self, int count, Object value) {
+            int expected = method.equals("__construct") ? 1 : 0;
+            if (count != expected) throw ctx.error("ArgumentCountError", display + "() expects exactly " + expected
+                    + " argument" + (expected == 1 ? "" : "s") + ", " + count + " given");
+            SensitiveValueState state = self instanceof B1InternalObject internal
+                    && internal.internal() instanceof SensitiveValueState s ? s : null;
+            return switch (method) {
+                case "__construct" -> {
+                    if (state != null) state.init(value);
+                    yield null;
+                }
+                case "getValue" -> state != null ? state.get() : null;
+                default -> new B1Array(0);
+            };
+        }
+    }
+    /** A SensitiveParameterValue holding value (zend_fetch_debug_backtrace's wrapping); the caller owns it. */
+    B1Object sensitiveParameterValue(Object value) {
+        SensitiveValueState state = new SensitiveValueState(this);
+        state.init(value);
+        return allocateInternal("SensitiveParameterValue", state);
+    }
+
     /** ErrorException::__construct($message, $code, $severity = E_ERROR, $filename, $line, $previous) and
      * getSeverity(); its other methods are Exception's. */
     private static final class ErrorExceptionMethod extends B1Callable {
@@ -2106,6 +2184,11 @@ public final class B1RequestContext {
         updateStatics(cls);
         if (lower.equals("fiber")) return track(new B1Fiber(this,cls));
         if (lower.equals("generator")) throw error("Error","The \"Generator\" class is reserved for internal use and cannot be manually instantiated");
+        if (lower.equals("sensitiveparametervalue")) {
+            B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls, new SensitiveValueState(this));
+            obj.constructing = true;
+            return obj;
+        }
         var obj = new B1Object(this,acquireObjectId(), lower, cls);
         if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
         if (cls.link().throwable) {
@@ -2173,6 +2256,7 @@ public final class B1RequestContext {
         boolean eval = fn.evalBody || scoped;
         B1Frame frame = new B1Frame(frame(), file, fn.evalBody ? "eval" : name, fn.locals, temps, top, eval);
         current = frame;
+        frame.frameCallee = fn;
         frame.strictTypes = fn.strictTypes;
         frame.staticCall = fn.isStatic;
         frame.scope = eval && frame.caller != null ? frame.caller.scope : fn.scope;
@@ -3011,6 +3095,11 @@ public final class B1RequestContext {
             throw error("TypeError", "clone(): Argument #1 ($object) must be of type object, " + typeName(value) + " given");
         }
         ClassDef cls = obj.definition();
+        if (obj instanceof B1InternalObject internal && internal.internal() instanceof SensitiveValueState state) {
+            SensitiveValueState cloned = new SensitiveValueState(this);
+            if (state.isInitialized()) cloned.init(state.peek());
+            return allocateInternal("SensitiveParameterValue", cloned);
+        }
         if (obj.getClass() != B1Object.class || cls.link().throwable)
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
         B1Callable clone = obj.method(this, "__clone");

@@ -308,6 +308,13 @@ public final class B1Frame {
     }
     /** The callable of a fast frame's call (B1RequestContext.enterFast). */
     private B1Callable callee;
+    /** The callable of a frame-based call (B1RequestContext.enter), which only traces read. */
+    B1Callable frameCallee;
+    /** This call's callable when it has #[\SensitiveParameter] parameters, else null. */
+    B1Callable sensitiveCallee() {
+        B1Callable fn = fast ? callee : frameCallee;
+        return fn == null || fn.sensitiveParams == null ? null : fn;
+    }
     /** The passed parameters' values, in CV order, after a parameter check failed: endLeaveSlow releases them. */
     private Object[] unchecked;
     /**

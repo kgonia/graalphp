@@ -1,0 +1,4 @@
+
+Fatal error: Cannot apply #[\AllowDynamicProperties] to interface Contract in /fixtures/w4_1_fatal_dynamic_interface.php on line 3
+Stack trace:
+#0 {main}

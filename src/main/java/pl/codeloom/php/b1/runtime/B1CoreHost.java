@@ -201,7 +201,8 @@ public final class B1CoreHost implements PhpHost {
         if (cls == CLOSURE_CLASS) return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
         String lower = ctx.folded(def.name());
-        if (lower.equals("generator") || lower.equals("fiber")) return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
+        if (lower.equals("generator") || lower.equals("fiber") || lower.equals("sensitiveparametervalue"))
+            return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         boolean incomplete = lower.equals("__php_incomplete_class");
         if (def.declaration() == null && !incomplete && !lower.equals("stdclass"))
             throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");

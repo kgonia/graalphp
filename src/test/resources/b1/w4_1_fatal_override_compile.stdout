@@ -1,0 +1,4 @@
+
+Fatal error: Lonely::missing() has #[\Override] attribute, but no matching parent method exists in /fixtures/w4_1_fatal_override_compile.php on line 9
+Stack trace:
+#0 {main}

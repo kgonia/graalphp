@@ -1,0 +1,68 @@
+#0 /fixtures/w4_1_fatal_sensitive_trace.php(6): f(1, Object(SensitiveParameterValue), Object(SensitiveParameterValue))
+#1 /fixtures/w4_1_fatal_sensitive_trace.php(9): t1()
+#2 {main}
+array(3) {
+  [0]=>
+  int(1)
+  [1]=>
+  object(SensitiveParameterValue)#3 (0) {
+  }
+  [2]=>
+  object(SensitiveParameterValue)#4 (0) {
+  }
+}
+#0 /fixtures/w4_1_fatal_sensitive_trace.php(6): g(Object(SensitiveParameterValue), 2, 3)
+#1 /fixtures/w4_1_fatal_sensitive_trace.php(9): t2()
+#2 {main}
+array(3) {
+  [0]=>
+  object(SensitiveParameterValue)#6 (0) {
+  }
+  [1]=>
+  int(2)
+  [2]=>
+  int(3)
+}
+#0 /fixtures/w4_1_fatal_sensitive_trace.php(6): K->m(Object(SensitiveParameterValue))
+#1 /fixtures/w4_1_fatal_sensitive_trace.php(9): t3()
+#2 {main}
+array(1) {
+  [0]=>
+  object(SensitiveParameterValue)#2 (0) {
+  }
+}
+#0 /fixtures/w4_1_fatal_sensitive_trace.php(6): K::s(Object(SensitiveParameterValue))
+#1 /fixtures/w4_1_fatal_sensitive_trace.php(9): t4()
+#2 {main}
+array(1) {
+  [0]=>
+  object(SensitiveParameterValue)#5 (0) {
+  }
+}
+#0 /fixtures/w4_1_fatal_sensitive_trace.php(7): {closure:/fixtures/w4_1_fatal_sensitive_trace.php:5}(Object(SensitiveParameterValue))
+#1 /fixtures/w4_1_fatal_sensitive_trace.php(11): t5(Object(Closure))
+#2 {main}
+before unset
+object(SensitiveParameterValue)#7 (0) {
+}
+object(D)#6 (0) {
+}
+after unset x
+D destroyed
+after unset v
+int(42)
+object(SensitiveParameterValue)#7 (0) {
+}
+SensitiveParameterValue Object
+(
+)
+
+{}
+SensitiveParameterValue
+SensitiveParameterValue::__construct() expects exactly 1 argument, 0 given
+
+Fatal error: Uncaught RuntimeException: boom in /fixtures/w4_1_fatal_sensitive_trace.php:30
+Stack trace:
+#0 /fixtures/w4_1_fatal_sensitive_trace.php(31): u(Object(SensitiveParameterValue))
+#1 {main}
+  thrown in /fixtures/w4_1_fatal_sensitive_trace.php on line 30

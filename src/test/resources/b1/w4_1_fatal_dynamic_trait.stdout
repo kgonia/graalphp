@@ -1,0 +1,4 @@
+
+Fatal error: Cannot apply #[\AllowDynamicProperties] to trait App\Helpers in /fixtures/w4_1_fatal_dynamic_trait.php on line 4
+Stack trace:
+#0 {main}

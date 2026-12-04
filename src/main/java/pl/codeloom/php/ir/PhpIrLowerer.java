@@ -387,36 +387,38 @@ public final class PhpIrLowerer {
     private void classDeclB1(Ast decl) { classDeclB1(decl, null); }
     /** anonymous: the generated name of an anonymous class (new class {...}), else null. */
     private void classDeclB1(Ast decl, String anonymous) {
-        Set<String> classAttributes = attributes(decl,Set.of("allowdynamicproperties"));
-        if (classAttributes == null) throw unsupported(decl, attributesForm(decl));
         int kind = anonymous == null ? decl.flags : decl.flags & ~ZEND_ACC_ANON_CLASS;
-        if ((kind & (ZEND_ACC_ENUM | ZEND_ACC_ANON_CLASS | ZEND_ACC_READONLY_CLASS)) != 0)
-            throw unsupported(decl, (kind & ZEND_ACC_ENUM) != 0 ? "enum" : (kind & ZEND_ACC_ANON_CLASS) != 0 ? "anonymous" : "readonly");
-        check((kind & ~(ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_FINAL)) == 0, decl, "modifiers");
-        boolean isInterface = (kind & ZEND_ACC_INTERFACE) != 0, isTrait = (kind & ZEND_ACC_TRAIT) != 0;
-        int flags = ((kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0 ? IrClass.CLASS_ABSTRACT : 0)
-                | ((kind & ZEND_ACC_FINAL) != 0 ? IrClass.CLASS_FINAL : 0)
-                | (isInterface ? IrClass.CLASS_INTERFACE : 0) | (isTrait ? IrClass.CLASS_TRAIT : 0);
         String name = anonymous != null ? anonymous : names.declared(name(decl));
-        check(!Names.reservedClassName(AsciiCase.lower(name)), decl, "reserved name");
-        String parent = null;
-        if (decl.get("extends") != null) parent = className(decl.node("extends"));
-        List<String> interfaces = new ArrayList<>();
-        if (decl.get("implements") != null) for (Object item : decl.node("implements").children())
-            interfaces.add(className(node(item)));
+        boolean isInterface = (kind & ZEND_ACC_INTERFACE) != 0, isTrait = (kind & ZEND_ACC_TRAIT) != 0;
+        String parent = decl.get("extends") instanceof Ast ext && ext.is("AST_NAME") ? className(ext) : null;
+        boolean outerTrait = traitBody;
+        List<PropertyDef> outerPromoted = promotedProps;
+        String outerParent = parentOfBody;
         List<PropertyDef> props = new ArrayList<>();
         List<Integer> methods = new ArrayList<>();
         List<MethodSignature> signatures = new ArrayList<>();
         List<ClassConst> constants = new ArrayList<>();
         List<TraitUse> traits = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        boolean outerTrait = traitBody;
-        List<PropertyDef> outerPromoted = promotedProps;
-        promotedProps = props;
-        String outerParent = parentOfBody;
+        List<String> interfaces = new ArrayList<>();
+        List<Attribute> classAttributes;
+        int flags;
         traitBody = isTrait;
         parentOfBody = parent;
         try {
+            classAttributes = attributesB1(decl, TARGET_CLASS, 0, name, at(decl), kind, name);
+            if ((kind & (ZEND_ACC_ENUM | ZEND_ACC_ANON_CLASS | ZEND_ACC_READONLY_CLASS)) != 0)
+                throw unsupported(decl, (kind & ZEND_ACC_ENUM) != 0 ? "enum" : (kind & ZEND_ACC_ANON_CLASS) != 0 ? "anonymous" : "readonly");
+            check((kind & ~(ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_FINAL)) == 0, decl, "modifiers");
+            flags = ((kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0 ? IrClass.CLASS_ABSTRACT : 0)
+                    | ((kind & ZEND_ACC_FINAL) != 0 ? IrClass.CLASS_FINAL : 0)
+                    | (isInterface ? IrClass.CLASS_INTERFACE : 0) | (isTrait ? IrClass.CLASS_TRAIT : 0);
+            check(!Names.reservedClassName(AsciiCase.lower(name)), decl, "reserved name");
+            if (decl.get("extends") != null && parent == null) parent = className(decl.node("extends"));
+            parentOfBody = parent;
+            if (decl.get("implements") != null) for (Object item : decl.node("implements").children())
+                interfaces.add(className(node(item)));
+            Set<String> seen = new HashSet<>();
+            promotedProps = props;
             for (Object item : decl.node("stmts").children()) {
                 Ast member = node(item);
                 switch (member.kind) {
@@ -426,21 +428,21 @@ public final class PhpIrLowerer {
                                 at(member), "#0 {main}");
                         int mflags = member.flags & ~ZEND_ACC_GENERATOR;
                         check((mflags & ~(7 | 16 | 32 | 64)) == 0 && Integer.bitCount(mflags & 7) == 1, member, modifiers(mflags));
-                        Set<String> methodAttributes = attributes(member,Set.of("returntypewillchange"));
-                        if (methodAttributes == null) throw unsupported(member, attributesForm(member));
+                        List<Attribute> methodAttributes = attributesB1(member, TARGET_METHOD, 0, name, at(member), 0, null);
                         boolean bodiless = member.get("stmts") == null;
                         check(!(isInterface && !bodiless), member, "interface method body");
                         check(bodiless == ((mflags & 64) != 0 || isInterface), member, "abstract body");
                         if (isInterface) mflags |= 64;
-                        int sigFlags = mflags | (methodAttributes.contains("returntypewillchange") ? 1 << 20 : 0);
+                        int sigFlags = mflags | (Attribute.any(methodAttributes, "returntypewillchange") ? MethodSignature.TENTATIVE_OK : 0)
+                                | (Attribute.any(methodAttributes, "override") ? MethodSignature.OVERRIDE : 0);
                         if (bodiless) {
-                            signatures.add(signature(member, name, sigFlags));
+                            signatures.add(signature(member, name, sigFlags, methodAttributes));
                         } else {
-                            int id = function(member, name);
+                            int id = function(member, name, null, methodAttributes);
                             IrFunction fn = functions.get(id);
                             methods.add(id);
                             signatures.add(new MethodSignature(fn.name(), sigFlags, fn.params(), fn.returnType() == null
-                                    ? declaredType(member.node("returnType")) : fn.returnType(), fn.at()));
+                                    ? declaredType(member.node("returnType")) : fn.returnType(), fn.at(), methodAttributes));
                         }
                     }
                     case "AST_PROP_GROUP" -> {
@@ -448,7 +450,6 @@ public final class PhpIrLowerer {
                         if ((member.flags & ~(7 | 16)) != 0 || Integer.bitCount(member.flags & 7) != 1) throw unsupported(member,
                                 (member.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : (member.flags & ZEND_ACC_ABSTRACT) != 0 ? "abstract"
                                         : (member.flags & ZEND_ACC_FINAL) != 0 ? "final" : "modifiers", "flags " + member.flags);
-                        check(member.get("attributes") == null, member, "attributes");
                         Ast declared = member.node("type");
                         String type = declared == null ? null : typeNameB1(declared, false);
                         if (type != null && (AsciiCase.lower(type).contains("callable") || type.equals("void") || type.equals("never")))
@@ -461,14 +462,15 @@ public final class PhpIrLowerer {
                                 throw new PhpCompileFatal("Cannot redeclare " + name + "::$" + name(prop), at(prop), "#0 {main}");
                             Object value = prop.get("default");
                             Expr initial = value == null ? new Literal(null) : constExpr(value, name);
+                            // zend_compile_prop_decl compiles each property's own copy of the group's attributes
+                            List<Attribute> propAttributes = attributesB1(member, TARGET_PROPERTY, 0, name, at(prop), 0, null);
                             props.add(new PropertyDef(name(prop), member.flags & 7, (member.flags & 16) != 0, type,
-                                    initial, type == null || value != null));
+                                    initial, type == null || value != null, propAttributes, at(prop)));
                         }
                     }
                     case "AST_CLASS_CONST_GROUP" -> {
                         int cflags = member.flags;
                         check((cflags & ~(7 | 32)) == 0, member, "modifiers");
-                        check(member.get("attributes") == null, member, "attributes");
                         check(member.get("type") == null, member, "typed");
                         int visibility = (cflags & 7) == 0 ? 1 : cflags & 7;
                         if (visibility == 4 && (cflags & 32) != 0) throw new PhpCompileFatal("Private constant " + name + "::"
@@ -481,7 +483,9 @@ public final class PhpIrLowerer {
                                     "A class constant must not be called 'class'; it is reserved for class name fetching", at(c), "#0 {main}");
                             if (constants.stream().anyMatch(k -> k.name().equals(constName)))
                                 throw new PhpCompileFatal("Cannot redefine class constant " + name + "::" + constName, at(c), "#0 {main}");
-                            constants.add(new ClassConst(constName, visibility, (cflags & 32) != 0, constExpr(c.get("value"), name), at(c)));
+                            Expr constValue = constExpr(c.get("value"), name);
+                            List<Attribute> constAttributes = attributesB1(member, TARGET_CLASS_CONST, 0, name, at(c), 0, null);
+                            constants.add(new ClassConst(constName, visibility, (cflags & 32) != 0, constValue, at(c), constAttributes));
                         }
                     }
                     case "AST_USE_TRAIT" -> {
@@ -515,9 +519,446 @@ public final class PhpIrLowerer {
             promotedProps = outerPromoted;
             parentOfBody = outerParent;
         }
+        // zend_compile_class_decl links a class with no parent, interfaces (__toString adds Stringable) or traits as
+        // it compiles it, nested or not: zend_inheritance_check_override's error is then a compile error
+        if (parent == null && interfaces.isEmpty() && traits.isEmpty() && !isTrait
+                && signatures.stream().noneMatch(s -> s.name().equalsIgnoreCase("__tostring"))) {
+            int nul = name.indexOf('\0');
+            String display = nul >= 0 ? name.substring(0, nul) : name;
+            for (MethodSignature s : signatures) if ((s.flags() & MethodSignature.OVERRIDE) != 0) throw new PhpCompileFatal(
+                    display + "::" + s.name() + "() has #[\\Override] attribute, but no matching parent method exists", s.at(), "#0 {main}");
+            for (PropertyDef p : props) if (Attribute.any(p.attributes(), "override")) throw new PhpCompileFatal(
+                    display + "::$" + p.name() + " has #[\\Override] attribute, but no matching parent property exists", at(decl), "#0 {main}");
+        }
         classes.add(new IrClass(classes.size(), name, at(decl), decl.endLine, List.copyOf(props), List.copyOf(methods),
-                List.copyOf(interfaces), classAttributes.contains("allowdynamicproperties"), parent, flags,
-                List.copyOf(constants), List.copyOf(traits), List.copyOf(signatures)));
+                List.copyOf(interfaces), Attribute.any(classAttributes, "allowdynamicproperties"), parent, flags,
+                List.copyOf(constants), List.copyOf(traits), List.copyOf(signatures), classAttributes));
+    }
+
+    // ---------------------------------------------------------------- attributes (B1 level)
+
+    /** zend_attribute's targets (Attribute::TARGET_*), in zend_get_attribute_target_names' order. */
+    static final int TARGET_CLASS = 1, TARGET_FUNCTION = 2, TARGET_METHOD = 4, TARGET_PROPERTY = 8,
+            TARGET_CLASS_CONST = 16, TARGET_PARAMETER = 32, TARGET_CONST = 64;
+    private static final String[] TARGET_NAMES = {"class", "function", "method", "property", "class constant",
+            "parameter", "constant"};
+    /** PHP 8.5's internal attributes that zend_compile_attributes validates, by folded name: their targets. None is
+     * repeatable; #[\Attribute] and #[\AllowDynamicProperties] have validators. */
+    private static final java.util.Map<String,Integer> INTERNAL_ATTRIBUTES = java.util.Map.of(
+            "attribute", TARGET_CLASS,
+            "returntypewillchange", TARGET_METHOD,
+            "allowdynamicproperties", TARGET_CLASS,
+            "sensitiveparameter", TARGET_PARAMETER,
+            "override", TARGET_METHOD | TARGET_PROPERTY);
+    /** Internal attributes that change what code does in ways B1 does not implement: #[\Deprecated] (a deprecation at
+     * each call or constant fetch), #[\NoDiscard] (a warning when a call's result is unused) and
+     * #[\DelayedTargetValidation] (moves the target checks to run time). A unit using one is declined. */
+    private static final Set<String> DECLINED_ATTRIBUTES = Set.of("deprecated", "nodiscard", "delayedtargetvalidation");
+    /** The php-ast kinds zend_is_allowed_in_const_expr accepts (and the names and lists inside them). */
+    private static final Set<String> CONSTANT_KINDS = Set.of("AST_BINARY_OP", "AST_GREATER", "AST_GREATER_EQUAL",
+            "AST_AND", "AST_OR", "AST_UNARY_OP", "AST_UNARY_PLUS", "AST_UNARY_MINUS", "AST_CONDITIONAL", "AST_DIM",
+            "AST_ARRAY", "AST_ARRAY_ELEM", "AST_UNPACK", "AST_CONST", "AST_CLASS_CONST", "AST_CLASS_NAME",
+            "AST_MAGIC_CONST", "AST_COALESCE", "AST_NEW", "AST_ARG_LIST", "AST_NAMED_ARG", "AST_PROP",
+            "AST_NULLSAFE_PROP", "AST_NAME");
+    /** Kinds that are never constant expressions: PHP's "Constant expression contains invalid operations". */
+    private static final Set<String> NOT_CONSTANT_KINDS = Set.of("AST_VAR", "AST_ASSIGN", "AST_ASSIGN_OP",
+            "AST_ASSIGN_REF", "AST_PRE_INC", "AST_PRE_DEC", "AST_POST_INC", "AST_POST_DEC", "AST_METHOD_CALL",
+            "AST_NULLSAFE_METHOD_CALL", "AST_STATIC_PROP", "AST_ISSET", "AST_EMPTY", "AST_PRINT", "AST_SHELL_EXEC",
+            "AST_INCLUDE_OR_EVAL", "AST_INSTANCEOF", "AST_EXIT", "AST_MATCH", "AST_THROW", "AST_ENCAPS_LIST",
+            "AST_CLONE", "AST_ARROW_FUNC", "AST_YIELD", "AST_YIELD_FROM");
+
+    private static String targetNames(int targets) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < TARGET_NAMES.length; i++) if ((targets & (1 << i)) != 0) {
+            if (!out.isEmpty()) out.append(", ");
+            out.append(TARGET_NAMES[i]);
+        }
+        return out.toString();
+    }
+
+    /**
+     * zend_compile_attributes at the B1 level: a declaration's attributes in order, names resolved and arguments
+     * unevaluated, after PHP's compile-time checks (argument lists, then each internal attribute's target,
+     * repetition and validator). promoted: the other target a promoted constructor parameter's attributes may have;
+     * owner: the class self:: names in the arguments; kind and scope: a class declaration's ZEND_ACC_* flags and
+     * name, which the validators report (scope null for other targets). at: where PHP reports the errors.
+     */
+    private List<Attribute> attributesB1(Ast decl, int target, int promoted, String owner, IrSourceSpan at,
+                                         int kind, String scope) {
+        Ast list = decl.node("attributes");
+        if (list == null) return List.of();
+        List<Attribute> out = new ArrayList<>();
+        for (Object group : list.children()) for (Object item : node(group).children()) {
+            Ast attribute = node(item);
+            Ast cls = attribute.node("class");
+            check(cls != null && cls.is("AST_NAME"), attribute, "attribute name");
+            String written = name(cls);
+            String writtenFolded = AsciiCase.lower(written);
+            String resolved;
+            if (cls.flags == 1 && (writtenFolded.equals("self") || writtenFolded.equals("parent") || writtenFolded.equals("static"))) {
+                resolved = written;
+            } else {
+                resolved = names.className(written, cls.flags);
+                if (resolved.startsWith("\\")) resolved = resolved.substring(1);
+            }
+            String folded = AsciiCase.lower(resolved);
+            if (DECLINED_ATTRIBUTES.contains(folded)) throw unsupported(attribute, folded);
+            out.add(new Attribute(resolved, attributeArgs(attribute.node("args"), owner, at), at));
+        }
+        // the secondary loop (zend_compile_attributes): internal attributes only
+        for (int i = 0; i < out.size(); i++) {
+            Attribute a = out.get(i);
+            String folded = AsciiCase.lower(a.name());
+            Integer targets = INTERNAL_ATTRIBUTES.get(folded);
+            if (targets == null) continue;
+            if ((targets & (target | promoted)) == 0) throw new PhpCompileFatal("Attribute \"" + a.name()
+                    + "\" cannot target " + targetNames(target) + " (allowed targets: " + targetNames(targets) + ")", at, "#0 {main}");
+            for (int j = 0; j < out.size(); j++) if (j != i && out.get(j).is(folded))
+                throw new PhpCompileFatal("Attribute \"" + a.name() + "\" must not be repeated", at, "#0 {main}");
+            if (scope == null) continue;
+            String applied = (kind & ZEND_ACC_TRAIT) != 0 ? "trait" : (kind & ZEND_ACC_INTERFACE) != 0 ? "interface" : null;
+            if (folded.equals("allowdynamicproperties")) {
+                if (applied == null && (kind & ZEND_ACC_READONLY_CLASS) != 0) applied = "readonly class";
+                if (applied == null && (kind & ZEND_ACC_ENUM) != 0) applied = "enum";
+                if (applied != null) throw new PhpCompileFatal("Cannot apply #[\\AllowDynamicProperties] to " + applied
+                        + " " + scope, at, "#0 {main}");
+            } else if (folded.equals("attribute")) {
+                if (applied == null && (kind & ZEND_ACC_ENUM) != 0) applied = "enum";
+                if (applied == null && (kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0) applied = "abstract class";
+                if (applied != null) throw new PhpCompileFatal("Cannot apply #[\\Attribute] to " + applied + " " + scope,
+                        at, "#0 {main}");
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /** An attribute's arguments: zend_compile_attributes' argument checks, each value a constant expression. */
+    private List<AttributeArg> attributeArgs(Ast args, String owner, IrSourceSpan at) {
+        if (args == null) return List.of();
+        List<AttributeArg> out = new ArrayList<>();
+        Set<String> named = new HashSet<>();
+        for (Object item : args.children()) {
+            String argName = null;
+            Object value = item;
+            if (item instanceof Ast arg && arg.is("AST_UNPACK"))
+                throw new PhpCompileFatal("Cannot use unpacking in attribute argument list", at, "#0 {main}");
+            if (item instanceof Ast arg && arg.is("AST_NAMED_ARG")) {
+                argName = name(arg);
+                value = arg.get("expr");
+                if (!named.add(argName)) throw new PhpCompileFatal("Duplicate named parameter $" + argName, at, "#0 {main}");
+            } else if (!named.isEmpty())
+                throw new PhpCompileFatal("Cannot use positional argument after named argument", at, "#0 {main}");
+            Object checked = checkConstantArgument(value, at);
+            try {
+                out.add(new AttributeArg(argName, constExpr(checked, owner), null));
+            } catch (UnsupportedIr declined) {
+                // evaluated lazily (ReflectionAttribute): a form B1 does not lower yet declines only that evaluation
+                out.add(new AttributeArg(argName, null, declined.category()));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static final Object NOT_FOLDED = new Object();
+    private static final Object FOLDED_NULL = new Object();
+    private record FoldedArray(java.util.LinkedHashMap<Object, Object> entries) {}
+
+    private static boolean isUnqualifiedStatic(Ast cls) {
+        return cls != null && cls.is("AST_NAME") && cls.flags == 1 && AsciiCase.lower(name(cls)).equals("static");
+    }
+
+    private static boolean phpTruth(Object v) {
+        if (v == FOLDED_NULL) return false;
+        if (v instanceof FoldedArray fa) return !fa.entries().isEmpty();
+        if (v instanceof Boolean b) return b;
+        if (v instanceof Long l) return l != 0L;
+        if (v instanceof Double d) return d != 0.0;
+        if (v instanceof String s) return !s.isEmpty() && !s.equals("0");
+        if (v instanceof byte[] b) return b.length != 0 && !(b.length == 1 && b[0] == '0');
+        return true;
+    }
+
+    private static Object arrayKey(Object k) {
+        if (k instanceof Long) return k;
+        if (k instanceof Boolean b) return b ? 1L : 0L;
+        if (k == FOLDED_NULL) return "";
+        if (k instanceof Double d) {
+            double v = d.doubleValue();
+            if (!Double.isFinite(v) || v < -0x1p63 || v >= 0x1p63 || Math.rint(v) != v) return NOT_FOLDED;
+            return Long.valueOf((long) v);
+        }
+        if (k instanceof String s) {
+            if (s.equals("0")) return 0L;
+            if (!s.isEmpty() && (s.charAt(0) == '-' && s.length() > 1 && s.charAt(1) >= '1' && s.charAt(1) <= '9'
+                    || s.charAt(0) >= '1' && s.charAt(0) <= '9')) {
+                try {
+                    long parsed = Long.parseLong(s);
+                    if (Long.toString(parsed).equals(s)) return parsed;
+                } catch (NumberFormatException ignored) {}
+            }
+            return s;
+        }
+        return NOT_FOLDED;
+    }
+
+    private static boolean phpIdentical(Object a, Object b) {
+        if (a == b) return !(a instanceof Double d && Double.isNaN(d));
+        if (a instanceof Double da && b instanceof Double db) return da.doubleValue() == db.doubleValue();
+        if (a instanceof byte[] ba && b instanceof byte[] bb) return java.util.Arrays.equals(ba, bb);
+        if (a instanceof FoldedArray fa && b instanceof FoldedArray fb) {
+            if (fa.entries().size() != fb.entries().size()) return false;
+            java.util.Iterator<java.util.Map.Entry<Object, Object>> ia = fa.entries().entrySet().iterator();
+            java.util.Iterator<java.util.Map.Entry<Object, Object>> ib = fb.entries().entrySet().iterator();
+            while (ia.hasNext()) {
+                java.util.Map.Entry<Object, Object> ea = ia.next();
+                java.util.Map.Entry<Object, Object> eb = ib.next();
+                if (!ea.getKey().equals(eb.getKey()) || !phpIdentical(ea.getValue(), eb.getValue())) return false;
+            }
+            return true;
+        }
+        return a.equals(b);
+    }
+
+    /** Compile-time literal folding for short-circuit / ternary dead-branch elimination (zend_try_ct_eval_*). */
+    private static Object foldLiteral(Object value) {
+        if (value == null) return FOLDED_NULL;
+        if (value instanceof Boolean || value instanceof Long || value instanceof Double
+                || value instanceof String || value instanceof byte[]) return value;
+        if (!(value instanceof Ast n)) return NOT_FOLDED;
+        if (n.is("AST_CONST")) {
+            String text = n.text("name");
+            if (text == null) return NOT_FOLDED;
+            if (text.startsWith("\\")) text = text.substring(1);
+            return switch (AsciiCase.lower(text)) {
+                case "true" -> Boolean.TRUE;
+                case "false" -> Boolean.FALSE;
+                case "null" -> FOLDED_NULL;
+                default -> NOT_FOLDED;
+            };
+        }
+        if (n.is("AST_ARRAY")) {
+            java.util.LinkedHashMap<Object, Object> entries = new java.util.LinkedHashMap<>();
+            boolean hasNext = false;
+            boolean nextOccupied = false;
+            long nextKey = 0L;
+            for (Object child : n.children()) {
+                Ast elem = node(child);
+                if (!elem.is("AST_ARRAY_ELEM") || elem.flags != 0) return NOT_FOLDED;
+                if (elem.get("value") instanceof Ast v && v.is("AST_UNPACK")) return NOT_FOLDED;
+                Object val = foldLiteral(elem.get("value"));
+                if (val == NOT_FOLDED) return NOT_FOLDED;
+                Object key;
+                if (elem.get("key") != null) {
+                    Object rawKey = foldLiteral(elem.get("key"));
+                    if (rawKey == NOT_FOLDED) return NOT_FOLDED;
+                    key = arrayKey(rawKey);
+                    if (key == NOT_FOLDED) return NOT_FOLDED;
+                    if (key instanceof Long kl && (!hasNext || (!nextOccupied && kl >= nextKey))) {
+                        hasNext = true;
+                        if (kl == Long.MAX_VALUE) nextOccupied = true;
+                        else nextKey = kl + 1L;
+                    }
+                } else {
+                    if (nextOccupied) return NOT_FOLDED;
+                    if (!hasNext) {
+                        key = Long.valueOf(0L);
+                        nextKey = 1L;
+                        hasNext = true;
+                    } else {
+                        key = Long.valueOf(nextKey);
+                        if (nextKey == Long.MAX_VALUE) nextOccupied = true;
+                        else nextKey = nextKey + 1L;
+                    }
+                }
+                entries.put(key, val);
+            }
+            return new FoldedArray(entries);
+        }
+        if (n.is("AST_DIM") && n.get("dim") != null) {
+            Object arr = foldLiteral(n.get("expr"));
+            Object dim = foldLiteral(n.get("dim"));
+            if (arr instanceof FoldedArray fa && dim != NOT_FOLDED) {
+                Object key = arrayKey(dim);
+                if (key != NOT_FOLDED && fa.entries().containsKey(key)) return fa.entries().get(key);
+            }
+            return NOT_FOLDED;
+        }
+        if (n.is("AST_UNARY_OP")) {
+            Object e = foldLiteral(n.get("expr"));
+            if (e == NOT_FOLDED) return NOT_FOLDED;
+            if (n.flags == 14) return !phpTruth(e);
+            if (n.flags == 261) return e instanceof Long || e instanceof Double ? e : NOT_FOLDED;
+            if (n.flags == 262) {
+                if (e instanceof Long l) {
+                    if (l == Long.MIN_VALUE) return Double.valueOf(-(double) l);
+                    return Long.valueOf(-l);
+                }
+                if (e instanceof Double d) return -d;
+                return NOT_FOLDED;
+            }
+            if (n.flags == 13) return e instanceof Long l ? ~l : NOT_FOLDED;
+            return NOT_FOLDED;
+        }
+        if (n.is("AST_CONDITIONAL")) {
+            Object cond = foldLiteral(n.get("cond"));
+            if (cond == NOT_FOLDED) return NOT_FOLDED;
+            if (phpTruth(cond)) return n.get("true") != null ? foldLiteral(n.get("true")) : cond;
+            return foldLiteral(n.get("false"));
+        }
+        if (n.is("AST_BINARY_OP") || n.is("AST_AND") || n.is("AST_OR") || n.is("AST_COALESCE")) {
+            Object l = foldLiteral(n.get("left"));
+            if (l == NOT_FOLDED) return NOT_FOLDED;
+            boolean isOr = n.is("AST_OR") || n.is("AST_BINARY_OP") && n.flags == 258;
+            boolean isAnd = n.is("AST_AND") || n.is("AST_BINARY_OP") && n.flags == 259;
+            boolean isCoalesce = n.is("AST_COALESCE") || n.is("AST_BINARY_OP") && n.flags == 260;
+            if (isOr) {
+                if (phpTruth(l)) return Boolean.TRUE;
+                Object r = foldLiteral(n.get("right"));
+                return r == NOT_FOLDED ? NOT_FOLDED : phpTruth(r);
+            }
+            if (isAnd) {
+                if (!phpTruth(l)) return Boolean.FALSE;
+                Object r = foldLiteral(n.get("right"));
+                return r == NOT_FOLDED ? NOT_FOLDED : phpTruth(r);
+            }
+            if (isCoalesce) return l != FOLDED_NULL ? l : foldLiteral(n.get("right"));
+            Object r = foldLiteral(n.get("right"));
+            if (r == NOT_FOLDED) return NOT_FOLDED;
+            if (l instanceof Long a && r instanceof Long b) {
+                return switch (n.flags) {
+                    case 1 -> {
+                        long sum = a + b;
+                        if (((a ^ sum) & (b ^ sum)) < 0) yield Double.valueOf((double) a + (double) b);
+                        yield Long.valueOf(sum);
+                    }
+                    case 2 -> {
+                        long diff = a - b;
+                        if (((a ^ b) & (a ^ diff)) < 0) yield Double.valueOf((double) a - (double) b);
+                        yield Long.valueOf(diff);
+                    }
+                    case 3 -> {
+                        try { yield Long.valueOf(Math.multiplyExact(a, b)); }
+                        catch (ArithmeticException overflow) { yield Double.valueOf((double) a * (double) b); }
+                    }
+                    case 4 -> {
+                        if (b == 0L) yield NOT_FOLDED;
+                        if (a == Long.MIN_VALUE && b == -1L) yield Double.valueOf((double) a / (double) b);
+                        if (a % b == 0L) yield Long.valueOf(a / b);
+                        yield Double.valueOf((double) a / (double) b);
+                    }
+                    case 5 -> {
+                        if (b == 0L) yield NOT_FOLDED;
+                        yield a == Long.MIN_VALUE && b == -1L ? Long.valueOf(0L) : Long.valueOf(a % b);
+                    }
+                    case 6 -> {
+                        if (b < 0L) yield NOT_FOLDED;
+                        yield b >= 64L ? Long.valueOf(0L) : Long.valueOf(a << b);
+                    }
+                    case 7 -> {
+                        if (b < 0L) yield NOT_FOLDED;
+                        yield b >= 64L ? Long.valueOf(a < 0L ? -1L : 0L) : Long.valueOf(a >> b);
+                    }
+                    case 9 -> a | b;
+                    case 10 -> a & b;
+                    case 11 -> a ^ b;
+                    case 16, 18 -> a.longValue() == b.longValue();
+                    case 17, 19 -> a.longValue() != b.longValue();
+                    case 20 -> a < b;
+                    case 21 -> a <= b;
+                    case 256 -> a > b;
+                    case 257 -> a >= b;
+                    default -> NOT_FOLDED;
+                };
+            }
+            if (n.flags == 16) return phpIdentical(l, r);
+            if (n.flags == 17) return !phpIdentical(l, r);
+            if ((l instanceof Long || l instanceof Double) && (r instanceof Long || r instanceof Double)) {
+                double a = ((Number) l).doubleValue();
+                double b = ((Number) r).doubleValue();
+                return switch (n.flags) {
+                    case 1 -> Double.valueOf(a + b);
+                    case 2 -> Double.valueOf(a - b);
+                    case 3 -> Double.valueOf(a * b);
+                    case 4 -> b == 0.0 ? NOT_FOLDED : Double.valueOf(a / b);
+                    case 18 -> a == b;
+                    case 19 -> a != b;
+                    case 20 -> a < b;
+                    case 21 -> a <= b;
+                    case 256 -> a > b;
+                    case 257 -> a >= b;
+                    default -> NOT_FOLDED;
+                };
+            }
+            if (n.flags == 8 && l instanceof String a && r instanceof String b) return a + b;
+            return NOT_FOLDED;
+        }
+        return NOT_FOLDED;
+    }
+
+    /** zend_const_expr_to_zval's validity check: folds literal short-circuits/ternaries so unreachable operands are
+     * skipped, rejects forms that are never constant with PHP's compile error, and declines forms B1 cannot classify
+     * (closures, first-class callables, casts). Returns the pruned expression for constExpr(). */
+    private static Object checkConstantArgument(Object value, IrSourceSpan at) {
+        if (!(value instanceof Ast n)) return value;
+        if (n.is("AST_CONDITIONAL")) {
+            Object cond = checkConstantArgument(n.get("cond"), at);
+            Object folded = foldLiteral(cond);
+            if (folded != NOT_FOLDED) {
+                if (phpTruth(folded)) {
+                    return n.get("true") != null ? checkConstantArgument(n.get("true"), at) : cond;
+                }
+                return checkConstantArgument(n.get("false"), at);
+            }
+            if (n.get("true") != null) checkConstantArgument(n.get("true"), at);
+            checkConstantArgument(n.get("false"), at);
+            return value;
+        }
+        if (n.is("AST_BINARY_OP") && (n.flags == 258 || n.flags == 259 || n.flags == 260)
+                || n.is("AST_AND") || n.is("AST_OR") || n.is("AST_COALESCE")) {
+            Object left = checkConstantArgument(n.get("left"), at);
+            Object folded = foldLiteral(left);
+            boolean isOr = n.is("AST_OR") || n.is("AST_BINARY_OP") && n.flags == 258;
+            boolean isAnd = n.is("AST_AND") || n.is("AST_BINARY_OP") && n.flags == 259;
+            if (folded != NOT_FOLDED) {
+                if (isOr && phpTruth(folded)) return Boolean.TRUE;
+                if (isAnd && !phpTruth(folded)) return Boolean.FALSE;
+                if (!isOr && !isAnd) {
+                    return folded != FOLDED_NULL ? left : checkConstantArgument(n.get("right"), at);
+                }
+            }
+            checkConstantArgument(n.get("right"), at);
+            return value;
+        }
+        if (n.is("AST_CLASS_CONST")) {
+            if (isUnqualifiedStatic(n.node("class")))
+                throw new PhpCompileFatal("\"static::\" is not allowed in compile-time constants", at, "#0 {main}");
+        } else if (n.is("AST_CLASS_NAME")) {
+            Ast cls = n.node("class");
+            if (isUnqualifiedStatic(cls))
+                throw new PhpCompileFatal("static::class cannot be used for compile-time class name resolution", at, "#0 {main}");
+            if (cls == null || !cls.is("AST_NAME"))
+                throw new PhpCompileFatal("(expression)::class cannot be used in constant expressions", at, "#0 {main}");
+        } else if (n.is("AST_NEW")) {
+            Ast cls = n.node("class");
+            if (cls != null && cls.is("AST_CLASS"))
+                throw new PhpCompileFatal("Cannot use anonymous class in constant expression", at, "#0 {main}");
+            if (isUnqualifiedStatic(cls))
+                throw new PhpCompileFatal("\"static\" is not allowed in compile-time constants", at, "#0 {main}");
+            if (cls != null && cls.is("AST_VAR"))
+                throw new PhpCompileFatal("Cannot use dynamic class name in constant expression", at, "#0 {main}");
+        } else if (n.is("AST_DIM")) {
+            if (n.get("dim") == null)
+                throw new PhpCompileFatal("Cannot use [] for reading", at, "#0 {main}");
+        } else if (n.is("AST_UNARY_OP") && n.flags == 260) {
+            throw new PhpCompileFatal("Constant expression contains invalid operations", at, "#0 {main}");
+        }
+        boolean call = n.is("AST_CALL") || n.is("AST_STATIC_CALL");
+        if (NOT_CONSTANT_KINDS.contains(n.kind) || call && n.node("args") != null && n.node("args").is("AST_ARG_LIST"))
+            throw new PhpCompileFatal("Constant expression contains invalid operations", at, "#0 {main}");
+        if (!CONSTANT_KINDS.contains(n.kind)) throw unsupported(n, "attribute argument");
+        for (Object child : n.children()) checkConstantArgument(child, at);
+        for (Object child : n.namedValues()) checkConstantArgument(child, at);
+        return value;
     }
 
     private int anonymousClasses;
@@ -534,22 +975,23 @@ public final class PhpIrLowerer {
     }
 
     /** A bodiless method's signature (its parameters' names, types, by-reference and variadic flags and defaults). */
-    private MethodSignature signature(Ast decl, String owner, int flags) {
+    private MethodSignature signature(Ast decl, String owner, int flags, List<Attribute> attributes) {
         List<Param> params = new ArrayList<>();
         String declared = Names.GLOBAL.declared(name(decl));
         String fnDisplay = owner + "::" + declared + "()";
         for (Object item : decl.node("params").children()) {
             Ast param = node(item);
+            List<Attribute> paramAttributes = attributesB1(param, TARGET_PARAMETER, 0, owner, at(param), 0, null);
             if ((param.flags & ~24) != 0) throw unsupported(param, "modifiers", "flags " + param.flags);
             String pname = name(param);
             Object def = param.get("default");
             String ptype = param.node("type") == null ? null : typeNameB1(param.node("type"), false);
             ptype = implicitNullable(ptype, def, fnDisplay, pname, param);
             params.add(new Param(pname, (param.flags & 8) != 0, ptype,
-                    (param.flags & 16) != 0, def == null ? null : constExpr(def, owner), at(param)));
+                    (param.flags & 16) != 0, def == null ? null : constExpr(def, owner), at(param), paramAttributes));
         }
         return new MethodSignature(declared, flags, List.copyOf(params),
-                declaredType(decl.node("returnType")), at(decl));
+                declaredType(decl.node("returnType")), at(decl), attributes);
     }
     private String declaredType(Ast type) { return type == null ? null : typeNameB1(type, true); }
 
@@ -660,7 +1102,35 @@ public final class PhpIrLowerer {
                 }
                 yield new ArrayValue(List.copyOf(items));
             }
-            case "AST_BINARY_OP" -> new Binary(operator(n), constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+            case "AST_BINARY_OP" -> {
+                if (extended && (n.flags == 258 || n.flags == 259 || n.flags == 260)) {
+                    Object folded = foldLiteral(n.get("left"));
+                    if (folded != NOT_FOLDED) {
+                        if (n.flags == 258 && phpTruth(folded)) yield new Literal(Boolean.TRUE);
+                        if (n.flags == 259 && !phpTruth(folded)) yield new Literal(Boolean.FALSE);
+                        if (n.flags == 260) yield folded != FOLDED_NULL ? constExpr(n.get("left"), owner) : constExpr(n.get("right"), owner);
+                    }
+                }
+                yield new Binary(operator(n), constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+            }
+            case "AST_OR" -> {
+                if (!extended) throw unsupported(n, "constant expression");
+                Object folded = foldLiteral(n.get("left"));
+                if (folded != NOT_FOLDED && phpTruth(folded)) yield new Literal(Boolean.TRUE);
+                yield new Binary(Operator.OR, constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+            }
+            case "AST_AND" -> {
+                if (!extended) throw unsupported(n, "constant expression");
+                Object folded = foldLiteral(n.get("left"));
+                if (folded != NOT_FOLDED && !phpTruth(folded)) yield new Literal(Boolean.FALSE);
+                yield new Binary(Operator.AND, constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+            }
+            case "AST_COALESCE" -> {
+                if (!extended) throw unsupported(n, "constant expression");
+                Object folded = foldLiteral(n.get("left"));
+                if (folded != NOT_FOLDED) yield folded != FOLDED_NULL ? constExpr(n.get("left"), owner) : constExpr(n.get("right"), owner);
+                yield new Binary(Operator.COALESCE, constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+            }
             case "AST_UNARY_OP" -> {
                 if (n.flags == 14) yield new Not(constExpr(n.get("expr"), owner));
                 if (extended && n.flags == 13 && constExpr(n.get("expr"), owner) instanceof Literal(Long bits)) yield new Literal(~bits);
@@ -669,9 +1139,18 @@ public final class PhpIrLowerer {
                     yield new Binary(Operator.MUL, constExpr(n.get("expr"), owner), new Literal(n.flags == 262 ? -1L : 1L));
                 }
             }
-            case "AST_CONDITIONAL" -> n.get("true") == null
-                    ? new Binary(Operator.ELVIS, constExpr(n.get("cond"), owner), constExpr(n.get("false"), owner))
-                    : new Choose(constExpr(n.get("cond"), owner), constExpr(n.get("true"), owner), constExpr(n.get("false"), owner));
+            case "AST_CONDITIONAL" -> {
+                if (extended) {
+                    Object folded = foldLiteral(n.get("cond"));
+                    if (folded != NOT_FOLDED) {
+                        if (phpTruth(folded)) yield n.get("true") != null ? constExpr(n.get("true"), owner) : constExpr(n.get("cond"), owner);
+                        yield constExpr(n.get("false"), owner);
+                    }
+                }
+                yield n.get("true") == null
+                        ? new Binary(Operator.ELVIS, constExpr(n.get("cond"), owner), constExpr(n.get("false"), owner))
+                        : new Choose(constExpr(n.get("cond"), owner), constExpr(n.get("true"), owner), constExpr(n.get("false"), owner));
+            }
             case "AST_DIM" -> {
                 check(n.get("dim") != null, n, "append");
                 yield new Dim(constExpr(n.get("expr"), owner), constExpr(n.get("dim"), owner), false);
@@ -761,16 +1240,24 @@ public final class PhpIrLowerer {
     }
 
     private int function(Ast decl, String owner) {
-        return function(decl, owner, null);
+        return function(decl, owner, null, null);
+    }
+    private int function(Ast decl, String owner, Body outer) {
+        return function(decl, owner, outer, null);
     }
 
-    private int function(Ast decl, String owner, Body outer) {
+    /** ownAttributes: the declaration's attributes when the caller compiled them already (B1 level), else null. */
+    private int function(Ast decl, String owner, Body outer, List<Attribute> ownAttributes) {
         boolean closure = outer != null;
         int flags = decl.flags & ~ZEND_ACC_GENERATOR;
         // Methods: one visibility bit (public 1, protected 2, private 4), optionally static (16) or final (32).
         boolean method = owner != null && !closure && (extended ? (flags & ~(7 | 16 | 32)) == 0
                 && Integer.bitCount(flags & 7) == 1 : flags == 1 || flags == 17);
-        boolean plain = owner != null && !closure ? attributes(decl,Set.of("returntypewillchange")) != null
+        List<Attribute> fnAttributes = List.of();
+        boolean plain = true;
+        if (extended) fnAttributes = ownAttributes != null ? ownAttributes
+                : attributesB1(decl, owner != null && !closure ? TARGET_METHOD : TARGET_FUNCTION, 0, owner, at(decl), 0, null);
+        else plain = owner != null && !closure ? attributes(decl,Set.of("returntypewillchange")) != null
                 : attributes(decl,Set.of()) != null;
         if (!(flags == 0 || closure && flags == 16 || method)) throw unsupported(decl, modifiers(flags));
         if (!plain) throw unsupported(decl, attributesForm(decl));
@@ -793,9 +1280,13 @@ public final class PhpIrLowerer {
         for (Object item : decl.node("params").children()) {
             Ast param = node(item);
             Ast type = param.node("type");
+            boolean promotes = extended && promotedProps != null && method && (param.flags & 7) != 0
+                    && (param.flags & ~(7 | 24)) == 0 && Integer.bitCount(param.flags & 7) == 1;
+            // a promoted parameter's attributes are its property's too: either target is valid for them
+            List<Attribute> paramAttributes = extended
+                    ? attributesB1(param, TARGET_PARAMETER, promotes ? TARGET_PROPERTY : 0, owner, at(param), 0, null) : List.of();
             // B1 level: a constructor's promoted parameter (one visibility bit) declares its property here
-            if (extended && promotedProps != null && method && (param.flags & 7) != 0 && (param.flags & ~(7 | 24)) == 0
-                    && Integer.bitCount(param.flags & 7) == 1) {
+            if (promotes) {
                 if (!"__construct".equalsIgnoreCase(name(decl)))
                     throw new PhpCompileFatal("Cannot declare promoted property outside a constructor", at(param), "#0 {main}");
                 if ((param.flags & 16) != 0)
@@ -809,13 +1300,14 @@ public final class PhpIrLowerer {
                             at(param), "#0 {main}");
                 if (promotedProps.stream().anyMatch(p -> p.name().equals(name(param))))
                     throw new PhpCompileFatal("Cannot redeclare " + owner + "::$" + name(param), at(param), "#0 {main}");
-                promotedProps.add(new PropertyDef(name(param), param.flags & 7, false, propType, new Literal(null), propType == null));
+                promotedProps.add(new PropertyDef(name(param), param.flags & 7, false, propType, new Literal(null), propType == null,
+                        paramAttributes, at(param)));
                 promotions.add(param);
             }
             // Flags beyond by-reference (8) and variadic (16): promoted constructor parameters, readonly.
             else if ((param.flags & ~24) != 0) throw unsupported(param, (param.flags & 7) != 0 ? "promoted"
                     : (param.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : "modifiers", "flags " + param.flags);
-            if (attributes(param,Set.of()) == null) throw unsupported(param, attributesForm(param));
+            if (!extended && attributes(param,Set.of()) == null) throw unsupported(param, attributesForm(param));
             check(param.flags != 16 || type == null, param, "typed variadic");
             String name = name(param);
             check(body.local(name) == params.size(), param, "duplicate");
@@ -824,7 +1316,7 @@ public final class PhpIrLowerer {
                     : typeName(type, false);
             params.add(new Param(name, (param.flags & 8) != 0, ptype,
                     (param.flags & 16) != 0, extended && param.get("default") != null ? constExpr(param.get("default"), owner)
-                    : defaultValue(param.get("default")), at(param)));
+                    : defaultValue(param.get("default")), at(param), paramAttributes));
         }
         int id = functions.size();
         String name = fnName;
@@ -875,7 +1367,7 @@ public final class PhpIrLowerer {
         }
         functions.set(id, new IrFunction(id, owner, name, at(decl), decl.endLine, body.returnType,List.copyOf(params), body.generator, closure,
                 (decl.flags & 16) != 0, List.copyOf(captures), List.copyOf(body.locals), List.copyOf(body.temps), code,
-                method ? flags & 7 : 1));
+                method ? flags & 7 : 1, fnAttributes));
         return id;
     }
 

@@ -1,0 +1,4 @@
+
+Fatal error: Cannot apply #[\Attribute] to abstract class NotFine in /fixtures/w4_1_fatal_attribute_abstract.php on line 5
+Stack trace:
+#0 {main}

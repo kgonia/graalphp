@@ -22,10 +22,31 @@ final class B1Exception {
                 row.put(ctx,"type", f.staticCall ? "::" : "->");
             }
             B1Array args = f.traceArguments(ctx);
+            B1Callable sensitive = f.sensitiveCallee();
+            if (sensitive != null) args = masked(ctx, sensitive, args);
             row.put(ctx,"args",args); B1Object.release(ctx,args);
             trace.append(ctx,row); B1Object.release(ctx,row);
         }
         return trace;
+    }
+
+    /** debug_backtrace_get_args: a #[\SensitiveParameter] parameter's argument (past the declared parameters, the
+     * variadic one's) becomes a SensitiveParameterValue holding it. Consumes args. */
+    private static B1Array masked(B1RequestContext ctx, B1Callable fn, B1Array args) {
+        java.util.BitSet sensitive = fn.sensitiveParams;
+        int declared = fn.arity();
+        boolean variadic = fn.variadic && declared > 0 && sensitive.get(declared - 1);
+        B1Array out = new B1Array(args.size());
+        for (int i = 0; i < args.size(); i++) {
+            Object value = args.valueAt(i);
+            if (i < declared ? sensitive.get(i) : variadic) {
+                B1Object wrapped = ctx.sensitiveParameterValue(value);
+                out.append(ctx, wrapped);
+                B1Object.release(ctx, wrapped);
+            } else out.append(ctx, value);
+        }
+        B1Object.release(ctx, args);
+        return out;
     }
 
     static String traceString(B1RequestContext ctx, B1Array trace) {
@@ -43,7 +64,7 @@ final class B1Exception {
             for (int j = 0; j < values.size(); j++) {
                 Object value = values.valueAt(j);
                 args.add(value instanceof String || value instanceof B1Bytes ? quoted(value)
-                        : value instanceof B1Object ? "Object(" + ctx.typeName(value) + ")"
+                        : value instanceof B1Object || value instanceof B1Closure ? "Object(" + ctx.typeName(value) + ")"
                         : value instanceof Map || value instanceof B1Array ? "Array" : value == null ? "NULL" : value.toString());
             }
             result.append(args).append(")\n");

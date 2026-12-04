@@ -1,0 +1,4 @@
+
+Fatal error: Attribute "SensitiveParameter" must not be repeated in /fixtures/w4_1_fatal_repeated.php on line 8
+Stack trace:
+#0 {main}

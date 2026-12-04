@@ -1,0 +1,5 @@
+before the declaration
+
+Fatal error: Child::hidden() has #[\Override] attribute, but no matching parent method exists in /fixtures/w4_1_fatal_override_link.php on line 11
+Stack trace:
+#0 {main}

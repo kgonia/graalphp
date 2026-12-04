@@ -904,6 +904,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (comparing) throw ctx.error("Error", "Nesting level too deep - recursive dependency?");
         comparing = true;
         try {
+            if (this instanceof B1InternalObject a && other instanceof B1InternalObject b
+                    && a.internal() instanceof B1RequestContext.SensitiveValueState sa
+                    && b.internal() instanceof B1RequestContext.SensitiveValueState sb) {
+                if (sa.isInitialized() != sb.isInitialized()) return 1;
+                return sa.isInitialized() ? ctx.order(sa.peek(), sb.peek()) : 0;
+            }
             if (dynCount == 0 && other.dynCount == 0) {
                 for (int i = 0; i < slots.length; i++) {
                     Object p1 = slots[i], p2 = other.slots[i];

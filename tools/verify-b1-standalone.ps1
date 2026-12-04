@@ -81,6 +81,8 @@ $extended += @(Get-ChildItem $fixtures -Filter 'w3_4a_*.php' | Sort-Object Name 
 # W3-4b's lifecycle fixtures (namespaces, superglobals, include, error handlers, exit; w3_4b_fatal_* end in a fatal,
 # w3_4b_exit_code exits with 3).
 $extended += @(Get-ChildItem $fixtures -Filter 'w3_4b_*.php' | Sort-Object Name | ForEach-Object BaseName)
+# W4-1's attribute fixtures (w4_1_fatal_* end in a compile or link fatal, or an uncaught exception's).
+$extended += @(Get-ChildItem $fixtures -Filter 'w4_1_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += $extended
 $cases += @(Get-ChildItem $fixtures -Filter 'w2_audit_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += @(Get-ChildItem (Join-Path $fixtures 'audit_d35') -Filter '*.php' | Sort-Object Name | ForEach-Object { 'audit_d35/' + $_.BaseName })
@@ -104,7 +106,7 @@ foreach ($name in $cases) {
     $image = if ($name.StartsWith('mysqli/')) { $MysqliImage } else { $PhpImage }
     $script = Join-Path $dir "$relative.php"
     $expectedExit = if ($name -eq 'w3_4b_r2_fatal_exit') { 90 }
-        elseif ($name -eq 'w2_audit_callable_fatal' -or $name -like 'audit_d35/fatal_*' -or $name -like 'w3_4a_fatal_*' -or $name -like 'w3_4b_fatal_*' -or $name -like 'w3_4b_r1_fatal_*' -or $name -like 'w3_4b_r2_fatal_*') { 255 }
+        elseif ($name -eq 'w2_audit_callable_fatal' -or $name -like 'audit_d35/fatal_*' -or $name -like 'w3_4a_fatal_*' -or $name -like 'w3_4b_fatal_*' -or $name -like 'w3_4b_r1_fatal_*' -or $name -like 'w3_4b_r2_fatal_*' -or $name -like 'w4_1_fatal_*') { 255 }
         elseif ($name -eq 'w3_4b_exit_code') { 3 }
         elseif ($name -eq 'w3_4b_r3_exit_string') { 3 }
         elseif ($name -eq 'w3_4b_r1_exit_destructor') { 16 }

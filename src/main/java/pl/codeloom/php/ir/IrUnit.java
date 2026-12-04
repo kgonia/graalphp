@@ -22,14 +22,39 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Diagnostic(String level, String message, IrSourceSpan at) {}
 
     /**
+     * A PHP 8 attribute (#[Name(args)]) as zend_compile_attributes records it: name is resolved as a class name is
+     * (namespace and use imports applied, no leading backslash, the case as written); args are unevaluated, as PHP
+     * evaluates them only in ReflectionAttribute::getArguments() and newInstance(). at: the declaration's line,
+     * where PHP reports the attribute's compile errors.
+     */
+    public record Attribute(String name, List<AttributeArg> args, IrSourceSpan at) {
+        public Attribute {
+            args = List.copyOf(args);
+        }
+        /** Whether this is the global attribute class of this folded name (override, sensitiveparameter, ...). */
+        public boolean is(String folded) { return AsciiCase.lower(name).equals(folded); }
+        public static boolean any(List<Attribute> attributes, String folded) {
+            for (Attribute a : attributes) if (a.is(folded)) return true;
+            return false;
+        }
+    }
+    /**
+     * An attribute argument: name is a named argument's name (null: positional). value is its constant expression
+     * lowered as a default value is, or null when B1 does not lower that form; declined then names the form (its
+     * php-ast kind), which the evaluation that needs the argument declines.
+     */
+    public record AttributeArg(String name, Expr value, String declined) {}
+
+    /**
      * A class-like declaration. interfaces: the declared names (an interface's are the interfaces it extends);
      * parent: the extended class or null; flags: CLASS_* bits; signatures: every method's declaration in order (a
-     * bodiless one has the abstract flag 64). Only the B1 level lowers parents, flags, constants, traits and signatures.
+     * bodiless one has the abstract flag 64). Only the B1 level lowers parents, flags, constants, traits, signatures
+     * and attributes.
      */
     public record IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties,
                           List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties,
                           String parent, int flags, List<ClassConst> constants, List<TraitUse> traits,
-                          List<MethodSignature> signatures) {
+                          List<MethodSignature> signatures, List<Attribute> attributes) {
         public static final int CLASS_ABSTRACT = 1, CLASS_FINAL = 2, CLASS_INTERFACE = 4, CLASS_TRAIT = 8;
         public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties, List<Integer> methods) {
             this(id, name, at, endLine, properties, methods, List.of(), false);
@@ -37,7 +62,7 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
         public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties,
                        List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties) {
             this(id, name, at, endLine, properties, methods, interfaces, allowDynamicProperties, null, 0, List.of(),
-                    List.of(), List.of());
+                    List.of(), List.of(), List.of());
         }
         public IrClass {
             properties = List.copyOf(properties);
@@ -46,31 +71,77 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
             constants = List.copyOf(constants);
             traits = List.copyOf(traits);
             signatures = List.copyOf(signatures);
+            attributes = List.copyOf(attributes);
         }
     }
     /** A class constant; value is a constant expression (literals, constants, class constants and operators). */
-    public record ClassConst(String name, int visibility, boolean isFinal, Expr value, IrSourceSpan at) {}
+    public record ClassConst(String name, int visibility, boolean isFinal, Expr value, IrSourceSpan at,
+                             List<Attribute> attributes) {
+        public ClassConst(String name, int visibility, boolean isFinal, Expr value, IrSourceSpan at) {
+            this(name, visibility, isFinal, value, at, List.of());
+        }
+        public ClassConst {
+            attributes = List.copyOf(attributes);
+        }
+    }
     /** use A, B { ... }: rules are the insteadof and as adaptations in order. */
     public record TraitUse(List<String> traits, List<TraitRule> rules) {}
     /** T::m insteadof A, B (insteadOf non-empty), or [T::]m as [visibility] [alias] (insteadOf empty; trait and
      * alias may be null; visibility 0 keeps the method's). */
     public record TraitRule(String trait, String method, List<String> insteadOf, String alias, int visibility) {}
-    /** A method's declaration: flags are its ZEND_ACC_* bits (visibility, static 16, final 32, abstract 64). */
-    public record MethodSignature(String name, int flags, List<Param> params, String returnType, IrSourceSpan at) {}
-    public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized) {}
+    /** A method's declaration: flags are its ZEND_ACC_* bits (visibility, static 16, final 32, abstract 64), with
+     * {@link #TENTATIVE_OK} for #[\ReturnTypeWillChange] and {@link #OVERRIDE} for #[\Override]. */
+    public record MethodSignature(String name, int flags, List<Param> params, String returnType, IrSourceSpan at,
+                                  List<Attribute> attributes) {
+        public static final int TENTATIVE_OK = 1 << 20, OVERRIDE = 1 << 21;
+        public MethodSignature(String name, int flags, List<Param> params, String returnType, IrSourceSpan at) {
+            this(name, flags, params, returnType, at, List.of());
+        }
+        public MethodSignature {
+            attributes = List.copyOf(attributes);
+        }
+    }
+    /** at: the property's declaration (null below the B1 level, which reports no property's line). */
+    public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized,
+                              List<Attribute> attributes, IrSourceSpan at) {
+        public PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized) {
+            this(name, visibility, isStatic, type, initial, initialized, List.of(), null);
+        }
+        public PropertyDef {
+            attributes = List.copyOf(attributes);
+        }
+    }
     /** implicit: an arrow function's by-value capture (zend_compile_implicit_binds); an undefined outer CV is not
      * captured, so the inner one stays undefined. */
     public record Capture(int outer, int inner, boolean byRef, boolean implicit) {
         public Capture(int outer, int inner, boolean byRef) { this(outer, inner, byRef, false); }
     }
-    public record Param(String name, boolean byRef, String type, boolean variadic, Expr defaultValue, IrSourceSpan at) {}
+    public record Param(String name, boolean byRef, String type, boolean variadic, Expr defaultValue, IrSourceSpan at,
+                        List<Attribute> attributes) {
+        public Param(String name, boolean byRef, String type, boolean variadic, Expr defaultValue, IrSourceSpan at) {
+            this(name, byRef, type, variadic, defaultValue, at, List.of());
+        }
+        public Param {
+            attributes = List.copyOf(attributes);
+        }
+    }
+    /** attributes: a function's, method's or closure's own (its parameters' are on each {@link Param}). */
     public record IrFunction(int id, String owner, String name, IrSourceSpan at, int endLine, String returnType, List<Param> params,
                              boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals, List<TempKind> temps, List<Statement> body,
-                             int visibility) {
+                             int visibility, List<Attribute> attributes) {
         public IrFunction(int id, String owner, String name, IrSourceSpan at, int endLine, String returnType, List<Param> params,
                           boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals,
                           List<TempKind> temps, List<Statement> body) {
             this(id, owner, name, at, endLine, returnType, params, generator, closure, isStatic, captures, locals, temps, body, 1);
+        }
+        public IrFunction(int id, String owner, String name, IrSourceSpan at, int endLine, String returnType, List<Param> params,
+                          boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals,
+                          List<TempKind> temps, List<Statement> body, int visibility) {
+            this(id, owner, name, at, endLine, returnType, params, generator, closure, isStatic, captures, locals, temps, body,
+                    visibility, List.of());
+        }
+        public IrFunction {
+            attributes = List.copyOf(attributes);
         }
         public int requiredParams() {
             for (int i = params.size()-1; i >= 0; i--) {

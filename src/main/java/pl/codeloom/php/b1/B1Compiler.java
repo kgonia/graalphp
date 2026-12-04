@@ -305,6 +305,7 @@ public final class B1Compiler {
                 callable.visibility = function.visibility();
                 callable.access = function.visibility();
                 callable.extendedLanguage = extended;
+                attributes(callable, function);
                 boolean hasLeaf = false;
                 for (var method : java.lang.classfile.ClassFile.of().parse(bytes).methods()) {
                     String mname = method.methodName().stringValue();
@@ -344,6 +345,23 @@ public final class B1Compiler {
                 unit.file(), java.util.Map.copyOf(functions), java.util.List.copyOf(classes), symbols, unit.diagnostics());
     }
 
+    /** A function's attributes and its parameters' (descriptor metadata: nothing a call executes reads them). */
+    private static void attributes(B1Callable callable, IrUnit.IrFunction function) {
+        callable.attributes = function.attributes();
+        boolean any = false;
+        for (IrUnit.Param p : function.params()) any |= !p.attributes().isEmpty();
+        if (!any) return;
+        List<List<IrUnit.Attribute>> params = new ArrayList<>();
+        java.util.BitSet sensitive = new java.util.BitSet();
+        for (int i = 0; i < function.params().size(); i++) {
+            List<IrUnit.Attribute> attributes = function.params().get(i).attributes();
+            params.add(attributes);
+            if (IrUnit.Attribute.any(attributes, "sensitiveparameter")) sensitive.set(i);
+        }
+        callable.paramAttributes = List.copyOf(params);
+        callable.sensitiveParams = sensitive.isEmpty() ? null : sensitive;
+    }
+
     /** A class declaration's template: its own methods, signatures, properties and constants. */
     private static B1ClassDecl template(IrUnit unit, IrUnit.IrClass cls, List<B1Callable> linked) {
         String owner = lower(cls.name()).intern();
@@ -359,16 +377,20 @@ public final class B1Compiler {
             }
         } else for (IrUnit.MethodSignature sig : cls.signatures()) {
             signatures.put(lower(sig.name()).intern(), new B1ClassDecl.Sig(sig.name(), sig.flags() & 0xffff, sig.params(),
-                    sig.returnType(), sig.at(), (sig.flags() & (1 << 20)) != 0, owner));
+                    sig.returnType(), sig.at(), (sig.flags() & IrUnit.MethodSignature.TENTATIVE_OK) != 0, owner,
+                    (sig.flags() & IrUnit.MethodSignature.OVERRIDE) != 0, sig.attributes()));
         }
         List<B1ClassDecl.Prop> props = new ArrayList<>();
         for (IrUnit.PropertyDef prop : cls.properties()) {
             Object initial = literalTree(prop.initial()) ? B1LiteralBlob.propertyDefault(prop.initial())
                     : new pl.codeloom.php.b1.runtime.B1Linkage.Deferred(prop.initial(), owner);
-            props.add(new B1ClassDecl.Prop(prop.name(), prop.visibility(), prop.isStatic(), prop.type(), initial, prop.initialized()));
+            props.add(new B1ClassDecl.Prop(prop.name(), prop.visibility(), prop.isStatic(), prop.type(), initial, prop.initialized(),
+                    prop.attributes()));
         }
         List<pl.codeloom.php.b1.runtime.B1Linkage.ConstDef> constants = new ArrayList<>();
+        Map<String, List<IrUnit.Attribute>> constantAttributes = new HashMap<>();
         for (IrUnit.ClassConst c : cls.constants()) {
+            if (!c.attributes().isEmpty()) constantAttributes.put(c.name(), c.attributes());
             Object value = literalTree(c.value()) ? B1LiteralBlob.propertyDefault(c.value())
                     : pl.codeloom.php.b1.runtime.B1Linkage.UNEVALUATED;
             constants.add(new pl.codeloom.php.b1.runtime.B1Linkage.ConstDef(c.name(), owner, cls.name(), c.visibility(),
@@ -386,7 +408,7 @@ public final class B1Compiler {
             interfaces.add("Stringable");
         }
         return new B1ClassDecl(cls.name(), flags, cls.parent(), interfaces, cls.traits(), methods, signatures, props,
-                constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern);
+                constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern, cls.attributes(), constantAttributes);
     }
 
     /** A literal value tree (scalars and arrays of them), which needs no request to evaluate. */

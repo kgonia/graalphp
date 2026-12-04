@@ -1,0 +1,4 @@
+
+Fatal error: Attribute "SensitiveParameter" cannot target class constant (allowed targets: parameter) in /fixtures/w4_1_fatal_target_const.php on line 6
+Stack trace:
+#0 {main}

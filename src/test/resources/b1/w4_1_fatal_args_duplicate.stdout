@@ -1,0 +1,4 @@
+
+Fatal error: Duplicate named parameter $name in /fixtures/w4_1_fatal_args_duplicate.php on line 5
+Stack trace:
+#0 {main}

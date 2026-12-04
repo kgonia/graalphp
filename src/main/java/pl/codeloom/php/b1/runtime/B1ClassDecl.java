@@ -21,12 +21,30 @@ import java.util.function.UnaryOperator;
  * against, so requests sharing a code cache share it (and its method and property site caches).
  */
 public final class B1ClassDecl {
-    /** An own property: initial is a value, or {@link B1Linkage.Deferred} for a constant expression. */
-    public record Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized) {}
+    /** An own property: initial is a value, or {@link B1Linkage.Deferred} for a constant expression; attributes are
+     * its #[...] attributes (ReflectionProperty::getAttributes). */
+    public record Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized,
+                       List<IrUnit.Attribute> attributes) {
+        public Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized) {
+            this(name, visibility, isStatic, type, initial, initialized, List.of());
+        }
+        public Prop {
+            attributes = List.copyOf(attributes);
+        }
+        boolean override() { return IrUnit.Attribute.any(attributes, "override"); }
+    }
     /** An own method's facts the inheritance checks read: ZEND_ACC_* flags (visibility, static 16, final 32,
-     * abstract 64), its parameters and declared return type, its declaration, and its folded declaring class. */
+     * abstract 64), its parameters and declared return type, its declaration, its folded declaring class, whether
+     * it has #[\Override] (checked when its class links) and its attributes (ReflectionMethod::getAttributes). */
     public record Sig(String name, int flags, List<IrUnit.Param> params, String returnType, IrSourceSpan at,
-                      boolean tentativeOk, String owner) {
+                      boolean tentativeOk, String owner, boolean override, List<IrUnit.Attribute> attributes) {
+        public Sig(String name, int flags, List<IrUnit.Param> params, String returnType, IrSourceSpan at,
+                   boolean tentativeOk, String owner) {
+            this(name, flags, params, returnType, at, tentativeOk, owner, false, List.of());
+        }
+        public Sig {
+            attributes = List.copyOf(attributes);
+        }
         int visibility() { return flags & 7; }
         boolean isStatic() { return (flags & 16) != 0; }
         boolean isFinal() { return (flags & 32) != 0; }
@@ -48,11 +66,23 @@ public final class B1ClassDecl {
     public final IrSourceSpan at;
     final boolean allowDynamicProperties;
     final UnaryOperator<B1Bytes> intern;
+    /** The class's own #[...] attributes, resolved names and unevaluated arguments (ReflectionClass::getAttributes). */
+    public final List<IrUnit.Attribute> attributes;
+    /** Own constants' attributes by name; a constant without attributes is absent. */
+    public final Map<String, List<IrUnit.Attribute>> constantAttributes;
 
     public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
                        LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,
                        List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
                        UnaryOperator<B1Bytes> intern) {
+        this(name, flags, parent, interfaces, traits, methods, signatures, props, constants, at, allowDynamicProperties,
+                intern, List.of(), Map.of());
+    }
+    public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
+                       LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,
+                       List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
+                       UnaryOperator<B1Bytes> intern, List<IrUnit.Attribute> attributes,
+                       Map<String, List<IrUnit.Attribute>> constantAttributes) {
         this.name = name;
         this.lower = AsciiCase.lower(name).intern();
         this.flags = flags;
@@ -66,7 +96,14 @@ public final class B1ClassDecl {
         this.at = at;
         this.allowDynamicProperties = allowDynamicProperties;
         this.intern = intern;
+        this.attributes = List.copyOf(attributes);
+        this.constantAttributes = Map.copyOf(constantAttributes);
     }
+
+    /** An own method's signature by folded name, its attributes included (Reflection), or null. */
+    public Sig signature(String folded) { return signatures.get(folded); }
+    /** The own properties in declaration order, promoted ones included, with their attributes (Reflection). */
+    public List<Prop> properties() { return props; }
 
     /** Whether linking needs no other class: then {@link #link} can run at compile time. */
     boolean isInterface() { return (flags & B1Linkage.INTERFACE) != 0; }
@@ -115,6 +152,9 @@ public final class B1ClassDecl {
         final List<B1Linkage.Diagnostic> diagnostics = new ArrayList<>();
         final Set<String> ancestors = new LinkedHashSet<>();
         final List<String> ifaceNames = new ArrayList<>();
+        /** Methods and properties (folded names, names) with a parent, interface or abstract trait method or a parent
+         * property they override: what satisfies #[\Override] (do_inheritance_check_on_method's reset). */
+        final Set<String> overriding = new HashSet<>(), overridingProps = new HashSet<>();
         boolean deferred;
 
         Linker(B1RequestContext ctx, B1RequestContext.ClassDef parentDef, List<B1RequestContext.ClassDef> ifaces,
@@ -177,6 +217,16 @@ public final class B1ClassDecl {
             List<Prop> own = new ArrayList<>(props);
             for (Prop p : traitProps(own)) own.add(p);
             for (Prop p : own) declareProperty(p, slots, properties);
+            if (!isTrait()) checkOverrides(own);
+            if (!overriding.isEmpty()) {
+                for (String m : overriding) {
+                    Sig s = sigs.get(m);
+                    if (s != null && s.override()) {
+                        sigs.put(m, new Sig(s.name(), s.flags(), s.params(), s.returnType(), s.at(), s.tentativeOk(),
+                                s.owner(), false, s.attributes()));
+                    }
+                }
+            }
             for (Map.Entry<String, B1RequestContext.Property> e : properties.entrySet())
                 if (e.getValue().visibility() != 1) visibility.put(e.getKey(), e.getValue().visibility());
             for (B1Linkage.Slot slot : slots) if (slot.visibility() != 1) visibility.put(slot.name(), slot.visibility());
@@ -197,6 +247,9 @@ public final class B1ClassDecl {
             for (String iface : ancestors) if (!iface.equals(lower)) folded.add(iface);
             B1RequestContext.MethodSites sites = new B1RequestContext.MethodSites(slots, intern == null ? UnaryOperator.identity() : intern);
             link.signatures = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sigs));
+            Map<String, List<IrUnit.Attribute>> propAttrs = new LinkedHashMap<>();
+            for (Prop p : own) if (!p.attributes().isEmpty()) propAttrs.put(p.name(), p.attributes());
+            if (!propAttrs.isEmpty()) link.propertyAttributes = java.util.Collections.unmodifiableMap(propAttrs);
             link.decl = B1ClassDecl.this;
             return new B1RequestContext.ClassDef(name, instance, table, visibility, properties, at, folded,
                     allowDynamic, sites, link);
@@ -237,6 +290,7 @@ public final class B1ClassDecl {
                     }
                     if (parentSig != null) checkOverride(m, child, parentSig, parentDef.name(), inherited, parentAbstract);
                     else if (inherited != null) checkOverrideBuiltin(child, inherited, parentDef.name());
+                    if (overrides(m, parentSig, inherited, parentAbstract)) overriding.add(m);
                     continue;
                 }
                 names.put(m, e.getValue());
@@ -260,11 +314,32 @@ public final class B1ClassDecl {
                 throw fatal("Cannot make static method " + parentName + "::" + parent.name() + "() non static in class " + name, child.at());
             if (!parent.isStatic() && child.isStatic())
                 throw fatal("Cannot make non static method " + parentName + "::" + parent.name() + "() static in class " + name, child.at());
-            if (child.visibility() > parent.visibility() && !(parent.visibility() == 4))
-                throw fatal("Access level to " + name + "::" + child.name() + "() must be " + (parent.visibility() == 1
-                        ? "public" : "protected") + " (as in class " + parentName + ")" + (parent.visibility() == 2 ? " or weaker" : ""), child.at());
             boolean ctor = parent.name().equalsIgnoreCase("__construct");
-            if (!ctor || parent.isAbstract()) checkCompatible(child, parent, name, parentName);
+            Sig protoSig = parent;
+            String protoName = parentName;
+            boolean checkCtorSig = parent.isAbstract();
+            if (ctor && !parent.isAbstract() && parentFn != null && parentFn.root != null
+                    && !parentFn.root.equals(parentFn.scope) && ctx != null) {
+                B1RequestContext.ClassDef protoOwner = ctx.classDefinition(parentFn.root);
+                if (protoOwner != null) {
+                    Sig ps = protoOwner.signatures().get(m);
+                    if (ps == null) {
+                        B1Linkage.Abstract abs = protoOwner.link().abstracts.get(m);
+                        if (abs != null) ps = new Sig(abs.name(), abs.flags(), abs.params(), abs.returnType(),
+                                null, false, AsciiCase.lower(abs.ownerName()));
+                    }
+                    if (ps != null && (protoOwner.isInterface() || ps.isAbstract())) {
+                        protoSig = ps;
+                        protoName = protoOwner.name();
+                        checkCtorSig = true;
+                    }
+                }
+            }
+            int requiredVis = Math.min(parent.visibility(), protoSig.visibility());
+            if (child.visibility() > requiredVis && requiredVis != 4)
+                throw fatal("Access level to " + name + "::" + child.name() + "() must be " + (requiredVis == 1
+                        ? "public" : "protected") + " (as in class " + protoName + ")" + (requiredVis == 2 ? " or weaker" : ""), child.at());
+            if (!ctor || checkCtorSig) checkCompatible(child, protoSig, name, protoName);
             if (childFn != null) {
                 boolean changed = parentFn != null && (parentFn.access & 8) != 0;
                 // PHP gives an overriding __construct no prototype unless the parent's is abstract (or already inherits one).
@@ -541,21 +616,26 @@ public final class B1ClassDecl {
         }
         Sig withVisibility(String newName, Sig sig, int visibility) {
             int f = visibility == 0 ? sig.flags() : (sig.flags() & ~7) | visibility;
-            return new Sig(newName, f, sig.params(), sig.returnType(), sig.at(), sig.tentativeOk(), lower);
+            return new Sig(newName, f, sig.params(), sig.returnType(), sig.at(), sig.tentativeOk(), lower, sig.override(),
+                    sig.attributes());
         }
         void addTraitMethod(String m, Sig sig, B1Callable fn, B1RequestContext.ClassDef trait, Map<String, String> providedBy) {
             Sig existing = sigs.get(m);
             B1Callable current = table.get(m);
             boolean own = signatures.containsKey(m);
             if (own) {
-                // the class's own method wins; an abstract trait method is checked against it
-                if (fn == null) checkCompatible(signatures.get(m), sig, name, trait.name());
+                // the class's own method wins; an abstract trait method is checked against it (and is what it overrides)
+                if (fn == null) {
+                    checkCompatible(signatures.get(m), sig, name, trait.name());
+                    overriding.add(m);
+                }
                 return;
             }
             if (fn == null) {
                 // an abstract trait method: implemented already (another trait), or still abstract
                 if (current != null) {
                     if (existing != null) checkCompatible(existing, sig, name, trait.name());
+                    overriding.add(m);
                     return;
                 }
                 if (!abstracts.containsKey(m)) {
@@ -572,6 +652,10 @@ public final class B1ClassDecl {
             }
             if (existing != null && current != null && existing.isFinal() && !own)
                 throw fatal("Cannot override final method " + current.display + "()", at);
+            if (abstracts.containsKey(m)) {
+                if (existing != null) checkCompatible(sig, existing, name, abstracts.get(m).ownerName());
+                overriding.add(m);
+            }
             providedBy.put(m, trait.name());
             B1Callable copy = fn.copyFor(lower, name + "::" + sig.name(), sig.visibility(), sig.isStatic());
             table.put(m, copy);
@@ -592,15 +676,18 @@ public final class B1ClassDecl {
         List<Prop> traitProps(List<Prop> own) {
             List<Prop> added = new ArrayList<>();
             for (B1RequestContext.ClassDef trait : traitDefs) {
+                Map<String, List<IrUnit.Attribute>> attrs = trait.link().propertyAttributes;
                 for (B1Linkage.Slot slot : traitSlots(trait)) {
                     Prop p = new Prop(slot.name(), slot.visibility(), false, slot.declaration().type(),
-                            slot.declaration().initial(), slot.declaration().initialized());
+                            slot.declaration().initial(), slot.declaration().initialized(),
+                            attrs.getOrDefault(slot.name(), List.of()));
                     mergeTraitProp(p, own, added, trait);
                 }
                 for (Map.Entry<String, B1RequestContext.Property> e : trait.properties().entrySet()) {
                     B1RequestContext.Property sp = e.getValue();
                     if (!sp.isStatic()) continue;
-                    Prop p = new Prop(e.getKey(), sp.visibility(), true, sp.type(), sp.initial(), sp.initialized());
+                    Prop p = new Prop(e.getKey(), sp.visibility(), true, sp.type(), sp.initial(), sp.initialized(),
+                            attrs.getOrDefault(e.getKey(), List.of()));
                     mergeTraitProp(p, own, added, trait);
                 }
             }
@@ -644,20 +731,24 @@ public final class B1ClassDecl {
             }
         }
         void implementInterfaces() {
-            for (B1RequestContext.ClassDef iface : allInterfaces()) {
+            for (B1RequestContext.ClassDef iface : interfacesToImplement()) {
                 for (Map.Entry<String, B1Linkage.Abstract> e : iface.link().abstracts.entrySet()) {
                     String m = e.getKey();
                     B1Linkage.Abstract required = e.getValue();
                     Sig impl = sigs.get(m);
                     B1Callable fn = table.get(m);
                     if (impl == null && fn == null) {
-                        if (!abstracts.containsKey(m)) {
+                        B1Linkage.Abstract existing = abstracts.get(m);
+                        if (existing == null || iface.link().ancestors.contains(AsciiCase.lower(existing.ownerName()))) {
                             abstracts.put(m, required);
                             names.put(m, required.name());
                         }
                         continue;
                     }
+                    if (fn != null && (m.equals("__construct") || fn.root == null || fn.root.equals(fn.scope)))
+                        table.put(m, fn.withInheritance(fn.access, AsciiCase.lower(required.ownerName())));
                     if (impl == null) continue; // a builtin parent's method
+                    overriding.add(m);
                     if (impl.visibility() != 1)
                         throw fatal("Access level to " + implementor(m) + "::" + impl.name() + "() must be public (as in class "
                                 + required.ownerName() + ")", impl.at());
@@ -690,6 +781,22 @@ public final class B1ClassDecl {
                     + params(impl.params()) + ")" + (declared == null ? "" : ": " + declared)
                     + " should either be compatible with " + required.ownerName() + "::" + required.name() + "("
                     + params(required.params()) + "): " + type + ", or the #[\\ReturnTypeWillChange] attribute should be used to temporarily suppress the notice", impl.at()));
+        }
+        /** Interfaces newly implemented by this class, with ancestor interfaces ordered before derived ones. */
+        List<B1RequestContext.ClassDef> interfacesToImplement() {
+            Set<String> seen = new HashSet<>();
+            if (parentDef != null) seen.addAll(parentDef.link().ancestors);
+            List<B1RequestContext.ClassDef> ordered = new ArrayList<>();
+            for (B1RequestContext.ClassDef iface : ifaces) collectInterfacesPostOrder(iface, seen, ordered);
+            return ordered;
+        }
+        void collectInterfacesPostOrder(B1RequestContext.ClassDef iface, Set<String> seen, List<B1RequestContext.ClassDef> ordered) {
+            if (!seen.add(iface.lower())) return;
+            for (String inherited : iface.link().interfaceNames) {
+                B1RequestContext.ClassDef def = ctx == null ? null : ctx.classDefinition(AsciiCase.lower(inherited));
+                if (def != null) collectInterfacesPostOrder(def, seen, ordered);
+            }
+            ordered.add(iface);
         }
         List<B1RequestContext.ClassDef> allInterfaces() {
             List<B1RequestContext.ClassDef> all = new ArrayList<>();
@@ -744,7 +851,10 @@ public final class B1ClassDecl {
                     p.initial(), lower, p.visibility());
             if (p.isStatic()) {
                 B1RequestContext.Property inherited = properties.get(p.name());
-                if (inherited != null && inherited.visibility() != 4) checkRedeclared(p, inherited.visibility(), inherited.type(), true, inherited.owner());
+                if (inherited != null && inherited.visibility() != 4) {
+                    checkRedeclared(p, inherited.visibility(), inherited.type(), true, inherited.owner());
+                    overridingProps.add(p.name());
+                }
                 int slot = lastSlot(slots, p.name());
                 if (slot >= 0 && slots.get(slot).visibility() != 4)
                     throw fatal("Cannot redeclare non static " + ownerName(slots.get(slot)) + "::$" + p.name()
@@ -765,6 +875,7 @@ public final class B1ClassDecl {
                     return;
                 }
                 checkRedeclared(p, old.visibility(), old.declaration() == null ? null : old.declaration().type(), false, old.owner());
+                overridingProps.add(p.name());
                 slots.set(i, new B1Linkage.Slot(p.name(), p.visibility(), lower, name, old.root(), declaration, old.changed()));
                 return;
             }
@@ -790,6 +901,36 @@ public final class B1ClassDecl {
         int lastSlot(List<B1Linkage.Slot> slots, String prop) {
             for (int i = slots.size() - 1; i >= 0; i--) if (slots.get(i).name().equals(prop)) return i;
             return -1;
+        }
+
+        // -------------------------------------------------------- #[\Override] (zend_inheritance_check_override)
+
+        /** Whether an own method m overrides the parent's: a private parent method (not abstract) does not count,
+         * nor a constructor unless the parent's is abstract or implements an abstract one (its prototype). */
+        boolean overrides(String m, Sig parentSig, B1Callable inherited, B1Linkage.Abstract parentAbstract) {
+            boolean ctor = m.equals("__construct");
+            if (parentSig != null) {
+                if (parentSig.visibility() == 4 && !parentSig.isAbstract()) return false;
+                return !ctor || parentSig.isAbstract()
+                        || inherited != null && inherited.root != null && !inherited.root.equals(inherited.scope);
+            }
+            if (inherited != null) return (!ctor || inherited.root != null && !inherited.root.equals(inherited.scope))
+                    && inherited.visibility != 4;
+            return parentAbstract != null;
+        }
+        /** The class's own and trait methods, then its own and trait properties, with #[\Override] and nothing to
+         * override: PHP's compile error, at the method's declaration (a property's: the class's). */
+        void checkOverrides(List<Prop> ownProps) {
+            int nul = name.indexOf('\0');
+            String display = nul >= 0 ? name.substring(0, nul) : name;
+            for (Map.Entry<String, Sig> e : sigs.entrySet()) {
+                Sig sig = e.getValue();
+                if (sig.override() && lower.equals(sig.owner()) && !overriding.contains(e.getKey()))
+                    throw fatal(display + "::" + sig.name() + "() has #[\\Override] attribute, but no matching parent method exists",
+                            sig.at());
+            }
+            for (Prop p : ownProps) if (p.override() && !overridingProps.contains(p.name()))
+                throw fatal(display + "::$" + p.name() + " has #[\\Override] attribute, but no matching parent property exists", at);
         }
 
         // -------------------------------------------------------- constants
