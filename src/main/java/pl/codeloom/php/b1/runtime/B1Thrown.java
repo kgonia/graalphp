@@ -27,7 +27,7 @@ public final class B1Thrown extends RuntimeException {
     /** Whether the object implements Throwable (its class extends Exception or Error). */
     static boolean throwable(B1Object obj) { return obj.definition().link().throwable; }
     static boolean throwable(String type) { return switch (type) {
-        case "exception", "closedgeneratorexception", "jsonexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror", "unhandledmatcherror",
+        case "exception", "closedgeneratorexception", "jsonexception", "pdoexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror", "unhandledmatcherror",
              "random\\randomerror", "random\\brokenrandomengineerror", "filter\\filterexception", "filter\\filterfailedexception" -> true;
         default -> false;
     }; }
@@ -37,7 +37,7 @@ public final class B1Thrown extends RuntimeException {
     }
     /** The built-in Throwable hierarchy: whether instances of the folded class {@code type} are {@code target}s. */
     static boolean subtype(String type, String target) {
-        if (type.equals("mysqli_sql_exception"))
+        if (type.equals("mysqli_sql_exception") || type.equals("pdoexception"))
             return target.equals(type) || target.equals("runtimeexception") || target.equals("exception")
                     || target.equals("throwable");
         if (type.equals("filter\\filterfailedexception"))

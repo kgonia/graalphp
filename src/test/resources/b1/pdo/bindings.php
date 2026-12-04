@@ -1,0 +1,28 @@
+<?php
+$db = new PDO('sqlite::memory:');
+$db->exec('CREATE TABLE test (id INTEGER PRIMARY KEY, label, content BLOB)');
+$s = $db->prepare('INSERT INTO test VALUES (?, ?, ?)');
+$a = "O'Reilly";
+$s->bindValue(1, null, PDO::PARAM_NULL);
+$s->bindValue(2, $a);
+$s->bindValue(3, "a\0b", PDO::PARAM_LOB);
+$a = 'later';
+var_dump($s->execute(), $s->rowCount());
+$r = $db->query('SELECT id, label, content FROM test');
+var_dump($r->getColumnMeta(2));
+$r->bindColumn(1, $id);
+$r->bindColumn(2, $label);
+$r->fetch(PDO::FETCH_BOUND);
+var_dump($id, $label);
+$s = $db->prepare("SELECT ':not' AS literal, ? AS v -- :ignored ?");
+$s->execute(['x']);
+var_dump($s->fetch(PDO::FETCH_ASSOC));
+$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);
+$s = $db->prepare('SELECT :right AS v');
+var_dump($s->execute(['wrong' => 1]), $s->errorCode(), $s->errorInfo());
+$s->execute(['right' => 'ok']);
+var_dump($s->errorCode(), $s->fetchColumn());
+$db->setAttribute(PDO::ATTR_ORACLE_NULLS, PDO::NULL_EMPTY_STRING);
+var_dump($db->query("SELECT ''")->fetchColumn());
+$db->setAttribute(PDO::ATTR_ORACLE_NULLS, PDO::NULL_TO_STRING);
+var_dump($db->query('SELECT NULL')->fetchColumn());

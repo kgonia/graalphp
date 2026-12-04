@@ -1,0 +1,59 @@
+bool(true)
+bool(true)
+string(20) "127.0.0.1 via TCP/IP"
+bool(false)
+bool(true)
+string(1) "1"
+int(1)
+string(5) "mysql"
+bool(true)
+array(7) {
+  ["native_type"]=>
+  string(4) "LONG"
+  ["pdo_type"]=>
+  int(1)
+  ["flags"]=>
+  array(2) {
+    [0]=>
+    string(8) "not_null"
+    [1]=>
+    string(11) "primary_key"
+  }
+  ["table"]=>
+  string(2) "w4"
+  ["name"]=>
+  string(2) "id"
+  ["len"]=>
+  int(11)
+  ["precision"]=>
+  int(0)
+}
+array(7) {
+  ["native_type"]=>
+  string(10) "VAR_STRING"
+  ["pdo_type"]=>
+  int(2)
+  ["flags"]=>
+  array(0) {
+  }
+  ["table"]=>
+  string(2) "w4"
+  ["name"]=>
+  string(5) "label"
+  ["len"]=>
+  int(400)
+  ["precision"]=>
+  int(0)
+}
+int(1)
+array(2) {
+  ["id"]=>
+  int(1)
+  ["label"]=>
+  string(6) "naïve"
+}
+bool(false)
+bool(false)
+string(6) "naïve"
+string(6) "'a\'b'"
+string(6) "'a''b'"

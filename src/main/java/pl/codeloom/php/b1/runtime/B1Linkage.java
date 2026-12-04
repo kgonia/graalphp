@@ -63,8 +63,8 @@ public final class B1Linkage {
     final Map<String, ConstDef> constants;
     final int magic;
     final boolean throwable;
-    /** Whether this class (or an ancestor) is an XML internal object class needing B1InternalObject allocation. */
-    final boolean internalXml;
+    /** Whether this class (or an ancestor) is an internal object class needing B1InternalObject allocation. */
+    final boolean internalObject;
     /** Plain concrete class: no abstract/interface/trait, no __destruct, not Throwable/Fiber/Generator/XML. */
     final boolean fastNew;
     /** Method names as declared (folded name -> name), in php-src's function table order. */
@@ -94,9 +94,9 @@ public final class B1Linkage {
         this.constants = Collections.unmodifiableMap(new LinkedHashMap<>(constants));
         this.magic = magic;
         this.throwable = throwable;
-        this.internalXml = isInternalXml(ancestors);
+        this.internalObject = needsInternalObject(ancestors);
         this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT)) == 0 && (magic & MAGIC_DESTRUCT) == 0
-                && !throwable && !internalXml && !this.lower.equals("fiber") && !this.lower.equals("generator")
+                && !throwable && !internalObject && !this.lower.equals("fiber") && !this.lower.equals("generator")
                 && !this.lower.equals("sensitiveparametervalue");
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
         this.abstracts = Collections.unmodifiableMap(new LinkedHashMap<>(abstracts));
@@ -131,7 +131,7 @@ public final class B1Linkage {
                 {"OutOfBoundsException", "RuntimeException"}, {"OverflowException", "RuntimeException"},
                 {"RangeException", "RuntimeException"}, {"UnderflowException", "RuntimeException"},
                 {"UnexpectedValueException", "RuntimeException"}, {"mysqli_sql_exception", "RuntimeException"},
-                {"DOMException", "Exception"}};
+                {"PDOException", "RuntimeException"}, {"DOMException", "Exception"}};
         Map<String, String> map = new HashMap<>();
         Map<String, String> names = new HashMap<>();
         for (String[] entry : parents) {
@@ -232,10 +232,11 @@ public final class B1Linkage {
                 .map(AsciiCase::lower).toList()), false, null, link);
     }
 
-    private static boolean isInternalXml(Set<String> ancestors) {
+    private static boolean needsInternalObject(Set<String> ancestors) {
         return ancestors.contains("domnode") || ancestors.contains("domimplementation")
                 || ancestors.contains("domnodelist") || ancestors.contains("domnamednodemap")
                 || ancestors.contains("domxpath") || ancestors.contains("simplexmlelement")
+                || ancestors.contains("pdo") || ancestors.contains("pdostatement")
                 || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator");
     }
 

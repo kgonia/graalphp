@@ -16,6 +16,16 @@ import java.util.ArrayList;
 public final class B1BuiltinState implements AutoCloseable {
     final CoreState core = new CoreState(value -> value instanceof B1Array array && array.frozen());
     final B1CoreHost host;
+    final java.util.Set<pl.codeloom.php.core.PdoConnection> pdoConnections = new java.util.HashSet<>();
+
+    public int openPdoConnectionCount() { return pdoConnections.size(); }
+
+    private void closePdoConnections() {
+        for (pl.codeloom.php.core.PdoConnection connection : pdoConnections) {
+            try { connection.close(); } catch (java.sql.SQLException ignored) { }
+        }
+        pdoConnections.clear();
+    }
 
     /** ob_start()'s buffers, the innermost last. */
     final ArrayList<OutputBuffer> buffers = new ArrayList<>();
@@ -159,7 +169,7 @@ public final class B1BuiltinState implements AutoCloseable {
     /** This request's settings; an idle request's (no output buffer open). */
     Baseline baseline() {
         if (!buffers.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open output buffers");
-        if (core.holdsHandles()) throw new IllegalArgumentException("Snapshot of a request with open OS or native handles");
+        if (core.holdsHandles() || !pdoConnections.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open OS or native handles");
         return new Baseline(errorReporting, responseCode, core.settings());
     }
 
@@ -170,6 +180,7 @@ public final class B1BuiltinState implements AutoCloseable {
         responseCode = baseline.responseCode();
         clearLastError();
         core.restore(baseline.core());
+        closePdoConnections();
         xml.closeAll();
         nextResourceId = 4; // as a new php-cli request's: the previous request's resources are gone
     }
@@ -196,6 +207,7 @@ public final class B1BuiltinState implements AutoCloseable {
     @Override public void close() {
         // W3-3b: B1-only native/OS handles close here, before the core's (keep the marker)
         // W3-3b close
+        closePdoConnections();
         xml.closeAll();
         try { core.close(); }
         finally { patterns.close(); }

@@ -202,6 +202,18 @@ final class MysqlDriver implements MysqlWire.Transport {
         }
     }
 
+    /** COM_STATISTICS returns a single text packet with the server's live counters (PDO::ATTR_SERVER_INFO). */
+    static String serverInfo(org.mariadb.jdbc.Connection connection) throws SQLException {
+        Command command = new Command(new byte[]{9}, MysqlWire.Reply.SINGLE);
+        Packets response = (Packets) connection.getClient().execute(command, false).getFirst();
+        byte[] data = response.packets[0];
+        if ((data[0] & 255) == 255) {
+            MysqlWire.Err error = MysqlWire.err(data);
+            throw new SQLException(error.message(), error.sqlState(), error.errno());
+        }
+        return new String(data, StandardCharsets.UTF_8);
+    }
+
     /** A completed reply: its packets. */
     private record Packets(byte[][] packets) implements Completion {
     }
@@ -231,6 +243,7 @@ final class MysqlDriver implements MysqlWire.Transport {
             byte[] first = reader.readPacket(false);
             packets.add(first);
             int header = first[0] & 0xFF;
+            if (payload[0] == 9) return new Packets(new byte[][]{first});
             if (reply == MysqlWire.Reply.PREPARE) {
                 if (header != 0xFF) {
                     int columns = (first[5] & 0xFF) | (first[6] & 0xFF) << 8;

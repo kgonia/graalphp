@@ -287,7 +287,14 @@ final class B1DomXPath {
     }
 
     private static Object execIter(B1RequestContext ctx, B1Object self, int id) {
-        B1XmlState.DomIterHandle h = (B1XmlState.DomIterHandle) ((B1InternalObject) self).internal();
+        Object state = ((B1InternalObject) self).internal();
+        if (state instanceof B1PdoIterator pdo) {
+            return pdo.operation(switch (id) {
+                case ITER_REWIND -> "rewind"; case ITER_VALID -> "valid"; case ITER_CURRENT -> "current";
+                case ITER_KEY -> "key"; case ITER_NEXT -> "next"; default -> throw new IllegalStateException();
+            });
+        }
+        B1XmlState.DomIterHandle h = (B1XmlState.DomIterHandle) state;
         switch (id) {
             case ITER_REWIND:
                 h.index = 0;

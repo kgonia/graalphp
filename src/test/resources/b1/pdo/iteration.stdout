@@ -1,0 +1,14 @@
+SQL: [59] SELECT :n AS id UNION ALL SELECT :n+1 UNION ALL SELECT :n+2
+Params:  1
+Key: Name: [2] :n
+paramno=0
+name=[2] ":n"
+is_param=1
+param_type=1
+0=4
+int(5)
+string(16) "InternalIterator"
+bool(true)
+int(6)
+int(0)
+bool(false)

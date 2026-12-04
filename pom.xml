@@ -50,6 +50,12 @@
             <artifactId>jackson-core</artifactId>
             <version>${jackson.version}</version>
         </dependency>
+        <!-- PDO SQLite, with the driver's bundled SQLite native library. -->
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+            <version>3.53.4.0</version>
+        </dependency>
         <!-- mysqli on JDBC (Gate 2: WordPress's wpdb) -->
         <dependency>
             <groupId>org.mariadb.jdbc</groupId>
