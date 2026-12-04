@@ -181,7 +181,7 @@ public final class B1Linkage {
         Map<String, String> methodNames = new LinkedHashMap<>();
         for (String m : methods.keySet()) methodNames.put(m, m);
         int flags = BUILTIN_NAMES.containsKey(lower) && !BUILTIN_PARENTS.containsKey(lower) ? INTERFACE
-                : lower.equals("sensitiveparametervalue") ? FINAL : 0;
+                : lower.equals("sensitiveparametervalue") || lower.equals("hashcontext") ? FINAL : 0;
         return new B1Linkage(parent, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), Map.of(),
                 magicOf(methods.keySet(), ancestors), throwable, methodNames, Map.of(), List.of(), false);
     }

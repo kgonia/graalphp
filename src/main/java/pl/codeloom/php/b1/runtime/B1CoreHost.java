@@ -218,6 +218,8 @@ public final class B1CoreHost implements PhpHost {
         String lower = ctx.folded(def.name());
         if (lower.equals("generator") || lower.equals("fiber") || lower.equals("sensitiveparametervalue"))
             return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
+        if (lower.equals("hashcontext"))
+            return pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE | pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;
         boolean incomplete = lower.equals("__php_incomplete_class");
         if (def.declaration() == null && !incomplete && !lower.equals("stdclass"))
             throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");
@@ -246,6 +248,8 @@ public final class B1CoreHost implements PhpHost {
         B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
         String lower = ctx.folded(def.name());
         if (lower.equals("__php_incomplete_class")) return new B1IncompleteObject(ctx, ctx.acquireObjectId(), lower, incompleteObjects());
+        if (lower.equals("hashcontext"))
+            return ctx.allocateInternal("HashContext", pl.codeloom.php.core.HashCore.Context.blank());
         B1Object obj = ctx.allocate(lower, def.name());
         obj.constructing = false;
         return obj;

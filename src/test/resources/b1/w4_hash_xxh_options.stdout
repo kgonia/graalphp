@@ -1,0 +1,128 @@
+xxh3.0.1 4dc5b0cc826f6703
+xxh128.0.1 d9265cc53bb2b9ae6131b78f753823cd
+xxh3.0.-1 4c093276ae47a555
+xxh128.0.-1 5334ec22748b5fcd2d10110a247d19dd
+xxh3.1.1 d2f6d0996f37a720
+xxh128.1.1 fdd9b77fdcaf3221d2f6d0996f37a720
+xxh3.1.-1 43a7e49bc8a25756
+xxh128.1.-1 952ec4387f5e4d9f43a7e49bc8a25756
+xxh3.3.1 7173840dd753e11b
+xxh128.3.1 44901082df640da27173840dd753e11b
+xxh3.3.-1 1f8f5f19d7866c5f
+xxh128.3.-1 84ac60a284d9b9f71f8f5f19d7866c5f
+xxh3.4.1 8710307e9c97f73c
+xxh128.4.1 745c9491c8e8455b9cd4b47dc67ec84c
+xxh3.4.-1 1c61aa4a50972529
+xxh128.4.-1 a897da5d18a6db474a34db1da0fa5efa
+xxh3.8.1 1ae64e03afa5a78e
+xxh128.8.1 5de69afb5c94bcc2bbb8ec91031d30b6
+xxh3.8.-1 93dcc553d289bc32
+xxh128.8.-1 579722e7788c4e072a53854a512819e9
+xxh3.16.1 cfa33d00b7f70712
+xxh128.16.1 16464dea800affcb759b1d72eff6d472
+xxh3.16.-1 31efb155a8882456
+xxh128.16.-1 314b57afb486bada3c7be166c88fedf1
+xxh3.17.1 e82c0c3d7ededa3a
+xxh128.17.1 a59bc5d9f75455d7dfab5018d6725f27
+xxh3.17.-1 195210ca4edf6ca2
+xxh128.17.-1 1ebc1b0168da289455f31b1e0deae91e
+xxh3.128.1 000504fd33db8336
+xxh128.128.1 cb6fac86531eef7237d27e0f9c29e618
+xxh3.128.-1 2450dfab162b35e9
+xxh128.128.-1 c75b540a920496151021c849c3dc7f5f
+xxh3.129.1 dfc2ed47d325f358
+xxh128.129.1 b5a45446867760cc77ce915b42f4ab03
+xxh3.129.-1 af365776053af111
+xxh128.129.-1 9bb4ec39bc8ada17b53a8d03bd7402b2
+xxh3.240.1 ae7141df2e216693
+xxh128.240.1 6b987da5b28fc59c978810b0b62552ea
+xxh3.240.-1 2894f5d019702787
+xxh128.240.-1 9ef76445fabae68e8175a43653f6cf15
+xxh3.241.1 8f8a9162affe76fa
+xxh128.241.1 a02aca03c74d724f8f8a9162affe76fa
+xxh3.241.-1 a6177efc4dfc2376
+xxh128.241.-1 8b6f62079e0446e4a6177efc4dfc2376
+xxh3.1024.1 a4821fb3374d4fc3
+xxh128.1024.1 272c5b3fab72d8e1a4821fb3374d4fc3
+xxh3.1024.-1 348a646f681cab96
+xxh128.1024.-1 ee720170f5ee3739348a646f681cab96
+abc3 c098c3086bccefa0
+abc128 51805c6efc28b714c098c3086bccefa0
+xxh3.s136.0 8ac65a048c188fe5
+xxh3.s200.0 8ac65a048c188fe5
+xxh3.s136.16 68fd31c5c0d9fb16
+xxh3.s200.16 68fd31c5c0d9fb16
+xxh3.s136.17 af5d5cfe39a8d1f7
+xxh3.s200.17 af5d5cfe39a8d1f7
+xxh3.s136.240 821b0ab4d8593342
+xxh3.s200.240 821b0ab4d8593342
+xxh3.s136.241 413536f18460ec84
+xxh3.s200.241 afc34beac98c540a
+xxh3.s136.1024 767c975d05ec530b
+xxh3.s200.1024 0652d07696d31792
+xxh3.big
+
+Warning: hash(): xxh3: Secret content exceeding 256 bytes discarded in /fixtures/w4_hash_xxh_options.php on line 43
+7aea10696db52326
+xxh3.short Error: xxh3: Secret length must be >= 136 bytes, 135 bytes passed
+xxh3.both Error: xxh3: Only one of seed or secret is to be passed for initialization
+
+Deprecated: hash(): Passing a secret of a type other than string is deprecated because it implicitly converts to a string, potentially hiding bugs in /fixtures/w4_hash_xxh_options.php on line 48
+xxh3.nonstr Error: xxh3: Secret length must be >= 136 bytes, 3 bytes passed
+xxh128.s136.0 f3029ddce5fb903f004ed27f7fcccfe3
+xxh128.s200.0 f3029ddce5fb903f004ed27f7fcccfe3
+xxh128.s136.16 b09058fa997f9b1b4bf472ac97d84838
+xxh128.s200.16 b09058fa997f9b1b4bf472ac97d84838
+xxh128.s136.17 b89a0aff5c0e415c91fdfea2d61d0a9d
+xxh128.s200.17 b89a0aff5c0e415c91fdfea2d61d0a9d
+xxh128.s136.240 21b8c3b25acb547c015a3fec8e9b80c8
+xxh128.s200.240 21b8c3b25acb547c015a3fec8e9b80c8
+xxh128.s136.241 d48fe2b3bc0f3e77413536f18460ec84
+xxh128.s200.241 60d363af88f2b949afc34beac98c540a
+xxh128.s136.1024 93175c0a021d6cea767c975d05ec530b
+xxh128.s200.1024 825f51acd681c8710652d07696d31792
+xxh128.big
+
+Warning: hash(): xxh128: Secret content exceeding 256 bytes discarded in /fixtures/w4_hash_xxh_options.php on line 43
+99f74559b8e308387aea10696db52326
+xxh128.short Error: xxh128: Secret length must be >= 136 bytes, 135 bytes passed
+xxh128.both Error: xxh128: Only one of seed or secret is to be passed for initialization
+
+Deprecated: hash(): Passing a secret of a type other than string is deprecated because it implicitly converts to a string, potentially hiding bugs in /fixtures/w4_hash_xxh_options.php on line 48
+xxh128.nonstr Error: xxh128: Secret length must be >= 136 bytes, 3 bytes passed
+stream 7aea10696db52326
+copy 7aea10696db52326
+clone 7aea10696db52326
+oneshot 7aea10696db52326
+long 644bb7d25e530064
+longcopy 644bb7d25e530064
+longone 644bb7d25e530064
+seedstream c5dac7c57fac4f68cc16da57d69f18ab
+seedcopy c5dac7c57fac4f68cc16da57d69f18ab
+seedone c5dac7c57fac4f68cc16da57d69f18ab
+file3 218f57ab2d4358df
+filesec 60d363af88f2b949afc34beac98c540a
+xxh32.badseed
+
+Deprecated: hash(): Passing a seed of a type other than int is deprecated because it is the same as setting the seed to 0 in /fixtures/w4_hash_xxh_options.php on line 87
+550d7456
+xxh64.badseed
+
+Deprecated: hash(): Passing a seed of a type other than int is deprecated because it is the same as setting the seed to 0 in /fixtures/w4_hash_xxh_options.php on line 87
+d24ec4f1a98c6e5b
+xxh3.badseed
+
+Deprecated: hash(): Passing a seed of a type other than int is deprecated because it is ignored in /fixtures/w4_hash_xxh_options.php on line 87
+e6c632b61e964e1f
+xxh128.badseed
+
+Deprecated: hash(): Passing a seed of a type other than int is deprecated because it is ignored in /fixtures/w4_hash_xxh_options.php on line 87
+a96faf705af16834e6c632b61e964e1f
+ser3 Exception: HashContext for algorithm "xxh3" cannot be serialized
+ser128 Exception: HashContext for algorithm "xxh128" cannot be serialized
+unbad Exception: Incomplete or ill-formed serialization data
+reinit Exception: HashContext::__unserialize called on initialized object
+after 9dd4e461268c8034f5c8564e155c67a6
+nulhmac ValueError: hash_hmac_file(): Argument #2 ($filename) must not contain any null bytes
+nulupd ValueError: hash_update_file(): Argument #2 ($filename) must not contain any null bytes
+nulfile ValueError: hash_file(): Argument #1 ($algo) must not contain any null bytes

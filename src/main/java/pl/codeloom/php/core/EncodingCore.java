@@ -7,8 +7,6 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.zip.CRC32;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * ext/standard's base64.c, the hex conversions and ext/hash's digests, shared by both backends (Truffle's
@@ -141,21 +139,14 @@ public final class EncodingCore {
         };
     }
 
-    /** hash(). */
+    /** hash(), including the algorithms HashCore adds beyond the original JCA set. */
     public static byte[] hash(PhpHost host, String algo, byte[] data, boolean binary) {
-        if (algo.equalsIgnoreCase("crc32b")) {
-            CRC32 crc = new CRC32();
-            crc.update(data);
-            // the checksum's four bytes, most significant first: the hex form is "%08x" of the value
-            int value = (int) crc.getValue();
-            return digestResult(new byte[] {(byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8),
-                (byte) value}, binary);
-        }
-        String name = javaAlgorithm(algo);
-        if (name == null) {
-            throw host.error("ValueError", "hash(): Argument #1 ($algo) must be a valid hashing algorithm");
-        }
-        return digest(name, data, binary);
+        return hash(host, algo, data, binary, null);
+    }
+
+    /** hash() with its options array (an xxHash seed or XXH3 secret); null options are the default. */
+    public static byte[] hash(PhpHost host, String algo, byte[] data, boolean binary, Object options) {
+        return HashCore.hash(host, "hash", algo, data, binary, options);
     }
 
     /** md5(), sha1() and hash(): the digest under its Java name, raw or as lowercase hex. */
@@ -169,20 +160,7 @@ public final class EncodingCore {
 
     /** hash_hmac(). */
     public static byte[] hmac(PhpHost host, String algo, byte[] data, byte[] key, boolean binary) {
-        String name = javaAlgorithm(algo);
-        if (name == null) {
-            throw host.error("ValueError", "hash_hmac(): Argument #1 ($algo) must be a valid cryptographic hashing "
-                    + "algorithm");
-        }
-        try {
-            String macName = "Hmac" + name.replace("-", "");
-            Mac mac = Mac.getInstance(macName);
-            // HMAC pads the key with zero bytes, so an empty key (which SecretKeySpec can't hold) is one zero byte
-            mac.init(new SecretKeySpec(key.length == 0 ? new byte[1] : key, macName));
-            return digestResult(mac.doFinal(data), binary);
-        } catch (java.security.GeneralSecurityException e) {
-            throw new IllegalStateException("hash_hmac(): " + e.getMessage(), e);
-        }
+        return HashCore.hmac(host, "hash_hmac", algo, data, key, binary);
     }
 
     /** hash_equals's timing-safe comparison. */
