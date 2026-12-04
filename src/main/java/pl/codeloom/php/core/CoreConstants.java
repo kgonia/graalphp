@@ -25,7 +25,7 @@ public final class CoreConstants {
 
     /** The table, built in parts: each method stays under B1Lint's size limits (B1-01). */
     private static Object[][] table() {
-        Object[][][] parts = {table0(), table1(), mysqliTable()};
+        Object[][][] parts = {table0(), table1(), mysqliTable(), filterTable()};
         int length = 0;
         for (Object[][] part : parts) {
             length += part.length;
@@ -163,6 +163,63 @@ public final class CoreConstants {
         };
     }
 
+    /** ext/filter's INPUT_* and FILTER_* constants, in php-src's registration order. */
+    private static Object[][] filterTable() {
+        return new Object[][]{
+                {"INPUT_POST", FilterCore.INPUT_POST}, {"INPUT_GET", FilterCore.INPUT_GET},
+                {"INPUT_COOKIE", FilterCore.INPUT_COOKIE}, {"INPUT_ENV", FilterCore.INPUT_ENV},
+                {"INPUT_SERVER", FilterCore.INPUT_SERVER}, {"FILTER_FLAG_NONE", 0L},
+                {"FILTER_REQUIRE_SCALAR", FilterCore.REQUIRE_SCALAR},
+                {"FILTER_REQUIRE_ARRAY", FilterCore.REQUIRE_ARRAY},
+                {"FILTER_FORCE_ARRAY", FilterCore.FORCE_ARRAY},
+                {"FILTER_NULL_ON_FAILURE", FilterCore.NULL_ON_FAILURE},
+                {"FILTER_THROW_ON_FAILURE", FilterCore.THROW_ON_FAILURE},
+                {"FILTER_VALIDATE_INT", FilterCore.VALIDATE_INT},
+                {"FILTER_VALIDATE_BOOLEAN", FilterCore.VALIDATE_BOOL},
+                {"FILTER_VALIDATE_BOOL", FilterCore.VALIDATE_BOOL},
+                {"FILTER_VALIDATE_FLOAT", FilterCore.VALIDATE_FLOAT},
+                {"FILTER_VALIDATE_REGEXP", FilterCore.VALIDATE_REGEXP},
+                {"FILTER_VALIDATE_DOMAIN", FilterCore.VALIDATE_DOMAIN},
+                {"FILTER_VALIDATE_URL", FilterCore.VALIDATE_URL},
+                {"FILTER_VALIDATE_EMAIL", FilterCore.VALIDATE_EMAIL},
+                {"FILTER_VALIDATE_IP", FilterCore.VALIDATE_IP},
+                {"FILTER_VALIDATE_MAC", FilterCore.VALIDATE_MAC},
+                {"FILTER_DEFAULT", FilterCore.DEFAULT}, {"FILTER_UNSAFE_RAW", FilterCore.DEFAULT},
+                {"FILTER_SANITIZE_STRING", FilterCore.SANITIZE_STRING},
+                {"FILTER_SANITIZE_STRIPPED", FilterCore.SANITIZE_STRING},
+                {"FILTER_SANITIZE_ENCODED", FilterCore.SANITIZE_ENCODED},
+                {"FILTER_SANITIZE_SPECIAL_CHARS", FilterCore.SANITIZE_SPECIAL_CHARS},
+                {"FILTER_SANITIZE_FULL_SPECIAL_CHARS", FilterCore.SANITIZE_FULL_SPECIAL_CHARS},
+                {"FILTER_SANITIZE_EMAIL", FilterCore.SANITIZE_EMAIL},
+                {"FILTER_SANITIZE_URL", FilterCore.SANITIZE_URL},
+                {"FILTER_SANITIZE_NUMBER_INT", FilterCore.SANITIZE_NUMBER_INT},
+                {"FILTER_SANITIZE_NUMBER_FLOAT", FilterCore.SANITIZE_NUMBER_FLOAT},
+                {"FILTER_SANITIZE_ADD_SLASHES", FilterCore.SANITIZE_ADD_SLASHES},
+                {"FILTER_CALLBACK", FilterCore.CALLBACK},
+                {"FILTER_FLAG_ALLOW_OCTAL", FilterCore.FLAG_ALLOW_OCTAL},
+                {"FILTER_FLAG_ALLOW_HEX", FilterCore.FLAG_ALLOW_HEX},
+                {"FILTER_FLAG_STRIP_LOW", FilterCore.FLAG_STRIP_LOW},
+                {"FILTER_FLAG_STRIP_HIGH", FilterCore.FLAG_STRIP_HIGH},
+                {"FILTER_FLAG_STRIP_BACKTICK", FilterCore.FLAG_STRIP_BACKTICK},
+                {"FILTER_FLAG_ENCODE_LOW", FilterCore.FLAG_ENCODE_LOW},
+                {"FILTER_FLAG_ENCODE_HIGH", FilterCore.FLAG_ENCODE_HIGH},
+                {"FILTER_FLAG_ENCODE_AMP", FilterCore.FLAG_ENCODE_AMP},
+                {"FILTER_FLAG_NO_ENCODE_QUOTES", FilterCore.FLAG_NO_ENCODE_QUOTES},
+                {"FILTER_FLAG_EMPTY_STRING_NULL", FilterCore.FLAG_EMPTY_STRING_NULL},
+                {"FILTER_FLAG_ALLOW_FRACTION", FilterCore.FLAG_ALLOW_FRACTION},
+                {"FILTER_FLAG_ALLOW_THOUSAND", FilterCore.FLAG_ALLOW_THOUSAND},
+                {"FILTER_FLAG_ALLOW_SCIENTIFIC", FilterCore.FLAG_ALLOW_SCIENTIFIC},
+                {"FILTER_FLAG_PATH_REQUIRED", FilterCore.FLAG_PATH_REQUIRED},
+                {"FILTER_FLAG_QUERY_REQUIRED", FilterCore.FLAG_QUERY_REQUIRED},
+                {"FILTER_FLAG_IPV4", FilterCore.FLAG_IPV4}, {"FILTER_FLAG_IPV6", FilterCore.FLAG_IPV6},
+                {"FILTER_FLAG_NO_RES_RANGE", FilterCore.FLAG_NO_RES_RANGE},
+                {"FILTER_FLAG_NO_PRIV_RANGE", FilterCore.FLAG_NO_PRIV_RANGE},
+                {"FILTER_FLAG_GLOBAL_RANGE", FilterCore.FLAG_GLOBAL_RANGE},
+                {"FILTER_FLAG_HOSTNAME", FilterCore.FLAG_HOSTNAME},
+                {"FILTER_FLAG_EMAIL_UNICODE", FilterCore.FLAG_EMAIL_UNICODE},
+        };
+    }
+
     private static final Map<String, Object> BASE = build();
 
     private static Map<String, Object> build() {
@@ -247,5 +304,13 @@ public final class CoreConstants {
             case "DOM_VALIDATION_ERR" -> 16L;
             default -> null;
         };
+    }
+
+    /** The deprecation message of a #[\Deprecated] predefined constant (zend_deprecated_constant), or null. */
+    public static String deprecation(String name) {
+        if (name.equals("FILTER_SANITIZE_STRING") || name.equals("FILTER_SANITIZE_STRIPPED")) {
+            return "Constant " + name + " is deprecated since 8.1, use htmlspecialchars() instead";
+        }
+        return null;
     }
 }

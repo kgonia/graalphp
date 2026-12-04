@@ -1,0 +1,183 @@
+-- CLI filter_input, filter_input_array, filter_has_var
+-- type 1
+bool(false)
+bool(false)
+NULL
+bool(false)
+int(9)
+bool(false)
+int(9)
+NULL
+NULL
+NULL
+NULL
+-- type 0
+bool(false)
+bool(false)
+NULL
+bool(false)
+int(9)
+bool(false)
+int(9)
+NULL
+NULL
+NULL
+NULL
+-- type 2
+bool(false)
+bool(false)
+NULL
+bool(false)
+int(9)
+bool(false)
+int(9)
+NULL
+NULL
+NULL
+NULL
+-- type 5
+bool(false)
+bool(true)
+NULL
+bool(false)
+int(9)
+bool(false)
+int(9)
+NULL
+array(5) {
+  [0]=>
+  string(8) "PHP_SELF"
+  [1]=>
+  string(11) "SCRIPT_NAME"
+  [2]=>
+  string(15) "SCRIPT_FILENAME"
+  [3]=>
+  string(15) "PATH_TRANSLATED"
+  [4]=>
+  string(13) "DOCUMENT_ROOT"
+}
+array(2) {
+  ["PHP_SELF"]=>
+  string(29) "/fixtures/w4_filter_input.php"
+  ["nope"]=>
+  NULL
+}
+array(0) {
+}
+-- CLI INPUT_SERVER details
+string(29) "/fixtures/w4_filter_input.php"
+string(29) "/fixtures/w4_filter_input.php"
+string(29) "/fixtures/w4_filter_input.php"
+string(29) "/fixtures/w4_filter_input.php"
+string(0) ""
+NULL
+NULL
+NULL
+NULL
+bool(false)
+bool(false)
+bool(false)
+array(1) {
+  [0]=>
+  string(1) "4"
+}
+bool(false)
+array(5) {
+  [0]=>
+  string(8) "PHP_SELF"
+  [1]=>
+  string(11) "SCRIPT_NAME"
+  [2]=>
+  string(15) "SCRIPT_FILENAME"
+  [3]=>
+  string(15) "PATH_TRANSLATED"
+  [4]=>
+  string(13) "DOCUMENT_ROOT"
+}
+string(7) "changed"
+-- CLI INPUT_ENV
+bool(false)
+NULL
+bool(true)
+-- missing input & argument errors
+Filter\FilterFailedException: input value 'a' not found
+Filter\FilterFailedException: input value 'a' not found
+ValueError: filter_input(): Argument #4 ($options) cannot use both FILTER_NULL_ON_FAILURE and FILTER_THROW_ON_FAILURE
+Filter\FilterFailedException: input value 'nope' not found
+Filter\FilterFailedException: filter validation failed: filter int not satisfied by '/fixtures/w4_filter_input.php'
+
+Warning: filter_input(): Unknown filter with ID 12345 in /fixtures/w4_filter_input.php on line 75
+bool(false)
+
+Warning: filter_input_array(): Unknown filter with ID 12345 in /fixtures/w4_filter_input.php on line 76
+bool(false)
+ValueError: filter_input(): Argument #1 ($type) must be an INPUT_* constant
+ValueError: filter_input(): Argument #1 ($type) must be an INPUT_* constant
+ValueError: filter_has_var(): Argument #1 ($input_type) must be an INPUT_* constant
+ValueError: filter_input_array(): Argument #1 ($type) must be an INPUT_* constant
+
+Warning: filter_input_array(): Unknown filter with ID 12345 in /fixtures/w4_filter_input.php on line 81
+bool(false)
+ArgumentCountError: filter_input() expects at least 2 arguments, 0 given
+ArgumentCountError: filter_input() expects at least 2 arguments, 1 given
+ArgumentCountError: filter_has_var() expects exactly 2 arguments, 1 given
+TypeError: filter_input(): Argument #1 ($type) must be of type int, string given
+TypeError: filter_input(): Argument #2 ($var_name) must be of type string, array given
+
+Deprecated: filter_input(): Passing null to parameter #2 ($var_name) of type string is deprecated in /fixtures/w4_filter_input.php on line 87
+NULL
+TypeError: filter_input_array(): Argument #3 ($add_empty) must be of type bool, array given
+TypeError: filter_input_array(): Argument #2 ($options) must contain only string keys
+bool(false)
+NULL
+-- named & edge arguments
+int(25)
+array(1) {
+  [0]=>
+  string(5) "hello"
+}
+array(1) {
+  ["k"]=>
+  int(7)
+}
+ArgumentCountError: filter_var() expects at least 1 argument, 0 given
+ArgumentCountError: filter_var() expects at most 3 arguments, 4 given
+TypeError: filter_var(): Argument #2 ($filter) must be of type int, string given
+int(1)
+int(1)
+int(1)
+
+Deprecated: Implicit conversion from float 257.5 to int loses precision in /fixtures/w4_filter_input.php on line 104
+int(1)
+
+Deprecated: Implicit conversion from float-string "257.5" to int loses precision in /fixtures/w4_filter_input.php on line 105
+int(1)
+TypeError: filter_var(): Argument #2 ($filter) must be of type int, float given
+
+Deprecated: filter_var(): Passing null to parameter #2 ($filter) of type int is deprecated in /fixtures/w4_filter_input.php on line 107
+
+Warning: filter_var(): Unknown filter with ID 0 in /fixtures/w4_filter_input.php on line 107
+bool(false)
+
+Deprecated: filter_var(): Passing null to parameter #3 ($options) of type array|int is deprecated in /fixtures/w4_filter_input.php on line 108
+int(1)
+TypeError: filter_var(): Argument #3 ($options) must be of type array|int, string given
+TypeError: filter_var(): Argument #3 ($options) must be of type array|int, Plain given
+
+Warning: filter_var(): Unknown filter with ID 1 in /fixtures/w4_filter_input.php on line 111
+bool(false)
+
+Warning: filter_var(): Unknown filter with ID 9999 in /fixtures/w4_filter_input.php on line 112
+bool(false)
+
+Warning: filter_var(): Unknown filter with ID -1 in /fixtures/w4_filter_input.php on line 113
+bool(false)
+
+Warning: Object of class Plain could not be converted to int in /fixtures/w4_filter_input.php on line 114
+bool(false)
+
+Warning: Object of class Plain could not be converted to int in /fixtures/w4_filter_input.php on line 115
+int(1)
+
+Warning: Object of class Plain could not be converted to float in /fixtures/w4_filter_input.php on line 116
+float(1)

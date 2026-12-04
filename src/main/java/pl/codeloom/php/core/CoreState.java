@@ -62,6 +62,9 @@ public final class CoreState implements AutoCloseable {
     // W3-3b xml
     /** ext/libxml's per-request error list, last error, pending warnings, entity loader and streams context. */
     public final pl.codeloom.php.core.xml.LibxmlState libxml = new pl.codeloom.php.core.xml.LibxmlState();
+    // W4 filter
+    /** ext/filter's per-request cached host keys and e-mail regex patterns (FilterCore). */
+    public final FilterCore.State filter = new FilterCore.State();
 
 
     /** The state of a request on a host whose frozen (immutable, unmarked) arrays {@code frozen} tells. */

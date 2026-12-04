@@ -1438,6 +1438,10 @@ public final class PhpContext {
         pendingExceptions += pending ? 1 : -1;
     }
 
+    public boolean isExceptionPending() {
+        return pendingExceptions > 0;
+    }
+
     /**
      * php_output_handler_op: the buffer's contents through its handler in a phase, the buffer then empty. A disabled
      * handler isn't called and passes nothing. The handler gets START with its first phase; false or an exception

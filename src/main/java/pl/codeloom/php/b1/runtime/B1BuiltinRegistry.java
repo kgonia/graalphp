@@ -152,6 +152,8 @@ public final class B1BuiltinRegistry {
 
         // W3-3b xml
         B1XmlBuiltins.register(builder);
+        // W4 filter
+        B1FilterBuiltins.register(builder);
 
         return builder;
     }

@@ -134,7 +134,13 @@ public final class B1CoreHost implements PhpHost {
 
     // ------------------------------------------------------------------ diagnostics and errors
 
-    @Override public void warning(String message) { ctx.diagnostic("Warning", message); }
+    @Override public void warning(String message) {
+        if (exceptionPending()) warningWhilePending(message);
+        else ctx.diagnostic("Warning", message);
+    }
+    @Override public void warningWhilePending(String message) {
+        if (!ctx.hasErrorHandler(pl.codeloom.php.core.ErrorLevels.E_WARNING)) ctx.diagnostic("Warning", message);
+    }
     @Override public void notice(String message) { ctx.diagnostic("Notice", message); }
     @Override public void deprecated(String message) { ctx.diagnostic("Deprecated", message); }
     @Override public RuntimeException error(String phpClass, String message) { return ctx.error(phpClass, message); }
@@ -168,6 +174,9 @@ public final class B1CoreHost implements PhpHost {
 
     @Override public Object rawAt(Object array, int position) { return ((B1Array) array).rawAt(position); }
     @Override public boolean isReference(Object value) { return value instanceof B1Ref; }
+    @Override public boolean isPhpReference(Object element) {
+        return element instanceof B1Ref ref && ref.reference() && ref.shared();
+    }
     /** A slot's box is a reference once something else binds it too; a frozen literal array is always shared. */
     @Override public boolean isShared(Object value) {
         if (value instanceof B1Ref ref) return ref.reference() && ref.shared();
@@ -439,6 +448,25 @@ public final class B1CoreHost implements PhpHost {
         Object value = ctx.constantByName(name);
         try { return ctx.stringBytes(value); }
         finally { B1Object.release(ctx, value); }
+    }
+
+    // W4 filter
+    @Override public pl.codeloom.php.core.PcreCore pcre() { return ctx.builtins().pcre(); }
+    @Override public Object filterInput(int type) { return ctx.builtins().filterInput(ctx, type); }
+    @Override public Object copyArray(Object array) {
+        B1Array a = (B1Array) array;
+        a.retain();
+        try { return a.writable(); }
+        finally { a.release(ctx); }
+    }
+    @Override public Object separateElementArray(Object container, Object key, Object rawElement) {
+        if (rawElement instanceof B1Ref ref) return ref.writable(ctx);
+        B1Array arr = (B1Array) rawElement;
+        if (arr.unique()) return arr;
+        B1Array sep = arr.writable();
+        try { ((B1Array) container).put(ctx, key, sep); }
+        finally { sep.release(ctx); }
+        return sep;
     }
 
     @Override public CoreState state() { return state; }

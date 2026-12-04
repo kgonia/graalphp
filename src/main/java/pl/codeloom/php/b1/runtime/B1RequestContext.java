@@ -300,7 +300,11 @@ public final class B1RequestContext {
                         Set.of("throwable", "stringable"), false, null, link));
                 continue;
             }
-            shared.put(lower, new ClassDef(name, List.of("message", "file", "line", "code", "trace", "previous"), methods));
+            String parentLower = B1Linkage.BUILTIN_PARENTS.get(lower);
+            ClassDef parent = parentLower == null ? null : shared.get(parentLower);
+            B1Linkage link = B1Linkage.plain(name, Set.of(), methods, parent);
+            shared.put(lower, new ClassDef(name, List.of("message", "file", "line", "code", "trace", "previous"),
+                    methods, Map.of(), Map.of(), null, Set.of(), false, null, link));
         }
         Map<String, B1Callable> errorException = new HashMap<>(methods);
         errorException.put("__construct", new ErrorExceptionMethod(true));
@@ -317,8 +321,10 @@ public final class B1RequestContext {
             exceptionSlots.add(new B1Linkage.Slot(prop, exceptionVisibility.get(prop), own ? "errorexception" : "exception",
                     own ? "ErrorException" : "Exception", null, exceptionDefaults.get(prop), false));
         }
+        B1Linkage errorLink = B1Linkage.plain("ErrorException", Set.of(), errorException, shared.get("exception"));
         shared.put("errorexception", new ClassDef("ErrorException", exceptionProps, errorException, exceptionVisibility,
-                exceptionDefaults, null, Set.of(), false, new MethodSites(exceptionSlots, java.util.function.UnaryOperator.identity())));
+                exceptionDefaults, null, Set.of(), false,
+                new MethodSites(exceptionSlots, java.util.function.UnaryOperator.identity()), errorLink));
         shared.put("stdclass", new ClassDef("stdClass", List.of(), Map.of()));
         shared.put("sensitiveparametervalue", SensitiveValueMethod.definition());
         shared.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
@@ -369,7 +375,16 @@ public final class B1RequestContext {
     Object callInternal(Object callable, Object[] args) {
         B1Callable fn = callable(callable);
         B1Object self = receiver(callable);
-        return callInternal(fn, self, args, callable instanceof B1Closure closure ? closure : null);
+        B1Closure closure = callable instanceof B1Closure c ? c : null;
+        B1Object held = referencedReceiver(callable, self);
+        if (held == null) return callInternal(fn, self, args, closure);
+        Object result = null;
+        Throwable pending = null;
+        try { result = callInternal(fn, self, args, closure); }
+        catch (Throwable ex) { pending = ex; }
+        pending = B1Thrown.released(this, held, pending);
+        if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
+        return result;
     }
     Object callInternal(B1Callable fn, B1Object self, Object[] args) { return callInternal(fn, self, args, null); }
     /** The closure a call made with no PHP frame (an output handler at the request's shutdown) binds. */
@@ -479,6 +494,9 @@ public final class B1RequestContext {
 
         // W3-3b random
 
+        // W4 filter
+        defaults.put("filter.default", "unsafe_raw");
+        defaults.put("filter.default_flags", "");
 
         return Map.copyOf(defaults);
     }
@@ -498,6 +516,7 @@ public final class B1RequestContext {
     /** ini_set(): the old value; B1 stops on a setting it doesn't model or whose change it would not apply. */
     Object iniSet(String name, String value) {
         Object old = iniGet(name);
+        if (name.equals("filter.default") || name.equals("filter.default_flags")) return Boolean.FALSE;
         int serialize = B1SerializeBuiltins.iniSetting(this, name, value); // W3-3b serialize: SerializeCore reads them
         if (serialize == 0) return Boolean.FALSE;
         if (serialize > 0) { if (ini == null) ini = new HashMap<>(); ini.put(name, value); return old; }
@@ -546,7 +565,8 @@ public final class B1RequestContext {
                 start = args.sliceStart((Long) offsetValue);
                 count = args.sliceLength(start, lengthValue == null ? Long.MAX_VALUE : (Long) lengthValue);
             }
-            if (value instanceof B1Bytes name && !scopedName(name)) return functionBytes(name).callSlice(this, null, args, start, count);
+            if (value instanceof B1Bytes name && !scopedName(name) && !name.symbolKey().startsWith("\\"))
+                return functionBytes(name).callSlice(this, null, args, start, count);
             if (value instanceof B1Closure closure) {
                 if (closure.hasCaptures() || closure.called != null) frame().nextClosure = closure;
                 return closure.body.callSlice(this, closure.self, args, start, count);
@@ -756,9 +776,13 @@ public final class B1RequestContext {
             String text = s.toString();
             int separator = text.indexOf("::");
             if (separator > 0) return staticCallableFromScope(text.substring(0, separator), text.substring(separator + 2));
-            return functions.containsKey(s.symbolKey());
+            String key = s.symbolKey();
+            return functions.containsKey(key.startsWith("\\") ? key.substring(1) : key);
         }
-        if (value instanceof String s) return functions.containsKey(folded(s));
+        if (value instanceof String s) {
+            String key = folded(s);
+            return functions.containsKey(key.startsWith("\\") ? key.substring(1) : key);
+        }
         if (value instanceof B1Object obj) return obj.method(this,"__invoke") != null;
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object recv = pair.get(0L);
@@ -806,8 +830,14 @@ public final class B1RequestContext {
             }
             throw error("Error", "Value of type " + typeName(value) + " is not callable");
         }
-        if (value instanceof B1Bytes name) return function(this, name.symbolKey(), name.symbol(this));
-        if (value instanceof String name) return function(this, folded(name));
+        if (value instanceof B1Bytes name) {
+            String key = name.symbolKey();
+            return key.startsWith("\\") ? function(this, key.substring(1)) : function(this, key, name.symbol(this));
+        }
+        if (value instanceof String name) {
+            String key = folded(name);
+            return function(this, key.startsWith("\\") ? key.substring(1) : key);
+        }
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object receiver = pair.get(0L);
             if (receiver instanceof B1Object obj) return resolve(obj, name.symbolKey(), name.toString(), name.symbol(this));
@@ -1829,7 +1859,11 @@ public final class B1RequestContext {
         Object value = constants.get(name);
         if (value == null && !constants.containsKey(name)) {
             Object engine = engineConstant(name);
-            if (engine != null) return engine;
+            if (engine != null) {
+                String dep = pl.codeloom.php.core.CoreConstants.deprecation(name);
+                if (dep != null) diagnostic("Deprecated", dep);
+                return engine;
+            }
             throw unsupported("the undefined (or engine) constant " + name);
         }
         return value;
@@ -1855,7 +1889,11 @@ public final class B1RequestContext {
         Object value = constants.get(lookup);
         if (value != null || constants.containsKey(lookup)) return B1Object.retain(value);
         Object engine = engineConstant(lookup);
-        if (engine != null) return engine;
+        if (engine != null) {
+            String dep = pl.codeloom.php.core.CoreConstants.deprecation(lookup);
+            if (dep != null) diagnostic("Deprecated", dep);
+            return engine;
+        }
         switch (pl.codeloom.php.ir.AsciiCase.lower(lookup)) {
             case "true": return Boolean.TRUE;
             case "false": return Boolean.FALSE;
@@ -2703,9 +2741,11 @@ public final class B1RequestContext {
     /** The CLI's arguments ($argv; the script first), or null when the host set none. */
     private List<String> argv;
     private String scriptPath;
+    private String entryFile;
     /** php-cli's $argv and $argc (register_argc_argv), and the script $_SERVER describes. */
     public void setArgv(String script, List<String> args) {
         scriptPath = script;
+        builtins.clearFilterServer(this);
         argv = new ArrayList<>();
         argv.add(script);
         argv.addAll(args);
@@ -2714,6 +2754,102 @@ public final class B1RequestContext {
         global("argc").set(this, (long) argv.size());
         B1Ref server = globals.get("_SERVER");
         if (server != null) initializeSuperglobal("_SERVER", server);
+    }
+    B1Array cliServerInput() {
+        B1Array input = new B1Array(5);
+        String script = scriptPath != null ? scriptPath : entryFile;
+        if (script != null) {
+            B1Bytes s = B1Bytes.ofUtf8(script);
+            for (String key : List.of("PHP_SELF", "SCRIPT_NAME", "SCRIPT_FILENAME", "PATH_TRANSLATED")) {
+                input.put(this, B1Bytes.ofUtf8(key), s);
+            }
+        }
+        input.put(this, B1Bytes.ofUtf8("DOCUMENT_ROOT"), B1Bytes.EMPTY);
+        return input;
+    }
+    /** Populates CGI/HTTP superglobals and ext/filter's request input storage (IF_G(get_array)...). */
+    public void installCgiRequest(Map<String, String> serverVars, byte[] body) {
+        installCgiRequest(serverVars, System.getenv(), body);
+    }
+    public void installCgiRequest(Map<String, String> serverVars, Map<String, String> envVars, byte[] body) {
+        builtins.clearFilterInput(this);
+        builtins.cgiInput = true;
+        String queryString = serverVars.getOrDefault("QUERY_STRING", "");
+        List<String> warnings = new ArrayList<>();
+        B1Array get = (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(
+                builtins.host, queryString.getBytes(StandardCharsets.UTF_8), warnings);
+        String contentType = pl.codeloom.php.ir.AsciiCase.lower(serverVars.getOrDefault("CONTENT_TYPE", ""));
+        byte[] postBytes = body == null ? new byte[0] : body;
+        B1Array post = contentType.startsWith("application/x-www-form-urlencoded")
+                ? (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(builtins.host, postBytes, warnings)
+                : new B1Array(0);
+        String cookieHeader = serverVars.getOrDefault("HTTP_COOKIE", "");
+        B1Array cookies = new B1Array(0);
+        for (String cookie : cookieHeader.split(";")) {
+            int eq = cookie.indexOf('=');
+            if (eq > 0) {
+                String rawName = cookie.substring(0, eq).trim();
+                if (!rawName.isEmpty()) {
+                    B1Bytes nameBytes = B1Bytes.wrap(pl.codeloom.php.core.StringCore.urldecode(
+                            rawName.getBytes(StandardCharsets.UTF_8), false));
+                    Object key = arrayKey(nameBytes);
+                    if (!cookies.contains(key)) {
+                        B1Bytes valBytes = B1Bytes.wrap(pl.codeloom.php.core.StringCore.urldecode(
+                                cookie.substring(eq + 1).trim().getBytes(StandardCharsets.UTF_8), false));
+                        cookies.put(this, key, valBytes);
+                    }
+                }
+            }
+        }
+        B1Array request = new B1Array(get.size() + post.size());
+        for (int i = 0; i < get.size(); i++) request.put(this, get.keyAt(i), get.valueAt(i));
+        for (int i = 0; i < post.size(); i++) request.put(this, post.keyAt(i), post.valueAt(i));
+        try { global("_REQUEST").set(this, request); } finally { request.release(this); }
+        global("_GET").set(this, get);
+        if (anyCgiFiltered(queryString, false)) builtins.filterGet = get;
+        else get.release(this);
+        global("_POST").set(this, post);
+        if (postBytes.length > 0 && contentType.startsWith("application/x-www-form-urlencoded")) builtins.filterPost = post;
+        else post.release(this);
+        global("_COOKIE").set(this, cookies);
+        if (anyCgiFiltered(cookieHeader, true)) builtins.filterCookie = cookies;
+        else cookies.release(this);
+        B1Array env = new B1Array(envVars.size());
+        for (Map.Entry<String, String> entry : envVars.entrySet()) {
+            env.put(this, B1Bytes.ofUtf8(entry.getKey()), B1Bytes.ofUtf8(entry.getValue()));
+        }
+        global("_ENV").set(this, env);
+        builtins.filterEnv = env;
+        B1Array server = new B1Array(envVars.size() + serverVars.size() + 2);
+        for (Map.Entry<String, String> entry : envVars.entrySet()) {
+            server.put(this, B1Bytes.ofUtf8(entry.getKey()), B1Bytes.ofUtf8(entry.getValue()));
+        }
+        B1Array filterServer = new B1Array(serverVars.size());
+        for (Map.Entry<String, String> entry : serverVars.entrySet()) {
+            B1Bytes k = B1Bytes.ofUtf8(entry.getKey());
+            B1Bytes v = B1Bytes.ofUtf8(entry.getValue());
+            server.put(this, k, v);
+            if (!entry.getKey().equals("REQUEST_TIME") && !entry.getKey().equals("REQUEST_TIME_FLOAT")) {
+                filterServer.put(this, k, v);
+            }
+        }
+        long now = System.currentTimeMillis();
+        server.put(this, B1Bytes.ofUtf8("REQUEST_TIME_FLOAT"), now / 1000.0);
+        server.put(this, B1Bytes.ofUtf8("REQUEST_TIME"), now / 1000);
+        try { global("_SERVER").set(this, server); } finally { server.release(this); }
+        builtins.filterServer = filterServer;
+    }
+    private static boolean anyCgiFiltered(String input, boolean cookie) {
+        for (String token : input.split(cookie ? ";" : "&")) {
+            int start = 0;
+            while (cookie && start < token.length() && " \t\n\u000b\f\r".indexOf(token.charAt(start)) >= 0) {
+                start++;
+            }
+            if (start < token.length() && !(cookie && token.charAt(start) == '=')) {
+                return true;
+            }
+        }
+        return false;
     }
     private B1Array argvArray() {
         B1Array values = new B1Array(0);
@@ -3155,6 +3291,8 @@ public final class B1RequestContext {
     public void restoreFrom(B1Snapshot snapshot) {
         if (current != null || leaf != null) throw new IllegalStateException("Cannot restore during PHP execution");
         Throwable pending = endRequest();
+        freeObjectCount = 0;
+        nextObjectId = 1;
         abortDestructors = false;
         exitStatus = 0;
         uncaughtFatal = false;
@@ -3376,6 +3514,9 @@ public final class B1RequestContext {
         if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return;
         B1Thrown thrown = takeDiagnostic();
         if (thrown != null) throw thrown;
+    }
+    boolean hasErrorHandler(int type) {
+        return errorHandler != null && (HANDLEABLE & type) == type && (errorHandlerLevels & type) != 0;
     }
     void diagnostic(String level, String message) { diagnostic(ErrorLevels.ofLabel(level), level, message); }
     /** zend_error: the user error handler takes the error (returns true), or php_error_cb records and shows it. */
@@ -3843,6 +3984,7 @@ public final class B1RequestContext {
 
     /** Runs a script and shuts the request down; an exception no handler catches propagates. */
     public void runScript(B1Callable entry) {
+        entryFile = entry.declaredFile;
         try { B1Object.release(this, entry.invoke0(this, null)); }
         catch (B1Thrown thrown) { resetSilence(); handleUncaught(thrown); }
         catch (B1Exit exit) { exited(exit); }
@@ -3929,6 +4071,8 @@ public final class B1RequestContext {
         pending = dropStaticVariables(pending);
         unboundStatics = new HashMap<>();
         pending = dropConstants(constants,pending);
+        try { builtins.clearFilterInput(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
+        entryFile = null;
         try { collectCycles(); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
         while (!destructibles.isEmpty()) {
             try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
