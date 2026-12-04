@@ -2955,6 +2955,7 @@ public final class B1RequestContext {
         if (end - mark == 1) {
             Object v = stack.items[mark];
             stack.items[mark] = null;
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             B1Object.release(this, v);
             return;
         }
@@ -2962,6 +2963,7 @@ public final class B1RequestContext {
         Arrays.fill(stack.items, mark, end, null);
         Throwable pending = null;
         for (Object v : batch) {
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             try { B1Object.release(this, v); }
             catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
         }
@@ -2979,12 +2981,14 @@ public final class B1RequestContext {
         if (end - mark == 1) {
             Object v = stack.items[mark];
             stack.items[mark] = null;
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             try { B1Object.release(this, v); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
             return pending;
         }
         Object[] batch = Arrays.copyOfRange(stack.items, mark, end);
         Arrays.fill(stack.items, mark, end, null);
         for (Object v : batch) {
+            if (v instanceof B1InternalObject io) io.clearReadonlySource();
             try { B1Object.release(this, v); }
             catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
         }

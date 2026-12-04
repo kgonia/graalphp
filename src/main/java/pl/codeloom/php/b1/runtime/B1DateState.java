@@ -21,6 +21,7 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
     static final Object UNHANDLED = new Object();
 
     boolean initialized;
+    String readonlySource;
 
     abstract B1DateState copyState(B1RequestContext ctx);
 
@@ -42,9 +43,24 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
         return false;
     }
 
+    /** isset() / !empty() on a virtual property without allocating temporary objects. */
+    boolean issetVirtual(B1Object self, String name, boolean empty) {
+        return false;
+    }
+
     /** Reads a virtual property (borrowed or uncounted scalar), or UNHANDLED to fall through to slots/dynamic. */
     Object readVirtual(B1RequestContext ctx, B1Object self, String name, boolean quiet) {
         return UNHANDLED;
+    }
+
+    /** Write/reference place for a virtual property (direct: ++/-- and op= on the property itself). */
+    B1Ref virtualPlace(B1RequestContext ctx, B1Object self, String name, boolean direct) {
+        return null;
+    }
+
+    /** Place for foreach ($obj as $k => &$v) over virtual properties. */
+    B1Ref foreachVirtualPlace(B1RequestContext ctx, B1Object self, String name) {
+        return virtualPlace(ctx, self, name, false);
     }
 
     /** Writes a virtual property, returning true if handled, or false to fall through to slots/dynamic. */
@@ -171,6 +187,35 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
             return initialized && isIntervalProp(name);
         }
 
+        @Override boolean issetVirtual(B1Object self, String name, boolean empty) {
+            if (!initialized || !isIntervalProp(name)) return false;
+            Object v = readVirtual(null, self, name, true);
+            return empty ? B1RequestContext.truth(v) : v != null;
+        }
+
+        @Override B1Ref virtualPlace(B1RequestContext ctx, B1Object self, String name, boolean direct) {
+            if (direct || !initialized || !isIntervalProp(name)) return null;
+            B1Ref temp = new B1Ref();
+            temp.adopt(B1Object.retain(readVirtual(ctx, self, name, false)));
+            return ctx.keep(temp);
+        }
+
+        @Override B1Ref foreachVirtualPlace(B1RequestContext ctx, B1Object self, String name) {
+            if (!initialized) return null;
+            if (isIntervalProp(name)) return virtualPlace(ctx, self, name, false);
+            if ("from_string".equals(name)) {
+                B1Ref temp = new B1Ref();
+                temp.adopt(Boolean.valueOf(fromString));
+                return ctx.keep(temp);
+            }
+            if (fromString && "date_string".equals(name)) {
+                B1Ref temp = new B1Ref();
+                temp.adopt(dateString != null ? dateString : B1Bytes.ofUtf8(""));
+                return ctx.keep(temp);
+            }
+            return null;
+        }
+
         @Override Object readVirtual(B1RequestContext ctx, B1Object self, String name, boolean quiet) {
             if (!initialized) return UNHANDLED;
             return switch (name) {
@@ -248,16 +293,22 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
         }
     }
 
-    /** DatePeriod: holds counted DateTimeInterface and DateInterval objects, tracked for D17 and cycle collection. */
+    /** DatePeriod: stores pure date/interval state (php_period_obj) and synthesizes fresh objects on property reads. */
     static final class PeriodObj extends B1DateState implements AutoCloseable, HeldValues {
         private final B1RequestContext ctx;
-        B1Object start;
-        B1Object current;
-        B1Object end;
-        B1Object interval;
-        long recurrences = 1;
-        boolean includeStartDate = true;
+        B1RequestContext.ClassDef startClass;
+        boolean startImmutable;
+        DateTimeCore.Value start;
+        DateTimeCore.Value current;
+        DateTimeCore.Value end;
+        final Timelib.Rel intervalRel = new Timelib.Rel();
+        boolean intervalHasDays;
+        boolean intervalFromString;
+        B1Bytes intervalDateString;
+        long recurrences;
+        boolean includeStartDate;
         boolean includeEndDate;
+        private B1Object[] lastSnapshot;
 
         PeriodObj(B1RequestContext ctx) {
             this.ctx = ctx;
@@ -267,52 +318,60 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
             return "DatePeriod";
         }
 
-        void setStart(B1Object next) {
-            B1Object old = start;
-            start = (B1Object) B1Object.retain(next);
-            B1Object.release(ctx, old);
+        void copyIntervalFrom(IntervalObj src) {
+            intervalRel.copyFrom(src.rel);
+            intervalHasDays = src.hasDays;
+            intervalFromString = src.fromString;
+            intervalDateString = src.dateString;
         }
 
-        void setCurrent(B1Object next) {
-            B1Object old = current;
-            current = (B1Object) B1Object.retain(next);
-            B1Object.release(ctx, old);
+        B1Object makeStart(B1RequestContext ctx) {
+            return start == null ? null : B1DateClasses.instantiateDate(ctx, startClass, startImmutable, start);
         }
 
-        void setEnd(B1Object next) {
-            B1Object old = end;
-            end = (B1Object) B1Object.retain(next);
-            B1Object.release(ctx, old);
+        B1Object makeCurrent(B1RequestContext ctx) {
+            return current == null ? null : B1DateClasses.instantiateDate(ctx, startClass, startImmutable, current);
         }
 
-        void setInterval(B1Object next) {
-            B1Object old = interval;
-            interval = (B1Object) B1Object.retain(next);
-            B1Object.release(ctx, old);
+        B1Object makeEnd(B1RequestContext ctx) {
+            return end == null ? null : B1DateClasses.instantiateDate(ctx, startClass, startImmutable, end);
+        }
+
+        B1Object makeInterval(B1RequestContext ctx) {
+            if (!initialized) return null;
+            IntervalObj iv = new IntervalObj();
+            iv.rel.copyFrom(intervalRel);
+            iv.hasDays = intervalHasDays;
+            iv.fromString = intervalFromString;
+            iv.dateString = intervalDateString;
+            iv.initialized = true;
+            return B1DateClasses.instantiateWithState(ctx, ctx.classDefinition("dateinterval"), iv);
+        }
+
+        private static Object readonlyCopy(B1RequestContext ctx, String propName, B1Object fresh) {
+            if (fresh == null) return null;
+            B1DateState ds = of(fresh);
+            String src = "DatePeriod::$" + propName;
+            ds.readonlySource = src;
+            fresh.guardReadonlySlots(src);
+            return ctx.keep(fresh);
         }
 
         @Override B1DateState copyState(B1RequestContext ctx) {
             PeriodObj copy = new PeriodObj(ctx);
             copy.initialized = initialized;
+            copy.startClass = startClass;
+            copy.startImmutable = startImmutable;
+            copy.start = start;
+            copy.current = current;
+            copy.end = end;
+            copy.intervalRel.copyFrom(intervalRel);
+            copy.intervalHasDays = intervalHasDays;
+            copy.intervalFromString = intervalFromString;
+            copy.intervalDateString = intervalDateString;
             copy.recurrences = recurrences;
             copy.includeStartDate = includeStartDate;
             copy.includeEndDate = includeEndDate;
-            if (start != null) {
-                Object clonedStart = B1DateClasses.cloneDateInternal(ctx, start);
-                copy.start = (B1Object) clonedStart;
-            }
-            if (current != null) {
-                Object clonedCurrent = B1DateClasses.cloneDateInternal(ctx, current);
-                copy.current = (B1Object) clonedCurrent;
-            }
-            if (end != null) {
-                Object clonedEnd = B1DateClasses.cloneDateInternal(ctx, end);
-                copy.end = (B1Object) clonedEnd;
-            }
-            if (interval != null) {
-                Object clonedInterval = B1DateClasses.cloneDateInternal(ctx, interval);
-                copy.interval = (B1Object) clonedInterval;
-            }
             return copy;
         }
 
@@ -327,13 +386,27 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
             return isPeriodProp(name);
         }
 
+        @Override boolean issetVirtual(B1Object self, String name, boolean empty) {
+            if (!initialized || !isPeriodProp(name)) return false;
+            return switch (name) {
+                case "start" -> start != null;
+                case "current" -> current != null;
+                case "end" -> end != null;
+                case "interval" -> true;
+                case "recurrences" -> !empty || recurrences != 0;
+                case "include_start_date" -> !empty || includeStartDate;
+                case "include_end_date" -> !empty || includeEndDate;
+                default -> false;
+            };
+        }
+
         @Override Object readVirtual(B1RequestContext ctx, B1Object self, String name, boolean quiet) {
             if (!isPeriodProp(name)) return UNHANDLED;
             return switch (name) {
-                case "start" -> start;
-                case "current" -> current;
-                case "end" -> end;
-                case "interval" -> interval;
+                case "start" -> readonlyCopy(ctx, "start", makeStart(ctx));
+                case "current" -> readonlyCopy(ctx, "current", makeCurrent(ctx));
+                case "end" -> readonlyCopy(ctx, "end", makeEnd(ctx));
+                case "interval" -> readonlyCopy(ctx, "interval", makeInterval(ctx));
                 case "recurrences" -> recurrences;
                 case "include_start_date" -> includeStartDate;
                 case "include_end_date" -> includeEndDate;
@@ -341,9 +414,14 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
             };
         }
 
+        @Override B1Ref virtualPlace(B1RequestContext ctx, B1Object self, String name, boolean direct) {
+            if (!isPeriodProp(name)) return null;
+            throw ctx.error("Error", "Cannot modify readonly property DatePeriod::$" + name);
+        }
+
         @Override boolean writeVirtual(B1RequestContext ctx, B1Object self, String name, Object value) {
             if (!isPeriodProp(name)) return false;
-            throw ctx.error("Error", "Cannot modify readonly property " + self.definition().name() + "::$" + name);
+            throw ctx.error("Error", "Cannot modify readonly property DatePeriod::$" + name);
         }
 
         @Override boolean unsetVirtual(B1RequestContext ctx, B1Object self, String name) {
@@ -352,18 +430,38 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
         }
 
         @Override boolean exposesInObjectVars() {
-            return true;
+            return initialized;
         }
 
         @Override void appendVirtualEntries(B1RequestContext ctx, List<Object> pairs) {
+            if (!initialized) return;
+            B1Object s = makeStart(ctx);
+            B1Object c = null;
+            B1Object e = null;
+            B1Object iv = null;
+            try {
+                c = makeCurrent(ctx);
+                e = makeEnd(ctx);
+                iv = makeInterval(ctx);
+            } catch (Throwable ex) {
+                Throwable pending = ex;
+                pending = B1Thrown.released(ctx, s, pending);
+                pending = B1Thrown.released(ctx, c, pending);
+                pending = B1Thrown.released(ctx, e, pending);
+                pending = B1Thrown.released(ctx, iv, pending);
+                B1Thrown.propagate(pending);
+            }
+            B1Object[] prev = lastSnapshot;
+            lastSnapshot = new B1Object[] {s, c, e, iv};
+            releaseSnapshot(prev);
             pairs.add("start");
-            pairs.add(start);
+            pairs.add(s);
             pairs.add("current");
-            pairs.add(current);
+            pairs.add(c);
             pairs.add("end");
-            pairs.add(end);
+            pairs.add(e);
             pairs.add("interval");
-            pairs.add(interval);
+            pairs.add(iv);
             pairs.add("recurrences");
             pairs.add(recurrences);
             pairs.add("include_start_date");
@@ -372,25 +470,27 @@ abstract sealed class B1DateState permits B1DateState.DateObj, B1DateState.ZoneO
             pairs.add(includeEndDate);
         }
 
-        @Override public void close() {
-            B1Object s = start;
-            B1Object c = current;
-            B1Object e = end;
-            B1Object iv = interval;
-            start = current = end = interval = null;
+        private void releaseSnapshot(B1Object[] snap) {
+            if (snap == null) return;
             Throwable pending = null;
-            pending = B1Thrown.released(ctx, s, pending);
-            pending = B1Thrown.released(ctx, c, pending);
-            pending = B1Thrown.released(ctx, e, pending);
-            pending = B1Thrown.released(ctx, iv, pending);
+            for (B1Object obj : snap) {
+                pending = B1Thrown.released(ctx, obj, pending);
+            }
             B1Thrown.propagate(pending);
         }
 
+        @Override public void close() {
+            B1Object[] snap = lastSnapshot;
+            lastSnapshot = null;
+            releaseSnapshot(snap);
+        }
+
         @Override public void heldValues(Consumer<Object> visit) {
-            if (start != null) visit.accept(start);
-            if (current != null) visit.accept(current);
-            if (end != null) visit.accept(end);
-            if (interval != null) visit.accept(interval);
+            B1Object[] snap = lastSnapshot;
+            if (snap == null) return;
+            for (B1Object obj : snap) {
+                if (obj != null) visit.accept(obj);
+            }
         }
     }
 

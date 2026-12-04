@@ -24,6 +24,13 @@ public final class B1InternalObject extends B1Object {
     /** The builtin's state (null once freed). */
     public Object internal() { return internal; }
 
+    void clearReadonlySource() {
+        if (internal instanceof B1DateState ds && ds.readonlySource != null) {
+            ds.readonlySource = null;
+            unguardReadonlySlots();
+        }
+    }
+
     @Override boolean allowDynamicProperties() {
         return !(internal instanceof B1RequestContext.SensitiveValueState);
     }

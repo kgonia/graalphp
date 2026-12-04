@@ -1,0 +1,166 @@
+=== P0-1: DateInterval Virtual Write/Ref ===
+-- ref y --
+array(2) {
+  [0]=>
+  int(0)
+  [1]=>
+  int(9)
+}
+-- bump d --
+int(1)
+-- array ref m --
+array(2) {
+  [0]=>
+  int(0)
+  [1]=>
+  int(4)
+}
+-- dim append y --
+Error: Cannot use a scalar value as an array
+-- dim key d --
+Error: Cannot use a scalar value as an array
+-- dim rw y --
+Error: Cannot use a scalar value as an array
+-- sort y --
+TypeError: sort(): Argument #1 ($array) must be of type array, int given
+-- foreach ref interval --
+array(2) {
+  [0]=>
+  int(0)
+  [1]=>
+  int(1)
+}
+-- magic subclass interval --
+
+Notice: Indirect modification of overloaded property R1MagicInterval::$unknown has no effect in /fixtures/w4_date_r1_fixes.php on line 90
+array(2) {
+  [0]=>
+  int(2)
+  [1]=>
+  array(1) {
+    [0]=>
+    string(11) "get:unknown"
+  }
+}
+=== P0-1: DatePeriod Virtual Readonly & Dynamic ===
+-- period ref start --
+Error: Cannot modify readonly property DatePeriod::$start
+-- period bump recurrences --
+Error: Cannot modify readonly property DatePeriod::$recurrences
+-- period assignOp recurrences --
+Error: Cannot modify readonly property DatePeriod::$recurrences
+-- period inc recurrences --
+Error: Cannot modify readonly property DatePeriod::$recurrences
+-- period unset dim start --
+Error: Cannot modify readonly property DatePeriod::$start
+-- period unset nested dim start --
+Error: Cannot modify readonly property DatePeriod::$start
+-- period dyn ref --
+
+Deprecated: Creation of dynamic property DatePeriod::$dyn is deprecated in /fixtures/w4_date_r1_fixes.php on line 128
+int(42)
+=== P0-1: DateTime & DateTimeZone Pseudo-Properties ===
+-- datetime ref date --
+
+Deprecated: Creation of dynamic property DateTime::$date is deprecated in /fixtures/w4_date_r1_fixes.php on line 137
+array(2) {
+  [0]=>
+  string(1) "x"
+  [1]=>
+  string(10) "2020-01-01"
+}
+-- datetimezone ref timezone --
+
+Deprecated: Creation of dynamic property DateTimeZone::$timezone is deprecated in /fixtures/w4_date_r1_fixes.php on line 144
+array(2) {
+  [0]=>
+  string(12) "Europe/Paris"
+  [1]=>
+  string(3) "UTC"
+}
+=== P1-2: DatePeriod Fresh Copies & Nested Readonly Errors ===
+-- period start modify isolated --
+array(4) {
+  [0]=>
+  string(4) "2020"
+  [1]=>
+  bool(false)
+  [2]=>
+  bool(false)
+  [3]=>
+  bool(false)
+}
+-- period nested interval write --
+Cannot modify readonly property DatePeriod::$interval
+int(1)
+-- period nested interval inc and assignOp --
+Cannot modify readonly property DatePeriod::$interval
+Cannot modify readonly property DatePeriod::$interval
+int(1)
+-- period nested start dynamic write --
+Error: Cannot modify readonly property DatePeriod::$start
+-- period subclass start alias and gc --
+Cannot modify readonly property DatePeriod::$start
+Cannot modify readonly property DatePeriod::$start
+Cannot modify readonly property DatePeriod::$start
+array(7) {
+  [0]=>
+  bool(true)
+  [1]=>
+  string(5) "local"
+  [2]=>
+  string(1) "t"
+  [3]=>
+  string(7) "R1SubDT"
+  [4]=>
+  string(7) "R1SubDT"
+  [5]=>
+  bool(false)
+  [6]=>
+  int(0)
+}
+=== P1-3: DatePeriod ISO-8601 Parser ===
+ISO [R2/2012-07-01T00:00:00Z/P1D/2012-07-10T00:00:00Z]
+  dates(9): DateTimeImmutable:2012-07-01 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-02 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-03 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-04 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-05 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-06 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-07 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-08 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-09 00:00 GMT+0000 +00:00
+  startTz=1/+00:00 end=2012-07-10 recProp=3 getRec=2
+ISO [R3/2012-07-01T00:00:00Z/P1M/2012-07-02T00:00:00Z]
+  dates(1): DateTimeImmutable:2012-07-01 00:00 GMT+0000 +00:00
+  startTz=1/+00:00 end=2012-07-02 recProp=4 getRec=3
+ISO [2012-07-01T00:00:00Z/P1D/2012-07-04T00:00:00Z]
+  dates(3): DateTimeImmutable:2012-07-01 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-02 00:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-03 00:00 GMT+0000 +00:00
+  startTz=1/+00:00 end=2012-07-04 recProp=1 getRec=NULL
+ISO [R2/20120701T100000Z/P1W]
+  dates(3): DateTimeImmutable:2012-07-01 10:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-08 10:00 GMT+0000 +00:00, DateTimeImmutable:2012-07-15 10:00 GMT+0000 +00:00
+  startTz=1/+00:00 end=null recProp=3 getRec=2
+ISO [R1/2012-07-01T00:00:00+02:00/PT1H]
+  DateMalformedPeriodStringException: Unknown or bad format (R1/2012-07-01T00:00:00+02:00/PT1H)
+ISO [R2/2012-07-01T00:00:00/P1D]
+  DateMalformedPeriodStringException: Unknown or bad format (R2/2012-07-01T00:00:00/P1D)
+ISO [R2/2012-07-01/P1D]
+  DateMalformedPeriodStringException: Unknown or bad format (R2/2012-07-01/P1D)
+ISO [R2/P1D/2012-07-01T00:00:00Z]
+  DateMalformedPeriodStringException: DatePeriod::createFromISO8601String(): ISO interval must contain a start date, "R2/P1D/2012-07-01T00:00:00Z" given
+ISO [R0/2012-07-01T00:00:00Z/P1D]
+  DateMalformedPeriodStringException: DatePeriod::createFromISO8601String(): ISO interval must contain an end date or a recurrence count, "R0/2012-07-01T00:00:00Z/P1D" given
+-- ctor iso missing interval --
+
+Deprecated: Calling DatePeriod::__construct(string $isostr, int $options = 0) is deprecated, use DatePeriod::createFromISO8601String() instead in /fixtures/w4_date_r1_fixes.php on line 259
+DateMalformedPeriodStringException: DatePeriod::__construct(): ISO interval must contain an interval, "R4/2012-07-01T00:00:00Z" given
+-- ctor iso R/start/dur/end --
+
+Deprecated: Calling DatePeriod::__construct(string $isostr, int $options = 0) is deprecated, use DatePeriod::createFromISO8601String() instead in /fixtures/w4_date_r1_fixes.php on line 262
+array(3) {
+  [0]=>
+  array(3) {
+    [0]=>
+    string(28) "DateTime:2012-07-01 GMT+0000"
+    [1]=>
+    string(28) "DateTime:2012-07-02 GMT+0000"
+    [2]=>
+    string(28) "DateTime:2012-07-03 GMT+0000"
+  }
+  [1]=>
+  int(3)
+  [2]=>
+  int(2)
+}

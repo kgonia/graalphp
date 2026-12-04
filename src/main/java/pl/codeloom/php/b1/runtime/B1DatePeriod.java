@@ -79,20 +79,20 @@ final class B1DatePeriod {
             case P_FROM_ISO -> createFromIso(ctx, m, called, held);
             case P_GET_START -> {
                 B1DateState.PeriodObj p = periodState(ctx, self);
-                yield B1DateClasses.cloneDateInternal(ctx, p.start);
+                yield p.makeStart(ctx);
             }
             case P_GET_END -> {
                 B1DateState.PeriodObj p = periodState(ctx, self);
-                yield p.end == null ? null : B1DateClasses.cloneDateInternal(ctx, p.end);
+                yield p.makeEnd(ctx);
             }
             case P_GET_INTERVAL -> {
                 B1DateState.PeriodObj p = periodState(ctx, self);
-                yield B1DateClasses.cloneDateInternal(ctx, p.interval);
+                yield p.makeInterval(ctx);
             }
             case P_GET_RECURRENCES -> {
                 B1DateState.PeriodObj p = periodState(ctx, self);
-                if (p.end != null) yield null;
-                yield p.recurrences - (p.includeStartDate ? 1L : 0L) - (p.includeEndDate ? 1L : 0L);
+                long rec = p.recurrences - (p.includeStartDate ? 1L : 0L) - (p.includeEndDate ? 1L : 0L);
+                yield rec <= 0 ? null : rec;
             }
             case P_GET_ITERATOR -> {
                 periodState(ctx, self);
@@ -196,27 +196,17 @@ final class B1DatePeriod {
                     "DatePeriod::__construct(): Recurrence count must be greater or equal to 1 and lower than 2147483640");
         }
 
-        B1RequestContext.ClassDef startCls = startObj.definition();
-        boolean startImm = startState.immutable;
-        B1Object madeStart = B1DateClasses.instantiateDate(ctx, startCls, startImm, startState.value);
-        B1Object madeEnd = endDateState == null ? null
-                : B1DateClasses.instantiateDate(ctx, startCls, startImm, endDateState.value);
-        B1Object madeInterval = (B1Object) B1DateClasses.cloneDateInternal(ctx, intObj);
-        try {
-            p.setStart(madeStart);
-            p.setCurrent(null);
-            p.setEnd(madeEnd);
-            p.setInterval(madeInterval);
-            p.includeStartDate = (options & EXCLUDE_START_DATE) == 0;
-            p.includeEndDate = (options & INCLUDE_END_DATE) != 0;
-            p.recurrences = (endArgObj == null ? recurrences : 0L)
-                    + (p.includeStartDate ? 1L : 0L) + (p.includeEndDate ? 1L : 0L);
-            p.initialized = true;
-        } finally {
-            B1Object.release(ctx, madeStart);
-            B1Object.release(ctx, madeEnd);
-            B1Object.release(ctx, madeInterval);
-        }
+        p.startClass = startObj.definition();
+        p.startImmutable = startState.immutable;
+        p.start = startState.value;
+        p.current = null;
+        p.end = endDateState == null ? null : endDateState.value;
+        p.copyIntervalFrom(intState);
+        p.includeStartDate = (options & EXCLUDE_START_DATE) == 0;
+        p.includeEndDate = (options & INCLUDE_END_DATE) != 0;
+        p.recurrences = (endArgObj == null ? recurrences : 0L)
+                + (p.includeStartDate ? 1L : 0L) + (p.includeEndDate ? 1L : 0L);
+        p.initialized = true;
     }
 
     private static byte[] safeIsoBytes(B1RequestContext ctx, B1DateMethod m, B1DateClasses.Held held, int index) {
@@ -250,69 +240,55 @@ final class B1DatePeriod {
             throw ctx.error("DateMalformedPeriodStringException", err);
         }
         DateTimeCore.IsoPeriod iso = (DateTimeCore.IsoPeriod) parsed;
-        B1RequestContext.ClassDef dtCls = ctx.classDefinition(immutableStart ? "datetimeimmutable" : "datetime");
-        B1Object startObj = B1DateClasses.instantiateDate(ctx, dtCls, immutableStart, iso.start());
-        B1Object endObj = iso.end() == null ? null
-                : B1DateClasses.instantiateDate(ctx, dtCls, immutableStart, iso.end());
-        B1DateState.IntervalObj intState = new B1DateState.IntervalObj();
+        p.startClass = ctx.classDefinition(immutableStart ? "datetimeimmutable" : "datetime");
+        p.startImmutable = immutableStart;
+        p.start = iso.start();
+        p.current = null;
+        p.end = iso.end();
         long[] dur = iso.duration();
-        intState.rel.y = dur[0];
-        intState.rel.m = dur[1];
-        intState.rel.d = dur[2];
-        intState.rel.h = dur[3];
-        intState.rel.i = dur[4];
-        intState.rel.s = dur[5];
-        intState.initialized = true;
-        B1Object intObj = B1DateClasses.instantiateWithState(ctx, ctx.classDefinition("dateinterval"), intState);
-        try {
-            p.setStart(startObj);
-            p.setCurrent(null);
-            p.setEnd(endObj);
-            p.setInterval(intObj);
-            p.includeStartDate = (options & EXCLUDE_START_DATE) == 0;
-            p.includeEndDate = (options & INCLUDE_END_DATE) != 0;
-            p.recurrences = iso.recurrences() + (p.includeStartDate ? 1L : 0L) + (p.includeEndDate ? 1L : 0L);
-            p.initialized = true;
-        } finally {
-            B1Object.release(ctx, startObj);
-            B1Object.release(ctx, endObj);
-            B1Object.release(ctx, intObj);
-        }
+        p.intervalRel.clear();
+        p.intervalRel.y = dur[0];
+        p.intervalRel.m = dur[1];
+        p.intervalRel.d = dur[2];
+        p.intervalRel.h = dur[3];
+        p.intervalRel.i = dur[4];
+        p.intervalRel.s = dur[5];
+        p.intervalHasDays = false;
+        p.intervalFromString = false;
+        p.intervalDateString = null;
+        p.includeStartDate = (options & EXCLUDE_START_DATE) == 0;
+        p.includeEndDate = (options & INCLUDE_END_DATE) != 0;
+        p.recurrences = iso.recurrences() + (p.includeStartDate ? 1L : 0L) + (p.includeEndDate ? 1L : 0L);
+        p.initialized = true;
     }
 
     // ------------------------------------------------------------------ iterator protocol
 
     private static void iterRewind(B1RequestContext ctx, B1DateState.PeriodIterObj it) {
         B1DateState.PeriodObj p = periodState(ctx, it.periodObject);
-        B1DateState.DateObj startDate = (B1DateState.DateObj) B1DateState.of(p.start);
-        B1DateState.IntervalObj interval = (B1DateState.IntervalObj) B1DateState.of(p.interval);
-        DateTimeCore.Value val = startDate.value;
+        DateTimeCore.Value val = p.start;
         if (!p.includeStartDate) {
-            val = DateTimeCore.stepPeriod(ctx.builtins().host, val, interval.rel);
+            val = DateTimeCore.stepPeriod(ctx.builtins().host, val, p.intervalRel);
         }
         it.index = 0;
-        applyPeriodStep(ctx, it, p, startDate, val);
+        applyPeriodStep(ctx, it, p, val);
     }
 
     private static void iterNext(B1RequestContext ctx, B1DateState.PeriodIterObj it) {
         B1DateState.PeriodObj p = periodState(ctx, it.periodObject);
-        B1DateState.DateObj startDate = (B1DateState.DateObj) B1DateState.of(p.start);
-        B1DateState.IntervalObj interval = (B1DateState.IntervalObj) B1DateState.of(p.interval);
-        DateTimeCore.Value base = p.current != null && B1DateState.of(p.current) instanceof B1DateState.DateObj curDate
-                ? curDate.value : startDate.value;
-        DateTimeCore.Value nextVal = DateTimeCore.stepPeriod(ctx.builtins().host, base, interval.rel);
+        DateTimeCore.Value base = p.current != null ? p.current : p.start;
+        DateTimeCore.Value nextVal = DateTimeCore.stepPeriod(ctx.builtins().host, base, p.intervalRel);
         it.index++;
-        applyPeriodStep(ctx, it, p, startDate, nextVal);
+        applyPeriodStep(ctx, it, p, nextVal);
     }
 
     private static void applyPeriodStep(B1RequestContext ctx, B1DateState.PeriodIterObj it,
-                                        B1DateState.PeriodObj p, B1DateState.DateObj startDate,
-                                        DateTimeCore.Value val) {
-        boolean imm = startDate.immutable;
+                                        B1DateState.PeriodObj p, DateTimeCore.Value val) {
+        boolean imm = p.startImmutable;
         B1RequestContext.ClassDef yieldCls = ctx.classDefinition(imm ? "datetimeimmutable" : "datetime");
         B1Object made = B1DateClasses.instantiateDate(ctx, yieldCls, imm, val);
         try {
-            p.setCurrent(made);
+            p.current = val;
             it.setCurrentYielded(made);
         } finally {
             B1Object.release(ctx, made);
@@ -321,7 +297,7 @@ final class B1DatePeriod {
             it.valid = it.index < p.recurrences;
             return;
         }
-        DateTimeCore.Value endVal = ((B1DateState.DateObj) B1DateState.of(p.end)).value;
+        DateTimeCore.Value endVal = p.end;
         if (val.sse() == endVal.sse()) {
             it.valid = p.includeEndDate ? val.us() <= endVal.us() : val.us() < endVal.us();
         } else {
@@ -339,15 +315,33 @@ final class B1DatePeriod {
     private static B1Array serializePeriod(B1RequestContext ctx, B1Object self) {
         B1DateState.PeriodObj p = periodState(ctx, self);
         B1Array out = new B1Array(8);
-        out.put(ctx, B1Bytes.ofUtf8("start"), p.start);
-        out.put(ctx, B1Bytes.ofUtf8("current"), p.current);
-        out.put(ctx, B1Bytes.ofUtf8("end"), p.end);
-        out.put(ctx, B1Bytes.ofUtf8("interval"), p.interval);
-        out.put(ctx, B1Bytes.ofUtf8("recurrences"), p.recurrences);
-        out.put(ctx, B1Bytes.ofUtf8("include_start_date"), p.includeStartDate);
-        out.put(ctx, B1Bytes.ofUtf8("include_end_date"), p.includeEndDate);
-        B1DateClasses.appendUserPropertiesToSerialize(ctx, self, out);
-        return out;
+        B1Object s = p.makeStart(ctx);
+        B1Object c = null;
+        B1Object e = null;
+        B1Object iv = null;
+        try {
+            c = p.makeCurrent(ctx);
+            e = p.makeEnd(ctx);
+            iv = p.makeInterval(ctx);
+            out.put(ctx, B1Bytes.ofUtf8("start"), s);
+            out.put(ctx, B1Bytes.ofUtf8("current"), c);
+            out.put(ctx, B1Bytes.ofUtf8("end"), e);
+            out.put(ctx, B1Bytes.ofUtf8("interval"), iv);
+            out.put(ctx, B1Bytes.ofUtf8("recurrences"), p.recurrences);
+            out.put(ctx, B1Bytes.ofUtf8("include_start_date"), p.includeStartDate);
+            out.put(ctx, B1Bytes.ofUtf8("include_end_date"), p.includeEndDate);
+            B1DateClasses.appendUserPropertiesToSerialize(ctx, self, out);
+            return out;
+        } catch (Throwable ex) {
+            throw B1Module.abandon(ctx, out, ex);
+        } finally {
+            Throwable pending = null;
+            pending = B1Thrown.released(ctx, s, pending);
+            pending = B1Thrown.released(ctx, c, pending);
+            pending = B1Thrown.released(ctx, e, pending);
+            pending = B1Thrown.released(ctx, iv, pending);
+            B1Thrown.propagate(pending);
+        }
     }
 
     private static void unserializePeriod(B1RequestContext ctx, B1DateMethod m, B1Object self, Object arg) {
@@ -394,16 +388,30 @@ final class B1DatePeriod {
         Object incE = B1DateClasses.derefOrMissing(data, "include_end_date");
 
         if (!(s instanceof B1Object startObj && B1DateState.of(startObj) instanceof B1DateState.DateObj sd && sd.initialized)
-                || !(c == null || c instanceof B1Object co && B1DateState.of(co) instanceof B1DateState.DateObj cd && cd.initialized)
-                || !(e == null || e instanceof B1Object eo && B1DateState.of(eo) instanceof B1DateState.DateObj ed && ed.initialized)
                 || !(iv instanceof B1Object ivObj && B1DateState.of(ivObj) instanceof B1DateState.IntervalObj id && id.initialized)
                 || !(rec instanceof Long recVal) || !(incS instanceof Boolean incStart) || !(incE instanceof Boolean incEnd)) {
             throw invalidPeriodSerialization(ctx);
         }
-        p.setStart(startObj);
-        p.setCurrent((B1Object) c);
-        p.setEnd((B1Object) e);
-        p.setInterval(ivObj);
+        B1DateState.DateObj cd = null;
+        if (c != null) {
+            if (!(c instanceof B1Object co && B1DateState.of(co) instanceof B1DateState.DateObj cdo && cdo.initialized)) {
+                throw invalidPeriodSerialization(ctx);
+            }
+            cd = cdo;
+        }
+        B1DateState.DateObj ed = null;
+        if (e != null) {
+            if (!(e instanceof B1Object eo && B1DateState.of(eo) instanceof B1DateState.DateObj edo && edo.initialized)) {
+                throw invalidPeriodSerialization(ctx);
+            }
+            ed = edo;
+        }
+        p.startClass = startObj.definition();
+        p.startImmutable = sd.immutable;
+        p.start = sd.value;
+        p.current = cd == null ? null : cd.value;
+        p.end = ed == null ? null : ed.value;
+        p.copyIntervalFrom(id);
         p.recurrences = recVal;
         p.includeStartDate = incStart;
         p.includeEndDate = incEnd;

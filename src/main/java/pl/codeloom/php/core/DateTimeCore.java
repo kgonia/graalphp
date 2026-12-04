@@ -365,7 +365,8 @@ public final class DateTimeCore {
             long h = digits(s, 12, 14);
             long mi = digits(s, 15, 17);
             long sec = digits(s, 18, 20);
-            if (y >= 0 && m >= 0 && d >= 0 && h >= 0 && mi >= 0 && sec >= 0) {
+            if (y >= 0 && m >= 0 && m <= 12 && d >= 0 && d <= 31 && h >= 0 && h <= 24 && mi >= 0 && mi <= 59
+                    && sec >= 0 && sec <= 59) {
                 return new long[] {y, m, d, h, mi, sec};
             }
             return null;
@@ -576,102 +577,130 @@ public final class DateTimeCore {
     public record IsoPeriod(Value start, long[] duration, Value end, long recurrences) {
     }
 
-    /** Parses an ISO 8601 period string into IsoPeriod, or returns the DateMalformedPeriodStringException message. */
+    /**
+     * Parses an ISO 8601 period string (timelib's parse_iso_intervals.re + php_date_period_initialize) into IsoPeriod,
+     * or returns the DateMalformedPeriodStringException message.
+     */
     public static Object parseIsoPeriod(PhpHost host, byte[] raw, String caller) {
-        for (byte b : raw) {
-            if (b == 0) {
-                return "Unknown or bad format (" + DateCore.latin1(raw) + ")";
-            }
+        if (raw.length == 0) {
+            return "Unknown or bad format ()";
         }
         String spec = DateCore.latin1(raw);
-        String[] parts = spec.split("/", -1);
-        if (parts.length == 2) {
-            Value s = parseIsoEndpoint(host, parts[0]);
-            Value e = parseIsoEndpoint(host, parts[1]);
-            if (s != null && e != null) {
-                return caller + "(): ISO interval must contain an interval, \"" + spec + "\" given";
-            }
-            return "Unknown or bad format (" + spec + ")";
+        int nul = spec.indexOf('\0');
+        if (nul >= 0) {
+            return "Unknown or bad format (" + spec.substring(0, nul) + ")";
         }
-        if (parts.length != 3) {
-            return "Unknown or bad format (" + spec + ")";
-        }
-        if (parts[0].startsWith("R")) {
-            if (parts[0].length() < 2) {
-                return "Unknown or bad format (" + spec + ")";
+        Value begin = null;
+        Value end = null;
+        boolean haveBeginDate = false;
+        boolean havePeriod = false;
+        long[] totalDur = new long[6];
+        long recurrences = 0;
+        int pos = 0;
+        int n = spec.length();
+        while (pos < n) {
+            char ch = spec.charAt(pos);
+            if (ch == '/' || ch == '\n') {
+                pos++;
+                continue;
             }
-            long rec = digits(parts[0], 1, parts[0].length());
-            if (rec < 0) {
-                return "Unknown or bad format (" + spec + ")";
-            }
-            Value start = parseIsoEndpoint(host, parts[1]);
-            if (start == null) {
-                return "Unknown or bad format (" + spec + ")";
-            }
-            if (!parts[2].startsWith("P")) {
-                if (parseIsoEndpoint(host, parts[2]) != null) {
-                    return caller + "(): ISO interval must contain an interval, \"" + spec + "\" given";
+            if (ch == 'R') {
+                int startDigits = pos + 1;
+                int endDigits = startDigits;
+                while (endDigits < n && spec.charAt(endDigits) >= '0' && spec.charAt(endDigits) <= '9') {
+                    endDigits++;
                 }
-                return "Unknown or bad format (" + spec + ")";
+                if (endDigits == startDigits) {
+                    return "Unknown or bad format (" + spec + ")";
+                }
+                recurrences = digits(spec, startDigits, Math.min(endDigits, startDigits + 9));
+                pos = endDigits;
+                continue;
             }
-            long[] dur = parseIsoDuration(DateCore.bytes(parts[2]));
-            if (dur == null) {
-                return "Unknown or bad format (" + spec + ")";
+            int endTok = pos;
+            while (endTok < n && spec.charAt(endTok) != '/' && spec.charAt(endTok) != '\n') {
+                endTok++;
             }
-            if (rec == 0) {
-                return caller + "(): ISO interval must contain an end date or a recurrence count, \"" + spec
-                        + "\" given";
+            String token = spec.substring(pos, endTok);
+            if (ch == 'P') {
+                long[] dur = parseIsoDuration(DateCore.bytes(token));
+                if (dur == null) {
+                    return "Unknown or bad format (" + spec + ")";
+                }
+                for (int i = 0; i < 6; i++) {
+                    totalDur[i] += dur[i];
+                }
+                havePeriod = true;
+                pos = endTok;
+                continue;
             }
-            if (rec > 2147483639L) {
-                return caller + "(): Recurrence count must be greater or equal to 1 and lower than 2147483640";
+            if (ch >= '0' && ch <= '9') {
+                Value dt = parseIsoEndpoint(token);
+                if (dt == null) {
+                    return "Unknown or bad format (" + spec + ")";
+                }
+                if (!haveBeginDate && !havePeriod) {
+                    begin = dt;
+                    haveBeginDate = true;
+                } else {
+                    end = dt;
+                }
+                pos = endTok;
+                continue;
             }
-            return new IsoPeriod(start, dur, null, rec);
-        }
-        Value start = parseIsoEndpoint(host, parts[0]);
-        if (start == null) {
             return "Unknown or bad format (" + spec + ")";
         }
-        if (!parts[1].startsWith("P")) {
-            return "Unknown or bad format (" + spec + ")";
+        if (begin == null) {
+            return caller + "(): ISO interval must contain a start date, \"" + spec + "\" given";
         }
-        long[] dur = parseIsoDuration(DateCore.bytes(parts[1]));
-        if (dur == null) {
-            return "Unknown or bad format (" + spec + ")";
+        if (!havePeriod) {
+            return caller + "(): ISO interval must contain an interval, \"" + spec + "\" given";
         }
-        Value end = parseIsoEndpoint(host, parts[2]);
-        if (end == null) {
-            return "Unknown or bad format (" + spec + ")";
+        if (end == null && recurrences < 1) {
+            return caller + "(): ISO interval must contain an end date or a recurrence count, \"" + spec + "\" given";
         }
-        return new IsoPeriod(start, dur, end, 0);
+        return new IsoPeriod(begin, totalDur, end, recurrences);
     }
 
-    private static Value parseIsoEndpoint(PhpHost host, String text) {
-        if (text.isEmpty()) {
+    private static Value parseIsoEndpoint(String text) {
+        long y;
+        long m;
+        long d;
+        long h;
+        long mi;
+        long s;
+        if (text.length() == 20 && text.charAt(4) == '-' && text.charAt(7) == '-' && text.charAt(10) == 'T'
+                && text.charAt(13) == ':' && text.charAt(16) == ':' && text.charAt(19) == 'Z') {
+            y = digits(text, 0, 4);
+            m = digits(text, 5, 7);
+            d = digits(text, 8, 10);
+            h = digits(text, 11, 13);
+            mi = digits(text, 14, 16);
+            s = digits(text, 17, 19);
+        } else if (text.length() == 16 && text.charAt(8) == 'T' && text.charAt(15) == 'Z') {
+            y = digits(text, 0, 4);
+            m = digits(text, 4, 6);
+            d = digits(text, 6, 8);
+            h = digits(text, 9, 11);
+            mi = digits(text, 11, 13);
+            s = digits(text, 13, 15);
+        } else {
             return null;
         }
-        byte[] bytes = DateCore.bytes(text);
-        DateParser parser = DateParser.strtotime(bytes, host.state().date);
-        if (!parser.errors.errors.isEmpty() || parser.time.haveDate == 0) {
+        if (y < 0 || m < 1 || m > 12 || d < 1 || d > 31 || h < 0 || h > 24 || mi < 0 || mi > 59 || s < 0 || s > 59) {
             return null;
         }
-        Timelib.Time parsed = parser.time;
-        if (parsed.haveZone == 0) {
-            Timelib.setTimezoneFromOffset(parsed, 0);
-        }
-        if (parsed.h == Timelib.UNSET) {
-            parsed.h = 0;
-        }
-        if (parsed.i == Timelib.UNSET) {
-            parsed.i = 0;
-        }
-        if (parsed.s == Timelib.UNSET) {
-            parsed.s = 0;
-        }
-        if (parsed.us == Timelib.UNSET) {
-            parsed.us = 0;
-        }
-        Timelib.updateTs(parsed, parsed.tzInfo);
-        Timelib.updateFromSse(parsed);
-        return value(parsed);
+        Timelib.Time t = new Timelib.Time();
+        t.y = y;
+        t.m = m;
+        t.d = d;
+        t.h = h;
+        t.i = mi;
+        t.s = s;
+        t.us = 0;
+        Timelib.setTimezoneFromOffset(t, 0);
+        Timelib.updateTs(t, null);
+        Timelib.updateFromSse(t);
+        return value(t);
     }
 }

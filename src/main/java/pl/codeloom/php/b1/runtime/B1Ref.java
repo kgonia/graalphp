@@ -145,6 +145,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         return next;
     }
     void detachProperty() { property = type = scope = rootScope = null; readonly = false; reinitable = false; }
+    void guardTemporaryReadonly(String source) { property = source; readonly = true; reinitable = false; }
     /** unset() cleared this property slot (php-src's IS_PROP_UNINIT is gone): __get and __set now apply to it. */
     private boolean unset;
     boolean wasUnset() { return unset; }

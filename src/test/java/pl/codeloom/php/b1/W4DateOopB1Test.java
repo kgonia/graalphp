@@ -96,6 +96,11 @@ class W4DateOopB1Test {
     }
 
     @Test
+    void round1VirtualReadonlyAndIsoFixesMatchPhp() throws IOException {
+        fixture("w4_date_r1_fixes", false);
+    }
+
+    @Test
     void userClassImplementingDateTimeInterfaceIsFatal() throws IOException {
         fixture("w4_date_fatal_iface", true);
     }
@@ -118,7 +123,8 @@ class W4DateOopB1Test {
                     "w4_date_zone",
                     "w4_date_interval_period",
                     "w4_date_procedural",
-                    "w4_date_exceptions"
+                    "w4_date_exceptions",
+                    "w4_date_r1_fixes"
             }) {
                 String expected = Files.readString(FIXTURES.resolve(name + ".stdout"));
                 byte[] source = Files.readAllBytes(FIXTURES.resolve(name + ".php"));

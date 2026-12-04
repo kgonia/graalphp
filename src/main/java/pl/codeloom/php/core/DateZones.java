@@ -418,7 +418,7 @@ public final class DateZones {
                 String[] parts = lines[i].split("\t", 3);
                 LATITUDES[i] = Double.parseDouble(parts[0]);
                 LONGITUDES[i] = Double.parseDouble(parts[1]);
-                COMMENTS[i] = unescape(parts[2]);
+                COMMENTS[i] = parts.length > 2 ? unescape(parts[2]) : "";
             }
         }
 

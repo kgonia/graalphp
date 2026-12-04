@@ -266,6 +266,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
 
     /** zend_std_write_property past the fast path; returns the assigned (or coerced) value. */
     Object writeSlowValue(B1RequestContext ctx, String name, B1Bytes key, Object value) {
+        checkReadonlyReceiver(ctx);
         boolean set = (magic() & B1Linkage.MAGIC_SET) != 0;
         int i = offset(ctx, name, set);
         if (i >= 0) {
@@ -294,6 +295,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
 
     /** zend_std_write_property past the fast path; value borrowed, key the name's bytes when given as a string. */
     void writeSlow(B1RequestContext ctx, String name, B1Bytes key, Object value) {
+        checkReadonlyReceiver(ctx);
         boolean set = (magic() & B1Linkage.MAGIC_SET) != 0;
         int i = offset(ctx, name, set);
         if (i >= 0) {
@@ -339,7 +341,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (uninit(v)) return false;
         } else if (i == DYNAMIC) {
             B1DateState ds = B1DateState.of(this);
-            if (ds != null && ds.hasVirtualProperty(name)) return found(ds.readVirtual(ctx, this, name, true), empty);
+            if (ds != null && ds.hasVirtualProperty(name)) return ds.issetVirtual(this, name, empty);
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return found(value(dynValues[d]), empty);
         }
@@ -361,6 +363,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
 
     /** zend_std_unset_property. */
     public void unsetProperty(B1RequestContext ctx, String name) {
+        checkReadonlyReceiver(ctx);
         boolean magic = (magic() & B1Linkage.MAGIC_UNSET) != 0;
         int i = offset(ctx, name, magic);
         if (i >= 0) {
@@ -444,6 +447,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     /** direct: true for direct ++/-- and op= on the property itself (not indirect dim/ref fetch). */
     private B1Ref placeOrNull(B1RequestContext ctx, String name, boolean rw, boolean direct) {
+        checkReadonlyReceiver(ctx);
         boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
         int i = offset(ctx, name, get);
         if (i >= 0) {
@@ -467,7 +471,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         }
         if (i == DYNAMIC) {
             B1DateState ds = B1DateState.of(this);
-            if (ds != null && ds.hasVirtualProperty(name)) return null;
+            if (ds != null && ds.hasVirtualProperty(name)) return ds.virtualPlace(ctx, this, name, direct);
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return box(dynValues, d);
             if (!get || guarded(name, IN_GET)) {
@@ -488,7 +492,38 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = offset(ctx, name, true);
         if (i >= 0 && slots[i] instanceof B1Ref ref && ref.readonly())
             throw ctx.error("Error", "Cannot acquire reference to readonly property " + ref.propertyName());
+        if (i == DYNAMIC && dynamic(name) < 0) {
+            B1DateState ds = B1DateState.of(this);
+            if (ds != null) {
+                B1Ref vp = ds.foreachVirtualPlace(ctx, this, name);
+                if (vp != null) return vp;
+            }
+        }
         return placeOrNull(ctx, name, false, false);
+    }
+    private void checkReadonlyReceiver(B1RequestContext ctx) {
+        B1DateState ds = B1DateState.of(this);
+        if (ds != null && ds.readonlySource != null && count == 1) {
+            throw ctx.error("Error", "Cannot modify readonly property " + ds.readonlySource);
+        }
+    }
+    void guardReadonlySlots(String source) {
+        for (int i = 0; i < slots.length; i++) {
+            B1Ref ref = box(slots, i);
+            ref.guardTemporaryReadonly(source);
+        }
+    }
+    void unguardReadonlySlots() {
+        for (int i = 0; i < slots.length; i++) {
+            if (slots[i] instanceof B1Ref ref) {
+                B1RequestContext.Property decl = layout.declarations[i];
+                if (decl != null && (decl.type() != null || decl.isReadonly())) {
+                    ref.declareType(ownerName(i), layout.names[i], root(i), decl);
+                } else {
+                    ref.detachProperty();
+                }
+            }
+        }
     }
     /** Marks initialized readonly slots reinitable while __clone() runs, and clears them afterward. */
     boolean hasReadonly() { return layout.hasReadonly; }
@@ -801,6 +836,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     /** FETCH_OBJ_UNSET: an existing property, __get's, or null. */
     public B1Ref existingProperty(B1RequestContext ctx,String name) {
+        checkReadonlyReceiver(ctx);
         boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
         int i = offset(ctx, name, get);
         if (i >= 0 && defined(slots[i])) {
@@ -809,7 +845,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         }
         if (i == DYNAMIC) {
             B1DateState ds = B1DateState.of(this);
-            if (ds != null && ds.hasVirtualProperty(name)) return null;
+            if (ds != null && ds.hasVirtualProperty(name)) return ds.virtualPlace(ctx, this, name, false);
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return box(dynValues, d);
         }
