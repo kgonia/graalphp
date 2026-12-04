@@ -119,8 +119,12 @@ final class B1XmlBuiltins extends B1Module {
         long opts = lng(ctx, fn, args, 2, 0L);
         String ns = has(args, 3) ? XmlStrings.str(str(ctx, fn, args[3], 3)) : "";
         boolean isPrefix = bool(ctx, fn, args, 4, false);
-        SxeRef ref = SimpleXmlCore.loadStringRef(ctx.xmlBackend(), ctx.builtins().core.libxml, data, opts, ns, isPrefix);
-        B1XmlState.drainSimpleXmlWarnings(ctx, fn.name, data);
+        SxeRef ref;
+        try {
+            ref = SimpleXmlCore.loadStringRef(ctx.xmlBackend(), ctx.builtins().core.libxml, data, opts, ns, isPrefix);
+        } finally {
+            B1XmlState.drainSimpleXmlWarnings(ctx, fn.name, data);
+        }
         return ref == null ? Boolean.FALSE : B1XmlState.wrapSxe(ctx, ref, className);
     }
 
@@ -134,9 +138,13 @@ final class B1XmlBuiltins extends B1Module {
         if (data == null) {
             return Boolean.FALSE;
         }
-        SxeRef ref = SimpleXmlCore.loadFileRef(ctx.xmlBackend(), ctx.builtins().core.libxml,
-                data, XmlStrings.str(filename), opts, ns, isPrefix);
-        B1XmlState.drainSimpleXmlWarnings(ctx, fn.name, data);
+        SxeRef ref;
+        try {
+            ref = SimpleXmlCore.loadFileRef(ctx.xmlBackend(), ctx.builtins().core.libxml,
+                    data, XmlStrings.str(filename), opts, ns, isPrefix);
+        } finally {
+            B1XmlState.drainSimpleXmlWarnings(ctx, fn.name, data);
+        }
         return ref == null ? Boolean.FALSE : B1XmlState.wrapSxe(ctx, ref, className);
     }
 

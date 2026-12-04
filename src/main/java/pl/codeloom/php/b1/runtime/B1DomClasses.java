@@ -512,8 +512,12 @@ final class B1DomClasses {
             case D_LOAD_XML: {
                 byte[] src = CoreArgs.string(host, a, fn.display, 1, "source");
                 long opts = b == B1Callable.OMITTED ? 0L : CoreArgs.integer(host, b, fn.display, 2, "options");
-                XmlDoc parsed = DomCore.loadXml(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, src, opts);
-                B1XmlState.drainWarnings(ctx, fn.display);
+                XmlDoc parsed;
+                try {
+                    parsed = DomCore.loadXml(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, src, opts);
+                } finally {
+                    B1XmlState.drainWarnings(ctx, fn.display);
+                }
                 if (parsed == null) {
                     return Boolean.FALSE;
                 }
@@ -527,8 +531,12 @@ final class B1DomClasses {
                 if (bytes == null) {
                     return Boolean.FALSE;
                 }
-                XmlDoc parsed = DomCore.load(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, bytes, XmlStrings.str(file), opts);
-                B1XmlState.drainWarnings(ctx, fn.display);
+                XmlDoc parsed;
+                try {
+                    parsed = DomCore.load(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, bytes, XmlStrings.str(file), opts);
+                } finally {
+                    B1XmlState.drainWarnings(ctx, fn.display);
+                }
                 if (parsed == null) {
                     return Boolean.FALSE;
                 }
@@ -538,8 +546,12 @@ final class B1DomClasses {
             case D_LOAD_HTML: {
                 byte[] src = CoreArgs.string(host, a, fn.display, 1, "source");
                 long opts = b == B1Callable.OMITTED ? 0L : CoreArgs.integer(host, b, fn.display, 2, "options");
-                XmlDoc parsed = DomCore.loadHtml(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, src, opts);
-                B1XmlState.drainWarnings(ctx, fn.display);
+                XmlDoc parsed;
+                try {
+                    parsed = DomCore.loadHtml(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, src, opts);
+                } finally {
+                    B1XmlState.drainWarnings(ctx, fn.display);
+                }
                 if (parsed == null) {
                     return Boolean.FALSE;
                 }
@@ -553,8 +565,12 @@ final class B1DomClasses {
                 if (bytes == null) {
                     return Boolean.FALSE;
                 }
-                XmlDoc parsed = DomCore.loadHtmlFile(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, bytes, XmlStrings.str(file), opts);
-                B1XmlState.drainWarnings(ctx, fn.display);
+                XmlDoc parsed;
+                try {
+                    parsed = DomCore.loadHtmlFile(ctx.xmlBackend(), ctx.builtins().core.libxml, doc, bytes, XmlStrings.str(file), opts);
+                } finally {
+                    B1XmlState.drainWarnings(ctx, fn.display);
+                }
                 if (parsed == null) {
                     return Boolean.FALSE;
                 }
@@ -662,8 +678,39 @@ final class B1DomClasses {
             case D_REGISTER_NODE_CLASS: {
                 String base = XmlStrings.str(CoreArgs.string(host, a, fn.display, 1, "baseClass"));
                 String ext = b == null ? null : XmlStrings.str(CoreArgs.string(host, b, fn.display, 2, "extendedClass", "?string"));
+                String baseTrimmed = base.startsWith("\\") ? base.substring(1) : base;
+                B1RequestContext.ClassDef baseDef = baseTrimmed.isEmpty() ? null : ctx.classRuntime.lookup(baseTrimmed, true);
+                if (baseDef == null || baseDef.isInterface() || baseDef.isTrait() || !baseDef.isA("domnode")) {
+                    throw ctx.error("TypeError",
+                            fn.display + "(): Argument #1 ($baseClass) must be a class name derived from DOMNode, "
+                                    + base + " given");
+                }
+                String baseCanonical = baseDef.name();
+                String baseLower = pl.codeloom.php.ir.AsciiCase.lower(baseCanonical);
+                if (ext == null) {
+                    if (handle.docRef != null) {
+                        handle.docRef.registerNodeClass(baseLower, null);
+                    }
+                    return Boolean.TRUE;
+                }
+                String extTrimmed = ext.startsWith("\\") ? ext.substring(1) : ext;
+                B1RequestContext.ClassDef extDef = extTrimmed.isEmpty() ? null : ctx.classRuntime.lookup(extTrimmed, true);
+                if (extDef == null) {
+                    throw ctx.error("TypeError",
+                            fn.display + "(): Argument #2 ($extendedClass) must be a valid class name or null, "
+                                    + ext + " given");
+                }
+                if (extDef.isInterface() || extDef.isTrait() || !extDef.isA(baseLower)) {
+                    throw ctx.error("Error",
+                            fn.display + "(): Argument #2 ($extendedClass) must be a class name derived from "
+                                    + baseCanonical + " or null, " + ext + " given");
+                }
+                if (extDef.isAbstract()) {
+                    throw ctx.error("ValueError",
+                            fn.display + "(): Argument #2 ($extendedClass) must not be an abstract class");
+                }
                 if (handle.docRef != null) {
-                    handle.docRef.registerNodeClass(pl.codeloom.php.ir.AsciiCase.lower(base), ext);
+                    handle.docRef.registerNodeClass(baseLower, extDef.name());
                 }
                 return Boolean.TRUE;
             }
@@ -706,7 +753,13 @@ final class B1DomClasses {
             }
             case E_SET_ATTR_NODE: {
                 XmlNode attr = requireAttrArg(host, fn, a, 1, "attr");
-                return B1XmlState.wrapDomNode(ctx, DomCore.setAttributeNode(elem, attr));
+                XmlDoc targetDoc = elem.ownerDocument();
+                XmlDoc prevDoc = attr.ownerDocument();
+                XmlNode old = DomCore.setAttributeNode(elem, attr);
+                if (prevDoc != targetDoc && targetDoc != null) {
+                    B1XmlState.adoptSubtreeRefs(ctx, attr, targetDoc);
+                }
+                return B1XmlState.wrapDomNode(ctx, old);
             }
             case E_REM_ATTR_NODE: {
                 XmlNode attr = requireAttrArg(host, fn, a, 1, "attr");
@@ -742,7 +795,13 @@ final class B1DomClasses {
             }
             case E_SET_ATTR_NODE_NS: {
                 XmlNode attr = requireAttrArg(host, fn, a, 1, "attr");
-                return B1XmlState.wrapDomNode(ctx, DomCore.setAttributeNodeNS(elem, attr));
+                XmlDoc targetDoc = elem.ownerDocument();
+                XmlDoc prevDoc = attr.ownerDocument();
+                XmlNode old = DomCore.setAttributeNodeNS(elem, attr);
+                if (prevDoc != targetDoc && targetDoc != null) {
+                    B1XmlState.adoptSubtreeRefs(ctx, attr, targetDoc);
+                }
+                return B1XmlState.wrapDomNode(ctx, old);
             }
             case E_GET_ATTR_NAMES: {
                 B1Array out = new B1Array(4);

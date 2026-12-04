@@ -376,6 +376,16 @@ public final class SimpleXmlCore {
         return SxeRef.childList(target, XmlStrings.str(propName), ref.ns(), ref.isPrefix());
     }
 
+    /** Property fetch in write context ({@code $sxe->a->b = ...}): auto-creates the missing child element. */
+    public static SxeRef propertyGetForWrite(SxeRef ref, byte[] propName) {
+        return SimpleXmlOps.propertyGetForWrite(ref, propName);
+    }
+
+    /** Integer dimension fetch in write context ({@code $sxe->url[1]->loc = ...}): appends at {@code count}. */
+    public static SxeRef dimGetIntForWrite(SxeRef ref, WarningSink warnings, long index) {
+        return SimpleXmlOps.dimGetIntForWrite(ref, warnings, index);
+    }
+
     /** Integer dimension read {@code $sxe[$index]}: n-th sibling in a list, or {@code [0]} self-access on an element/attr. */
     public static SxeRef dimGetInt(SxeRef ref, long index) {
         if (ref == null || ref.node() == null || index < 0) {

@@ -2999,6 +2999,13 @@ public final class B1RequestContext {
         }
         return readPropertySlow(receiver, ctx, name);
     }
+    /** Property fetch as the intermediate receiver of a nested write ({@code $x->a->b = v}): auto-creates SimpleXML placeholders. */
+    public static Object readPropertyForWrite(Object receiver, B1RequestContext ctx, String name, int symbol) {
+        if (receiver instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            return B1SimpleXmlClasses.readPropertyForWrite(ctx, in, name);
+        }
+        return readProperty(receiver, ctx, name, symbol);
+    }
     public static Object quietProperty(Object receiver,B1RequestContext ctx,String name) {
         return receiver instanceof B1Object obj ? obj.readSlow(ctx, name, true) : null;
     }
@@ -3034,6 +3041,20 @@ public final class B1RequestContext {
         }
         if (!quiet) diagnostic("Warning", "Attempt to read property \"" + key + "\" on " + typeName(receiver));
         return null;
+    }
+    /** Dynamic property fetch as the intermediate receiver of a nested write. */
+    public Object readNamedPropertyForWrite(Object receiver, Object name) {
+        if (receiver instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            return B1SimpleXmlClasses.readPropertyForWrite(this, in, propertyName(name));
+        }
+        return readNamedProperty(receiver, name, false);
+    }
+    /** Dimension fetch as the intermediate receiver of a nested write ({@code $x->url[1]->loc = v}). */
+    public Object readDimForWrite(Object base, Object key) {
+        if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            return B1SimpleXmlClasses.readDimForWrite(this, in, key);
+        }
+        return dim(base, key, false);
     }
     /** isset($recv->$name). */
     public boolean issetNamedProperty(Object receiver, Object name) {

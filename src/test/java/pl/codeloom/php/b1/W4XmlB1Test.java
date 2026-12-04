@@ -408,6 +408,149 @@ class W4XmlB1Test {
         assertEquals("OK\nOK\nOK\n", run("todo_errors.php", php, 7500));
     }
 
+    /**
+     * PHP 8.5.13 oracle regression test covering P1-1 (registerNodeClass preserved across loadXML/loadHTML/clone),
+     * P1-2 (registerNodeClass validation Error/TypeError/ValueError), P1-4 (SimpleXML write-context auto-create
+     * placeholders), and P2-4 (setAttributeNode/setAttributeNodeNS adopting standalone DOMAttr), verified at budgets
+     * 7500 and 220 across 3 snapshot-restored requests with 0 live destructibles.
+     */
+    @Test
+    void reviewFixR1RegressionsMatchPhp85OracleAcrossBudgetsAndRestores() {
+        String php = """
+                <?php
+                class MyEl extends DOMElement {}
+                class Other {}
+                abstract class AbsEl extends DOMElement {}
+
+                // P1-1: registerNodeClass preserved across loadXML, loadHTML, clone, and cleared with null
+                $d = new DOMDocument();
+                $d->registerNodeClass('DOMElement', 'MyEl');
+                $d->loadXML('<r><c/></r>');
+                echo "p1_1_xml:" . get_class($d->documentElement) . "," . get_class($d->documentElement->firstChild) . "\\n";
+                $d->loadHTML('<p>hi</p>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+                echo "p1_1_html:" . get_class($d->documentElement) . "\\n";
+                $c = clone $d;
+                echo "p1_1_clone:" . get_class($c->documentElement) . "\\n";
+                $d->registerNodeClass('DOMElement', null);
+                echo "p1_1_clear:" . get_class($d->createElement('z')) . "\\n";
+
+                // P1-2: registerNodeClass validation errors
+                $d2 = new DOMDocument();
+                $d2->loadXML('<r/>');
+                foreach ([['DOMElement', 'Other'], ['DOMElement', 'Nope'], ['Nope', 'MyEl'], ['DOMText', 'MyEl'], ['DOMElement', 'AbsEl']] as [$b, $e]) {
+                    try {
+                        $d2->registerNodeClass($b, $e);
+                        echo "OK\\n";
+                    } catch (Throwable $t) {
+                        echo get_class($t) . ": " . $t->getMessage() . "\\n";
+                    }
+                }
+
+                // P1-4: SimpleXML write-context auto-create placeholders
+                $x = simplexml_load_string('<r><e/></r>');
+                $x->a->b = 'two';
+                echo trim($x->asXML()) . "\\n";
+
+                $x = simplexml_load_string('<r><e/></r>');
+                $x->a->b->c = 'deep';
+                echo trim($x->asXML()) . "\\n";
+
+                $x = simplexml_load_string('<r><e/></r>');
+                $x->n['attr'] = 'v';
+                echo trim($x->asXML()) . "\\n";
+
+                $x = simplexml_load_string('<r><e/></r>');
+                $x->k->l[] = 'x';
+                echo trim($x->asXML()) . "\\n";
+
+                $x = simplexml_load_string('<r><e/></r>');
+                $t = $x->missing;
+                $t->child = 'via-temp';
+                echo trim($x->asXML()) . "\\n";
+
+                $x = new SimpleXMLElement('<urlset/>');
+                $u = $x->addChild('url');
+                $u->loc = 'https://x/1';
+                $x->url[1]->loc = 'https://x/2';
+                echo trim($x->asXML()) . "\\n";
+
+                $x = simplexml_load_string('<r/>');
+                $x->a[0]['k'] = 'v';
+                echo trim($x->asXML()) . "\\n";
+
+                // P2-4: setAttributeNode and setAttributeNodeNS adopting standalone DOMAttr
+                $attr = new DOMAttr('k', 'val');
+                (function () use ($attr) {
+                    $doc = new DOMDocument();
+                    $doc->loadXML('<r/>');
+                    $doc->documentElement->setAttributeNode($attr);
+                })();
+                echo "p2_4:" . $attr->ownerElement->nodeName . ":" . trim($attr->ownerDocument->saveXML()) . "\\n";
+
+                $attrNs = new DOMAttr('p', 'q');
+                (function () use ($attrNs) {
+                    $doc = new DOMDocument();
+                    $doc->loadXML('<r/>');
+                    $doc->documentElement->setAttributeNodeNS($attrNs);
+                })();
+                echo "p2_4_ns:" . $attrNs->ownerElement->nodeName . ":" . trim($attrNs->ownerDocument->saveXML()) . "\\n";
+                """;
+        String expected = """
+                p1_1_xml:MyEl,MyEl
+                p1_1_html:MyEl
+                p1_1_clone:MyEl
+                p1_1_clear:DOMElement
+                Error: DOMDocument::registerNodeClass(): Argument #2 ($extendedClass) must be a class name derived from DOMElement or null, Other given
+                TypeError: DOMDocument::registerNodeClass(): Argument #2 ($extendedClass) must be a valid class name or null, Nope given
+                TypeError: DOMDocument::registerNodeClass(): Argument #1 ($baseClass) must be a class name derived from DOMNode, Nope given
+                Error: DOMDocument::registerNodeClass(): Argument #2 ($extendedClass) must be a class name derived from DOMText or null, MyEl given
+                ValueError: DOMDocument::registerNodeClass(): Argument #2 ($extendedClass) must not be an abstract class
+                <?xml version="1.0"?>
+                <r><e/><a><b>two</b></a></r>
+                <?xml version="1.0"?>
+                <r><e/><a><b><c>deep</c></b></a></r>
+                <?xml version="1.0"?>
+                <r><e/><n attr="v"/></r>
+                <?xml version="1.0"?>
+                <r><e/><k><l>x</l></k></r>
+                <?xml version="1.0"?>
+                <r><e/></r>
+                <?xml version="1.0"?>
+                <urlset><url><loc>https://x/1</loc></url><url><loc>https://x/2</loc></url></urlset>
+                <?xml version="1.0"?>
+                <r><a k="v"/></r>
+                p2_4:r:<?xml version="1.0"?>
+                <r k="val"/>
+                p2_4_ns:r:<?xml version="1.0"?>
+                <r p="q"/>
+                """;
+        for (int budget : BUDGETS) {
+            var seedOut = new ByteArrayOutputStream();
+            var seed = new B1RequestContext(seedOut);
+            var cache = new B1CodeCache();
+            seed.shareCode(cache);
+            runEntry(seed, compile(seed, "r1_seed.php", "<?php $r1Seed = 1;", budget));
+            var snapshot = seed.freezePureData();
+            seed.shutdown();
+            assertClean(seed, "r1 seed budget=" + budget);
+
+            var reqOut = new ByteArrayOutputStream();
+            var ctx = new B1RequestContext(reqOut);
+            ctx.shareCode(cache);
+            B1Callable entry = compile(ctx, "r1_regressions.php", php, budget);
+            for (int req = 1; req <= 3; req++) {
+                reqOut.reset();
+                ctx.restoreFrom(snapshot);
+                assertClean(ctx, "r1 before req " + req + " budget=" + budget);
+                runEntry(ctx, entry);
+                assertEquals(expected, reqOut.toString(StandardCharsets.UTF_8),
+                        "r1 req " + req + " budget=" + budget);
+            }
+            ctx.shutdown();
+            assertClean(ctx, "r1 after 3 requests budget=" + budget);
+        }
+    }
+
     private static String phpString(Path path) {
         String s = path.toAbsolutePath().toString().replace("\\", "\\\\").replace("'", "\\'");
         return "'" + s + "'";

@@ -328,6 +328,10 @@ final class B1DomProps {
         XmlNode cloned = DomCore.cloneNode(h.node, true);
         B1InternalObject copy = ctx.allocateInternal(self.definition().name(), null);
         B1XmlState.bindDomNode(ctx, copy, cloned);
+        if (cloned instanceof XmlDoc && h.docRef != null && copy.internal() instanceof B1XmlState.DomNodeHandle ch
+                && ch.docRef != null) {
+            ch.docRef.copyRegisteredClassesFrom(h.docRef);
+        }
         self.copyMembers(ctx, copy);
         return copy;
     }

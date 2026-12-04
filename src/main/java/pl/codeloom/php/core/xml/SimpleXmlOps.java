@@ -241,7 +241,6 @@ final class SimpleXmlOps {
                 ? ref.node()
                 : SimpleXmlCore.firstNode(ref);
         if (parent == null || parent.type != XmlNode.ELEMENT) {
-            warn(warnings, "Cannot create unnamed attribute");
             return;
         }
         String name = XmlStrings.str(propName);
@@ -320,6 +319,10 @@ final class SimpleXmlOps {
             return;
         }
         XmlNode elem = ref.kind() == SxeRef.Kind.ATTR_LIST ? ref.node() : SimpleXmlCore.firstNode(ref);
+        if (elem == null && ref.kind() == SxeRef.Kind.CHILD_LIST && ref.name() != null
+                && ref.node() != null && ref.node().type == XmlNode.ELEMENT) {
+            elem = appendNewTextElement(ref.node(), ref.name(), "");
+        }
         if (elem == null) {
             return;
         }
@@ -346,6 +349,55 @@ final class SimpleXmlOps {
         XmlNode created = elem.doc.createAttribute(qname, strVal);
         created.ns = boundNs;
         elem.addAttribute(created);
+    }
+
+    static SxeRef propertyGetForWrite(SxeRef ref, byte[] propName) {
+        if (ref == null) {
+            return null;
+        }
+        if (ref.kind() == SxeRef.Kind.ATTR_LIST) {
+            return SimpleXmlCore.dimGetKey(ref, propName);
+        }
+        XmlNode parent = ref.kind() == SxeRef.Kind.CHILD_LIST && ref.name() == null
+                ? ref.node()
+                : SimpleXmlCore.firstNode(ref);
+        String name = XmlStrings.str(propName);
+        if (parent == null || parent.type != XmlNode.ELEMENT) {
+            return SxeRef.childList(null, name, ref.ns(), ref.isPrefix());
+        }
+        List<XmlNode> matches = SimpleXmlCore.childrenNamed(parent, propName, ref.ns(), ref.isPrefix());
+        if (matches.isEmpty()) {
+            appendNewTextElement(parent, name, "");
+        }
+        return SxeRef.childList(parent, name, ref.ns(), ref.isPrefix());
+    }
+
+    static SxeRef dimGetIntForWrite(SxeRef ref, SimpleXmlCore.WarningSink warnings, long index) {
+        if (ref == null || ref.node() == null || index < 0) {
+            return null;
+        }
+        if (ref.kind() != SxeRef.Kind.CHILD_LIST || ref.name() == null) {
+            return SimpleXmlCore.dimGetInt(ref, index);
+        }
+        if (ref.node().type != XmlNode.ELEMENT) {
+            return null;
+        }
+        List<XmlNode> matches = SimpleXmlCore.childrenNamed(ref.node(), XmlStrings.bytes(ref.name()),
+                ref.ns(), ref.isPrefix());
+        if (index < matches.size()) {
+            return SxeRef.of(matches.get((int) index), ref.ns(), ref.isPrefix());
+        }
+        if (index == matches.size()) {
+            XmlNode created = appendNewTextElement(ref.node(), ref.name(), "");
+            return SxeRef.of(created, ref.ns(), ref.isPrefix());
+        }
+        if (matches.isEmpty()) {
+            // php-src auto-vivifies the empty node during fetch-for-write before reporting out-of-range offset
+            appendNewTextElement(ref.node(), ref.name(), "");
+        }
+        warn(warnings, "Cannot add element " + ref.name() + " number " + index
+                + " when only " + matches.size() + " such elements exist");
+        return null;
     }
 
     private static XmlNode appendNewTextElement(XmlNode parent, String localName, String text) {

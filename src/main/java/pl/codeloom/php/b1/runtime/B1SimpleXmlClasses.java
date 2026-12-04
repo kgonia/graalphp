@@ -161,11 +161,9 @@ final class B1SimpleXmlClasses {
         try {
             ref = SimpleXmlCore.construct(ctx.xmlBackend(), ctx.builtins().core.libxml,
                     source, opts, dataIsUrl, uri, ns, isPrefix);
-        } catch (RuntimeException ex) {
+        } finally {
             B1XmlState.drainSimpleXmlWarnings(ctx, fn.display, source);
-            throw ex;
         }
-        B1XmlState.drainSimpleXmlWarnings(ctx, fn.display, source);
         XmlDoc doc = ref.node() == null ? null : ref.node().ownerDocument();
         B1XmlState.DocRef docRef = ctx.builtins().xml.docRefFor(ctx, doc);
         ((B1InternalObject) self).setInternal(new B1XmlState.SxeHandle(ref, docRef, self.definition().name()));
@@ -383,6 +381,12 @@ final class B1SimpleXmlClasses {
         return ctx.keep(B1XmlState.wrapSxe(ctx, prop, h.className));
     }
 
+    static Object readPropertyForWrite(B1RequestContext ctx, B1InternalObject self, String name) {
+        B1XmlState.SxeHandle h = B1XmlState.requireSxe(ctx, self);
+        SxeRef prop = SimpleXmlCore.propertyGetForWrite(h.ref, XmlStrings.bytes(name));
+        return ctx.keep(B1XmlState.wrapSxe(ctx, prop, h.className));
+    }
+
     static boolean hasProperty(B1RequestContext ctx, B1InternalObject self, String name, boolean empty) {
         B1XmlState.SxeHandle h = B1XmlState.requireSxe(ctx, self);
         byte[] nameBytes = XmlStrings.bytes(name);
@@ -492,8 +496,26 @@ final class B1SimpleXmlClasses {
         }
     }
 
+    static Object readDimForWrite(B1RequestContext ctx, B1InternalObject self, Object key) {
+        B1XmlState.SxeHandle h = B1XmlState.requireSxe(ctx, self);
+        SimpleXmlCore.WarningSink sink = msg -> ctx.diagnostic("Warning", msg);
+        SxeRef found;
+        if (key instanceof Long n) {
+            found = SimpleXmlCore.dimGetIntForWrite(h.ref, sink, n.longValue());
+        } else if (key instanceof B1Bytes || key instanceof String) {
+            found = SimpleXmlCore.dimGetKey(h.ref, B1Bytes.bytes(key));
+        } else if (key instanceof Boolean b) {
+            found = SimpleXmlCore.dimGetIntForWrite(h.ref, sink, b ? 1L : 0L);
+        } else if (key instanceof Double d) {
+            found = SimpleXmlCore.dimGetIntForWrite(h.ref, sink, (long) d.doubleValue());
+        } else {
+            found = SimpleXmlCore.dimGetKey(h.ref, ctx.stringBytes(key));
+        }
+        return found == null ? null : ctx.keep(B1XmlState.wrapSxe(ctx, found, h.className));
+    }
+
     static B1Ref dimPlace(B1RequestContext ctx, B1InternalObject self, Object key) {
-        Object got = readDim(ctx, self, key, false);
+        Object got = readDimForWrite(ctx, self, key);
         B1Ref temp = new B1Ref();
         temp.adopt(B1Object.retain(got));
         return ctx.keep(temp);

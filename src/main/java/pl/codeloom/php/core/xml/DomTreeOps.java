@@ -167,7 +167,7 @@ final class DomTreeOps {
         return 0;
     }
 
-    private static void adoptUnownedNodes(XmlNode child, XmlDoc owner) {
+    static void adoptUnownedNodes(XmlNode child, XmlDoc owner) {
         if (owner == null) {
             return;
         }

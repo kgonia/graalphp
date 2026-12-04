@@ -1297,6 +1297,7 @@ public final class DomCore {
         if (attr == null || attr.type != XmlNode.ATTRIBUTE) {
             throw new DomException(DomException.HIERARCHY_REQUEST_ERR);
         }
+        DomTreeOps.adoptUnownedNodes(attr, e.doc);
         if (attr.doc != e.doc) {
             throw new DomException(DomException.WRONG_DOCUMENT_ERR);
         }
@@ -1316,6 +1317,7 @@ public final class DomCore {
         if (attr == null || attr.type != XmlNode.ATTRIBUTE) {
             throw new DomException(DomException.HIERARCHY_REQUEST_ERR);
         }
+        DomTreeOps.adoptUnownedNodes(attr, e.doc);
         if (attr.doc != e.doc) {
             throw new DomException(DomException.WRONG_DOCUMENT_ERR);
         }

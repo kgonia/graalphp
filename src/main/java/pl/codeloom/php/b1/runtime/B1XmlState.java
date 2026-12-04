@@ -154,6 +154,17 @@ final class B1XmlState {
         String customClass(String baseLower) {
             return registeredClasses == null ? null : registeredClasses.get(baseLower);
         }
+
+        void copyRegisteredClassesFrom(DocRef source) {
+            if (source == null || source.registeredClasses == null || source.registeredClasses.isEmpty()) {
+                return;
+            }
+            if (this.registeredClasses == null) {
+                this.registeredClasses = new HashMap<>(source.registeredClasses);
+            } else {
+                this.registeredClasses.putAll(source.registeredClasses);
+            }
+        }
     }
 
     static void clearAllWrappers(XmlNode root) {
@@ -203,6 +214,9 @@ final class B1XmlState {
                 nextRef.retain();
             }
             DocRef oldRef = this.docRef;
+            if (oldRef != null && nextRef != null) {
+                nextRef.copyRegisteredClassesFrom(oldRef);
+            }
             this.node = next;
             this.docRef = nextRef;
             if (next != null) {
