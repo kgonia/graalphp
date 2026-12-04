@@ -56,7 +56,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             else if (prop == null) slots[i] = null; // an internal class's property: null until its builtin writes it
             else {
                 B1Ref slot = new B1Ref();
-                if (prop != null) slot.declare(ctx, ownerName(i), layout.names[i], prop);
+                if (prop != null) slot.declare(ctx, ownerName(i), layout.names[i], root(i), prop);
                 slots[i] = slot;
             }
         }
@@ -160,9 +160,13 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (!silent) throw badAccess(ctx, i, name);
         return WRONG;
     }
+    private static String printed(String name) {
+        int nul = name.indexOf('\0');
+        return nul >= 0 ? name.substring(0, nul) : name;
+    }
     private B1Thrown badAccess(B1RequestContext ctx, int i, String name) {
         return ctx.error("Error", "Cannot access " + ((layout.access[i] & 7) == 2 ? "protected" : "private")
-                + " property " + definition.name() + "::$" + name);
+                + " property " + printed(definition.name()) + "::$" + name);
     }
     private int magic() { return definition.link().magic; }
     private boolean guarded(String name, int kind) {
@@ -205,7 +209,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (i >= 0) {
             Object v = slots[i];
             if (defined(v)) return v instanceof B1Ref ref ? ref.get() : v;
-            if (uninit(v)) return uninitialized(ctx, name, quiet, true);
+            if (uninit(v)) return uninitialized(ctx, i, name, quiet, true);
             typed = v instanceof B1Ref ref && ref.typed();
         } else if (i == DYNAMIC) {
             int d = dynamic(name);
@@ -226,7 +230,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             }
             if (i == WRONG) offset(ctx, name, false);
         }
-        return uninitialized(ctx, name, quiet, typed);
+        return uninitialized(ctx, i, name, quiet, typed);
     }
     /** zend_verify_prop_assignable_by_ref (magic get context): __get's value for an unset typed property must
      * fit its type (coerced under __get's file's mode). Takes and returns the owned value. */
@@ -245,15 +249,14 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 + "::__get() must be compatible with unset property " + ownerName(i) + "::$" + name + " of type "
                 + B1Types.display(ctx, type, owner(i)));
     }
-    private Object uninitialized(B1RequestContext ctx, String name, boolean quiet, boolean typed) {
+    private Object uninitialized(B1RequestContext ctx, int i, String name, boolean quiet, boolean typed) {
         if (quiet) return null;
-        if (typed) throw ctx.error("Error", "Typed property " + typedName(name) + " must not be accessed before initialization");
+        if (typed) throw ctx.error("Error", "Typed property " + typedName(i, name) + " must not be accessed before initialization");
         ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
         return null;
     }
-    private String typedName(String name) {
-        int i = slot(name);
-        return (i >= 0 ? ownerName(i) : definition.name()) + "::$" + name;
+    private String typedName(int i, String name) {
+        return printed(i >= 0 ? ownerName(i) : definition.name()) + "::$" + name;
     }
 
     /** zend_std_write_property past the fast path; value borrowed, key the name's bytes when given as a string. */
@@ -323,15 +326,34 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = offset(ctx, name, magic);
         if (i >= 0) {
             Object v = slots[i];
-            if (defined(v)) {
+            if (v instanceof B1Ref ref && ref.readonly()) {
+                if (ref.defined()) {
+                    if (!ref.reinitable())
+                        throw ctx.error("Error", "Cannot unset readonly property " + ref.propertyName());
+                    ref.checkReadonlyScope(ctx, "unset");
+                    B1Ref emptied = ref.emptied();
+                    slots[i] = emptied;
+                    hasCounted = true;
+                    ref.unbind(ctx);
+                    return;
+                }
+                if (!ref.wasUnset()) {
+                    ref.checkReadonlyScope(ctx, "unset");
+                    ref.markUnset();
+                    return;
+                }
+                if (!magic || guarded(name, IN_UNSET)) {
+                    ref.checkReadonlyScope(ctx, "unset");
+                    return;
+                }
+            } else if (defined(v)) {
                 B1Ref emptied = v instanceof B1Ref ref ? ref.emptied() : unsetSlot();
                 emptied.markUnset();
                 slots[i] = emptied;
                 hasCounted = true;
                 if (v instanceof B1Ref ref) ref.unbind(ctx); else release(ctx, v);
                 return;
-            }
-            if (v instanceof B1Ref ref && !ref.wasUnset()) { ref.markUnset(); return; }
+            } else if (v instanceof B1Ref ref && !ref.wasUnset()) { ref.markUnset(); return; }
         } else if (i == DYNAMIC) {
             int d = dynamic(name);
             if (d >= 0) {
@@ -361,20 +383,42 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (old instanceof B1Ref ref) ref.unbind(ctx); else release(ctx, old);
     }
 
+    /** Indirect write/ref fetch of a readonly property: returns a temporary place if it holds an object, else throws. */
+    private B1Ref readonlyPlace(B1RequestContext ctx, B1Ref ref) {
+        if (ref.defined()) {
+            Object held = ref.get();
+            if (held instanceof B1Object || held instanceof B1Closure) {
+                B1Ref temp = new B1Ref();
+                temp.adopt(retain(held));
+                return ctx.keep(temp);
+            }
+        }
+        throw ctx.error("Error", "Cannot indirectly modify readonly property " + ref.propertyName());
+    }
+
     /** zend_std_get_property_ptr_ptr (rw: BP_VAR_RW, else BP_VAR_W): the property's place, or null when __get
      * must handle it (the caller then reads and writes through the handlers). */
     B1Ref placeOrNull(B1RequestContext ctx, String name, boolean rw) {
+        return placeOrNull(ctx, name, rw, false);
+    }
+    /** direct: true for direct ++/-- and op= on the property itself (not indirect dim/ref fetch). */
+    private B1Ref placeOrNull(B1RequestContext ctx, String name, boolean rw, boolean direct) {
         boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
         int i = offset(ctx, name, get);
         if (i >= 0) {
             Object v = slots[i];
-            if (defined(v)) return box(slots, i);
+            if (defined(v)) {
+                if (!direct && v instanceof B1Ref ref && ref.readonly()) return readonlyPlace(ctx, ref);
+                return box(slots, i);
+            }
             if (!get || guarded(name, IN_GET) || uninit(v)) {
                 B1Ref ref = (B1Ref) v;
                 if (rw) {
-                    if (ref.typed()) throw ctx.error("Error", "Typed property " + typedName(name) + " must not be accessed before initialization");
+                    if (ref.typed()) throw ctx.error("Error", "Typed property " + typedName(i, name) + " must not be accessed before initialization");
                     ref.setProperty(ctx, null);
                     ctx.deferredDiagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
+                } else if (ref.readonly()) {
+                    return readonlyPlace(ctx, ref);
                 } else if (!ref.typed()) ref.setProperty(ctx, null);
                 return ref;
             }
@@ -396,6 +440,19 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (!get) return ctx.keep(new B1Ref());
         return null;
     }
+    /** FE_RESET_RW / FE_FETCH_RW over object properties: acquiring a reference to a readonly property always throws. */
+    B1Ref foreachRefPlace(B1RequestContext ctx, String name) {
+        int i = offset(ctx, name, true);
+        if (i >= 0 && slots[i] instanceof B1Ref ref && ref.readonly())
+            throw ctx.error("Error", "Cannot acquire reference to readonly property " + ref.propertyName());
+        return placeOrNull(ctx, name, false, false);
+    }
+    /** Marks initialized readonly slots reinitable while __clone() runs, and clears them afterward. */
+    boolean hasReadonly() { return layout.hasReadonly; }
+    void setReinitable(boolean on) {
+        if (!layout.hasReadonly) return;
+        for (Object v : slots) if (v instanceof B1Ref ref && ref.readonly()) ref.setReinitable(on);
+    }
     /** read_property(BP_VAR_W/RW/UNSET) through __get: a temporary place (a reference __get returned is the
      * place itself); writes to a value one are lost, as PHP's notice says. */
     private B1Ref overloadedPlace(B1RequestContext ctx, String name) {
@@ -415,7 +472,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** ZEND_ASSIGN_OBJ_OP: in place, or (zend_assign_op_overloaded_property) read through __get, written
      * through __set. The result is borrowed. */
     public Object assignOpProperty(B1RequestContext ctx, String name, int opcode, Object value) {
-        B1Ref place = placeOrNull(ctx, name, true);
+        B1Ref place = placeOrNull(ctx, name, true, true);
         if (place != null) {
             try {
                 Object result = place.compound(ctx, opcode, value);
@@ -433,7 +490,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     /** ZEND_PRE/POST_INC/DEC_OBJ past the fast path. */
     private Object incrementSlow(B1RequestContext ctx, String name, boolean up, boolean prefix) {
-        B1Ref place = placeOrNull(ctx, name, true);
+        B1Ref place = placeOrNull(ctx, name, true, true);
         if (place != null) {
             if (ctx.hasDiagnostic()) return incrementDiagnostic(ctx, place, up, prefix);
             return place.increment(ctx, up, prefix);
@@ -476,7 +533,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = slot(name);
         return i < 0 || visible(ctx,i);
     }
-    boolean allowDynamicProperties() { return true; }
+    boolean allowDynamicProperties() { return !definition.isReadonly(); }
     /** A defined, declared, visible property's value at a call site, or MISSING (the slow path decides). */
     Object readAt(B1RequestContext ctx, String name, int symbol) {
         int i = layout.slotAt(name, symbol);
@@ -491,7 +548,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** $obj->name as a place at a call site. */
     public B1Ref propertyAt(B1RequestContext ctx, String name, int symbol) {
         int i = layout.slotAt(name, symbol);
-        if (i >= 0 && visible(ctx, i) && defined(slots[i])) return box(slots, i);
+        if (i >= 0 && visible(ctx, i)) {
+            Object v = slots[i];
+            if (!(v instanceof B1Ref)) return box(slots, i);
+            B1Ref ref = (B1Ref) v;
+            if (ref.defined() && !ref.readonly()) return ref;
+        }
         return property(ctx, name);
     }
     /** ++/-- of $obj->name at a call site. A declared, visible property holding an int that does not overflow
@@ -548,7 +610,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 return;
             }
         }
-        propertyAt(ctx, name, symbol).unsetElement(ctx, key);
+        B1Ref.unsetElementOf(existingProperty(ctx, name), ctx, key);
     }
     /** Non-volatile direct slot check for $this->prop inside the declaring class (17 B fast path). */
     boolean matchesOwnSlot(String name, String owner, int slot) {
@@ -654,7 +716,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             a.release(ctx);
             return;
         }
-        property(ctx, name).unsetElement(ctx, key);
+        B1Ref.unsetElementOf(existingProperty(ctx, name), ctx, key);
     }
     /** Unboxed-long-key version of unsetPropertyDimSlot: O(1) tail pop without boxing or arrayKey(). */
     public void unsetPropertyDimSlotLong(B1RequestContext ctx, String name, String owner, int slot, long key) {
@@ -669,7 +731,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             a.release(ctx);
             return;
         }
-        property(ctx, name).unsetElement(ctx, B1Frame.boxLong(key));
+        B1Ref.unsetElementOf(existingProperty(ctx, name), ctx, B1Frame.boxLong(key));
     }
     /** FETCH_OBJ_R of a defined property declared visible from the current scope, or MISSING for every other case. */
     Object readVisible(B1RequestContext ctx, String name) {
@@ -688,7 +750,10 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     public B1Ref existingProperty(B1RequestContext ctx,String name) {
         boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
         int i = offset(ctx, name, get);
-        if (i >= 0 && defined(slots[i])) return box(slots, i);
+        if (i >= 0 && defined(slots[i])) {
+            if (slots[i] instanceof B1Ref ref && ref.readonly()) return readonlyPlace(ctx, ref);
+            return box(slots, i);
+        }
         if (i == DYNAMIC) {
             int d = dynamic(name);
             if (d >= 0 && defined(dynValues[d])) return box(dynValues, d);
@@ -720,10 +785,10 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     private void createDynamic(B1RequestContext ctx, String name, B1Bytes key, Object value, boolean count, boolean finish) {
         if (!allowDynamicProperties())
-            throw ctx.error("Error","Cannot create dynamic property " + definition.name() + "::$" + name);
+            throw ctx.error("Error","Cannot create dynamic property " + printed(definition.name()) + "::$" + name);
         // PHP 8.2: user classes without #[AllowDynamicProperties] deprecate creation (stdClass allows it).
         if (definition.declaration() != null && !definition.allowDynamicProperties())
-            ctx.deferredDiagnostic("Deprecated","Creation of dynamic property " + definition.name() + "::$" + name + " is deprecated");
+            ctx.deferredDiagnostic("Deprecated","Creation of dynamic property " + printed(definition.name()) + "::$" + name + " is deprecated");
         addDynamic(name, key, count ? retain(value) : value);
         if (finish) ctx.finishDiagnostic();
     }
@@ -811,14 +876,18 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                     throw ctx.unsupported("unserialize() of a reference into a typed property");
                 String type = declaration.type();
                 boolean nullable = type.startsWith("?");
-                if (!(type.equals("mixed") || value == null && nullable
-                        || B1Types.accept(ctx, value, type, true, owner(i)) != B1Types.REJECT)) {
-                    slot.clear(ctx);
-                    throw ctx.error("TypeError", "Cannot assign " + ctx.argumentType(value) + " to property "
-                            + ownerName(i) + "::$" + layout.names[i] + " of type " + B1Types.display(ctx, type, owner(i)));
+                Object stored = value;
+                if (!type.equals("mixed") && !(value == null && nullable)) {
+                    Object coerced = B1Types.accept(ctx, value, type, true, owner(i));
+                    if (coerced == B1Types.REJECT) {
+                        slot.clear(ctx);
+                        throw ctx.error("TypeError", "Cannot assign " + ctx.argumentType(value) + " to property "
+                                + ownerName(i) + "::$" + layout.names[i] + " of type " + B1Types.display(ctx, type, owner(i)));
+                    }
+                    stored = coerced;
                 }
                 Object previous = slot.defined() ? retain(slot.get()) : null;
-                slot.setProperty(ctx, value);
+                slot.setSerializedProperty(ctx, stored);
                 return displaced(previous);
             }
             slots[i] = retain(value);

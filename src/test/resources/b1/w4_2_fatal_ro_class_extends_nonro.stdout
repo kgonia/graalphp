@@ -1,0 +1,4 @@
+
+Fatal error: Readonly class B cannot extend non-readonly class A in /fixtures/w4_2_fatal_ro_class_extends_nonro.php on line 3
+Stack trace:
+#0 {main}

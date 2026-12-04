@@ -1,0 +1,4 @@
+
+Fatal error: Readonly property C::$x cannot have default value in /fixtures/w4_2_fatal_ro_default.php on line 3
+Stack trace:
+#0 {main}

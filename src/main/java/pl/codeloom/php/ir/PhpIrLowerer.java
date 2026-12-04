@@ -378,10 +378,17 @@ public final class PhpIrLowerer {
 
     /** The class being lowered is a trait: self and parent in its methods resolve in the using class at run time. */
     private boolean traitBody;
+    /** The class being lowered is a readonly class (every declared property is implicitly readonly). */
+    private boolean readonlyClassBody;
     /** While lowering a class's members (B1 level): its properties, which promoted constructor parameters join. */
     private List<PropertyDef> promotedProps;
     /** The declared parent of the class being lowered (null: none), for parent:: in its methods. */
     private String parentOfBody;
+
+    private static String displayClassName(String name) {
+        int nul = name.indexOf('\0');
+        return nul >= 0 ? name.substring(0, nul) : name;
+    }
 
     /** B1 level: a class, interface or trait with inheritance, constants, traits and abstract methods. */
     private void classDeclB1(Ast decl) { classDeclB1(decl, null); }
@@ -389,9 +396,12 @@ public final class PhpIrLowerer {
     private void classDeclB1(Ast decl, String anonymous) {
         int kind = anonymous == null ? decl.flags : decl.flags & ~ZEND_ACC_ANON_CLASS;
         String name = anonymous != null ? anonymous : names.declared(name(decl));
+        String display = displayClassName(name);
         boolean isInterface = (kind & ZEND_ACC_INTERFACE) != 0, isTrait = (kind & ZEND_ACC_TRAIT) != 0;
+        boolean isReadonlyClass = (kind & ZEND_ACC_READONLY_CLASS) != 0;
         String parent = decl.get("extends") instanceof Ast ext && ext.is("AST_NAME") ? className(ext) : null;
         boolean outerTrait = traitBody;
+        boolean outerReadonly = readonlyClassBody;
         List<PropertyDef> outerPromoted = promotedProps;
         String outerParent = parentOfBody;
         List<PropertyDef> props = new ArrayList<>();
@@ -403,15 +413,18 @@ public final class PhpIrLowerer {
         List<Attribute> classAttributes;
         int flags;
         traitBody = isTrait;
+        readonlyClassBody = isReadonlyClass;
         parentOfBody = parent;
         try {
-            classAttributes = attributesB1(decl, TARGET_CLASS, 0, name, at(decl), kind, name);
-            if ((kind & (ZEND_ACC_ENUM | ZEND_ACC_ANON_CLASS | ZEND_ACC_READONLY_CLASS)) != 0)
-                throw unsupported(decl, (kind & ZEND_ACC_ENUM) != 0 ? "enum" : (kind & ZEND_ACC_ANON_CLASS) != 0 ? "anonymous" : "readonly");
-            check((kind & ~(ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_FINAL)) == 0, decl, "modifiers");
+            classAttributes = attributesB1(decl, TARGET_CLASS, 0, name, at(decl), kind, display);
+            if ((kind & (ZEND_ACC_ENUM | ZEND_ACC_ANON_CLASS)) != 0)
+                throw unsupported(decl, (kind & ZEND_ACC_ENUM) != 0 ? "enum" : "anonymous");
+            check((kind & ~(ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_FINAL
+                    | ZEND_ACC_READONLY_CLASS)) == 0, decl, "modifiers");
             flags = ((kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0 ? IrClass.CLASS_ABSTRACT : 0)
                     | ((kind & ZEND_ACC_FINAL) != 0 ? IrClass.CLASS_FINAL : 0)
-                    | (isInterface ? IrClass.CLASS_INTERFACE : 0) | (isTrait ? IrClass.CLASS_TRAIT : 0);
+                    | (isInterface ? IrClass.CLASS_INTERFACE : 0) | (isTrait ? IrClass.CLASS_TRAIT : 0)
+                    | (isReadonlyClass ? IrClass.CLASS_READONLY : 0);
             check(!Names.reservedClassName(AsciiCase.lower(name)), decl, "reserved name");
             if (decl.get("extends") != null && parent == null) parent = className(decl.node("extends"));
             parentOfBody = parent;
@@ -447,25 +460,40 @@ public final class PhpIrLowerer {
                     }
                     case "AST_PROP_GROUP" -> {
                         check(!isInterface, member, "interface property");
-                        if ((member.flags & ~(7 | 16)) != 0 || Integer.bitCount(member.flags & 7) != 1) throw unsupported(member,
-                                (member.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : (member.flags & ZEND_ACC_ABSTRACT) != 0 ? "abstract"
-                                        : (member.flags & ZEND_ACC_FINAL) != 0 ? "final" : "modifiers", "flags " + member.flags);
+                        int pflags = member.flags;
+                        if ((pflags & ~(7 | 16 | ZEND_ACC_READONLY)) != 0 || Integer.bitCount(pflags & 7) > 1
+                                || (pflags & 7) == 0 && (pflags & ZEND_ACC_READONLY) == 0)
+                            throw unsupported(member, (pflags & ZEND_ACC_ABSTRACT) != 0 ? "abstract"
+                                    : (pflags & ZEND_ACC_FINAL) != 0 ? "final" : "modifiers", "flags " + pflags);
+                        int propVisibility = (pflags & 7) == 0 ? 1 : pflags & 7;
+                        boolean propStatic = (pflags & 16) != 0;
+                        boolean propReadonly = (pflags & ZEND_ACC_READONLY) != 0 || isReadonlyClass;
                         Ast declared = member.node("type");
                         String type = declared == null ? null : typeNameB1(declared, false);
-                        if (type != null && (AsciiCase.lower(type).contains("callable") || type.equals("void") || type.equals("never")))
-                            throw new PhpCompileFatal("Property " + name + "::$" + name(node(member.node("props").child(0)))
+                        if (forbiddenPropertyType(type))
+                            throw new PhpCompileFatal("Property " + display + "::$" + name(node(member.node("props").child(0)))
                                     + " cannot have type " + type, at(declared), "#0 {main}");
                         for (Object element : member.node("props").children()) {
                             Ast prop = node(element);
                             check(prop.get("hooks") == null, prop, "hooks");
-                            if (props.stream().anyMatch(p -> p.name().equals(name(prop))))
-                                throw new PhpCompileFatal("Cannot redeclare " + name + "::$" + name(prop), at(prop), "#0 {main}");
+                            String propName = name(prop);
+                            if (props.stream().anyMatch(p -> p.name().equals(propName)))
+                                throw new PhpCompileFatal("Cannot redeclare " + display + "::$" + propName, at(prop), "#0 {main}");
                             Object value = prop.get("default");
+                            if (propReadonly) {
+                                // zend_compile_prop_decl's readonly checks (order: type, default, static)
+                                if (declared == null) throw new PhpCompileFatal(
+                                        "Readonly property " + display + "::$" + propName + " must have type", at(prop), "#0 {main}");
+                                if (value != null) throw new PhpCompileFatal(
+                                        "Readonly property " + display + "::$" + propName + " cannot have default value", at(prop), "#0 {main}");
+                                if (propStatic) throw new PhpCompileFatal(
+                                        "Static property " + display + "::$" + propName + " cannot be readonly", at(prop), "#0 {main}");
+                            }
                             Expr initial = value == null ? new Literal(null) : constExpr(value, name);
                             // zend_compile_prop_decl compiles each property's own copy of the group's attributes
                             List<Attribute> propAttributes = attributesB1(member, TARGET_PROPERTY, 0, name, at(prop), 0, null);
-                            props.add(new PropertyDef(name(prop), member.flags & 7, (member.flags & 16) != 0, type,
-                                    initial, type == null || value != null, propAttributes, at(prop)));
+                            props.add(new PropertyDef(propName, propVisibility, propStatic, type,
+                                    initial, type == null || value != null, propAttributes, at(prop), propReadonly));
                         }
                     }
                     case "AST_CLASS_CONST_GROUP" -> {
@@ -516,6 +544,7 @@ public final class PhpIrLowerer {
             }
         } finally {
             traitBody = outerTrait;
+            readonlyClassBody = outerReadonly;
             promotedProps = outerPromoted;
             parentOfBody = outerParent;
         }
@@ -523,8 +552,6 @@ public final class PhpIrLowerer {
         // it compiles it, nested or not: zend_inheritance_check_override's error is then a compile error
         if (parent == null && interfaces.isEmpty() && traits.isEmpty() && !isTrait
                 && signatures.stream().noneMatch(s -> s.name().equalsIgnoreCase("__tostring"))) {
-            int nul = name.indexOf('\0');
-            String display = nul >= 0 ? name.substring(0, nul) : name;
             for (MethodSignature s : signatures) if ((s.flags() & MethodSignature.OVERRIDE) != 0) throw new PhpCompileFatal(
                     display + "::" + s.name() + "() has #[\\Override] attribute, but no matching parent method exists", s.at(), "#0 {main}");
             for (PropertyDef p : props) if (Attribute.any(p.attributes(), "override")) throw new PhpCompileFatal(
@@ -981,8 +1008,14 @@ public final class PhpIrLowerer {
         String fnDisplay = owner + "::" + declared + "()";
         for (Object item : decl.node("params").children()) {
             Ast param = node(item);
+            if ((param.flags & ~(7 | 24 | ZEND_ACC_READONLY)) != 0 || Integer.bitCount(param.flags & 7) > 1)
+                throw unsupported(param, "modifiers", "flags " + param.flags);
+            if ((param.flags & (7 | ZEND_ACC_READONLY)) != 0) {
+                if ("__construct".equalsIgnoreCase(declared))
+                    throw new PhpCompileFatal("Cannot declare promoted property in an abstract constructor", at(param), "#0 {main}");
+                throw new PhpCompileFatal("Cannot declare promoted property outside a constructor", at(param), "#0 {main}");
+            }
             List<Attribute> paramAttributes = attributesB1(param, TARGET_PARAMETER, 0, owner, at(param), 0, null);
-            if ((param.flags & ~24) != 0) throw unsupported(param, "modifiers", "flags " + param.flags);
             String pname = name(param);
             Object def = param.get("default");
             String ptype = param.node("type") == null ? null : typeNameB1(param.node("type"), false);
@@ -1007,6 +1040,14 @@ public final class PhpIrLowerer {
         for (String part : type.split("[|]", -1)) {
             String lo = AsciiCase.lower(part.trim());
             if (lo.equals("null") || lo.equals("mixed")) return true;
+        }
+        return false;
+    }
+    private static boolean forbiddenPropertyType(String type) {
+        if (type == null) return false;
+        for (String part : type.split("[|&()?]", -1)) {
+            String lo = AsciiCase.lower(part.trim());
+            if (lo.equals("callable") || lo.equals("void") || lo.equals("never")) return true;
         }
         return false;
     }
@@ -1280,28 +1321,41 @@ public final class PhpIrLowerer {
         for (Object item : decl.node("params").children()) {
             Ast param = node(item);
             Ast type = param.node("type");
-            boolean promotes = extended && promotedProps != null && method && (param.flags & 7) != 0
-                    && (param.flags & ~(7 | 24)) == 0 && Integer.bitCount(param.flags & 7) == 1;
+            if (extended && ((param.flags & ~(7 | 24 | ZEND_ACC_READONLY)) != 0 || Integer.bitCount(param.flags & 7) > 1))
+                throw unsupported(param, (param.flags & 7) != 0 ? "promoted"
+                        : (param.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : "modifiers", "flags " + param.flags);
+            boolean promotes = extended && (param.flags & (7 | ZEND_ACC_READONLY)) != 0;
+            if (promotes && (!method || promotedProps == null || !"__construct".equalsIgnoreCase(name(decl))))
+                throw new PhpCompileFatal("Cannot declare promoted property outside a constructor", at(param), "#0 {main}");
             // a promoted parameter's attributes are its property's too: either target is valid for them
             List<Attribute> paramAttributes = extended
                     ? attributesB1(param, TARGET_PARAMETER, promotes ? TARGET_PROPERTY : 0, owner, at(param), 0, null) : List.of();
-            // B1 level: a constructor's promoted parameter (one visibility bit) declares its property here
+            // B1 level: a constructor's promoted parameter (visibility and/or readonly) declares its property here
             if (promotes) {
-                if (!"__construct".equalsIgnoreCase(name(decl)))
-                    throw new PhpCompileFatal("Cannot declare promoted property outside a constructor", at(param), "#0 {main}");
+                check(param.get("hooks") == null, param, "hooks");
                 if ((param.flags & 16) != 0)
                     throw new PhpCompileFatal("Cannot declare variadic promoted property", at(param), "#0 {main}");
+                check((param.flags & 8) == 0, param, "by-ref promoted");
+                String pname = name(param);
+                if (body.locals.contains(pname))
+                    throw new PhpCompileFatal("Redefinition of parameter $" + pname, at(param), "#0 {main}");
+                String ownerDisplay = displayClassName(owner);
+                int pvis = (param.flags & 7) == 0 ? 1 : param.flags & 7;
+                boolean propReadonly = (param.flags & ZEND_ACC_READONLY) != 0 || readonlyClassBody;
+                if (promotedProps.stream().anyMatch(p -> p.name().equals(pname)))
+                    throw new PhpCompileFatal("Cannot redeclare " + ownerDisplay + "::$" + pname, at(param), "#0 {main}");
+                if (propReadonly && type == null)
+                    throw new PhpCompileFatal("Readonly property " + ownerDisplay + "::$" + pname + " must have type",
+                            at(param), "#0 {main}");
                 String propType = type == null ? null : typeNameB1(type, false);
-                if (propType != null && AsciiCase.lower(propType).contains("callable"))
-                    throw new PhpCompileFatal("Property " + owner + "::$" + name(param) + " cannot have type " + propType,
+                if (forbiddenPropertyType(propType))
+                    throw new PhpCompileFatal("Property " + ownerDisplay + "::$" + pname + " cannot have type " + propType,
                             at(param), "#0 {main}");
                 if (propType != null && !allowsNull(propType) && isLiteralNull(param.get("default")))
-                    throw new PhpCompileFatal("Cannot use null as default value for parameter $" + name(param) + " of type " + propType,
+                    throw new PhpCompileFatal("Cannot use null as default value for parameter $" + pname + " of type " + propType,
                             at(param), "#0 {main}");
-                if (promotedProps.stream().anyMatch(p -> p.name().equals(name(param))))
-                    throw new PhpCompileFatal("Cannot redeclare " + owner + "::$" + name(param), at(param), "#0 {main}");
-                promotedProps.add(new PropertyDef(name(param), param.flags & 7, false, propType, new Literal(null), propType == null,
-                        paramAttributes, at(param)));
+                promotedProps.add(new PropertyDef(pname, pvis, false, propType, new Literal(null), propType == null,
+                        paramAttributes, at(param), propReadonly));
                 promotions.add(param);
             }
             // Flags beyond by-reference (8) and variadic (16): promoted constructor parameters, readonly.

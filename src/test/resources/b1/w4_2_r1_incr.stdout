@@ -1,0 +1,5 @@
+readonly
+readonly
+Error Cannot modify readonly property DirectOpOrder::$a
+TypeError Unsupported operand types: array + int
+DivisionByZeroError Division by zero

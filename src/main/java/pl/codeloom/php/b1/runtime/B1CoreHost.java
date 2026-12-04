@@ -208,6 +208,7 @@ public final class B1CoreHost implements PhpHost {
             throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");
         int flags = incomplete ? pl.codeloom.php.core.SerializeCore.CLASS_INCOMPLETE : 0;
         if (def.declaration() == null || def.allowDynamicProperties()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
+        if (def.isReadonly()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_FORBIDS_DYNAMIC;
         if (def.methods().containsKey("__serialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE;
         if (def.methods().containsKey("__unserialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;
         if (def.methods().containsKey("__sleep")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SLEEP;

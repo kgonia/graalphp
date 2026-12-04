@@ -13,7 +13,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
     private boolean defined, reference;
     boolean defined() { return defined; }
     /** Takes ownership of a value without counting it again (boxing a fast CV). */
-    void adopt(Object owned) { value = owned; defined = true; }
+    void adopt(Object owned) { value = owned; defined = true; unset = false; }
     boolean reference() { return reference; }
     public B1Ref asReference(B1RequestContext ctx) { markReference(ctx); return this; }
     void markReference(B1RequestContext ctx) {
@@ -29,16 +29,45 @@ public final class B1Ref extends B1Counted implements B1GcNode {
     private boolean nullable() { return type.equals("mixed") || type.startsWith("?"); }
     private int bindings = 1;
 
-    private String type, property, scope;
-    void declare(B1RequestContext ctx,String owner,String name,B1RequestContext.Property declaration) {
-        declareType(owner,name,declaration);
-        if (!defined && declaration.initialized()) setProperty(ctx,ctx.classRuntime.propertyDefault(declaration.initial()));
+    private String type, property, scope, rootScope;
+    private boolean readonly, reinitable;
+    private static String printed(String name) {
+        int nul = name.indexOf('\0');
+        return nul >= 0 ? name.substring(0, nul) : name;
+    }
+    void declare(B1RequestContext ctx, String owner, String name, B1RequestContext.Property declaration) {
+        declare(ctx, owner, name, null, declaration);
+    }
+    void declare(B1RequestContext ctx, String owner, String name, String root, B1RequestContext.Property declaration) {
+        declareType(owner, name, root, declaration);
+        if (!defined && declaration.initialized()) setProperty(ctx, ctx.classRuntime.propertyDefault(declaration.initial()));
     }
     /** The declaration's type, name and declaring class scope, the default left for later. */
-    void declareType(String owner,String name,B1RequestContext.Property declaration) {
+    void declareType(String owner, String name, B1RequestContext.Property declaration) {
+        declareType(owner, name, null, declaration);
+    }
+    void declareType(String owner, String name, String root, B1RequestContext.Property declaration) {
         type = declaration.type();
-        property = owner + "::$" + name;
+        property = printed(owner) + "::$" + name;
         scope = declaration.owner() != null ? declaration.owner() : pl.codeloom.php.ir.AsciiCase.lower(owner);
+        rootScope = root != null ? root : scope;
+        readonly = declaration.isReadonly();
+    }
+    boolean readonly() { return readonly; }
+    boolean reinitable() { return reinitable; }
+    String propertyName() { return property; }
+    void setReinitable(boolean on) {
+        if (on) {
+            if (readonly && defined) reinitable = true;
+        } else {
+            reinitable = false;
+        }
+    }
+    void checkReadonlyScope(B1RequestContext ctx, String operation) {
+        if (!ctx.classRuntime.visibleFrom(2, rootScope, ctx.scope())) {
+            throw ctx.error("Error", "Cannot " + operation + " protected(set) readonly property "
+                    + property + " from " + ctx.scopeName());
+        }
     }
     public Object readProperty(B1RequestContext ctx) {
         if (type != null && !defined) throw ctx.error("Error","Typed property " + property + " must not be accessed before initialization");
@@ -50,7 +79,19 @@ public final class B1Ref extends B1Counted implements B1GcNode {
     public void setProperty(B1RequestContext ctx, Object next) {
         assign(ctx,next,false);
     }
+    /** unserialize() fills a declared typed/readonly property directly, bypassing scope and readonly reinit guards. */
+    void setSerializedProperty(B1RequestContext ctx, Object next) {
+        defined = true;
+        unset = false;
+        reinitable = false;
+        replace(ctx, next);
+    }
     private void assign(B1RequestContext ctx, Object next, boolean throughReference) {
+        if (readonly) {
+            if (defined && !reinitable)
+                throw ctx.error("Error", "Cannot modify readonly property " + property);
+            checkReadonlyScope(ctx, "modify");
+        }
         if (type != null && !type.equals("mixed") && !(next == null && nullable())) {
             Object coerced = B1Types.accept(ctx,next,type,ctx.strict(),scope);
             if (coerced == B1Types.REJECT) {
@@ -62,9 +103,11 @@ public final class B1Ref extends B1Counted implements B1GcNode {
             next = coerced;
         }
         defined = true;
+        unset = false;
+        reinitable = false;
         replace(ctx, next);
     }
-    void detachProperty() { property = type = scope = null; }
+    void detachProperty() { property = type = scope = rootScope = null; readonly = false; reinitable = false; }
     /** unset() cleared this property slot (php-src's IS_PROP_UNINIT is gone): __get and __set now apply to it. */
     private boolean unset;
     boolean wasUnset() { return unset; }
@@ -78,6 +121,8 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         slot.type = type;
         slot.property = property;
         slot.scope = scope;
+        slot.rootScope = rootScope;
+        slot.readonly = readonly;
         slot.unset = true;
         return slot;
     }
@@ -92,7 +137,13 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         else if (base instanceof B1Object || base instanceof B1Closure) ctx.offsetUnset(base,key);
     }
     public Object increment(B1RequestContext ctx,boolean up,boolean prefix) {
-        Object old = readProperty(ctx), value = ctx.add(old,up ? 1L : -1L);
+        Object old = readProperty(ctx);
+        if (readonly) {
+            if (defined && !reinitable)
+                throw ctx.error("Error", "Cannot modify readonly property " + property);
+            checkReadonlyScope(ctx, "modify");
+        }
+        Object value = ctx.add(old,up ? 1L : -1L);
         set(ctx,value);
         return prefix ? value : old;
     }

@@ -24,9 +24,13 @@ public final class B1ClassDecl {
     /** An own property: initial is a value, or {@link B1Linkage.Deferred} for a constant expression; attributes are
      * its #[...] attributes (ReflectionProperty::getAttributes). */
     public record Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized,
-                       List<IrUnit.Attribute> attributes) {
+                       List<IrUnit.Attribute> attributes, boolean isReadonly) {
         public Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized) {
-            this(name, visibility, isStatic, type, initial, initialized, List.of());
+            this(name, visibility, isStatic, type, initial, initialized, List.of(), false);
+        }
+        public Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized,
+                    List<IrUnit.Attribute> attributes) {
+            this(name, visibility, isStatic, type, initial, initialized, attributes, false);
         }
         public Prop {
             attributes = List.copyOf(attributes);
@@ -167,14 +171,25 @@ public final class B1ClassDecl {
 
         boolean isInterface() { return (flags & B1Linkage.INTERFACE) != 0; }
         boolean isTrait() { return (flags & B1Linkage.TRAIT) != 0; }
+        boolean isReadonly() { return (flags & B1Linkage.READONLY) != 0; }
+        String displayName() {
+            int nul = name.indexOf('\0');
+            return nul >= 0 ? name.substring(0, nul) : name;
+        }
         String kind() { return isInterface() ? "Interface" : isTrait() ? "Trait" : "Class"; }
 
         B1RequestContext.ClassDef link() {
             if (parentDef != null) {
-                if (parentDef.isInterface()) throw fatal("Class " + name + " cannot extend interface " + parentDef.name(), at);
-                if (parentDef.isTrait()) throw fatal("Class " + name + " cannot extend trait " + parentDef.name(), at);
+                if (parentDef.isInterface()) throw fatal("Class " + displayName() + " cannot extend interface " + parentDef.name(), at);
+                if (parentDef.isTrait()) throw fatal("Class " + displayName() + " cannot extend trait " + parentDef.name(), at);
                 if ((parentDef.link().flags & B1Linkage.FINAL) != 0)
-                    throw fatal("Class " + name + " cannot extend final class " + parentDef.name(), at);
+                    throw fatal("Class " + displayName() + " cannot extend final class " + parentDef.name(), at);
+                boolean parentReadonly = (parentDef.link().flags & B1Linkage.READONLY) != 0;
+                if (isReadonly() != parentReadonly) {
+                    throw fatal((isReadonly() ? "Readonly class " + displayName() + " cannot extend non-readonly"
+                            : "Non-readonly class " + displayName() + " cannot extend readonly")
+                            + " class " + parentDef.name(), at);
+                }
             }
             for (B1RequestContext.ClassDef iface : ifaces) {
                 if (!iface.isInterface()) throw fatal(name + " cannot implement " + iface.name() + " - it is not an interface", at);
@@ -240,7 +255,7 @@ public final class B1ClassDecl {
             for (B1RequestContext.ClassDef t : traitDefs) traitNames.add(t.name());
             boolean allowDynamic = allowDynamicProperties || parentDef != null
                     && (parentDef.allowDynamicProperties() || parentDef.lower().equals("stdclass"));
-            int kindFlags = flags & (B1Linkage.ABSTRACT | B1Linkage.FINAL | B1Linkage.INTERFACE | B1Linkage.TRAIT);
+            int kindFlags = flags & (B1Linkage.ABSTRACT | B1Linkage.FINAL | B1Linkage.INTERFACE | B1Linkage.TRAIT | B1Linkage.READONLY);
             B1Linkage link = new B1Linkage(parentDef, parentDef == null ? null : parentDef.lower(), kindFlags, lower,
                     ancestors, ifaceNames, traitNames, consts, magic, throwable, names, abstracts, diagnostics, deferred);
             Set<String> folded = new HashSet<>();
@@ -675,19 +690,27 @@ public final class B1ClassDecl {
         /** The traits' properties not already declared by the class (a conflicting one is fatal). */
         List<Prop> traitProps(List<Prop> own) {
             List<Prop> added = new ArrayList<>();
+            boolean roClass = isReadonly();
             for (B1RequestContext.ClassDef trait : traitDefs) {
                 Map<String, List<IrUnit.Attribute>> attrs = trait.link().propertyAttributes;
                 for (B1Linkage.Slot slot : traitSlots(trait)) {
+                    boolean propRo = slot.declaration() != null && slot.declaration().isReadonly();
+                    if (roClass && !propRo)
+                        throw fatal("Readonly class " + displayName() + " cannot use trait with a non-readonly property "
+                                + trait.name() + "::$" + slot.name(), at);
                     Prop p = new Prop(slot.name(), slot.visibility(), false, slot.declaration().type(),
                             slot.declaration().initial(), slot.declaration().initialized(),
-                            attrs.getOrDefault(slot.name(), List.of()));
+                            attrs.getOrDefault(slot.name(), List.of()), propRo);
                     mergeTraitProp(p, own, added, trait);
                 }
                 for (Map.Entry<String, B1RequestContext.Property> e : trait.properties().entrySet()) {
                     B1RequestContext.Property sp = e.getValue();
                     if (!sp.isStatic()) continue;
+                    if (roClass)
+                        throw fatal("Readonly class " + displayName() + " cannot use trait with a non-readonly property "
+                                + trait.name() + "::$" + e.getKey(), at);
                     Prop p = new Prop(e.getKey(), sp.visibility(), true, sp.type(), sp.initial(), sp.initialized(),
-                            attrs.getOrDefault(e.getKey(), List.of()));
+                            attrs.getOrDefault(e.getKey(), List.of()), false);
                     mergeTraitProp(p, own, added, trait);
                 }
             }
@@ -702,13 +725,21 @@ public final class B1ClassDecl {
         }
         void mergeTraitProp(Prop p, List<Prop> own, List<Prop> added, B1RequestContext.ClassDef trait) {
             for (Prop q : own) if (q.name().equals(p.name())) {
-                if (q.visibility() != p.visibility() || q.isStatic() != p.isStatic() || !java.util.Objects.equals(q.type(), p.type())
+                if (q.visibility() != p.visibility() || q.isStatic() != p.isStatic() || q.isReadonly() != p.isReadonly()
+                        || !java.util.Objects.equals(q.type(), p.type())
                         || !sameDefault(q.initial(), p.initial()))
-                    throw fatal(name + " and " + trait.name() + " define the same property ($" + p.name()
-                            + ") in the composition of " + name + ". However, the definition differs and is considered incompatible. Class was composed", at);
+                    throw fatal(displayName() + " and " + trait.name() + " define the same property ($" + p.name()
+                            + ") in the composition of " + displayName() + ". However, the definition differs and is considered incompatible. Class was composed", at);
                 return;
             }
-            for (Prop q : added) if (q.name().equals(p.name())) return;
+            for (Prop q : added) if (q.name().equals(p.name())) {
+                if (q.visibility() != p.visibility() || q.isStatic() != p.isStatic() || q.isReadonly() != p.isReadonly()
+                        || !java.util.Objects.equals(q.type(), p.type())
+                        || !sameDefault(q.initial(), p.initial()))
+                    throw fatal(displayName() + " and " + trait.name() + " define the same property ($" + p.name()
+                            + ") in the composition of " + displayName() + ". However, the definition differs and is considered incompatible. Class was composed", at);
+                return;
+            }
             added.add(p);
         }
         boolean sameDefault(Object a, Object b) {
@@ -848,24 +879,24 @@ public final class B1ClassDecl {
         void declareProperty(Prop p, List<B1Linkage.Slot> slots, Map<String, B1RequestContext.Property> properties) {
             if (p.initial() instanceof B1Linkage.Deferred) deferred = true;
             B1RequestContext.Property declaration = new B1RequestContext.Property(p.type(), p.isStatic(), p.initialized(),
-                    p.initial(), lower, p.visibility());
+                    p.initial(), lower, p.visibility(), p.isReadonly());
             if (p.isStatic()) {
                 B1RequestContext.Property inherited = properties.get(p.name());
                 if (inherited != null && inherited.visibility() != 4) {
-                    checkRedeclared(p, inherited.visibility(), inherited.type(), true, inherited.owner());
+                    checkRedeclared(p, inherited.visibility(), inherited.type(), inherited.isReadonly(), inherited.owner());
                     overridingProps.add(p.name());
                 }
                 int slot = lastSlot(slots, p.name());
                 if (slot >= 0 && slots.get(slot).visibility() != 4)
                     throw fatal("Cannot redeclare non static " + ownerName(slots.get(slot)) + "::$" + p.name()
-                            + " as static " + name + "::$" + p.name(), at);
+                            + " as static " + displayName() + "::$" + p.name(), at);
                 properties.put(p.name(), declaration);
                 return;
             }
             B1RequestContext.Property inheritedStatic = properties.get(p.name());
             if (inheritedStatic != null && inheritedStatic.isStatic() && inheritedStatic.visibility() != 4)
                 throw fatal("Cannot redeclare static " + displayOf(inheritedStatic.owner()) + "::$" + p.name()
-                        + " as non static " + name + "::$" + p.name(), at);
+                        + " as non static " + displayName() + "::$" + p.name(), at);
             int i = lastSlot(slots, p.name());
             if (i >= 0) {
                 B1Linkage.Slot old = slots.get(i);
@@ -874,21 +905,26 @@ public final class B1ClassDecl {
                     slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, true));
                     return;
                 }
-                checkRedeclared(p, old.visibility(), old.declaration() == null ? null : old.declaration().type(), false, old.owner());
+                checkRedeclared(p, old.visibility(), old.declaration() == null ? null : old.declaration().type(),
+                        old.declaration() != null && old.declaration().isReadonly(), old.owner());
                 overridingProps.add(p.name());
                 slots.set(i, new B1Linkage.Slot(p.name(), p.visibility(), lower, name, old.root(), declaration, old.changed()));
                 return;
             }
             slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, false));
         }
-        void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean isStatic, String parentOwner) {
+        void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean parentReadonly, String parentOwner) {
             String parentName = displayOf(parentOwner);
+            if (p.isReadonly() != parentReadonly)
+                throw fatal("Cannot redeclare " + (p.isReadonly() ? "non-readonly" : "readonly") + " property "
+                        + parentName + "::$" + p.name() + " as " + (p.isReadonly() ? "readonly " : "non-readonly ")
+                        + displayName() + "::$" + p.name(), at);
             if (p.visibility() > parentVisibility)
-                throw fatal("Access level to " + name + "::$" + p.name() + " must be " + (parentVisibility == 1 ? "public"
+                throw fatal("Access level to " + displayName() + "::$" + p.name() + " must be " + (parentVisibility == 1 ? "public"
                         : "protected") + " (as in class " + parentName + ")" + (parentVisibility == 2 ? " or weaker" : ""), at);
             if (!java.util.Objects.equals(p.type(), parentType)) {
-                if (parentType == null) throw fatal("Type of " + name + "::$" + p.name() + " must not be defined (as in class " + parentName + ")", at);
-                throw fatal("Type of " + name + "::$" + p.name() + " must be " + parentType + " (as in class " + parentName + ")", at);
+                if (parentType == null) throw fatal("Type of " + displayName() + "::$" + p.name() + " must not be defined (as in class " + parentName + ")", at);
+                throw fatal("Type of " + displayName() + "::$" + p.name() + " must be " + parentType + " (as in class " + parentName + ")", at);
             }
         }
         String displayOf(String ownerLower) {

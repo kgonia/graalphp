@@ -1,0 +1,39 @@
+isset_uninit:0,1
+read_uninit:Typed property Holder::$x must not be accessed before initialization
+inc_uninit:Typed property Holder::$x must not be accessed before initialization
+add_uninit:Typed property Holder::$x must not be accessed before initialization
+op_arr_uninit:Typed property Holder::$arr must not be accessed before initialization
+append_uninit:Cannot indirectly modify readonly property Holder::$arr
+unset_arr_uninit:ok
+ref_uninit:Cannot indirectly modify readonly property Holder::$x
+ref_uninit_null:Cannot indirectly modify readonly property Holder::$nullable
+init_global:Cannot modify protected(set) readonly property Holder::$x from global scope
+init_global_type:Cannot modify protected(set) readonly property Holder::$x from global scope
+init_unrel:Cannot modify protected(set) readonly property Holder::$x from scope Unrelated
+unset_uninit_global:Cannot unset protected(set) readonly property Holder::$x from global scope
+unset_uninit_unrel:Cannot unset protected(set) readonly property Holder::$x from scope Unrelated
+after_unset_init:5
+sub_init:111,222
+sub_mod:Cannot modify readonly property Holder::$x
+initAll:10,20,30,40,1,0
+mod_owner:Cannot modify readonly property Holder::$x
+mod_type_prec:Cannot modify readonly property Holder::$x
+mod_global:Cannot modify readonly property Holder::$x
+mod_unrel:Cannot modify readonly property Holder::$x
+unset_init_owner:Cannot unset readonly property Holder::$x
+unset_init_global:Cannot unset readonly property Holder::$x
+inc_init:Cannot modify readonly property Holder::$x
+add_init:Cannot modify readonly property Holder::$x
+ref_init:Cannot indirectly modify readonly property Holder::$x
+pass_ref_scalar:Cannot indirectly modify readonly property Holder::$x
+arr_ref_scalar:Cannot indirectly modify readonly property Holder::$x
+arr_append:Cannot indirectly modify readonly property Holder::$arr
+arr_dim_write:Cannot indirectly modify readonly property Holder::$arr
+arr_dim_unset:Cannot indirectly modify readonly property Holder::$arr
+arr_dim_op:Cannot indirectly modify readonly property Holder::$arr
+arr_dim_inc:Cannot indirectly modify readonly property Holder::$arr
+foreach_ref:Cannot acquire reference to readonly property Holder::$x
+obj_mut:42,hello
+box_unset:0
+obj_after_byref:55
+obj_untouched:42

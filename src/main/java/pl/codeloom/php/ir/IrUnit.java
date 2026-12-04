@@ -55,7 +55,8 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
                           List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties,
                           String parent, int flags, List<ClassConst> constants, List<TraitUse> traits,
                           List<MethodSignature> signatures, List<Attribute> attributes) {
-        public static final int CLASS_ABSTRACT = 1, CLASS_FINAL = 2, CLASS_INTERFACE = 4, CLASS_TRAIT = 8;
+        public static final int CLASS_ABSTRACT = 1, CLASS_FINAL = 2, CLASS_INTERFACE = 4, CLASS_TRAIT = 8,
+                CLASS_READONLY = 16;
         public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties, List<Integer> methods) {
             this(id, name, at, endLine, properties, methods, List.of(), false);
         }
@@ -103,9 +104,13 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     }
     /** at: the property's declaration (null below the B1 level, which reports no property's line). */
     public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized,
-                              List<Attribute> attributes, IrSourceSpan at) {
+                              List<Attribute> attributes, IrSourceSpan at, boolean isReadonly) {
         public PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized) {
-            this(name, visibility, isStatic, type, initial, initialized, List.of(), null);
+            this(name, visibility, isStatic, type, initial, initialized, List.of(), null, false);
+        }
+        public PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized,
+                           List<Attribute> attributes, IrSourceSpan at) {
+            this(name, visibility, isStatic, type, initial, initialized, attributes, at, false);
         }
         public PropertyDef {
             attributes = List.copyOf(attributes);

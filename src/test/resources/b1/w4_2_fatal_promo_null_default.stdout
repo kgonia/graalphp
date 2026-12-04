@@ -1,0 +1,4 @@
+
+Fatal error: Cannot use null as default value for parameter $x of type int in /fixtures/w4_2_fatal_promo_null_default.php on line 3
+Stack trace:
+#0 {main}

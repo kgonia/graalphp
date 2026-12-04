@@ -1,0 +1,4 @@
+
+Fatal error: Readonly property C::$x must have type in /fixtures/w4_2_fatal_promo_ro_untyped.php on line 3
+Stack trace:
+#0 {main}

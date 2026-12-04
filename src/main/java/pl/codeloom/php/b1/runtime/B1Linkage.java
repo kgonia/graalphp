@@ -19,7 +19,7 @@ import java.util.Set;
  * linked {@link B1RequestContext.ClassDef} is shared by the requests that link the same declarations.
  */
 public final class B1Linkage {
-    public static final int ABSTRACT = 1, FINAL = 2, INTERFACE = 4, TRAIT = 8;
+    public static final int ABSTRACT = 1, FINAL = 2, INTERFACE = 4, TRAIT = 8, READONLY = 16;
     /** The magic hooks and the interfaces the engine calls (php-src's ce->__get, ce->get_iterator, ...): one test of
      * {@link #magic} guards each, so classes without them pay nothing on the paths they hook. */
     public static final int MAGIC_GET = 1, MAGIC_SET = 2, MAGIC_ISSET = 4, MAGIC_UNSET = 8, MAGIC_CALL = 16,

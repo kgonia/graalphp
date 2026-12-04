@@ -1,0 +1,4 @@
+
+Fatal error: Redefinition of parameter $x in /fixtures/w4_2_fatal_promo_dup_param.php on line 3
+Stack trace:
+#0 {main}

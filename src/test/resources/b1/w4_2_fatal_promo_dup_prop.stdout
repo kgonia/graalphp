@@ -1,0 +1,4 @@
+
+Fatal error: Cannot redeclare C::$x in /fixtures/w4_2_fatal_promo_dup_prop.php on line 4
+Stack trace:
+#0 {main}

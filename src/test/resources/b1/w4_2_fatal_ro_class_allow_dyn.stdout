@@ -1,0 +1,4 @@
+
+Fatal error: Cannot apply #[\AllowDynamicProperties] to readonly class C in /fixtures/w4_2_fatal_ro_class_allow_dyn.php on line 3
+Stack trace:
+#0 {main}

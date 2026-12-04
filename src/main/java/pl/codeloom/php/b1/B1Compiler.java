@@ -385,7 +385,7 @@ public final class B1Compiler {
             Object initial = literalTree(prop.initial()) ? B1LiteralBlob.propertyDefault(prop.initial())
                     : new pl.codeloom.php.b1.runtime.B1Linkage.Deferred(prop.initial(), owner);
             props.add(new B1ClassDecl.Prop(prop.name(), prop.visibility(), prop.isStatic(), prop.type(), initial, prop.initialized(),
-                    prop.attributes()));
+                    prop.attributes(), prop.isReadonly()));
         }
         List<pl.codeloom.php.b1.runtime.B1Linkage.ConstDef> constants = new ArrayList<>();
         Map<String, List<IrUnit.Attribute>> constantAttributes = new HashMap<>();
@@ -399,7 +399,8 @@ public final class B1Compiler {
         int flags = ((cls.flags() & IrUnit.IrClass.CLASS_ABSTRACT) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.ABSTRACT : 0)
                 | ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.FINAL : 0)
                 | ((cls.flags() & IrUnit.IrClass.CLASS_INTERFACE) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.INTERFACE : 0)
-                | ((cls.flags() & IrUnit.IrClass.CLASS_TRAIT) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.TRAIT : 0);
+                | ((cls.flags() & IrUnit.IrClass.CLASS_TRAIT) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.TRAIT : 0)
+                | ((cls.flags() & IrUnit.IrClass.CLASS_READONLY) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.READONLY : 0);
         // zend_compile_class_decl: a class or interface declaring __toString implements Stringable
         List<String> interfaces = cls.interfaces();
         if ((flags & pl.codeloom.php.b1.runtime.B1Linkage.TRAIT) == 0 && signatures.containsKey("__tostring")

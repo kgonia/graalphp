@@ -1,0 +1,4 @@
+
+Fatal error: Readonly class C cannot use trait with a non-readonly property T::$x in /fixtures/w4_2_fatal_ro_class_trait_nonro.php on line 3
+Stack trace:
+#0 {main}

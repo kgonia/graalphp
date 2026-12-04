@@ -1,0 +1,10 @@
+set
+unset
+isset
+isset
+get
+bool(true)
+bool(false)
+Cannot unset protected(set) readonly property MagicFresh::$p from global scope
+Cannot modify protected(set) readonly property MagicFresh::$p from global scope
+Cannot unset protected(set) readonly property NoMagicAfterUnset::$p from global scope

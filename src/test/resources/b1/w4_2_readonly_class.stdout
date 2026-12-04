@@ -1,0 +1,19 @@
+ro_child:7:default:v1
+mod_id:Cannot modify readonly property RoBase::$id
+mod_name:Cannot modify readonly property RoChild::$name
+mod_tag:Cannot modify readonly property RoChild::$tag
+dyn_write:Cannot create dynamic property RoChild::$dyn
+dyn_named:Cannot create dynamic property RoChild::$dyn2
+dyn_dim:Cannot create dynamic property RoChild::$dyn3
+dyn_ref:Cannot create dynamic property RoChild::$dyn4
+ro_magic_set:other=99
+ro_magic_declared:Cannot modify readonly property RoMagic::$x
+anon1:11
+anon1_mod:Cannot modify readonly property class@anonymous::$v
+anon1_dyn:Cannot create dynamic property class@anonymous::$extra
+anon2:anon:22
+anon2_dyn:Cannot create dynamic property RoBase@anonymous::$extra
+anon3:iface_anon
+anon3_dyn:Cannot create dynamic property Describable@anonymous::$extra
+ro_ser:7:default:v1
+ro_unser_dyn:Cannot create dynamic property RoChild::$dyn

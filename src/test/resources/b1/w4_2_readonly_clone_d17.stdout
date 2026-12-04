@@ -1,0 +1,33 @@
+m_read_uninit:Typed property MagicRo::$x must not be accessed before initialization
+m_after_unset_get:magic_get:x
+999
+magic_unset:x
+magic_set:x=123
+clone_te:ok
+clone_twice:Cannot modify readonly property CloneableRo::$x
+clone_vals:10,15,orig,cloned
+clone_uninit:55
+clone_after:Cannot modify readonly property CloneableRo::$x
+dtor:orig
+after_orig
+dtor:cloned
+after_copy
+clone_unset_twice:Cannot modify readonly property CloneUnset::$x
+clone_unset_val:77
+dtor:scope_rejected
+caught_scope:Cannot modify protected(set) readonly property D17Ro::$d from global scope
+caught_mod:Cannot modify readonly property D17Ro::$d
+dtor:kept
+dtor:arr_item
+after_d17
+dtor:cyc_d
+after_gc
+ser_ro:42
+dtor:mod_rejected
+ser_ro_mod:Cannot modify readonly property SerRo::$v
+object(DumpRo)#7 (1) {
+  ["a"]=>
+  int(1)
+  ["b"]=>
+  uninitialized(int)
+}

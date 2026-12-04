@@ -27,7 +27,7 @@ final class B1PropertyRefCursor extends B1Counted {
     B1Ref next(B1RequestContext ctx) {
         while (pos < names.size()) {
             Object key = names.valueAt(pos++);
-            B1Ref place = object.placeOrNull(ctx, ctx.string(key), false);
+            B1Ref place = object.foreachRefPlace(ctx, ctx.string(key));
             if (place == null) continue;
             name = key;
             return place;

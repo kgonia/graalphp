@@ -1,0 +1,4 @@
+<?php
+interface I {
+    public function __construct(public int $x);
+}

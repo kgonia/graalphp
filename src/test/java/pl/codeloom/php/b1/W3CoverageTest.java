@@ -68,7 +68,7 @@ class W3CoverageTest {
             {"<?php class A { const X = 1; }", "lowered", "AST_CLASS_CONST_GROUP"},
             {"<?php class A { use T; }", "lowered", "AST_USE_TRAIT"},
             {"<?php class A { function __construct(private $x) {} }", "lowered", "AST_PARAM(promoted)"},
-            {"<?php class A { public readonly int $x; }", "AST_PROP_GROUP(readonly)", "AST_PROP_GROUP(readonly)"},
+            {"<?php class A { public readonly int $x; }", "lowered", "AST_PROP_GROUP(readonly)"},
             {"<?php class A { public int $x { get => 1; } }", "AST_PROP_ELEM(hooks)", "AST_PROP_ELEM(hooks)"},
             {"<?php class A { function __call($n, $a) {} }", "lowered", "AST_METHOD(__call)"},
             {"<?php function f(): bool { return true; }", "lowered", "AST_TYPE(bool)"},

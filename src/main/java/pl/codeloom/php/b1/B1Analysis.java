@@ -889,7 +889,6 @@ final class B1Analysis {
         return switch (root) {
             case null -> false;
             case Read _, StaticProperty _ -> false;
-            case Property(This _, _) when plainThis -> false;
             case Prepared(List<StoreTemp> ops, Expr result) ->
                     mayKeepPlace(result, residual, plainThis, arrayCvs) || (!residual && anyMayKeepTemps(ops, plainThis, arrayCvs));
             case StoreTemp(_, Expr value) -> mayKeepPlace(value, residual, plainThis, arrayCvs);

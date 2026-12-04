@@ -195,9 +195,13 @@ public final class B1RequestContext {
      * built without inheritance); visibility: 1 public, 2 protected, 4 private. An initial value of
      * {@link B1Linkage.Deferred} is a constant expression the request evaluates.
      */
-    public record Property(String type, boolean isStatic, boolean initialized, Object initial, String owner, int visibility) {
+    public record Property(String type, boolean isStatic, boolean initialized, Object initial, String owner, int visibility,
+                           boolean isReadonly) {
         public Property(String type, boolean isStatic, boolean initialized, Object initial) {
-            this(type, isStatic, initialized, initial, null, 1);
+            this(type, isStatic, initialized, initial, null, 1, false);
+        }
+        public Property(String type, boolean isStatic, boolean initialized, Object initial, String owner, int visibility) {
+            this(type, isStatic, initialized, initial, owner, visibility, false);
         }
     }
     /**
@@ -242,6 +246,7 @@ public final class B1RequestContext {
         public boolean isInterface() { return (link.flags & B1Linkage.INTERFACE) != 0; }
         public boolean isTrait() { return (link.flags & B1Linkage.TRAIT) != 0; }
         public boolean isAbstract() { return (link.flags & B1Linkage.ABSTRACT) != 0; }
+        public boolean isReadonly() { return (link.flags & B1Linkage.READONLY) != 0; }
         /** Whether the class has one of the B1Linkage.MAGIC_* hooks. */
         boolean magic(int bits) { return (link.magic & bits) != 0; }
         /** A method by its folded name and process-wide symbol id. Only found methods are cached. */
@@ -1272,7 +1277,12 @@ public final class B1RequestContext {
         if (fn.scope.equals(scope)) return true;
         return fn.visibility == 2 && classRuntime.visibleFrom(2, fn.root(), scope);
     }
-    private String scopeName() { return scope() == null ? "global scope" : "scope " + findClass(this,scope()).name(); }
+    String scopeName() {
+        if (scope() == null) return "global scope";
+        String n = findClass(this, scope()).name();
+        int nul = n.indexOf('\0');
+        return "scope " + (nul >= 0 ? n.substring(0, nul) : n);
+    }
 
     public Object subtract(Object left, Object right) {
         if (left instanceof Long x && right instanceof Long y) {
@@ -1998,6 +2008,8 @@ public final class B1RequestContext {
         final boolean distinctNames;
         /** True when every declared slot had owner == null (simple uninherited class layout). */
         final boolean allUnowned;
+        /** True when any declared slot is readonly (guards __clone() reinitable scans). */
+        final boolean hasReadonly;
         /** Non-null interned folded owner when every declared slot belongs to the exact same class (fast $this->prop). */
         String exactOwner;
         /** Declared slot by property-name symbol: 0 unknown, 1 not declared, slot + 2. */
@@ -2047,12 +2059,14 @@ public final class B1RequestContext {
             int n = slots.size();
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
             owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];
+            boolean ro = false;
             for (int i = 0; i < n; i++) {
                 B1Linkage.Slot slot = slots.get(i);
                 String name = slot.name().intern();
                 names[i] = name;
                 keys[i] = intern.apply(B1Bytes.ofUtf8(name));
                 declarations[i] = slot.declaration();
+                if (slot.declaration() != null && slot.declaration().isReadonly()) ro = true;
                 visibility[i] = slot.visibility();
                 owners[i] = slot.owner() == null ? null : slot.owner().intern();
                 ownerNames[i] = slot.ownerName();
@@ -2060,6 +2074,7 @@ public final class B1RequestContext {
                 access[i] = slot.visibility() | (slot.changed() ? 8 : 0);
                 index.put(name, i);
             }
+            hasReadonly = ro;
             distinctNames = index.size() == n;
             plainDefaults = plainDefaults(declarations);
             String single = n > 0 ? owners[0] : null;
@@ -3113,8 +3128,15 @@ public final class B1RequestContext {
         if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
         obj.copyMembers(this, copy);
         if (clone != null) {
+            boolean ro = copy.hasReadonly();
+            if (ro) copy.setReinitable(true);
             try { B1Object.release(this, clone.invoke0(this, copy)); }
-            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, copy, ex)); throw ex; }
+            catch (Throwable ex) {
+                if (ro) copy.setReinitable(false);
+                B1Thrown.propagate(B1Thrown.released(this, copy, ex));
+                throw ex;
+            }
+            if (ro) copy.setReinitable(false);
         }
         return copy;
     }

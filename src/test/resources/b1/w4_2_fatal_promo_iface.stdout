@@ -1,0 +1,4 @@
+
+Fatal error: Cannot declare promoted property in an abstract constructor in /fixtures/w4_2_fatal_promo_iface.php on line 3
+Stack trace:
+#0 {main}

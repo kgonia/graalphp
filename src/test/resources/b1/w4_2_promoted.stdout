@@ -1,0 +1,8 @@
+in_body:1,defB,null,10,pub,any,child
+after_param_mut:1,defB,param_a=999
+props:1,defB|null,10,pub,any,child,s3cr3t
+obj2:2,customB|42,20,imp2,2,over,top
+reconstruct:Cannot modify readonly property ChildPromo::$r
+trace_arg:SensitiveParameterValue
+trait:77,88
+trait_mod:Cannot modify readonly property UsesPromoTrait::$fromTrait
