@@ -1,0 +1,31 @@
+=== saveXML ===
+<?xml version="1.0" encoding="UTF-8"?>
+<catalog>
+  <b:book xmlns:b="urn:books" xmlns:m="urn:meta" id="b1" m:lang="en"><title>XML &amp; PHP</title><!--nice book--><![CDATA[<raw>&data</raw>]]><?custom k=v?><author>Ada</author><year>2026</year></b:book>
+</catalog>
+=== saveXML NOXMLDECL ===
+<catalog>
+  <b:book xmlns:b="urn:books" xmlns:m="urn:meta" id="b1" m:lang="en"><title>XML &amp; PHP</title><!--nice book--><![CDATA[<raw>&data</raw>]]><?custom k=v?><author>Ada</author><year>2026</year></b:book>
+</catalog>
+=== saveXML node ===
+<title>XML &amp; PHP</title>
+identity: 1 1 1 1
+counts before: books=1 all=5
+standalone owner: null
+after append owner same: 1 all=6
+list[last]: note
+attrs count=2 [id]=b1 [0]=id
+attr foreach: id=b1
+attr foreach: lang=en
+len=18 sub=UTF-8
+split: [WORLD ] + [UTF-8 café!] whole=WORLD UTF-8 café!
+normalized children: 1 text=WORLD UTF-8 café!
+root element children: count=2 first=b:book last=after
+hasFeature: 1 0
+doc2 doctype: name=html pub=-//W3C//DTD HTML 4.01//EN
+doc2 xml: <?xml version="1.0"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
+<html><title>XML &amp; PHP</title></html>
+equal=1 same=0 contains=1 path=/catalog/b:book/title
+pos: 20
+ns: uri=urn:books pfx=b def=0 attrNS=en

@@ -586,10 +586,10 @@ final class B1BytecodeEmit {
                 // delayed fetches), so the value's side effects cannot free an operand still in use.
                 boolean deferRecv = B1Analysis.delayable(recv), deferName = B1Analysis.delayable(name);
                 int r = -1, n = -1, v = ref();
-                if (deferRecv) recv = held(recv); else { r = ref(); expr(recv); c.astore(r); }
+                if (deferRecv) recv = held(recv); else { r = ref(); writeReceiver(recv); c.astore(r); }
                 if (deferName) name = held(name); else { n = ref(); expr(name); c.astore(n); }
                 expr(value); c.astore(v);
-                if (deferRecv) expr(recv); else c.aload(r);
+                if (deferRecv) writeReceiver(recv); else c.aload(r);
                 c.checkcast(OBJ).aload(0);
                 if (deferName) expr(name); else c.aload(n);
                 c.aload(v).invokevirtual(OBJ,"writeNamed",sig(CD_void,CTX,CD_Object,CD_Object));
@@ -743,7 +743,7 @@ final class B1BytecodeEmit {
                     c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).aload(val)
                             .invokevirtual(OBJ, "writeThisSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object));
                 } else {
-                    expr(recv); c.checkcast(OBJ).aload(0).ldc(name).aload(val)
+                    writeReceiver(recv); c.checkcast(OBJ).aload(0).ldc(name).aload(val)
                             .loadConstant(sym("->" + name)).swap()
                             .invokevirtual(OBJ,"writeAt",sig(CD_void,CTX,CD_String,CD_int,CD_Object));
                 }
@@ -1866,7 +1866,7 @@ final class B1BytecodeEmit {
                         .invokevirtual(REF,"child",sig(REF,CTX,CD_Object,CD_boolean));
             }
             case Property prop -> {
-                c.aload(0); expr(prop.receiver()); c.ldc(prop.name()).loadConstant(sym("->" + prop.name()))
+                c.aload(0); writeReceiver(prop.receiver()); c.ldc(prop.name()).loadConstant(sym("->" + prop.name()))
                         .invokevirtual(CTX,"propertyPlace",sig(REF,CD_Object,CD_String,CD_int));
             }
             case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _, Update _,
@@ -1878,8 +1878,47 @@ final class B1BytecodeEmit {
                 c.aload(0); expr(name); c.invokevirtual(CTX,"globalPlace",sig(REF,CD_Object));
             }
             case NamedProperty(Expr recv, Expr name, boolean quiet) -> {
-                c.aload(0); expr(recv); expr(name); c.invokevirtual(CTX,"namedPropertyPlace",sig(REF,CD_Object,CD_Object));
+                c.aload(0); writeReceiver(recv); expr(name); c.invokevirtual(CTX,"namedPropertyPlace",sig(REF,CD_Object,CD_Object));
             }
+        }
+    }
+
+    /** Evaluates the receiver of a nested property/dimension write so SimpleXML can auto-create missing intermediates. */
+    private void writeReceiver(Expr recv) {
+        switch (recv) {
+            case Prepared p -> {
+                for (StoreTemp t : p.operands()) { expr(t); c.pop(); }
+                writeReceiver(p.result());
+            }
+            case Property(Expr base, String name) -> {
+                writeReceiver(base);
+                c.aload(0).ldc(name).loadConstant(sym("->" + name))
+                        .invokestatic(CTX, "readPropertyForWrite", sig(CD_Object, CD_Object, CTX, CD_String, CD_int));
+            }
+            case NamedProperty(Expr base, Expr name, boolean quiet) -> {
+                c.aload(0);
+                writeReceiver(base);
+                expr(name);
+                c.invokevirtual(CTX, "readNamedPropertyForWrite", sig(CD_Object, CD_Object, CD_Object));
+            }
+            case Dim(Expr base, Expr key, boolean quiet) -> {
+                c.aload(0);
+                if (base instanceof Property(Expr parent, String name)) {
+                    writeReceiver(parent);
+                    c.aload(0).ldc(name).loadConstant(sym("->" + name))
+                            .invokestatic(CTX, "readProperty", sig(CD_Object, CD_Object, CTX, CD_String, CD_int));
+                } else if (base instanceof NamedProperty(Expr parent, Expr name, boolean pq)) {
+                    c.aload(0);
+                    writeReceiver(parent);
+                    expr(name);
+                    c.iconst_0().invokevirtual(CTX, "readNamedProperty", sig(CD_Object, CD_Object, CD_Object, CD_boolean));
+                } else {
+                    writeReceiver(base);
+                }
+                expr(key);
+                c.invokevirtual(CTX, "readDimForWrite", sig(CD_Object, CD_Object, CD_Object));
+            }
+            default -> expr(recv);
         }
     }
 

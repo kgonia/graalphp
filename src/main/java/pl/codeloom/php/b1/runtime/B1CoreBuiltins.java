@@ -72,16 +72,18 @@ final class B1CoreBuiltins extends B1Module {
             // W3-3b misc
             // W3-3b random
             , "random"
+            // W3-3b xml
+            , "libxml", "dom", "simplexml"
             );
     /**
      * The reference's other extensions: B1 registers none of their functions, so it stops rather than answer
      * (true would be PHP's answer, and the script would go on to call what B1 doesn't have).
      */
     private static final java.util.Set<String> UNMODELED = java.util.Set.of(
-            "dom", "fileinfo", "filter", "iconv", "lexbor", "libxml",
+            "fileinfo", "filter", "iconv", "lexbor",
             "mysqlnd",
             "openssl", "pdo", "pdo_sqlite", "phar", "posix",
-            "readline", "reflection", "session", "simplexml", "sodium", "sqlite3", "tokenizer", "uri", "xml",
+            "readline", "reflection", "session", "sodium", "sqlite3", "tokenizer", "uri", "xml",
             "xmlreader", "xmlwriter", "zend opcache", "zlib");
 
     /** extension_loaded() / phpversion() of an extension name (case-insensitive, as zend_hash_str_find_ptr_lc). */

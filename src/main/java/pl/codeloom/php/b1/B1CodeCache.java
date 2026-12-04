@@ -1,5 +1,6 @@
 package pl.codeloom.php.b1;
 
+import pl.codeloom.php.core.xml.XmlBackend;
 import pl.codeloom.php.ir.IrUnit;
 
 import java.util.Set;
@@ -18,8 +19,12 @@ public final class B1CodeCache {
     private final ConcurrentHashMap<Key, B1Compiler.CompiledFile> linked = new ConcurrentHashMap<>();
     private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong();
     private final B1Symbols symbols = new B1Symbols();
+    /** Host-wide XML backend selected once per engine/cache ({@code -Db1.xml.backend}). */
+    private final XmlBackend xmlBackend = XmlBackend.select();
     /** The symbol registry of every unit linked through this cache. */
     public B1Symbols symbols() { return symbols; }
+    /** The XML backend shared by every request running against this cache. */
+    public XmlBackend xmlBackend() { return xmlBackend; }
 
     IrUnit unit(String file, String source, Supplier<IrUnit> lower) {
         return units.computeIfAbsent(file + '\0' + source, ignored -> lower.get());

@@ -287,6 +287,19 @@ public final class B1RequestContext {
         for (String lower : B1Linkage.builtinThrowables()) {
             if (lower.equals("mysqli_sql_exception")) continue;
             String name = B1Linkage.BUILTIN_NAMES.get(lower);
+            if (lower.equals("domexception")) {
+                ClassDef excParent = shared.get("exception");
+                List<String> domExcProps = List.of("message", "file", "line", "code", "trace", "previous");
+                Set<String> ancestors = new LinkedHashSet<>(excParent.link().ancestors);
+                ancestors.add("domexception");
+                Map<String, String> mNames = new LinkedHashMap<>(excParent.link().methodNames);
+                B1Linkage link = new B1Linkage(excParent, "exception", B1Linkage.FINAL, "domexception", ancestors,
+                        excParent.link().interfaceNames, List.of(), Map.of(),
+                        B1Linkage.magicOf(methods.keySet(), ancestors), true, mNames, Map.of(), List.of(), false);
+                shared.put(lower, new ClassDef(name, domExcProps, methods, Map.of(), Map.of(), null,
+                        Set.of("throwable", "stringable"), false, null, link));
+                continue;
+            }
             shared.put(lower, new ClassDef(name, List.of("message", "file", "line", "code", "trace", "previous"), methods));
         }
         Map<String, B1Callable> errorException = new HashMap<>(methods);
@@ -852,6 +865,8 @@ public final class B1RequestContext {
         if (value instanceof Double d) return d != 0;
         if (value instanceof String text) return !text.isEmpty() && !text.equals("0");
         if (value instanceof Number n) return n.doubleValue() != 0;
+        if (value instanceof B1InternalObject obj && obj.internal() instanceof B1XmlState.SxeHandle sxe)
+            return B1SimpleXmlClasses.boolCast(sxe);
         return true;
     }
     public B1Array occupiedAppend() { throw error("Error",B1Array.OCCUPIED); }
@@ -920,6 +935,12 @@ public final class B1RequestContext {
             return B1Bytes.ofUtf8("");
         }
         if (base instanceof B1Object || base instanceof B1Closure) {
+            if (base instanceof B1InternalObject in) {
+                Object state = in.internal();
+                if (state instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.readDim(this, in, key, quiet);
+                if (state instanceof B1XmlState.DomListHandle || state instanceof B1XmlState.DomMapHandle)
+                    return B1DomProps.readDim(this, in, key);
+            }
             // zend_std_read_dimension: BP_VAR_IS asks offsetExists first
             B1Object obj = arrayAccess(base);
             return !quiet || offsetExists(obj, key) ? offsetGet(obj, key) : null;
@@ -973,7 +994,15 @@ public final class B1RequestContext {
         return v != B1Array.MISSING && v != null;
     }
     private boolean issetDimSlow(Object base, Object key) {
-        if (base instanceof B1Object || base instanceof B1Closure) return offsetExists(arrayAccess(base), key);
+        if (base instanceof B1Object || base instanceof B1Closure) {
+            if (base instanceof B1InternalObject in) {
+                Object state = in.internal();
+                if (state instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.issetDim(this, in, key);
+                if (state instanceof B1XmlState.DomListHandle || state instanceof B1XmlState.DomMapHandle)
+                    return B1DomProps.issetDim(this, in, key);
+            }
+            return offsetExists(arrayAccess(base), key);
+        }
         return dimSlow(base, key, true) != null;
     }
 
@@ -1010,14 +1039,25 @@ public final class B1RequestContext {
     }
     void offsetSet(Object base, Object key, Object value) {
         finishDiagnostic();
+        if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            B1SimpleXmlClasses.writeDim(this, in, key, value);
+            return;
+        }
         B1Object.release(this, offsetCall(arrayAccess(base), "offsetset", key, value, true));
     }
     void offsetUnset(Object base, Object key) {
+        if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            B1SimpleXmlClasses.unsetDim(this, in, key);
+            return;
+        }
         B1Object.release(this, offsetCall(arrayAccess(base), "offsetunset", key, null, false));
     }
     /** FETCH_DIM_W/RW/UNSET of an ArrayAccess element: offsetGet's result in a temporary place, so a write
      * through it changes nothing unless offsetGet returned a reference or an object. */
     B1Ref offsetPlace(Object base, Object key) {
+        if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            return B1SimpleXmlClasses.dimPlace(this, in, key);
+        }
         B1Object obj = arrayAccess(base);
         Object got = offsetCall(obj, "offsetget", key, null, false);
         if (got instanceof B1Ref ref) return keep(ref);
@@ -1173,6 +1213,10 @@ public final class B1RequestContext {
     /** zend_std_compare_objects: against a non-object the object casts to its type (a failed cast is greater);
      * objects of one class compare their properties in order; other pairs are uncomparable (1). */
     private int compareObjects(Object a, Object b) {
+        if ((a instanceof B1InternalObject ia && ia.internal() instanceof B1XmlState.SxeHandle)
+                || (b instanceof B1InternalObject ib && ib.internal() instanceof B1XmlState.SxeHandle)) {
+            return B1SimpleXmlClasses.compare(this, a, b);
+        }
         boolean lhs = a instanceof B1Object || a instanceof B1Closure;
         Object object = lhs ? a : b, value = lhs ? b : a;
         if (!(value instanceof B1Object || value instanceof B1Closure)) {
@@ -1769,6 +1813,8 @@ public final class B1RequestContext {
                 return n == null ? 0.0 : n.doubleValue();
             }
             if (value instanceof pl.codeloom.php.core.PhpResource r) return (double) r.getId();
+            if (value instanceof B1InternalObject obj && obj.internal() instanceof B1XmlState.SxeHandle sxe)
+                return Double.valueOf(B1SimpleXmlClasses.floatCast(sxe));
             throw unsupported("(float) casts of objects");
         }
         if (value instanceof B1Array array) { array.retain(); return array; }
@@ -1846,6 +1892,13 @@ public final class B1RequestContext {
         if (ownSymbols != symbols) throw new IllegalStateException("code linked with a different symbol registry");
     }
     public pl.codeloom.php.b1.B1CodeCache codeCache() { return code; }
+    private pl.codeloom.php.core.xml.XmlBackend ownXmlBackend;
+    /** Host-wide XML backend: the shared code cache's engine-level instance, or selected once for this context. */
+    public pl.codeloom.php.core.xml.XmlBackend xmlBackend() {
+        if (code != null) return code.xmlBackend();
+        if (ownXmlBackend == null) ownXmlBackend = pl.codeloom.php.core.xml.XmlBackend.select();
+        return ownXmlBackend;
+    }
     public boolean markIncluded(String realPath) { return included.add(realPath); }
     /** A script run under a logical name (B1Main's "/fixtures/x.php" for the real file): include paths in its
      * logical directory name the real one. */
@@ -2508,6 +2561,11 @@ public final class B1RequestContext {
             B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls, new SensitiveValueState(this));
             obj.constructing = true;
             return obj;
+        }
+        if (cls.link().internalXml) {
+            B1InternalObject xmlObj = new B1InternalObject(this, acquireObjectId(), lower, cls, null);
+            if (cls.methods.containsKey("__destruct")) destructibles.add(xmlObj);
+            return xmlObj;
         }
         var obj = new B1Object(this,acquireObjectId(), lower, cls);
         if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
@@ -3358,6 +3416,13 @@ public final class B1RequestContext {
         }
         return readPropertySlow(receiver, ctx, name);
     }
+    /** Property fetch as the intermediate receiver of a nested write ({@code $x->a->b = v}): auto-creates SimpleXML placeholders. */
+    public static Object readPropertyForWrite(Object receiver, B1RequestContext ctx, String name, int symbol) {
+        if (receiver instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            return B1SimpleXmlClasses.readPropertyForWrite(ctx, in, name);
+        }
+        return readProperty(receiver, ctx, name, symbol);
+    }
     public static Object quietProperty(Object receiver,B1RequestContext ctx,String name) {
         return receiver instanceof B1Object obj ? obj.readSlow(ctx, name, true) : null;
     }
@@ -3393,6 +3458,20 @@ public final class B1RequestContext {
         }
         if (!quiet) diagnostic("Warning", "Attempt to read property \"" + key + "\" on " + typeName(receiver));
         return null;
+    }
+    /** Dynamic property fetch as the intermediate receiver of a nested write. */
+    public Object readNamedPropertyForWrite(Object receiver, Object name) {
+        if (receiver instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            return B1SimpleXmlClasses.readPropertyForWrite(this, in, propertyName(name));
+        }
+        return readNamedProperty(receiver, name, false);
+    }
+    /** Dimension fetch as the intermediate receiver of a nested write ({@code $x->url[1]->loc = v}). */
+    public Object readDimForWrite(Object base, Object key) {
+        if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
+            return B1SimpleXmlClasses.readDimForWrite(this, in, key);
+        }
+        return dim(base, key, false);
     }
     /** isset($recv->$name). */
     public boolean issetNamedProperty(Object receiver, Object name) {
@@ -3444,10 +3523,15 @@ public final class B1RequestContext {
             throw error("TypeError", "clone(): Argument #1 ($object) must be of type object, " + typeName(value) + " given");
         }
         ClassDef cls = obj.definition();
-        if (obj instanceof B1InternalObject internal && internal.internal() instanceof SensitiveValueState state) {
-            SensitiveValueState cloned = new SensitiveValueState(this);
-            if (state.isInitialized()) cloned.init(state.peek());
-            return allocateInternal("SensitiveParameterValue", cloned);
+        if (obj instanceof B1InternalObject in) {
+            Object state = in.internal();
+            if (state instanceof SensitiveValueState svState) {
+                SensitiveValueState cloned = new SensitiveValueState(this);
+                if (svState.isInitialized()) cloned.init(svState.peek());
+                return allocateInternal("SensitiveParameterValue", cloned);
+            }
+            if (state instanceof B1XmlState.DomNodeHandle) return B1DomProps.cloneDomNode(this, in);
+            if (state instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.cloneSxe(this, in);
         }
         if (obj.getClass() != B1Object.class || cls.link().throwable)
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
@@ -3497,6 +3581,9 @@ public final class B1RequestContext {
     }
     /** (array) $object: its property table, mangled names as keys (a numeric one an integer key). Owned. */
     private B1Array objectToArray(B1Object obj) {
+        if (obj instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
+            return B1SimpleXmlClasses.propertyArray(this, sxe);
+        }
         Object[] table = obj.propertyTable();
         B1Array result = new B1Array(table.length / 2);
         for (int i = 0; i < table.length; i += 2) {
@@ -3611,8 +3698,11 @@ public final class B1RequestContext {
         if (value instanceof B1Array a) return a.size() == 0 ? 0L : 1L;
         if (value instanceof pl.codeloom.php.core.PhpResource r) return r.getId();
         if (value instanceof B1Object || value instanceof B1Closure) {
-            // curl_cast_object: (int) of a CurlHandle or CurlMultiHandle is its object id
-            if (value instanceof B1InternalObject obj && B1CurlBuiltins.castsToId(obj)) return obj.id;
+            // curl_cast_object: (int) of a CurlHandle or CurlMultiHandle is its object id; SimpleXMLElement casts text
+            if (value instanceof B1InternalObject obj) {
+                if (obj.internal() instanceof B1XmlState.SxeHandle sxe) return B1SimpleXmlClasses.intCast(sxe);
+                if (B1CurlBuiltins.castsToId(obj)) return obj.id;
+            }
             diagnostic("Warning","Object of class " + typeName(value) + " could not be converted to int");
             return 1L;
         }
@@ -3831,6 +3921,7 @@ public final class B1RequestContext {
             try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
         }
         pending = dropErrorHandlers(pending);
+        pending = builtins.xml.releaseHeld(this, pending);
         staticProperties.clear();
         pendingStatics.clear();
         pending = unwindKept(0, pending);

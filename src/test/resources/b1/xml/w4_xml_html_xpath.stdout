@@ -1,0 +1,15 @@
+html fragment:
+<?xml encoding="utf-8" ?><div class="post"><p>Hello &mdash; <b>world</b></p><p>Second <a href="https://example.com/?a=1&amp;b=2">link</a></p></div>
+html full:
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN" "http://www.w3.org/TR/REC-html40/loose.dtd">
+<html><body><p>First</p><p>Second<br><input disabled></p></body></html>
+entries=2
+[0] First by Alice
+[1] Second by Bob
+sum=35 bool=1
+quote1='hello' quote2="it's" quote3=concat("a'b",'"c')
+phpfn=FIRST
+nsfn=70
+
+Warning: DOMXPath::query(): Invalid expression in /fixtures/w4_xml_html_xpath.php on line 47
+bad query: false

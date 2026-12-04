@@ -150,12 +150,16 @@ public final class B1BuiltinRegistry {
         B1ArrayExtraBuiltins.register(builder);
         B1SystemBuiltins.register(builder);
 
+        // W3-3b xml
+        B1XmlBuiltins.register(builder);
+
         return builder;
     }
 
     /** Installs the internal classes the builtins create into a new request's class table (fresh definitions). */
     static void installClasses(Map<String, B1RequestContext.ClassDef> into) {
         CLASSES.forEach((lower, factory) -> into.put(lower, factory.get()));
+        B1XmlBuiltins.installClasses(into);
     }
 
     /**

@@ -78,6 +78,9 @@ public final class B1CoreHost implements PhpHost {
         return object instanceof B1Object obj ? obj.publicProperties(ctx) : new B1Array(0);
     }
     @Override public Object[] propertyTable(Object object) {
+        if (object instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
+            return B1SimpleXmlClasses.propertyTable(ctx, sxe);
+        }
         return object instanceof B1Object obj ? obj.propertyTable() : new Object[0];
     }
     /** B1 has no enums yet: declaring one is declined at lowering. */
@@ -101,9 +104,12 @@ public final class B1CoreHost implements PhpHost {
 
     @Override public Object deref(Object value) { return value instanceof B1Ref ref ? ref.get() : value; }
     @Override public long toLong(Object value) { return (Long) ctx.castLong(value); }
-    /** zval_get_double: an object warns and is 1.0 (B1's (float) cast declines objects). */
+    /** zval_get_double: an object warns and is 1.0 (B1's (float) cast declines objects; SimpleXML casts its text). */
     @Override public double toDouble(Object value) {
         if (value instanceof B1Ref ref) value = ref.get();
+        if (value instanceof B1InternalObject obj && obj.internal() instanceof B1XmlState.SxeHandle sxe) {
+            return B1SimpleXmlClasses.floatCast(sxe);
+        }
         if (value instanceof B1Object || value instanceof B1Closure) {
             ctx.diagnostic("Warning", "Object of class " + ctx.typeName(value) + " could not be converted to float");
             return 1;

@@ -1,0 +1,43 @@
+shared identity: 1 1
+dom sees sxe write: beta
+sxe sees dom write: 99
+prev=0 now=1
+load ok=0 errCount=2
+last: level=3 code=77 col=11 line=1 msg=Premature end of data in tag a line 1
+after clear: count=0 last=false
+
+Warning: DOMDocument::loadXML(): Opening and ending tag mismatch: b line 1 and a in Entity, line: 1 in /fixtures/w4_xml_interop_errors.php on line 27
+
+Warning: DOMDocument::loadXML(): Premature end of data in tag a line 1 in Entity, line: 1 in /fixtures/w4_xml_interop_errors.php on line 27
+
+Warning: simplexml_load_string(): Entity: line 1: parser error : Opening and ending tag mismatch: b line 1 and a in /fixtures/w4_xml_interop_errors.php on line 28
+
+Warning: simplexml_load_string(): <a><b></a> in /fixtures/w4_xml_interop_errors.php on line 28
+
+Warning: simplexml_load_string():           ^ in /fixtures/w4_xml_interop_errors.php on line 28
+
+Warning: simplexml_load_string(): Entity: line 1: parser error : Premature end of data in tag a line 1 in /fixtures/w4_xml_interop_errors.php on line 28
+
+Warning: simplexml_load_string(): <a><b></a> in /fixtures/w4_xml_interop_errors.php on line 28
+
+Warning: simplexml_load_string():           ^ in /fixtures/w4_xml_interop_errors.php on line 28
+DOMException: code=3 prop=3 msg=Hierarchy Request Error
+ValueError: DOMDocument::loadXML(): Argument #1 ($source) must not be empty
+
+Warning: SimpleXMLElement::__construct(): Entity: line 1: parser error : Opening and ending tag mismatch: b line 1 and a in /fixtures/w4_xml_interop_errors.php on line 42
+
+Warning: SimpleXMLElement::__construct(): <a><b></a> in /fixtures/w4_xml_interop_errors.php on line 42
+
+Warning: SimpleXMLElement::__construct():           ^ in /fixtures/w4_xml_interop_errors.php on line 42
+
+Warning: SimpleXMLElement::__construct(): Entity: line 1: parser error : Premature end of data in tag a line 1 in /fixtures/w4_xml_interop_errors.php on line 42
+
+Warning: SimpleXMLElement::__construct(): <a><b></a> in /fixtures/w4_xml_interop_errors.php on line 42
+
+Warning: SimpleXMLElement::__construct():           ^ in /fixtures/w4_xml_interop_errors.php on line 42
+ParseException: Exception: String could not be parsed as XML
+TypeError: It's not possible to assign a complex type to properties, array given
+ImportTypeError: dom_import_simplexml(): Argument #1 ($node) is not a valid node type
+
+Deprecated: Function libxml_disable_entity_loader() is deprecated since 8.0, as external entity loading is disabled by default in /fixtures/w4_xml_interop_errors.php on line 58
+disable=0
