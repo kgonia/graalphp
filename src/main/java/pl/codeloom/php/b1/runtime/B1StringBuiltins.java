@@ -290,7 +290,7 @@ final class B1StringBuiltins extends B1Module {
                 return text(EncodingCore.digest(fn.id == MD5 ? "MD5" : "SHA-1", str(ctx, fn, a, 0), bool(ctx, fn, args, 1, false)));
             case HASH:
                 return text(EncodingCore.hash(host(ctx), B1Bytes.of(str(ctx, fn, a, 0)).toString(), str(ctx, fn, args[1], 1),
-                        bool(ctx, fn, args, 2, false)));
+                        bool(ctx, fn, args, 2, false), has(args, 3) ? args[3] : null));
             case HASH_HMAC:
                 return text(EncodingCore.hmac(host(ctx), B1Bytes.of(str(ctx, fn, a, 0)).toString(), str(ctx, fn, args[1], 1),
                         str(ctx, fn, args[2], 2), bool(ctx, fn, args, 3, false)));

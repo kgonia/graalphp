@@ -1,0 +1,22 @@
+final2 TypeError: hash_final(): Argument #1 ($context) must be a valid, non-finalized HashContext
+upd2 TypeError: hash_update(): Argument #1 ($context) must be a valid, non-finalized HashContext
+copy2 TypeError: hash_copy(): Argument #1 ($context) must be a valid, non-finalized HashContext
+file2 TypeError: hash_update_file(): Argument #1 ($context) must be a valid, non-finalized HashContext
+stream2 TypeError: hash_update_stream(): Argument #2 ($stream) must be an open stream resource
+streamtype TypeError: hash_update_stream(): Argument #2 ($stream) must be of type resource, string given
+clone2 ValueError: Cannot clone a finalized HashContext
+serfin Exception: HashContext for algorithm "md5" cannot be serialized
+serhmac Exception: HashContext with HASH_HMAC option cannot be serialized
+bad ValueError: hash_init(): Argument #1 ($algo) must be a valid hashing algorithm
+hmaccrc ValueError: hash_init(): Argument #1 ($algo) must be a cryptographic hashing algorithm if HMAC is requested
+emptykey ValueError: hash_init(): Argument #3 ($key) must not be empty when HMAC is requested
+pbk0 ValueError: hash_pbkdf2(): Argument #4 ($iterations) must be greater than 0
+pbklen ValueError: hash_pbkdf2(): Argument #5 ($length) must be greater than or equal to 0
+pbkbad ValueError: hash_pbkdf2(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm
+hkempty ValueError: hash_hkdf(): Argument #2 ($key) must not be empty
+hkneg ValueError: hash_hkdf(): Argument #3 ($length) must be greater than or equal to 0
+hkhuge ValueError: hash_hkdf(): Argument #3 ($length) must be less than or equal to 8160
+
+Warning: hash_file(w4hash-missing.bin): Failed to open stream: No such file or directory in /fixtures/w4_hash_errors.php on line 40
+miss false
+missalgo ValueError: hash_file(): Argument #1 ($algo) must be a valid hashing algorithm

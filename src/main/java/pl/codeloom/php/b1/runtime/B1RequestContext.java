@@ -3209,6 +3209,10 @@ public final class B1RequestContext {
             if (state.isInitialized()) cloned.init(state.peek());
             return allocateInternal("SensitiveParameterValue", cloned);
         }
+        if (obj instanceof B1InternalObject internal && internal.internal() instanceof pl.codeloom.php.core.HashCore.Context state) {
+            if (state.finalized()) throw error("ValueError", "Cannot clone a finalized HashContext");
+            return allocateInternal("HashContext", state.copy());
+        }
         if (obj.getClass() != B1Object.class || cls.link().throwable)
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
         B1Callable clone = obj.method(this, "__clone");
