@@ -331,4 +331,44 @@ public final class DomCore {
     public static XmlXPath createXPath(XmlDoc doc, boolean registerNodeNs) {
         return new XmlXPath(doc, registerNodeNs);
     }
+
+    /** DOMXPath::registerNamespace(string $prefix, string $namespace): bool. */
+    public static boolean xpathRegisterNamespace(XmlXPath xpath, byte[] prefix, byte[] uri) {
+        return xpath.registerNamespace(XmlStrings.str(prefix), XmlStrings.str(uri));
+    }
+
+    /** DOMXPath::registerPhpFunctions(): routes every non-core function call to {@code functions}. */
+    public static void xpathRegisterPhpFunctions(XmlXPath xpath, XmlXPath.Functions functions) {
+        xpath.registerFunctions(functions);
+    }
+
+    /**
+     * DOMXPath::query(string $expression, ?DOMNode $contextNode = null, bool $registerNodeNS = true): the matching
+     * nodes in document order, an empty list for a scalar result (PHP 8 returns an empty DOMNodeList), or null (PHP
+     * false) after a libxml2 diagnostic went to {@code state}.
+     */
+    public static List<XmlNode> xpathQuery(XmlXPath xpath, LibxmlState state, byte[] expression, XmlNode context,
+            boolean registerNodeNs) {
+        XmlXPath.Result r = xpathEvaluate(xpath, state, expression, context, registerNodeNs);
+        if (r == null) {
+            return null;
+        }
+        if (r instanceof XmlXPath.NodeSet set) {
+            return set.nodes();
+        }
+        return new ArrayList<>();
+    }
+
+    /**
+     * DOMXPath::evaluate(string $expression, ?DOMNode $contextNode = null, bool $registerNodeNS = true): the typed
+     * result (node-set, number, string, boolean), or null (PHP false) after a diagnostic went to {@code state}.
+     */
+    public static XmlXPath.Result xpathEvaluate(XmlXPath xpath, LibxmlState state, byte[] expression, XmlNode context,
+            boolean registerNodeNs) {
+        XmlXPath.Expression compiled = xpath.compile(XmlStrings.str(expression), state);
+        if (compiled == null) {
+            return null;
+        }
+        return xpath.evaluate(compiled, context, state, registerNodeNs);
+    }
 }

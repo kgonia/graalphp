@@ -59,6 +59,10 @@ public record LibxmlError(int level, int code, int column, String message, Strin
     /** The warning text php-src emits when internal errors are off (without the "Class::method(): " prefix). */
     public String warningText() {
         String m = message.endsWith("\n") ? message.substring(0, message.length() - 1) : message;
+        if (line == 0 && column == 0 && file.isEmpty()) {
+            // XPath / non-parser diagnostics carry no location: php prints just the message
+            return m;
+        }
         return file.isEmpty() ? m + " in Entity, line: " + line : m + " in " + file + ", line: " + line;
     }
 }
