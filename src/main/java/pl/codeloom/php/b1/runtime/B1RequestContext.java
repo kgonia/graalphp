@@ -329,6 +329,7 @@ public final class B1RequestContext {
         shared.put("sensitiveparametervalue", SensitiveValueMethod.definition());
         shared.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
         for (ClassDef iface : B1Linkage.builtinInterfaces()) shared.put(iface.lower(), iface);
+        B1Reflection.install(shared);
         return Map.copyOf(shared);
     }
     public B1RequestContext(OutputStream output,boolean displayErrors) {
@@ -750,6 +751,32 @@ public final class B1RequestContext {
         pending = B1Thrown.released(this, source, pending);
         if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
         return result;
+    }
+
+    /** Reflection invokes through Zend's internal caller. An attribute constructor instead gets the
+     * type mode and diagnostic location of the attribute expression in its declaring file. */
+    Object callReflected(B1Callable target, B1Object self, B1Closure closure, B1Array args,
+                         pl.codeloom.php.ir.IrSourceSpan attribute) {
+        B1Frame caller = frame();
+        if (attribute != null || caller == null) {
+            String file = attribute == null ? "[internal]" : attribute.file();
+            B1Frame host = new B1Frame(caller, file, "newInstance", new String[0], 0, false, false);
+            B1Callable source = files.get(file);
+            host.strictTypes = attribute != null && source != null && source.strictTypes;
+            host.internalCall = attribute == null;
+            host.line = attribute == null ? 0 : attribute.line();
+            current = host;
+            try { return forwardCall(target, self, closure, args, 0, args.size()); }
+            finally { pop(host); }
+        }
+        boolean internal = caller.internalCall;
+        B1Closure pending = caller.nextClosure;
+        caller.internalCall = true;
+        try { return forwardCall(target, self, closure, args, 0, args.size()); }
+        finally {
+            caller.internalCall = internal;
+            caller.nextClosure = pending;
+        }
     }
 
     private Object forwardCall(B1Callable target, B1Object self, Object value, B1Array args, int start, int count) {
@@ -2593,6 +2620,7 @@ public final class B1RequestContext {
             throw error("Error", "Cannot instantiate " + ((flags & B1Linkage.INTERFACE) != 0 ? "interface "
                     : (flags & B1Linkage.TRAIT) != 0 ? "trait " : "abstract class ") + cls.name());
         updateStatics(cls);
+        if (lower.equals("closure")) throw error("Error", "Instantiation of class Closure is not allowed");
         if (lower.equals("fiber")) return track(new B1Fiber(this,cls));
         if (lower.equals("generator")) throw error("Error","The \"Generator\" class is reserved for internal use and cannot be manually instantiated");
         if (lower.equals("sensitiveparametervalue")) {
@@ -2600,10 +2628,10 @@ public final class B1RequestContext {
             obj.constructing = true;
             return obj;
         }
-        if (cls.link().internalXml) {
-            B1InternalObject xmlObj = new B1InternalObject(this, acquireObjectId(), lower, cls, null);
-            if (cls.methods.containsKey("__destruct")) destructibles.add(xmlObj);
-            return xmlObj;
+        if (cls.link().internalObject) {
+            B1InternalObject internal = new B1InternalObject(this, acquireObjectId(), lower, cls, null);
+            if (cls.methods.containsKey("__destruct")) destructibles.add(internal);
+            return internal;
         }
         var obj = new B1Object(this,acquireObjectId(), lower, cls);
         if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
@@ -3234,6 +3262,10 @@ public final class B1RequestContext {
         if (slot == null) throw error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
         updateStatics(cls);
         return slot;
+    }
+    B1Ref reflectedStatic(ClassDef owner, String name) {
+        updateStatics(owner);
+        return staticProperties.get(owner.lower() + "::$" + name);
     }
     /** Quiet read of Class::$name (for ?? and ??=): returns null if undeclared, inaccessible, or uninitialized. */
     public Object quietStaticProperty(String owner, String name) {

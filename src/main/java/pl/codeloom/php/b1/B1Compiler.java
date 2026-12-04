@@ -289,8 +289,12 @@ public final class B1Compiler {
                         MethodType.methodType(void.class, boolean[].class, String[].class));
                 boolean[] refs = new boolean[function.params().size()];
                 for (int i = 0; i < refs.length; i++) refs[i] = function.params().get(i).byRef();
-                var callable = (B1Callable)ctor.invoke(refs, function.locals().toArray(String[]::new));
+                B1Callable callable = (B1Callable)ctor.invoke(refs, cfg.function().locals().toArray(String[]::new));
                 callable.requiredParams = function.requiredParams();
+                callable.parameters = function.params();
+                callable.returnType = function.returnType();
+                callable.endLine = function.endLine();
+                callable.generator = function.generator();
                 callable.display = function.owner() == null ? function.name() : function.owner() + "::" + function.name();
                 callable.evalBody = eval && function.fileBody();
                 // Interned: a private member's visibility test then succeeds on String identity.
@@ -409,8 +413,17 @@ public final class B1Compiler {
             interfaces = new ArrayList<>(interfaces);
             interfaces.add("Stringable");
         }
+        // A promoted property's name and its parameter's name come from the same AST_PARAM token.
+        // Distinct declarations on the same source line can have equal spellings.
+        java.util.Set<String> promoted = new java.util.HashSet<>();
+        B1Callable constructor = methods.get("__construct");
+        if (constructor != null) {
+            for (IrUnit.PropertyDef p : cls.properties())
+                for (IrUnit.Param param : constructor.parameters)
+                    if (p.name() == param.name() && java.util.Objects.equals(p.at(), param.at())) promoted.add(p.name());
+        }
         return new B1ClassDecl(cls.name(), flags, cls.parent(), interfaces, cls.traits(), methods, signatures, props,
-                constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern, cls.attributes(), constantAttributes);
+                constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern, cls.attributes(), constantAttributes, cls.endLine(), promoted);
     }
 
     /** A literal value tree (scalars and arrays of them), which needs no request to evaluate. */

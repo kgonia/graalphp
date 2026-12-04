@@ -63,9 +63,9 @@ public final class B1Linkage {
     final Map<String, ConstDef> constants;
     final int magic;
     final boolean throwable;
-    /** Whether this class (or an ancestor) is an XML internal object class needing B1InternalObject allocation. */
-    final boolean internalXml;
-    /** Plain concrete class: no abstract/interface/trait, no __destruct, not Throwable/Fiber/Generator/XML. */
+    /** Whether this class or a parent uses the XML or Reflection internal object layout. */
+    final boolean internalObject;
+    /** Plain concrete class: no abstract/interface/trait, no __destruct, ordinary object layout. */
     final boolean fastNew;
     /** Method names as declared (folded name -> name), in php-src's function table order. */
     final Map<String, String> methodNames;
@@ -74,10 +74,14 @@ public final class B1Linkage {
     /** Whether a constant or property default needs a request to evaluate it. */
     final boolean deferred;
     /** The methods' signatures (own, inherited and trait methods) for the inheritance checks, by folded name. */
+    Map<String, String> prototypes = Map.of();
     Map<String, B1ClassDecl.Sig> signatures = Map.of();
     /** Own and composed trait properties' attributes by property name (for trait composition #[\Override] checks). */
     Map<String, List<IrUnit.Attribute>> propertyAttributes = Map.of();
     /** The declaration linked into this class (null: a builtin class). */
+    Map<String, List<IrUnit.Attribute>> constantAttributes = Map.of();
+    Set<String> promoted = Set.of();
+    List<String> ownProperties = List.of();
     B1ClassDecl decl;
 
     B1Linkage(B1RequestContext.ClassDef parent, String parentLower, int flags, String lower, Set<String> ancestors,
@@ -94,9 +98,9 @@ public final class B1Linkage {
         this.constants = Collections.unmodifiableMap(new LinkedHashMap<>(constants));
         this.magic = magic;
         this.throwable = throwable;
-        this.internalXml = isInternalXml(ancestors);
+        this.internalObject = isInternalXml(ancestors) || B1Reflection.internalLayout(ancestors);
         this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT)) == 0 && (magic & MAGIC_DESTRUCT) == 0
-                && !throwable && !internalXml && !this.lower.equals("fiber") && !this.lower.equals("generator")
+                && !throwable && !internalObject && !this.lower.equals("closure") && !this.lower.equals("fiber") && !this.lower.equals("generator")
                 && !this.lower.equals("sensitiveparametervalue");
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
         this.abstracts = Collections.unmodifiableMap(new LinkedHashMap<>(abstracts));
@@ -116,7 +120,7 @@ public final class B1Linkage {
     static final Map<String, String> BUILTIN_NAMES;
     static {
         String[][] parents = {
-                {"Exception", null}, {"Error", null}, {"ErrorException", "Exception"}, {"TypeError", "Error"},
+                {"Exception", null}, {"Error", null}, {"ReflectionException", "Exception"}, {"ErrorException", "Exception"}, {"TypeError", "Error"},
                 {"ValueError", "Error"}, {"ArithmeticError", "Error"}, {"DivisionByZeroError", "ArithmeticError"},
                 {"ArgumentCountError", "TypeError"}, {"CompileError", "Error"}, {"ParseError", "CompileError"},
                 {"UnhandledMatchError", "Error"}, {"FiberError", "Error"}, {"ClosedGeneratorException", "Exception"},
@@ -244,6 +248,14 @@ public final class B1Linkage {
             String name, B1RequestContext.ClassDef parent, List<B1RequestContext.ClassDef> ifaces,
             Map<String, B1Callable> ownMethods, Map<String, String> ownMethodNames,
             Map<String, Object> ownConstants, List<String> props, int flags) {
+        return builtinSubClass(name, parent, ifaces, ownMethods, ownMethodNames, ownConstants, props, flags,
+                parent == null ? List.of() : parent.link().interfaceNames);
+    }
+
+    static B1RequestContext.ClassDef builtinSubClass(
+            String name, B1RequestContext.ClassDef parent, List<B1RequestContext.ClassDef> ifaces,
+            Map<String, B1Callable> ownMethods, Map<String, String> ownMethodNames,
+            Map<String, Object> ownConstants, List<String> props, int flags, List<String> inheritedInterfaces) {
         String lower = AsciiCase.lower(name);
         Set<String> ancestors = new LinkedHashSet<>();
         ancestors.add(lower);
@@ -253,7 +265,7 @@ public final class B1Linkage {
         Map<String, ConstDef> allConsts = new LinkedHashMap<>();
         if (parent != null) {
             ancestors.addAll(parent.link().ancestors);
-            ifaceNames.addAll(parent.link().interfaceNames);
+            ifaceNames.addAll(inheritedInterfaces);
             allMethods.putAll(parent.methods());
             allMethodNames.putAll(parent.link().methodNames);
             allConsts.putAll(parent.link().constants);

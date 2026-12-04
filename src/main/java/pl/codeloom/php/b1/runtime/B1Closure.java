@@ -22,7 +22,7 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         this.fake = false;
         this.self = body.isStatic ? null : (B1Object)B1Object.retain(self);
         this.body = body;
-        called = body.usesCalled && this.self == null ? ctx.classRuntime.calledOrNull() : null;
+        called = body.scope != null && this.self == null ? ctx.classRuntime.calledOrNull() : null;
         id = ctx.acquireObjectId();
         captures = new Object[count];
     }
@@ -74,6 +74,12 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         return info;
     }
     Object capture(int index) { return captures[index]; }
+    B1Array usedVariables(B1RequestContext ctx) {
+        B1Array result = new B1Array(captures.length);
+        for (int i = 0; i < captures.length; i++)
+            if (captures[i] != B1Frame.UNDEF) result.put(ctx, body.locals[body.arity() + i], captures[i]);
+        return result;
+    }
     boolean hasCaptures() { return captures.length != 0; }
     /** zend_closure_compare: two fake closures are equal when wrapping the same callable, $this, and called scope. */
     boolean fakeEquals(B1Closure other) {

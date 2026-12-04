@@ -31,6 +31,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
 
     private String type, property, scope, rootScope;
     private boolean readonly, reinitable;
+    private String reflectionIdentity;
     private static String printed(String name) {
         int nul = name.indexOf('\0');
         return nul >= 0 ? name.substring(0, nul) : name;
@@ -53,6 +54,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         rootScope = root != null ? root : scope;
         readonly = declaration.isReadonly();
     }
+    void reflectionIdentity(String name) { reflectionIdentity = name; }
     boolean readonly() { return readonly; }
     boolean reinitable() { return reinitable; }
     String propertyName() { return property; }
@@ -122,14 +124,22 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         reinitable = false;
         replace(ctx, next);
     }
+    void setReflected(B1RequestContext ctx, Object next) {
+        assign(ctx, next, false, true);
+    }
     private Object assign(B1RequestContext ctx, Object next, boolean throughReference) {
+        return assign(ctx, next, throughReference, false);
+    }
+    private Object assign(B1RequestContext ctx, Object next, boolean throughReference, boolean reflection) {
+        if (reflectionIdentity != null && !throughReference)
+            throw ctx.error("ReflectionException", "Cannot set read-only property " + reflectionIdentity);
         if (readonly) {
             if (defined && !reinitable)
                 throw ctx.error("Error", "Cannot modify readonly property " + property);
-            checkReadonlyScope(ctx, "modify");
+            if (!reflection) checkReadonlyScope(ctx, "modify");
         }
         if (type != null && !type.equals("mixed") && !(next == null && nullable())) {
-            Object coerced = B1Types.accept(ctx,next,type,ctx.strict(),scope);
+            Object coerced = B1Types.accept(ctx,next,type,!reflection && ctx.strict(),scope);
             if (coerced == B1Types.REJECT) {
                 ctx.finishDiagnostic();
                 throw ctx.error("TypeError","Cannot assign " + ctx.typeName(next)
@@ -144,7 +154,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         replace(ctx, next);
         return next;
     }
-    void detachProperty() { property = type = scope = rootScope = null; readonly = false; reinitable = false; }
+    void detachProperty() { property = type = scope = rootScope = null; readonly = false; reflectionIdentity = null; reinitable = false; }
     /** unset() cleared this property slot (php-src's IS_PROP_UNINIT is gone): __get and __set now apply to it. */
     private boolean unset;
     boolean wasUnset() { return unset; }
@@ -160,6 +170,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         slot.scope = scope;
         slot.rootScope = rootScope;
         slot.readonly = readonly;
+        slot.reflectionIdentity = reflectionIdentity;
         slot.unset = true;
         return slot;
     }

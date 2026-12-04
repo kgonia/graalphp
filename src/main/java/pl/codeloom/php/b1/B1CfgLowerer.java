@@ -11,15 +11,27 @@ final class B1CfgLowerer {
     private final int exit = block(new Leave(), -1, -1);
 
     private final Set<Integer> statementBound;
-    private B1CfgLowerer(Set<Integer> statementBound) { this.statementBound = statementBound; }
+    private final int receiverLocal;
+    private boolean needsReceiverLocal;
+    private B1CfgLowerer(Set<Integer> statementBound, int receiverLocal) {
+        this.statementBound = statementBound;
+        this.receiverLocal = receiverLocal;
+    }
 
     static B1Cfg lower(IrFunction f) { return lower(f, Set.of()); }
 
     static B1Cfg lower(IrFunction f, Set<Integer> statementBound) {
-        var graph = new B1CfgLowerer(statementBound);
+        B1CfgLowerer graph = new B1CfgLowerer(statementBound, f.locals().size());
         var jumps = new HashMap<String, Integer>();
         graph.marks(f.body(), jumps);
         int start = graph.sequence(f.body(), graph.exit, graph.exit, new Exits(graph.exit, List.of(), jumps));
+        if (graph.needsReceiverLocal) {
+            List<String> locals = new ArrayList<>(f.locals());
+            locals.add("#receiver");
+            f = new IrFunction(f.id(), f.owner(), f.name(), f.at(), f.endLine(), f.returnType(), f.params(),
+                    f.generator(), f.closure(), f.isStatic(), f.captures(), List.copyOf(locals), f.temps(), f.body(),
+                    f.visibility(), f.attributes());
+        }
         int entry = graph.block(new Enter(), start, graph.exit);
         int temps = f.temps().size();
         if (f.generator()) temps = new B1GeneratorLowerer(graph.blocks,temps).lower();
@@ -139,6 +151,14 @@ final class B1CfgLowerer {
                         exceptional = block(new Cleanup(r.exceptional(), true), handler, handler);
                     if (!r.normal().slots().isEmpty())
                         normal = block(new Cleanup(r.normal(), false), normal, exceptional);
+                    // ArrayAccess dimension writes need a zval place. $this is a receiver, so give the
+                    // ordinary WriteDim operation a hidden CV containing the same object.
+                    if (r.action() instanceof WriteDim d && d.root() instanceof This) {
+                        needsReceiverLocal = true;
+                        WriteDim write = new WriteDim(new Read(receiverLocal), d.keys(), d.value());
+                        int assign = block(new Execute(r.at(), write), normal, exceptional);
+                        yield block(new Execute(r.at(), new Write(receiverLocal, d.root())), assign, exceptional);
+                    }
                     yield block(new Execute(r.at(), r.action()), normal, exceptional);
                 }
             };

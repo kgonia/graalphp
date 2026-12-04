@@ -1,0 +1,108 @@
+int(2)
+int(0)
+string(3) "Tag"
+array(1) {
+  [0]=>
+  string(5) "first"
+}
+int(1)
+bool(true)
+string(5) "first"
+int(0)
+string(3) "Tag"
+array(2) {
+  [0]=>
+  string(6) "second"
+  ["n"]=>
+  int(8)
+}
+int(1)
+bool(true)
+string(6) "second"
+int(8)
+string(3) "Tag"
+array(1) {
+  [0]=>
+  string(4) "prop"
+}
+int(8)
+bool(false)
+string(4) "prop"
+int(0)
+string(3) "Tag"
+array(1) {
+  [0]=>
+  string(8) "constant"
+}
+int(16)
+bool(false)
+string(8) "constant"
+int(0)
+string(3) "Tag"
+array(1) {
+  [0]=>
+  string(6) "method"
+}
+int(4)
+bool(false)
+string(6) "method"
+int(0)
+string(3) "Tag"
+array(1) {
+  [0]=>
+  string(5) "param"
+}
+int(32)
+bool(false)
+string(5) "param"
+int(0)
+string(3) "Tag"
+array(1) {
+  [0]=>
+  string(8) "function"
+}
+int(2)
+bool(false)
+string(8) "function"
+int(0)
+bool(true)
+bool(true)
+bool(true)
+string(6) "string"
+bool(true)
+string(6) "before"
+string(6) "before"
+string(5) "after"
+bool(false)
+bool(false)
+array(2) {
+  ["counter"]=>
+  int(4)
+  ["title"]=>
+  string(6) "before"
+}
+array(1) {
+  ["counter"]=>
+  int(4)
+}
+bool(true)
+int(5)
+int(6)
+int(7)
+title
+counter
+string(5) "Model"
+int(8)
+bool(true)
+bool(true)
+int(34)
+array(0) {
+}
+bool(false)
+string(9) "Attribute"
+int(255)
+string(26) "ReflectionFunctionAbstract"
+string(6) "string"
+bool(false)
+Cannot set read-only property ReflectionClass::$name
+string(5) "Model"

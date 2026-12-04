@@ -1,0 +1,2819 @@
+abs	0	1	int|float	int|float num
+acos	0	1	float	float num
+acosh	0	1	float	float num
+addcslashes	0	2	string	string string	string characters
+addslashes	0	1	string	string string
+array_all	0	2	bool	array array	callable callback
+array_any	0	2	bool	array array	callable callback
+array_change_key_case	0	1	array	array array	int case cCASE_LOWER
+array_chunk	0	2	array	array array	int length	bool preserve_keys f
+array_column	0	2	array	array array	string|int|null column_key	string|int|null index_key n
+array_combine	0	2	array	array keys	array values
+array_count_values	0	1	array	array array
+array_diff	0	1	array	array array	array ...arrays
+array_diff_assoc	0	1	array	array array	array ...arrays
+array_diff_key	0	1	array	array array	array ...arrays
+array_diff_uassoc	0	1	array	array array	 ...rest
+array_diff_ukey	0	1	array	array array	 ...rest
+array_fill	0	3	array	int start_index	int count	mixed value
+array_fill_keys	0	2	array	array keys	mixed value
+array_filter	0	1	array	array array	?callable callback n	int mode i0
+array_find	0	2	mixed	array array	callable callback
+array_find_key	0	2	mixed	array array	callable callback
+array_first	0	1	mixed	array array
+array_flip	0	1	array	array array
+array_intersect	0	1	array	array array	array ...arrays
+array_intersect_assoc	0	1	array	array array	array ...arrays
+array_intersect_key	0	1	array	array array	array ...arrays
+array_intersect_uassoc	0	1	array	array array	 ...rest
+array_intersect_ukey	0	1	array	array array	 ...rest
+array_is_list	0	1	bool	array array
+array_key_exists	0	2	bool	 key	array array
+array_key_first	0	1	string|int|null	array array
+array_key_last	0	1	string|int|null	array array
+array_keys	0	1	array	array array	mixed filter_value	bool strict f
+array_last	0	1	mixed	array array
+array_map	0	2	array	?callable callback	array array	array ...arrays
+array_merge	0	0	array	array ...arrays
+array_merge_recursive	0	0	array	array ...arrays
+array_multisort	0	1	true	 &array	 &...rest
+array_pad	0	3	array	array array	int length	mixed value
+array_pop	0	1	mixed	array &array
+array_product	0	1	int|float	array array
+array_push	0	1	int	array &array	mixed ...values
+array_rand	0	1	array|string|int	array array	int num i1
+array_reduce	0	2	mixed	array array	callable callback	mixed initial n
+array_replace	0	1	array	array array	array ...replacements
+array_replace_recursive	0	1	array	array array	array ...replacements
+array_reverse	0	1	array	array array	bool preserve_keys f
+array_search	0	2	string|int|false	mixed needle	array haystack	bool strict f
+array_shift	0	1	mixed	array &array
+array_slice	0	2	array	array array	int offset	?int length n	bool preserve_keys f
+array_splice	0	2	array	array &array	int offset	?int length n	mixed replacement a
+array_sum	0	1	int|float	array array
+array_udiff	0	1	array	array array	 ...rest
+array_udiff_assoc	0	1	array	array array	 ...rest
+array_udiff_uassoc	0	1	array	array array	 ...rest
+array_uintersect	0	1	array	array array	 ...rest
+array_uintersect_assoc	0	1	array	array array	 ...rest
+array_uintersect_uassoc	0	1	array	array array	 ...rest
+array_unique	0	1	array	array array	int flags cSORT_STRING
+array_unshift	0	1	int	array &array	mixed ...values
+array_values	0	1	array	array array
+array_walk	0	2	true	object|array &array	callable callback	mixed arg
+array_walk_recursive	0	2	true	object|array &array	callable callback	mixed arg
+arsort	0	1	true	array &array	int flags cSORT_REGULAR
+asin	0	1	float	float num
+asinh	0	1	float	float num
+asort	0	1	true	array &array	int flags cSORT_REGULAR
+assert	0	1	bool	mixed assertion	Throwable|string|null description n
+assert_options	0	1	mixed	int option	mixed value
+atan	0	1	float	float num
+atan2	0	2	float	float y	float x
+atanh	0	1	float	float num
+base64_decode	0	1	string|false	string string	bool strict f
+base64_encode	0	1	string	string string
+base_convert	0	3	string	string num	int from_base	int to_base
+basename	0	1	string	string path	string suffix s
+bin2hex	0	1	string	string string
+bindec	0	1	int|float	string binary_string
+boolval	0	1	bool	mixed value
+call_user_func	0	1	mixed	callable callback	mixed ...args
+call_user_func_array	0	2	mixed	callable callback	array args
+ceil	0	1	float	int|float num
+chdir	0	1	bool	string directory
+checkdate	0	3	bool	int month	int day	int year
+checkdnsrr	0	1	bool	string hostname	string type sTVg=
+chgrp	0	2	bool	string filename	string|int group
+chmod	0	2	bool	string filename	int permissions
+chop	0	1	string	string string	string characters sIAoNCQsA
+chown	0	2	bool	string filename	string|int user
+chr	0	1	string	int codepoint
+chroot	0	1	bool	string directory
+chunk_split	0	1	string	string string	int length i76	string separator sDQo=
+class_alias	0	2	bool	string class	string alias	bool autoload t
+class_exists	0	1	bool	string class	bool autoload t
+class_implements	0	1	array|false	 object_or_class	bool autoload t
+class_parents	0	1	array|false	 object_or_class	bool autoload t
+class_uses	0	1	array|false	 object_or_class	bool autoload t
+clearstatcache	0	0	void	bool clear_realpath_cache f	string filename s
+cli_get_process_title	0	0	?string
+cli_set_process_title	0	1	bool	string title
+clone	0	1	object	object object	array withProperties a
+closedir	0	0	void	 dir_handle n
+closelog	0	0	true
+compact	0	1	array	 var_name	 ...var_names
+connection_aborted	0	0	int
+connection_status	0	0	int
+constant	0	1	mixed	string name
+convert_uudecode	0	1	string|false	string string
+convert_uuencode	0	1	string	string string
+copy	0	2	bool	string from	string to	 context n
+cos	0	1	float	float num
+cosh	0	1	float	float num
+count	0	1	int	Countable|array value	int mode cCOUNT_NORMAL
+count_chars	0	1	array|string	string string	int mode i0
+crc32	0	1	int	string string
+crypt	0	2	string	string string	string salt
+ctype_alnum	0	1	bool	mixed text
+ctype_alpha	0	1	bool	mixed text
+ctype_cntrl	0	1	bool	mixed text
+ctype_digit	0	1	bool	mixed text
+ctype_graph	0	1	bool	mixed text
+ctype_lower	0	1	bool	mixed text
+ctype_print	0	1	bool	mixed text
+ctype_punct	0	1	bool	mixed text
+ctype_space	0	1	bool	mixed text
+ctype_upper	0	1	bool	mixed text
+ctype_xdigit	0	1	bool	mixed text
+curl_close	0	1	void	CurlHandle handle
+curl_copy_handle	0	1	CurlHandle|false	CurlHandle handle
+curl_errno	0	1	int	CurlHandle handle
+curl_error	0	1	string	CurlHandle handle
+curl_escape	0	2	string|false	CurlHandle handle	string string
+curl_exec	0	1	string|bool	CurlHandle handle
+curl_file_create	0	1	CURLFile	string filename	?string mime_type n	?string posted_filename n
+curl_getinfo	0	1	mixed	CurlHandle handle	?int option n
+curl_init	0	0	CurlHandle|false	?string url n
+curl_multi_add_handle	0	2	int	CurlMultiHandle multi_handle	CurlHandle handle
+curl_multi_close	0	1	void	CurlMultiHandle multi_handle
+curl_multi_errno	0	1	int	CurlMultiHandle multi_handle
+curl_multi_exec	0	2	int	CurlMultiHandle multi_handle	 &still_running
+curl_multi_get_handles	0	1	array	CurlMultiHandle multi_handle
+curl_multi_getcontent	0	1	?string	CurlHandle handle
+curl_multi_info_read	0	1	array|false	CurlMultiHandle multi_handle	 &queued_messages n
+curl_multi_init	0	0	CurlMultiHandle
+curl_multi_remove_handle	0	2	int	CurlMultiHandle multi_handle	CurlHandle handle
+curl_multi_select	0	1	int	CurlMultiHandle multi_handle	float timeout d1
+curl_multi_setopt	0	3	bool	CurlMultiHandle multi_handle	int option	mixed value
+curl_multi_strerror	0	1	?string	int error_code
+curl_pause	0	2	int	CurlHandle handle	int flags
+curl_reset	0	1	void	CurlHandle handle
+curl_setopt	0	3	bool	CurlHandle handle	int option	mixed value
+curl_setopt_array	0	2	bool	CurlHandle handle	array options
+curl_share_close	0	1	void	CurlShareHandle share_handle
+curl_share_errno	0	1	int	CurlShareHandle share_handle
+curl_share_init	0	0	CurlShareHandle
+curl_share_init_persistent	0	1	CurlSharePersistentHandle	array share_options
+curl_share_setopt	0	3	bool	CurlShareHandle share_handle	int option	mixed value
+curl_share_strerror	0	1	?string	int error_code
+curl_strerror	0	1	?string	int error_code
+curl_unescape	0	2	string|false	CurlHandle handle	string string
+curl_upkeep	0	1	bool	CurlHandle handle
+curl_version	0	0	array|false
+current	0	1	mixed	object|array array
+date	0	1	string	string format	?int timestamp n
+date_add	0	2	DateTime	DateTime object	DateInterval interval
+date_create	0	0	DateTime|false	string datetime sbm93	?DateTimeZone timezone n
+date_create_from_format	0	2	DateTime|false	string format	string datetime	?DateTimeZone timezone n
+date_create_immutable	0	0	DateTimeImmutable|false	string datetime sbm93	?DateTimeZone timezone n
+date_create_immutable_from_format	0	2	DateTimeImmutable|false	string format	string datetime	?DateTimeZone timezone n
+date_date_set	0	4	DateTime	DateTime object	int year	int month	int day
+date_default_timezone_get	0	0	string
+date_default_timezone_set	0	1	bool	string timezoneId
+date_diff	0	2	DateInterval	DateTimeInterface baseObject	DateTimeInterface targetObject	bool absolute f
+date_format	0	2	string	DateTimeInterface object	string format
+date_get_last_errors	0	0	array|false
+date_interval_create_from_date_string	0	1	DateInterval|false	string datetime
+date_interval_format	0	2	string	DateInterval object	string format
+date_isodate_set	0	3	DateTime	DateTime object	int year	int week	int dayOfWeek i1
+date_modify	0	2	DateTime|false	DateTime object	string modifier
+date_offset_get	0	1	int	DateTimeInterface object
+date_parse	0	1	array	string datetime
+date_parse_from_format	0	2	array	string format	string datetime
+date_sub	0	2	DateTime	DateTime object	DateInterval interval
+date_sun_info	0	3	array	int timestamp	float latitude	float longitude
+date_sunrise	0	1	string|int|float|false	int timestamp	int returnFormat cSUNFUNCS_RET_STRING	?float latitude n	?float longitude n	?float zenith n	?float utcOffset n
+date_sunset	0	1	string|int|float|false	int timestamp	int returnFormat cSUNFUNCS_RET_STRING	?float latitude n	?float longitude n	?float zenith n	?float utcOffset n
+date_time_set	0	3	DateTime	DateTime object	int hour	int minute	int second i0	int microsecond i0
+date_timestamp_get	0	1	int	DateTimeInterface object
+date_timestamp_set	0	2	DateTime	DateTime object	int timestamp
+date_timezone_get	0	1	DateTimeZone|false	DateTimeInterface object
+date_timezone_set	0	2	DateTime	DateTime object	DateTimeZone timezone
+debug_backtrace	0	0	array	int options cDEBUG_BACKTRACE_PROVIDE_OBJECT	int limit i0
+debug_print_backtrace	0	0	void	int options i0	int limit i0
+debug_zval_dump	0	1	void	mixed value	mixed ...values
+decbin	0	1	string	int num
+dechex	0	1	string	int num
+decoct	0	1	string	int num
+define	0	2	bool	string constant_name	mixed value	bool case_insensitive f
+defined	0	1	bool	string constant_name
+deflate_add	0	2	string|false	DeflateContext context	string data	int flush_mode cZLIB_SYNC_FLUSH
+deflate_init	0	1	DeflateContext|false	int encoding	object|array options a
+deg2rad	0	1	float	float num
+die	0	0	never	string|int status i0
+dir	0	1	Directory|false	string directory	 context n
+dirname	0	1	string	string path	int levels i1
+disk_free_space	0	1	float|false	string directory
+disk_total_space	0	1	float|false	string directory
+diskfreespace	0	1	float|false	string directory
+dl	0	1	bool	string extension_filename
+dns_check_record	0	1	bool	string hostname	string type sTVg=
+dns_get_mx	0	2	bool	string hostname	 &hosts	 &weights n
+dns_get_record	0	1	array|false	string hostname	int type cDNS_ANY	 &authoritative_name_servers n	 &additional_records n	bool raw f
+dom\import_simplexml	0	1	Dom\Attr|Dom\Element	object node
+dom_import_simplexml	0	1	DOMAttr|DOMElement	object node
+doubleval	0	1	float	mixed value
+end	0	1	mixed	object|array &array
+enum_exists	0	1	bool	string enum	bool autoload t
+error_clear_last	0	0	void
+error_get_last	0	0	?array
+error_log	0	1	bool	string message	int message_type i0	?string destination n	?string additional_headers n
+error_reporting	0	0	int	?int error_level n
+escapeshellarg	0	1	string	string arg
+escapeshellcmd	0	1	string	string command
+exec	0	1	string|false	string command	 &output n	 &result_code n
+exit	0	0	never	string|int status i0
+exp	0	1	float	float num
+explode	0	2	array	string separator	string string	int limit cPHP_INT_MAX
+expm1	0	1	float	float num
+extension_loaded	0	1	bool	string extension
+extract	0	1	int	array &array	int flags cEXTR_OVERWRITE	string prefix s
+fclose	0	1	bool	 stream
+fdatasync	0	1	bool	 stream
+fdiv	0	2	float	float num1	float num2
+feof	0	1	bool	 stream
+fflush	0	1	bool	 stream
+fgetc	0	1	string|false	 stream
+fgetcsv	0	1	array|false	 stream	?int length n	string separator sLA==	string enclosure sIg==	string escape sXA==
+fgets	0	1	string|false	 stream	?int length n
+file	0	1	array|false	string filename	int flags i0	 context n
+file_exists	0	1	bool	string filename
+file_get_contents	0	1	string|false	string filename	bool use_include_path f	 context n	int offset i0	?int length n
+file_put_contents	0	2	int|false	string filename	mixed data	int flags i0	 context n
+fileatime	0	1	int|false	string filename
+filectime	0	1	int|false	string filename
+filegroup	0	1	int|false	string filename
+fileinode	0	1	int|false	string filename
+filemtime	0	1	int|false	string filename
+fileowner	0	1	int|false	string filename
+fileperms	0	1	int|false	string filename
+filesize	0	1	int|false	string filename
+filetype	0	1	string|false	string filename
+filter_has_var	0	2	bool	int input_type	string var_name
+filter_id	0	1	int|false	string name
+filter_input	0	2	mixed	int type	string var_name	int filter cFILTER_DEFAULT	array|int options i0
+filter_input_array	0	1	array|false|null	int type	array|int options cFILTER_DEFAULT	bool add_empty t
+filter_list	0	0	array
+filter_var	0	1	mixed	mixed value	int filter cFILTER_DEFAULT	array|int options i0
+filter_var_array	0	1	array|false|null	array array	array|int options cFILTER_DEFAULT	bool add_empty t
+finfo_buffer	0	2	string|false	finfo finfo	string string	int flags cFILEINFO_NONE	 context n
+finfo_close	0	1	true	finfo finfo
+finfo_file	0	2	string|false	finfo finfo	string filename	int flags cFILEINFO_NONE	 context n
+finfo_open	0	0	finfo|false	int flags cFILEINFO_NONE	?string magic_database n
+finfo_set_flags	0	2	true	finfo finfo	int flags
+floatval	0	1	float	mixed value
+flock	0	2	bool	 stream	int operation	 &would_block n
+floor	0	1	float	int|float num
+flush	0	0	void
+fmod	0	2	float	float num1	float num2
+fnmatch	0	2	bool	string pattern	string filename	int flags i0
+fopen	0	2		string filename	string mode	bool use_include_path f	 context n
+forward_static_call	0	1	mixed	callable callback	mixed ...args
+forward_static_call_array	0	2	mixed	callable callback	array args
+fpassthru	0	1	int	 stream
+fpow	0	2	float	float num	float exponent
+fprintf	0	2	int	 stream	string format	mixed ...values
+fputcsv	0	2	int|false	 stream	array fields	string separator sLA==	string enclosure sIg==	string escape sXA==	string eol sCg==
+fputs	0	2	int|false	 stream	string data	?int length n
+fread	0	2	string|false	 stream	int length
+fscanf	0	2	array|int|false|null	 stream	string format	mixed &...vars
+fseek	0	2	int	 stream	int offset	int whence cSEEK_SET
+fsockopen	0	1		string hostname	int port i-1	 &error_code n	 &error_message n	?float timeout n
+fstat	0	1	array|false	 stream
+fsync	0	1	bool	 stream
+ftell	0	1	int|false	 stream
+ftok	0	2	int	string filename	string project_id
+ftruncate	0	2	bool	 stream	int size
+func_get_arg	0	1	mixed	int position
+func_get_args	0	0	array
+func_num_args	0	0	int
+function_exists	0	1	bool	string function
+fwrite	0	2	int|false	 stream	string data	?int length n
+gc_collect_cycles	0	0	int
+gc_disable	0	0	void
+gc_enable	0	0	void
+gc_enabled	0	0	bool
+gc_mem_caches	0	0	int
+gc_status	0	0	array
+get_browser	0	0	object|array|false	?string user_agent n	bool return_array f
+get_called_class	0	0	string
+get_cfg_var	0	1	array|string|false	string option
+get_class	0	0	string	object object
+get_class_methods	0	1	array	object|string object_or_class
+get_class_vars	0	1	array	string class
+get_current_user	0	0	string
+get_debug_type	0	1	string	mixed value
+get_declared_classes	0	0	array
+get_declared_interfaces	0	0	array
+get_declared_traits	0	0	array
+get_defined_constants	0	0	array	bool categorize f
+get_defined_functions	0	0	array	bool exclude_disabled t
+get_defined_vars	0	0	array
+get_error_handler	0	0	?callable
+get_exception_handler	0	0	?callable
+get_extension_funcs	0	1	array|false	string extension
+get_headers	0	1	array|false	string url	bool associative f	 context n
+get_html_translation_table	0	0	array	int table cHTML_SPECIALCHARS	int flags i11	string encoding sVVRGLTg=
+get_include_path	0	0	string|false
+get_included_files	0	0	array
+get_loaded_extensions	0	0	array	bool zend_extensions f
+get_mangled_object_vars	0	1	array	object object
+get_meta_tags	0	1	array|false	string filename	bool use_include_path f
+get_object_vars	0	1	array	object object
+get_parent_class	0	0	string|false	object|string object_or_class
+get_required_files	0	0	array
+get_resource_id	0	1	int	 resource
+get_resource_type	0	1	string	 resource
+get_resources	0	0	array	?string type n
+getcwd	0	0	string|false
+getdate	0	0	array	?int timestamp n
+getenv	0	0	array|string|false	?string name n	bool local_only f
+gethostbyaddr	0	1	string|false	string ip
+gethostbyname	0	1	string	string hostname
+gethostbynamel	0	1	array|false	string hostname
+gethostname	0	0	string|false
+getimagesize	0	1	array|false	string filename	 &image_info n
+getimagesizefromstring	0	1	array|false	string string	 &image_info n
+getlastmod	0	0	int|false
+getmxrr	0	2	bool	string hostname	 &hosts	 &weights n
+getmygid	0	0	int|false
+getmyinode	0	0	int|false
+getmypid	0	0	int|false
+getmyuid	0	0	int|false
+getopt	0	1	array|false	string short_options	array long_options a	 &rest_index n
+getprotobyname	0	1	int|false	string protocol
+getprotobynumber	0	1	string|false	int protocol
+getrandmax	0	0	int
+getrusage	0	0	array|false	int mode i0
+getservbyname	0	2	int|false	string service	string protocol
+getservbyport	0	2	string|false	int port	string protocol
+gettimeofday	0	0	array|float	bool as_float f
+gettype	0	1	string	mixed value
+glob	0	1	array|false	string pattern	int flags i0
+gmdate	0	1	string	string format	?int timestamp n
+gmmktime	0	1	int|false	int hour	?int minute n	?int second n	?int month n	?int day n	?int year n
+gmstrftime	0	1	string|false	string format	?int timestamp n
+gzclose	0	1	bool	 stream
+gzcompress	0	1	string|false	string data	int level i-1	int encoding cZLIB_ENCODING_DEFLATE
+gzdecode	0	1	string|false	string data	int max_length i0
+gzdeflate	0	1	string|false	string data	int level i-1	int encoding cZLIB_ENCODING_RAW
+gzencode	0	1	string|false	string data	int level i-1	int encoding cZLIB_ENCODING_GZIP
+gzeof	0	1	bool	 stream
+gzfile	0	1	array|false	string filename	bool use_include_path f
+gzgetc	0	1	string|false	 stream
+gzgets	0	1	string|false	 stream	?int length n
+gzinflate	0	1	string|false	string data	int max_length i0
+gzopen	0	2		string filename	string mode	bool use_include_path f
+gzpassthru	0	1	int	 stream
+gzputs	0	2	int|false	 stream	string data	?int length n
+gzread	0	2	string|false	 stream	int length
+gzrewind	0	1	bool	 stream
+gzseek	0	2	int	 stream	int offset	int whence cSEEK_SET
+gztell	0	1	int|false	 stream
+gzuncompress	0	1	string|false	string data	int max_length i0
+gzwrite	0	2	int|false	 stream	string data	?int length n
+hash	0	2	string	string algo	string data	bool binary f	array options a
+hash_algos	0	0	array
+hash_copy	0	1	HashContext	HashContext context
+hash_equals	0	2	bool	string known_string	string user_string
+hash_file	0	2	string|false	string algo	string filename	bool binary f	array options a
+hash_final	0	1	string	HashContext context	bool binary f
+hash_hkdf	0	2	string	string algo	string key	int length i0	string info s	string salt s
+hash_hmac	0	3	string	string algo	string data	string key	bool binary f
+hash_hmac_algos	0	0	array
+hash_hmac_file	0	3	string|false	string algo	string filename	string key	bool binary f
+hash_init	0	1	HashContext	string algo	int flags i0	string key s	array options a
+hash_pbkdf2	0	4	string	string algo	string password	string salt	int iterations	int length i0	bool binary f	array options a
+hash_update	0	2	true	HashContext context	string data
+hash_update_file	0	2	bool	HashContext context	string filename	 stream_context n
+hash_update_stream	0	2	int	HashContext context	 stream	int length i-1
+header	0	1	void	string header	bool replace t	int response_code i0
+header_register_callback	0	1	bool	callable callback
+header_remove	0	0	void	?string name n
+headers_list	0	0	array
+headers_sent	0	0	bool	 &filename n	 &line n
+hebrev	0	1	string	string string	int max_chars_per_line i0
+hex2bin	0	1	string|false	string string
+hexdec	0	1	int|float	string hex_string
+highlight_file	0	1	string|bool	string filename	bool return f
+highlight_string	0	1	string|true	string string	bool return f
+hrtime	0	0	array|int|float|false	bool as_number f
+html_entity_decode	0	1	string	string string	int flags i11	?string encoding n
+htmlentities	0	1	string	string string	int flags i11	?string encoding n	bool double_encode t
+htmlspecialchars	0	1	string	string string	int flags i11	?string encoding n	bool double_encode t
+htmlspecialchars_decode	0	1	string	string string	int flags i11
+http_build_query	0	1	string	object|array data	string numeric_prefix s	?string arg_separator n	int encoding_type cPHP_QUERY_RFC1738
+http_clear_last_response_headers	0	0	void
+http_get_last_response_headers	0	0	?array
+http_response_code	0	0	int|bool	int response_code i0
+hypot	0	2	float	float x	float y
+iconv	0	3	string|false	string from_encoding	string to_encoding	string string
+iconv_get_encoding	0	0	array|string|false	string type sYWxs
+iconv_mime_decode	0	1	string|false	string string	int mode i0	?string encoding n
+iconv_mime_decode_headers	0	1	array|false	string headers	int mode i0	?string encoding n
+iconv_mime_encode	0	2	string|false	string field_name	string field_value	array options a
+iconv_set_encoding	0	2	bool	string type	string encoding
+iconv_strlen	0	1	int|false	string string	?string encoding n
+iconv_strpos	0	2	int|false	string haystack	string needle	int offset i0	?string encoding n
+iconv_strrpos	0	2	int|false	string haystack	string needle	?string encoding n
+iconv_substr	0	2	string|false	string string	int offset	?int length n	?string encoding n
+idate	0	1	int|false	string format	?int timestamp n
+ignore_user_abort	0	0	int	?bool enable n
+image_type_to_extension	0	1	string|false	int image_type	bool include_dot t
+image_type_to_mime_type	0	1	string	int image_type
+implode	0	1	string	array|string separator	?array array n
+in_array	0	2	bool	mixed needle	array haystack	bool strict f
+inet_ntop	0	1	string|false	string ip
+inet_pton	0	1	string|false	string ip
+inflate_add	0	2	string|false	InflateContext context	string data	int flush_mode cZLIB_SYNC_FLUSH
+inflate_get_read_len	0	1	int	InflateContext context
+inflate_get_status	0	1	int	InflateContext context
+inflate_init	0	1	InflateContext|false	int encoding	object|array options a
+ini_alter	0	2	string|false	string option	string|int|float|bool|null value
+ini_get	0	1	string|false	string option
+ini_get_all	0	0	array|false	?string extension n	bool details t
+ini_parse_quantity	0	1	int	string shorthand
+ini_restore	0	1	void	string option
+ini_set	0	2	string|false	string option	string|int|float|bool|null value
+intdiv	0	2	int	int num1	int num2
+interface_exists	0	1	bool	string interface	bool autoload t
+intval	0	1	int	mixed value	int base i10
+ip2long	0	1	int|false	string ip
+iptcembed	0	2	string|bool	string iptc_data	string filename	int spool i0
+iptcparse	0	1	array|false	string iptc_block
+is_a	0	2	bool	mixed object_or_class	string class	bool allow_string f
+is_array	0	1	bool	mixed value
+is_bool	0	1	bool	mixed value
+is_callable	0	1	bool	mixed value	bool syntax_only f	 &callable_name n
+is_countable	0	1	bool	mixed value
+is_dir	0	1	bool	string filename
+is_double	0	1	bool	mixed value
+is_executable	0	1	bool	string filename
+is_file	0	1	bool	string filename
+is_finite	0	1	bool	float num
+is_float	0	1	bool	mixed value
+is_infinite	0	1	bool	float num
+is_int	0	1	bool	mixed value
+is_integer	0	1	bool	mixed value
+is_iterable	0	1	bool	mixed value
+is_link	0	1	bool	string filename
+is_long	0	1	bool	mixed value
+is_nan	0	1	bool	float num
+is_null	0	1	bool	mixed value
+is_numeric	0	1	bool	mixed value
+is_object	0	1	bool	mixed value
+is_readable	0	1	bool	string filename
+is_resource	0	1	bool	mixed value
+is_scalar	0	1	bool	mixed value
+is_string	0	1	bool	mixed value
+is_subclass_of	0	2	bool	mixed object_or_class	string class	bool allow_string t
+is_uploaded_file	0	1	bool	string filename
+is_writable	0	1	bool	string filename
+is_writeable	0	1	bool	string filename
+iterator_apply	0	2	int	Traversable iterator	callable callback	?array args n
+iterator_count	0	1	int	Traversable|array iterator
+iterator_to_array	0	1	array	Traversable|array iterator	bool preserve_keys t
+join	0	1	string	array|string separator	?array array n
+json_decode	0	1	mixed	string json	?bool associative n	int depth i512	int flags i0
+json_encode	0	1	string|false	mixed value	int flags i0	int depth i512
+json_last_error	0	0	int
+json_last_error_msg	0	0	string
+json_validate	0	1	bool	string json	int depth i512	int flags i0
+key	0	1	string|int|null	object|array array
+key_exists	0	2	bool	 key	array array
+krsort	0	1	true	array &array	int flags cSORT_REGULAR
+ksort	0	1	true	array &array	int flags cSORT_REGULAR
+lcfirst	0	1	string	string string
+lcg_value	0	0	float
+lchgrp	0	2	bool	string filename	string|int group
+lchown	0	2	bool	string filename	string|int user
+levenshtein	0	2	int	string string1	string string2	int insertion_cost i1	int replacement_cost i1	int deletion_cost i1
+libxml_clear_errors	0	0	void
+libxml_disable_entity_loader	0	0	bool	bool disable t
+libxml_get_errors	0	0	array
+libxml_get_external_entity_loader	0	0	?callable
+libxml_get_last_error	0	0	LibXMLError|false
+libxml_set_external_entity_loader	0	1	true	?callable resolver_function
+libxml_set_streams_context	0	1	void	 context
+libxml_use_internal_errors	0	0	bool	?bool use_errors n
+link	0	2	bool	string target	string link
+linkinfo	0	1	int|false	string path
+localeconv	0	0	array
+localtime	0	0	array	?int timestamp n	bool associative f
+log	0	1	float	float num	float base cM_E
+log10	0	1	float	float num
+log1p	0	1	float	float num
+long2ip	0	1	string	int ip
+lstat	0	1	array|false	string filename
+ltrim	0	1	string	string string	string characters sIAoNCQsA
+mail	0	3	bool	string to	string subject	string message	array|string additional_headers a	string additional_params s
+max	0	1	mixed	mixed value	mixed ...values
+mb_check_encoding	0	0	bool	array|string|null value n	?string encoding n
+mb_chr	0	1	string|false	int codepoint	?string encoding n
+mb_convert_case	0	2	string	string string	int mode	?string encoding n
+mb_convert_encoding	0	2	array|string|false	array|string string	string to_encoding	array|string|null from_encoding n
+mb_convert_kana	0	1	string	string string	string mode sS1Y=	?string encoding n
+mb_convert_variables	0	3	string|false	string to_encoding	array|string from_encoding	mixed &var	mixed &...vars
+mb_decode_mimeheader	0	1	string	string string
+mb_decode_numericentity	0	2	string	string string	array map	?string encoding n
+mb_detect_encoding	0	1	string|false	string string	array|string|null encodings n	bool strict f
+mb_detect_order	0	0	array|bool	array|string|null encoding n
+mb_encode_mimeheader	0	1	string	string string	?string charset n	?string transfer_encoding n	string newline sDQo=	int indent i0
+mb_encode_numericentity	0	2	string	string string	array map	?string encoding n	bool hex f
+mb_encoding_aliases	0	1	array	string encoding
+mb_ereg	0	2	bool	string pattern	string string	 &matches n
+mb_ereg_match	0	2	bool	string pattern	string string	?string options n
+mb_ereg_replace	0	3	string|false|null	string pattern	string replacement	string string	?string options n
+mb_ereg_replace_callback	0	3	string|false|null	string pattern	callable callback	string string	?string options n
+mb_ereg_search	0	0	bool	?string pattern n	?string options n
+mb_ereg_search_getpos	0	0	int
+mb_ereg_search_getregs	0	0	array|false
+mb_ereg_search_init	0	1	bool	string string	?string pattern n	?string options n
+mb_ereg_search_pos	0	0	array|false	?string pattern n	?string options n
+mb_ereg_search_regs	0	0	array|false	?string pattern n	?string options n
+mb_ereg_search_setpos	0	1	bool	int offset
+mb_eregi	0	2	bool	string pattern	string string	 &matches n
+mb_eregi_replace	0	3	string|false|null	string pattern	string replacement	string string	?string options n
+mb_get_info	0	0	array|string|int|false|null	string type sYWxs
+mb_http_input	0	0	array|string|false	?string type n
+mb_http_output	0	0	string|bool	?string encoding n
+mb_internal_encoding	0	0	string|bool	?string encoding n
+mb_language	0	0	string|bool	?string language n
+mb_lcfirst	0	1	string	string string	?string encoding n
+mb_list_encodings	0	0	array
+mb_ltrim	0	1	string	string string	?string characters n	?string encoding n
+mb_ord	0	1	int|false	string string	?string encoding n
+mb_output_handler	0	2	string	string string	int status
+mb_parse_str	0	2	bool	string string	 &result
+mb_preferred_mime_name	0	1	string|false	string encoding
+mb_regex_encoding	0	0	string|bool	?string encoding n
+mb_regex_set_options	0	0	string	?string options n
+mb_rtrim	0	1	string	string string	?string characters n	?string encoding n
+mb_scrub	0	1	string	string string	?string encoding n
+mb_send_mail	0	3	bool	string to	string subject	string message	array|string additional_headers a	?string additional_params n
+mb_split	0	2	array|false	string pattern	string string	int limit i-1
+mb_str_pad	0	2	string	string string	int length	string pad_string sIA==	int pad_type cSTR_PAD_RIGHT	?string encoding n
+mb_str_split	0	1	array	string string	int length i1	?string encoding n
+mb_strcut	0	2	string	string string	int start	?int length n	?string encoding n
+mb_strimwidth	0	3	string	string string	int start	int width	string trim_marker s	?string encoding n
+mb_stripos	0	2	int|false	string haystack	string needle	int offset i0	?string encoding n
+mb_stristr	0	2	string|false	string haystack	string needle	bool before_needle f	?string encoding n
+mb_strlen	0	1	int	string string	?string encoding n
+mb_strpos	0	2	int|false	string haystack	string needle	int offset i0	?string encoding n
+mb_strrchr	0	2	string|false	string haystack	string needle	bool before_needle f	?string encoding n
+mb_strrichr	0	2	string|false	string haystack	string needle	bool before_needle f	?string encoding n
+mb_strripos	0	2	int|false	string haystack	string needle	int offset i0	?string encoding n
+mb_strrpos	0	2	int|false	string haystack	string needle	int offset i0	?string encoding n
+mb_strstr	0	2	string|false	string haystack	string needle	bool before_needle f	?string encoding n
+mb_strtolower	0	1	string	string string	?string encoding n
+mb_strtoupper	0	1	string	string string	?string encoding n
+mb_strwidth	0	1	int	string string	?string encoding n
+mb_substitute_character	0	0	string|int|bool	string|int|null substitute_character n
+mb_substr	0	2	string	string string	int start	?int length n	?string encoding n
+mb_substr_count	0	2	int	string haystack	string needle	?string encoding n
+mb_trim	0	1	string	string string	?string characters n	?string encoding n
+mb_ucfirst	0	1	string	string string	?string encoding n
+md5	0	1	string	string string	bool binary f
+md5_file	0	1	string|false	string filename	bool binary f
+memory_get_peak_usage	0	0	int	bool real_usage f
+memory_get_usage	0	0	int	bool real_usage f
+memory_reset_peak_usage	0	0	void
+metaphone	0	1	string	string string	int max_phonemes i0
+method_exists	0	2	bool	 object_or_class	string method
+mhash	0	2	string|false	int algo	string data	?string key n
+mhash_count	0	0	int
+mhash_get_block_size	0	1	int|false	int algo
+mhash_get_hash_name	0	1	string|false	int algo
+mhash_keygen_s2k	0	4	string|false	int algo	string password	string salt	int length
+microtime	0	0	string|float	bool as_float f
+mime_content_type	0	1	string|false	 filename
+min	0	1	mixed	mixed value	mixed ...values
+mkdir	0	1	bool	string directory	int permissions i511	bool recursive f	 context n
+mktime	0	1	int|false	int hour	?int minute n	?int second n	?int month n	?int day n	?int year n
+move_uploaded_file	0	2	bool	string from	string to
+mt_getrandmax	0	0	int
+mt_rand	0	0	int	int min	int max
+mt_srand	0	0	void	?int seed n	int mode cMT_RAND_MT19937
+natcasesort	0	1	true	array &array
+natsort	0	1	true	array &array
+net_get_interfaces	0	0	array|false
+next	0	1	mixed	object|array &array
+nl2br	0	1	string	string string	bool use_xhtml t
+nl_langinfo	0	1	string|false	int item
+number_format	0	1	string	float num	int decimals i0	?string decimal_separator sLg==	?string thousands_separator sLA==
+ob_clean	0	0	bool
+ob_end_clean	0	0	bool
+ob_end_flush	0	0	bool
+ob_flush	0	0	bool
+ob_get_clean	0	0	string|false
+ob_get_contents	0	0	string|false
+ob_get_flush	0	0	string|false
+ob_get_length	0	0	int|false
+ob_get_level	0	0	int
+ob_get_status	0	0	array	bool full_status f
+ob_gzhandler	0	2	string|false	string data	int flags
+ob_implicit_flush	0	0	void	bool enable t
+ob_list_handlers	0	0	array
+ob_start	0	0	bool	 callback n	int chunk_size i0	int flags cPHP_OUTPUT_HANDLER_STDFLAGS
+octdec	0	1	int|float	string octal_string
+opcache_compile_file	0	1	bool	string filename
+opcache_get_configuration	0	0	array|false
+opcache_get_status	0	0	array|false	bool include_scripts t
+opcache_invalidate	0	1	bool	string filename	bool force f
+opcache_is_script_cached	0	1	bool	string filename
+opcache_is_script_cached_in_file_cache	0	1	bool	string filename
+opcache_jit_blacklist	0	1	void	Closure closure
+opcache_reset	0	0	bool
+opendir	0	1		string directory	 context n
+openlog	0	3	true	string prefix	int flags	int facility
+openssl_cipher_iv_length	0	1	int|false	string cipher_algo
+openssl_cipher_key_length	0	1	int|false	string cipher_algo
+openssl_cms_decrypt	0	3	bool	string input_filename	string output_filename	 certificate	 private_key n	int encoding cOPENSSL_ENCODING_SMIME
+openssl_cms_encrypt	0	4	bool	string input_filename	string output_filename	 certificate	?array headers	int flags i0	int encoding cOPENSSL_ENCODING_SMIME	string|int cipher_algo cOPENSSL_CIPHER_AES_128_CBC
+openssl_cms_read	0	2	bool	string input_filename	 &certificates
+openssl_cms_sign	0	5	bool	string input_filename	string output_filename	OpenSSLCertificate|string certificate	 private_key	?array headers	int flags i0	int encoding cOPENSSL_ENCODING_SMIME	?string untrusted_certificates_filename n
+openssl_cms_verify	0	1	bool	string input_filename	int flags i0	?string certificates n	array ca_info a	?string untrusted_certificates_filename n	?string content n	?string pk7 n	?string sigfile n	int encoding cOPENSSL_ENCODING_SMIME
+openssl_csr_export	0	2	bool	OpenSSLCertificateSigningRequest|string csr	 &output	bool no_text t
+openssl_csr_export_to_file	0	2	bool	OpenSSLCertificateSigningRequest|string csr	string output_filename	bool no_text t
+openssl_csr_get_public_key	0	1	OpenSSLAsymmetricKey|false	OpenSSLCertificateSigningRequest|string csr	bool short_names t
+openssl_csr_get_subject	0	1	array|false	OpenSSLCertificateSigningRequest|string csr	bool short_names t
+openssl_csr_new	0	2	OpenSSLCertificateSigningRequest|bool	array distinguished_names	 &private_key	?array options n	?array extra_attributes n
+openssl_csr_sign	0	4	OpenSSLCertificate|false	OpenSSLCertificateSigningRequest|string csr	OpenSSLCertificate|string|null ca_certificate	 private_key	int days	?array options n	int serial i0	?string serial_hex n
+openssl_decrypt	0	3	string|false	string data	string cipher_algo	string passphrase	int options i0	string iv s	?string tag n	string aad s
+openssl_dh_compute_key	0	2	string|false	string public_key	OpenSSLAsymmetricKey private_key
+openssl_digest	0	2	string|false	string data	string digest_algo	bool binary f
+openssl_encrypt	0	3	string|false	string data	string cipher_algo	string passphrase	int options i0	string iv s	 &tag n	string aad s	int tag_length i16
+openssl_error_string	0	0	string|false
+openssl_free_key	0	1	void	OpenSSLAsymmetricKey key
+openssl_get_cert_locations	0	0	array
+openssl_get_cipher_methods	0	0	array	bool aliases f
+openssl_get_curve_names	0	0	array|false
+openssl_get_md_methods	0	0	array	bool aliases f
+openssl_get_privatekey	0	1	OpenSSLAsymmetricKey|false	 private_key	?string passphrase n
+openssl_get_publickey	0	1	OpenSSLAsymmetricKey|false	 public_key
+openssl_open	0	5	bool	string data	 &output	string encrypted_key	 private_key	string cipher_algo	?string iv n
+openssl_pbkdf2	0	4	string|false	string password	string salt	int key_length	int iterations	string digest_algo sc2hhMQ==
+openssl_pkcs12_export	0	4	bool	OpenSSLCertificate|string certificate	 &output	 private_key	string passphrase	array options a
+openssl_pkcs12_export_to_file	0	4	bool	OpenSSLCertificate|string certificate	string output_filename	 private_key	string passphrase	array options a
+openssl_pkcs12_read	0	3	bool	string pkcs12	 &certificates	string passphrase
+openssl_pkcs7_decrypt	0	3	bool	string input_filename	string output_filename	 certificate	 private_key n
+openssl_pkcs7_encrypt	0	4	bool	string input_filename	string output_filename	 certificate	?array headers	int flags i0	int cipher_algo cOPENSSL_CIPHER_AES_128_CBC
+openssl_pkcs7_read	0	2	bool	string data	 &certificates
+openssl_pkcs7_sign	0	5	bool	string input_filename	string output_filename	OpenSSLCertificate|string certificate	 private_key	?array headers	int flags cPKCS7_DETACHED	?string untrusted_certificates_filename n
+openssl_pkcs7_verify	0	2	int|bool	string input_filename	int flags	?string signers_certificates_filename n	array ca_info a	?string untrusted_certificates_filename n	?string content n	?string output_filename n
+openssl_pkey_derive	0	2	string|false	 public_key	 private_key	int key_length i0
+openssl_pkey_export	0	2	bool	 key	 &output	?string passphrase n	?array options n
+openssl_pkey_export_to_file	0	2	bool	 key	string output_filename	?string passphrase n	?array options n
+openssl_pkey_free	0	1	void	OpenSSLAsymmetricKey key
+openssl_pkey_get_details	0	1	array|false	OpenSSLAsymmetricKey key
+openssl_pkey_get_private	0	1	OpenSSLAsymmetricKey|false	 private_key	?string passphrase n
+openssl_pkey_get_public	0	1	OpenSSLAsymmetricKey|false	 public_key
+openssl_pkey_new	0	0	OpenSSLAsymmetricKey|false	?array options n
+openssl_private_decrypt	0	3	bool	string data	 &decrypted_data	 private_key	int padding cOPENSSL_PKCS1_PADDING	?string digest_algo n
+openssl_private_encrypt	0	3	bool	string data	 &encrypted_data	 private_key	int padding cOPENSSL_PKCS1_PADDING
+openssl_public_decrypt	0	3	bool	string data	 &decrypted_data	 public_key	int padding cOPENSSL_PKCS1_PADDING
+openssl_public_encrypt	0	3	bool	string data	 &encrypted_data	 public_key	int padding cOPENSSL_PKCS1_PADDING	?string digest_algo n
+openssl_random_pseudo_bytes	0	1	string	int length	 &strong_result n
+openssl_seal	0	5	int|false	string data	 &sealed_data	 &encrypted_keys	array public_key	string cipher_algo	 &iv n
+openssl_sign	0	3	bool	string data	 &signature	 private_key	string|int algorithm cOPENSSL_ALGO_SHA1	int padding i0
+openssl_spki_export	0	1	string|false	string spki
+openssl_spki_export_challenge	0	1	string|false	string spki
+openssl_spki_new	0	2	string|false	OpenSSLAsymmetricKey private_key	string challenge	int digest_algo cOPENSSL_ALGO_MD5
+openssl_spki_verify	0	1	bool	string spki
+openssl_verify	0	3	int|false	string data	string signature	 public_key	string|int algorithm cOPENSSL_ALGO_SHA1	int padding i0
+openssl_x509_check_private_key	0	2	bool	OpenSSLCertificate|string certificate	 private_key
+openssl_x509_checkpurpose	0	2	int|bool	OpenSSLCertificate|string certificate	int purpose	array ca_info a	?string untrusted_certificates_file n
+openssl_x509_export	0	2	bool	OpenSSLCertificate|string certificate	 &output	bool no_text t
+openssl_x509_export_to_file	0	2	bool	OpenSSLCertificate|string certificate	string output_filename	bool no_text t
+openssl_x509_fingerprint	0	1	string|false	OpenSSLCertificate|string certificate	string digest_algo sc2hhMQ==	bool binary f
+openssl_x509_free	0	1	void	OpenSSLCertificate certificate
+openssl_x509_parse	0	1	array|false	OpenSSLCertificate|string certificate	bool short_names t
+openssl_x509_read	0	1	OpenSSLCertificate|false	OpenSSLCertificate|string certificate
+openssl_x509_verify	0	2	int	OpenSSLCertificate|string certificate	 public_key
+ord	0	1	int	string character
+output_add_rewrite_var	0	2	bool	string name	string value
+output_reset_rewrite_vars	0	0	bool
+pack	0	1	string	string format	mixed ...values
+parse_ini_file	0	1	array|false	string filename	bool process_sections f	int scanner_mode cINI_SCANNER_NORMAL
+parse_ini_string	0	1	array|false	string ini_string	bool process_sections f	int scanner_mode cINI_SCANNER_NORMAL
+parse_str	0	2	void	string string	 &result
+parse_url	0	1	array|string|int|false|null	string url	int component i-1
+passthru	0	1	?false	string command	 &result_code n
+password_algos	0	0	array
+password_get_info	0	1	array	string hash
+password_hash	0	2	string	string password	string|int|null algo	array options a
+password_needs_rehash	0	2	bool	string hash	string|int|null algo	array options a
+password_verify	0	2	bool	string password	string hash
+pathinfo	0	1	array|string	string path	int flags cPATHINFO_ALL
+pclose	0	1	int	 handle
+pdo_drivers	0	0	array
+pfsockopen	0	1		string hostname	int port i-1	 &error_code n	 &error_message n	?float timeout n
+php_ini_loaded_file	0	0	string|false
+php_ini_scanned_files	0	0	string|false
+php_sapi_name	0	0	string|false
+php_strip_whitespace	0	1	string	string filename
+php_uname	0	0	string	string mode sYQ==
+phpcredits	0	0	true	int flags cCREDITS_ALL
+phpinfo	0	0	true	int flags cINFO_ALL
+phpversion	0	0	string|false	?string extension n
+pi	0	0	float
+popen	0	2		string command	string mode
+pos	0	1	mixed	object|array array
+posix_access	0	1	bool	string filename	int flags i0
+posix_ctermid	0	0	string|false
+posix_eaccess	0	1	bool	string filename	int flags i0
+posix_errno	0	0	int
+posix_fpathconf	0	2	int|false	 file_descriptor	int name
+posix_get_last_error	0	0	int
+posix_getcwd	0	0	string|false
+posix_getegid	0	0	int
+posix_geteuid	0	0	int
+posix_getgid	0	0	int
+posix_getgrgid	0	1	array|false	int group_id
+posix_getgrnam	0	1	array|false	string name
+posix_getgroups	0	0	array|false
+posix_getlogin	0	0	string|false
+posix_getpgid	0	1	int|false	int process_id
+posix_getpgrp	0	0	int
+posix_getpid	0	0	int
+posix_getppid	0	0	int
+posix_getpwnam	0	1	array|false	string username
+posix_getpwuid	0	1	array|false	int user_id
+posix_getrlimit	0	0	array|false	?int resource n
+posix_getsid	0	1	int|false	int process_id
+posix_getuid	0	0	int
+posix_initgroups	0	2	bool	string username	int group_id
+posix_isatty	0	1	bool	 file_descriptor
+posix_kill	0	2	bool	int process_id	int signal
+posix_mkfifo	0	2	bool	string filename	int permissions
+posix_mknod	0	2	bool	string filename	int flags	int major i0	int minor i0
+posix_pathconf	0	2	int|false	string path	int name
+posix_setegid	0	1	bool	int group_id
+posix_seteuid	0	1	bool	int user_id
+posix_setgid	0	1	bool	int group_id
+posix_setpgid	0	2	bool	int process_id	int process_group_id
+posix_setrlimit	0	3	bool	int resource	int soft_limit	int hard_limit
+posix_setsid	0	0	int
+posix_setuid	0	1	bool	int user_id
+posix_strerror	0	1	string	int error_code
+posix_sysconf	0	1	int	int conf_id
+posix_times	0	0	array|false
+posix_ttyname	0	1	string|false	 file_descriptor
+posix_uname	0	0	array|false
+pow	0	2	object|int|float	mixed num	mixed exponent
+preg_filter	0	3	array|string|null	array|string pattern	array|string replacement	array|string subject	int limit i-1	 &count n
+preg_grep	0	2	array|false	string pattern	array array	int flags i0
+preg_last_error	0	0	int
+preg_last_error_msg	0	0	string
+preg_match	0	2	int|false	string pattern	string subject	 &matches n	int flags i0	int offset i0
+preg_match_all	0	2	int|false	string pattern	string subject	 &matches n	int flags i0	int offset i0
+preg_quote	0	1	string	string str	?string delimiter n
+preg_replace	0	3	array|string|null	array|string pattern	array|string replacement	array|string subject	int limit i-1	 &count n
+preg_replace_callback	0	3	array|string|null	array|string pattern	callable callback	array|string subject	int limit i-1	 &count n	int flags i0
+preg_replace_callback_array	0	2	array|string|null	array pattern	array|string subject	int limit i-1	 &count n	int flags i0
+preg_split	0	2	array|false	string pattern	string subject	int limit i-1	int flags i0
+prev	0	1	mixed	object|array &array
+print_r	0	1	string|true	mixed value	bool return f
+printf	0	1	int	string format	mixed ...values
+proc_close	0	1	int	 process
+proc_get_status	0	1	array	 process
+proc_nice	0	1	bool	int priority
+proc_open	0	3		array|string command	array descriptor_spec	 &pipes	?string cwd n	?array env_vars n	?array options n
+proc_terminate	0	1	bool	 process	int signal i15
+property_exists	0	2	bool	 object_or_class	string property
+putenv	0	1	bool	string assignment
+quoted_printable_decode	0	1	string	string string
+quoted_printable_encode	0	1	string	string string
+quotemeta	0	1	string	string string
+rad2deg	0	1	float	float num
+rand	0	0	int	int min	int max
+random_bytes	0	1	string	int length
+random_int	0	2	int	int min	int max
+range	0	2	array	string|int|float start	string|int|float end	int|float step i1
+rawurldecode	0	1	string	string string
+rawurlencode	0	1	string	string string
+readdir	0	0	string|false	 dir_handle n
+readfile	0	1	int|false	string filename	bool use_include_path f	 context n
+readgzfile	0	1	int|false	string filename	bool use_include_path f
+readline	0	0	string|false	?string prompt n
+readline_add_history	0	1	true	string prompt
+readline_callback_handler_install	0	2	true	string prompt	callable callback
+readline_callback_handler_remove	0	0	bool
+readline_callback_read_char	0	0	void
+readline_clear_history	0	0	true
+readline_completion_function	0	1	bool	callable callback
+readline_info	0	0	mixed	?string var_name n	 value n
+readline_list_history	0	0	array
+readline_on_new_line	0	0	void
+readline_read_history	0	0	bool	?string filename n
+readline_redisplay	0	0	void
+readline_write_history	0	0	bool	?string filename n
+readlink	0	1	string|false	string path
+realpath	0	1	string|false	string path
+realpath_cache_get	0	0	array
+realpath_cache_size	0	0	int
+register_shutdown_function	0	1	void	callable callback	mixed ...args
+register_tick_function	0	1	bool	callable callback	mixed ...args
+rename	0	2	bool	string from	string to	 context n
+request_parse_body	0	0	array	?array options n
+reset	0	1	mixed	object|array &array
+restore_error_handler	0	0	true
+restore_exception_handler	0	0	true
+rewind	0	1	bool	 stream
+rewinddir	0	0	void	 dir_handle n
+rmdir	0	1	bool	string directory	 context n
+round	0	1	float	int|float num	int precision i0	RoundingMode|int mode cRoundingMode::HalfAwayFromZero
+rsort	0	1	true	array &array	int flags cSORT_REGULAR
+rtrim	0	1	string	string string	string characters sIAoNCQsA
+scandir	0	1	array|false	string directory	int sorting_order cSCANDIR_SORT_ASCENDING	 context n
+serialize	0	1	string	mixed value
+session_abort	0	0	bool
+session_cache_expire	0	0	int|false	?int value n
+session_cache_limiter	0	0	string|false	?string value n
+session_commit	0	0	bool
+session_create_id	0	0	string|false	string prefix s
+session_decode	0	1	bool	string data
+session_destroy	0	0	bool
+session_encode	0	0	string|false
+session_gc	0	0	int|false
+session_get_cookie_params	0	0	array
+session_id	0	0	string|false	?string id n
+session_module_name	0	0	string|false	?string module n
+session_name	0	0	string|false	?string name n
+session_regenerate_id	0	0	bool	bool delete_old_session f
+session_register_shutdown	0	0	void
+session_reset	0	0	bool
+session_save_path	0	0	string|false	?string path n
+session_set_cookie_params	0	1	bool	array|int lifetime_or_options	?string path n	?string domain n	?bool secure n	?bool httponly n
+session_set_save_handler	0	1	bool	 open	 close	callable read	callable write	callable destroy	callable gc	?callable create_sid n	?callable validate_sid n	?callable update_timestamp n
+session_start	0	0	bool	array options a
+session_status	0	0	int
+session_unset	0	0	bool
+session_write_close	0	0	bool
+set_error_handler	0	1		?callable callback	int error_levels cE_ALL
+set_exception_handler	0	1		?callable callback
+set_file_buffer	0	2	int	 stream	int size
+set_include_path	0	1	string|false	string include_path
+set_time_limit	0	1	bool	int seconds
+setcookie	0	1	bool	string name	string value s	array|int expires_or_options i0	string path s	string domain s	bool secure f	bool httponly f
+setlocale	0	2	string|false	int category	 locales	 ...rest
+setrawcookie	0	1	bool	string name	string value s	array|int expires_or_options i0	string path s	string domain s	bool secure f	bool httponly f
+settype	0	2	bool	mixed &var	string type
+sha1	0	1	string	string string	bool binary f
+sha1_file	0	1	string|false	string filename	bool binary f
+shell_exec	0	1	string|false|null	string command
+show_source	0	1	string|bool	string filename	bool return f
+shuffle	0	1	true	array &array
+similar_text	0	2	int	string string1	string string2	 &percent n
+simplexml_import_dom	0	1	?SimpleXMLElement	object node	?string class_name sU2ltcGxlWE1MRWxlbWVudA==
+simplexml_load_file	0	1	SimpleXMLElement|false	string filename	?string class_name sU2ltcGxlWE1MRWxlbWVudA==	int options i0	string namespace_or_prefix s	bool is_prefix f
+simplexml_load_string	0	1	SimpleXMLElement|false	string data	?string class_name sU2ltcGxlWE1MRWxlbWVudA==	int options i0	string namespace_or_prefix s	bool is_prefix f
+sin	0	1	float	float num
+sinh	0	1	float	float num
+sizeof	0	1	int	Countable|array value	int mode cCOUNT_NORMAL
+sleep	0	1	int	int seconds
+socket_get_status	0	1	array	 stream
+socket_set_blocking	0	2	bool	 stream	bool enable
+socket_set_timeout	0	2	bool	 stream	int seconds	int microseconds i0
+sodium_add	0	2	void	string &string1	string string2
+sodium_base642bin	0	2	string	string string	int id	string ignore s
+sodium_bin2base64	0	2	string	string string	int id
+sodium_bin2hex	0	1	string	string string
+sodium_compare	0	2	int	string string1	string string2
+sodium_crypto_aead_aes256gcm_decrypt	0	4	string|false	string ciphertext	string additional_data	string nonce	string key
+sodium_crypto_aead_aes256gcm_encrypt	0	4	string	string message	string additional_data	string nonce	string key
+sodium_crypto_aead_aes256gcm_is_available	0	0	bool
+sodium_crypto_aead_aes256gcm_keygen	0	0	string
+sodium_crypto_aead_chacha20poly1305_decrypt	0	4	string|false	string ciphertext	string additional_data	string nonce	string key
+sodium_crypto_aead_chacha20poly1305_encrypt	0	4	string	string message	string additional_data	string nonce	string key
+sodium_crypto_aead_chacha20poly1305_ietf_decrypt	0	4	string|false	string ciphertext	string additional_data	string nonce	string key
+sodium_crypto_aead_chacha20poly1305_ietf_encrypt	0	4	string	string message	string additional_data	string nonce	string key
+sodium_crypto_aead_chacha20poly1305_ietf_keygen	0	0	string
+sodium_crypto_aead_chacha20poly1305_keygen	0	0	string
+sodium_crypto_aead_xchacha20poly1305_ietf_decrypt	0	4	string|false	string ciphertext	string additional_data	string nonce	string key
+sodium_crypto_aead_xchacha20poly1305_ietf_encrypt	0	4	string	string message	string additional_data	string nonce	string key
+sodium_crypto_aead_xchacha20poly1305_ietf_keygen	0	0	string
+sodium_crypto_auth	0	2	string	string message	string key
+sodium_crypto_auth_keygen	0	0	string
+sodium_crypto_auth_verify	0	3	bool	string mac	string message	string key
+sodium_crypto_box	0	3	string	string message	string nonce	string key_pair
+sodium_crypto_box_keypair	0	0	string
+sodium_crypto_box_keypair_from_secretkey_and_publickey	0	2	string	string secret_key	string public_key
+sodium_crypto_box_open	0	3	string|false	string ciphertext	string nonce	string key_pair
+sodium_crypto_box_publickey	0	1	string	string key_pair
+sodium_crypto_box_publickey_from_secretkey	0	1	string	string secret_key
+sodium_crypto_box_seal	0	2	string	string message	string public_key
+sodium_crypto_box_seal_open	0	2	string|false	string ciphertext	string key_pair
+sodium_crypto_box_secretkey	0	1	string	string key_pair
+sodium_crypto_box_seed_keypair	0	1	string	string seed
+sodium_crypto_core_ristretto255_add	0	2	string	string p	string q
+sodium_crypto_core_ristretto255_from_hash	0	1	string	string s
+sodium_crypto_core_ristretto255_is_valid_point	0	1	bool	string s
+sodium_crypto_core_ristretto255_random	0	0	string
+sodium_crypto_core_ristretto255_scalar_add	0	2	string	string x	string y
+sodium_crypto_core_ristretto255_scalar_complement	0	1	string	string s
+sodium_crypto_core_ristretto255_scalar_invert	0	1	string	string s
+sodium_crypto_core_ristretto255_scalar_mul	0	2	string	string x	string y
+sodium_crypto_core_ristretto255_scalar_negate	0	1	string	string s
+sodium_crypto_core_ristretto255_scalar_random	0	0	string
+sodium_crypto_core_ristretto255_scalar_reduce	0	1	string	string s
+sodium_crypto_core_ristretto255_scalar_sub	0	2	string	string x	string y
+sodium_crypto_core_ristretto255_sub	0	2	string	string p	string q
+sodium_crypto_generichash	0	1	string	string message	string key s	int length cSODIUM_CRYPTO_GENERICHASH_BYTES
+sodium_crypto_generichash_final	0	1	string	string &state	int length cSODIUM_CRYPTO_GENERICHASH_BYTES
+sodium_crypto_generichash_init	0	0	string	string key s	int length cSODIUM_CRYPTO_GENERICHASH_BYTES
+sodium_crypto_generichash_keygen	0	0	string
+sodium_crypto_generichash_update	0	2	true	string &state	string message
+sodium_crypto_kdf_derive_from_key	0	4	string	int subkey_length	int subkey_id	string context	string key
+sodium_crypto_kdf_keygen	0	0	string
+sodium_crypto_kx_client_session_keys	0	2	array	string client_key_pair	string server_key
+sodium_crypto_kx_keypair	0	0	string
+sodium_crypto_kx_publickey	0	1	string	string key_pair
+sodium_crypto_kx_secretkey	0	1	string	string key_pair
+sodium_crypto_kx_seed_keypair	0	1	string	string seed
+sodium_crypto_kx_server_session_keys	0	2	array	string server_key_pair	string client_key
+sodium_crypto_pwhash	0	5	string	int length	string password	string salt	int opslimit	int memlimit	int algo cSODIUM_CRYPTO_PWHASH_ALG_DEFAULT
+sodium_crypto_pwhash_scryptsalsa208sha256	0	5	string	int length	string password	string salt	int opslimit	int memlimit
+sodium_crypto_pwhash_scryptsalsa208sha256_str	0	3	string	string password	int opslimit	int memlimit
+sodium_crypto_pwhash_scryptsalsa208sha256_str_verify	0	2	bool	string hash	string password
+sodium_crypto_pwhash_str	0	3	string	string password	int opslimit	int memlimit
+sodium_crypto_pwhash_str_needs_rehash	0	3	bool	string password	int opslimit	int memlimit
+sodium_crypto_pwhash_str_verify	0	2	bool	string hash	string password
+sodium_crypto_scalarmult	0	2	string	string n	string p
+sodium_crypto_scalarmult_base	0	1	string	string secret_key
+sodium_crypto_scalarmult_ristretto255	0	2	string	string n	string p
+sodium_crypto_scalarmult_ristretto255_base	0	1	string	string n
+sodium_crypto_secretbox	0	3	string	string message	string nonce	string key
+sodium_crypto_secretbox_keygen	0	0	string
+sodium_crypto_secretbox_open	0	3	string|false	string ciphertext	string nonce	string key
+sodium_crypto_secretstream_xchacha20poly1305_init_pull	0	2	string	string header	string key
+sodium_crypto_secretstream_xchacha20poly1305_init_push	0	1	array	string key
+sodium_crypto_secretstream_xchacha20poly1305_keygen	0	0	string
+sodium_crypto_secretstream_xchacha20poly1305_pull	0	2	array|false	string &state	string ciphertext	string additional_data s
+sodium_crypto_secretstream_xchacha20poly1305_push	0	2	string	string &state	string message	string additional_data s	int tag cSODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE
+sodium_crypto_secretstream_xchacha20poly1305_rekey	0	1	void	string &state
+sodium_crypto_shorthash	0	2	string	string message	string key
+sodium_crypto_shorthash_keygen	0	0	string
+sodium_crypto_sign	0	2	string	string message	string secret_key
+sodium_crypto_sign_detached	0	2	string	string message	string secret_key
+sodium_crypto_sign_ed25519_pk_to_curve25519	0	1	string	string public_key
+sodium_crypto_sign_ed25519_sk_to_curve25519	0	1	string	string secret_key
+sodium_crypto_sign_keypair	0	0	string
+sodium_crypto_sign_keypair_from_secretkey_and_publickey	0	2	string	string secret_key	string public_key
+sodium_crypto_sign_open	0	2	string|false	string signed_message	string public_key
+sodium_crypto_sign_publickey	0	1	string	string key_pair
+sodium_crypto_sign_publickey_from_secretkey	0	1	string	string secret_key
+sodium_crypto_sign_secretkey	0	1	string	string key_pair
+sodium_crypto_sign_seed_keypair	0	1	string	string seed
+sodium_crypto_sign_verify_detached	0	3	bool	string signature	string message	string public_key
+sodium_crypto_stream	0	3	string	int length	string nonce	string key
+sodium_crypto_stream_keygen	0	0	string
+sodium_crypto_stream_xchacha20	0	3	string	int length	string nonce	string key
+sodium_crypto_stream_xchacha20_keygen	0	0	string
+sodium_crypto_stream_xchacha20_xor	0	3	string	string message	string nonce	string key
+sodium_crypto_stream_xchacha20_xor_ic	0	4	string	string message	string nonce	int counter	string key
+sodium_crypto_stream_xor	0	3	string	string message	string nonce	string key
+sodium_hex2bin	0	1	string	string string	string ignore s
+sodium_increment	0	1	void	string &string
+sodium_memcmp	0	2	int	string string1	string string2
+sodium_memzero	0	1	void	string &string
+sodium_pad	0	2	string	string string	int block_size
+sodium_unpad	0	2	string	string string	int block_size
+sort	0	1	true	array &array	int flags cSORT_REGULAR
+soundex	0	1	string	string string
+spl_autoload	0	1	void	string class	?string file_extensions n
+spl_autoload_call	0	1	void	string class
+spl_autoload_extensions	0	0	string	?string file_extensions n
+spl_autoload_functions	0	0	array
+spl_autoload_register	0	0	bool	?callable callback n	bool throw t	bool prepend f
+spl_autoload_unregister	0	1	bool	callable callback
+spl_classes	0	0	array
+spl_object_hash	0	1	string	object object
+spl_object_id	0	1	int	object object
+sprintf	0	1	string	string format	mixed ...values
+sqrt	0	1	float	float num
+srand	0	0	void	?int seed n	int mode cMT_RAND_MT19937
+sscanf	0	2	array|int|null	string string	string format	mixed &...vars
+stat	0	1	array|false	string filename
+str_contains	0	2	bool	string haystack	string needle
+str_decrement	0	1	string	string string
+str_ends_with	0	2	bool	string haystack	string needle
+str_getcsv	0	1	array	string string	string separator sLA==	string enclosure sIg==	string escape sXA==
+str_increment	0	1	string	string string
+str_ireplace	0	3	array|string	array|string search	array|string replace	array|string subject	 &count n
+str_pad	0	2	string	string string	int length	string pad_string sIA==	int pad_type cSTR_PAD_RIGHT
+str_repeat	0	2	string	string string	int times
+str_replace	0	3	array|string	array|string search	array|string replace	array|string subject	 &count n
+str_rot13	0	1	string	string string
+str_shuffle	0	1	string	string string
+str_split	0	1	array	string string	int length i1
+str_starts_with	0	2	bool	string haystack	string needle
+str_word_count	0	1	array|int	string string	int format i0	?string characters n
+strcasecmp	0	2	int	string string1	string string2
+strchr	0	2	string|false	string haystack	string needle	bool before_needle f
+strcmp	0	2	int	string string1	string string2
+strcoll	0	2	int	string string1	string string2
+strcspn	0	2	int	string string	string characters	int offset i0	?int length n
+stream_bucket_append	0	2	void	 brigade	StreamBucket bucket
+stream_bucket_make_writeable	0	1	?StreamBucket	 brigade
+stream_bucket_new	0	2	StreamBucket	 stream	string buffer
+stream_bucket_prepend	0	2	void	 brigade	StreamBucket bucket
+stream_context_create	0	0		?array options n	?array params n
+stream_context_get_default	0	0		?array options n
+stream_context_get_options	0	1	array	 stream_or_context
+stream_context_get_params	0	1	array	 context
+stream_context_set_default	0	1		array options
+stream_context_set_option	0	2	true	 context	array|string wrapper_or_options	?string option_name n	mixed value
+stream_context_set_options	0	2	true	 context	array options
+stream_context_set_params	0	2	true	 context	array params
+stream_copy_to_stream	0	2	int|false	 from	 to	?int length n	int offset i0
+stream_filter_append	0	2		 stream	string filter_name	int mode i0	mixed params
+stream_filter_prepend	0	2		 stream	string filter_name	int mode i0	mixed params
+stream_filter_register	0	2	bool	string filter_name	string class
+stream_filter_remove	0	1	bool	 stream_filter
+stream_get_contents	0	1	string|false	 stream	?int length n	int offset i-1
+stream_get_filters	0	0	array
+stream_get_line	0	2	string|false	 stream	int length	string ending s
+stream_get_meta_data	0	1	array	 stream
+stream_get_transports	0	0	array
+stream_get_wrappers	0	0	array
+stream_is_local	0	1	bool	 stream
+stream_isatty	0	1	bool	 stream
+stream_register_wrapper	0	2	bool	string protocol	string class	int flags i0
+stream_resolve_include_path	0	1	string|false	string filename
+stream_select	0	4	int|false	?array &read	?array &write	?array &except	?int seconds	?int microseconds n
+stream_set_blocking	0	2	bool	 stream	bool enable
+stream_set_chunk_size	0	2	int	 stream	int size
+stream_set_read_buffer	0	2	int	 stream	int size
+stream_set_timeout	0	2	bool	 stream	int seconds	int microseconds i0
+stream_set_write_buffer	0	2	int	 stream	int size
+stream_socket_accept	0	1		 socket	?float timeout n	 &peer_name n
+stream_socket_client	0	1		string address	 &error_code n	 &error_message n	?float timeout n	int flags cSTREAM_CLIENT_CONNECT	 context n
+stream_socket_enable_crypto	0	2	int|bool	 stream	bool enable	?int crypto_method n	 session_stream n
+stream_socket_get_name	0	2	string|false	 socket	bool remote
+stream_socket_pair	0	3	array|false	int domain	int type	int protocol
+stream_socket_recvfrom	0	2	string|false	 socket	int length	int flags i0	 &address n
+stream_socket_sendto	0	2	int|false	 socket	string data	int flags i0	string address s
+stream_socket_server	0	1		string address	 &error_code n	 &error_message n	int flags i12	 context n
+stream_socket_shutdown	0	2	bool	 stream	int mode
+stream_supports_lock	0	1	bool	 stream
+stream_wrapper_register	0	2	bool	string protocol	string class	int flags i0
+stream_wrapper_restore	0	1	bool	string protocol
+stream_wrapper_unregister	0	1	bool	string protocol
+strftime	0	1	string|false	string format	?int timestamp n
+strip_tags	0	1	string	string string	array|string|null allowed_tags n
+stripcslashes	0	1	string	string string
+stripos	0	2	int|false	string haystack	string needle	int offset i0
+stripslashes	0	1	string	string string
+stristr	0	2	string|false	string haystack	string needle	bool before_needle f
+strlen	0	1	int	string string
+strnatcasecmp	0	2	int	string string1	string string2
+strnatcmp	0	2	int	string string1	string string2
+strncasecmp	0	3	int	string string1	string string2	int length
+strncmp	0	3	int	string string1	string string2	int length
+strpbrk	0	2	string|false	string string	string characters
+strpos	0	2	int|false	string haystack	string needle	int offset i0
+strptime	0	2	array|false	string timestamp	string format
+strrchr	0	2	string|false	string haystack	string needle	bool before_needle f
+strrev	0	1	string	string string
+strripos	0	2	int|false	string haystack	string needle	int offset i0
+strrpos	0	2	int|false	string haystack	string needle	int offset i0
+strspn	0	2	int	string string	string characters	int offset i0	?int length n
+strstr	0	2	string|false	string haystack	string needle	bool before_needle f
+strtok	0	1	string|false	string string	?string token n
+strtolower	0	1	string	string string
+strtotime	0	1	int|false	string datetime	?int baseTimestamp n
+strtoupper	0	1	string	string string
+strtr	0	2	string	string string	array|string from	?string to n
+strval	0	1	string	mixed value
+substr	0	2	string	string string	int offset	?int length n
+substr_compare	0	3	int	string haystack	string needle	int offset	?int length n	bool case_insensitive f
+substr_count	0	2	int	string haystack	string needle	int offset i0	?int length n
+substr_replace	0	3	array|string	array|string string	array|string replace	array|int offset	array|int|null length n
+symlink	0	2	bool	string target	string link
+sys_get_temp_dir	0	0	string
+sys_getloadavg	0	0	array|false
+syslog	0	2	true	int priority	string message
+system	0	1	string|false	string command	 &result_code n
+tan	0	1	float	float num
+tanh	0	1	float	float num
+tempnam	0	2	string|false	string directory	string prefix
+time	0	0	int
+time_nanosleep	0	2	array|bool	int seconds	int nanoseconds
+time_sleep_until	0	1	bool	float timestamp
+timezone_abbreviations_list	0	0	array
+timezone_identifiers_list	0	0	array	int timezoneGroup cDateTimeZone::ALL	?string countryCode n
+timezone_location_get	0	1	array|false	DateTimeZone object
+timezone_name_from_abbr	0	1	string|false	string abbr	int utcOffset i-1	int isDST i-1
+timezone_name_get	0	1	string	DateTimeZone object
+timezone_offset_get	0	2	int	DateTimeZone object	DateTimeInterface datetime
+timezone_open	0	1	DateTimeZone|false	string timezone
+timezone_transitions_get	0	1	array|false	DateTimeZone object	int timestampBegin cPHP_INT_MIN	int timestampEnd i2147483647
+timezone_version_get	0	0	string
+tmpfile	0	0
+token_get_all	0	1	array	string code	int flags i0
+token_name	0	1	string	int id
+touch	0	1	bool	string filename	?int mtime n	?int atime n
+trait_exists	0	1	bool	string trait	bool autoload t
+trigger_error	0	1	true	string message	int error_level cE_USER_NOTICE
+trim	0	1	string	string string	string characters sIAoNCQsA
+uasort	0	2	true	array &array	callable callback
+ucfirst	0	1	string	string string
+ucwords	0	1	string	string string	string separators sIAkNCgwL
+uksort	0	2	true	array &array	callable callback
+umask	0	0	int	?int mask n
+uniqid	0	0	string	string prefix s	bool more_entropy f
+unlink	0	1	bool	string filename	 context n
+unpack	0	2	array|false	string format	string string	int offset i0
+unregister_tick_function	0	1	void	callable callback
+unserialize	0	1	mixed	string data	array options a
+urldecode	0	1	string	string string
+urlencode	0	1	string	string string
+user_error	0	1	true	string message	int error_level cE_USER_NOTICE
+usleep	0	1	void	int microseconds
+usort	0	2	true	array &array	callable callback
+utf8_decode	0	1	string	string string
+utf8_encode	0	1	string	string string
+var_dump	0	1	void	mixed value	mixed ...values
+var_export	0	1	?string	mixed value	bool return f
+version_compare	0	2	int|bool	string version1	string version2	?string operator n
+vfprintf	0	3	int	 stream	string format	array values
+vprintf	0	2	int	string format	array values
+vsprintf	0	2	string	string format	array values
+wordwrap	0	1	string	string string	int width i75	string break sCg==	bool cut_long_words f
+xml_error_string	0	1	?string	int error_code
+xml_get_current_byte_index	0	1	int	XMLParser parser
+xml_get_current_column_number	0	1	int	XMLParser parser
+xml_get_current_line_number	0	1	int	XMLParser parser
+xml_get_error_code	0	1	int	XMLParser parser
+xml_parse	0	2	int	XMLParser parser	string data	bool is_final f
+xml_parse_into_struct	0	3	int|false	XMLParser parser	string data	 &values	 &index n
+xml_parser_create	0	0	XMLParser	?string encoding n
+xml_parser_create_ns	0	0	XMLParser	?string encoding n	string separator sOg==
+xml_parser_free	0	1	bool	XMLParser parser
+xml_parser_get_option	0	2	string|int|bool	XMLParser parser	int option
+xml_parser_set_option	0	3	bool	XMLParser parser	int option	 value
+xml_set_character_data_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_default_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_element_handler	0	3	true	XMLParser parser	callable|string|null start_handler	callable|string|null end_handler
+xml_set_end_namespace_decl_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_external_entity_ref_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_notation_decl_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_object	0	2	true	XMLParser parser	object object
+xml_set_processing_instruction_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_start_namespace_decl_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_unparsed_entity_decl_handler	0	2	true	XMLParser parser	callable|string|null handler
+xmlwriter_end_attribute	0	1	bool	XMLWriter writer
+xmlwriter_end_cdata	0	1	bool	XMLWriter writer
+xmlwriter_end_comment	0	1	bool	XMLWriter writer
+xmlwriter_end_document	0	1	bool	XMLWriter writer
+xmlwriter_end_dtd	0	1	bool	XMLWriter writer
+xmlwriter_end_dtd_attlist	0	1	bool	XMLWriter writer
+xmlwriter_end_dtd_element	0	1	bool	XMLWriter writer
+xmlwriter_end_dtd_entity	0	1	bool	XMLWriter writer
+xmlwriter_end_element	0	1	bool	XMLWriter writer
+xmlwriter_end_pi	0	1	bool	XMLWriter writer
+xmlwriter_flush	0	1	string|int	XMLWriter writer	bool empty t
+xmlwriter_full_end_element	0	1	bool	XMLWriter writer
+xmlwriter_open_memory	0	0	XMLWriter|false
+xmlwriter_open_uri	0	1	XMLWriter|false	string uri
+xmlwriter_output_memory	0	1	string	XMLWriter writer	bool flush t
+xmlwriter_set_indent	0	2	bool	XMLWriter writer	bool enable
+xmlwriter_set_indent_string	0	2	bool	XMLWriter writer	string indentation
+xmlwriter_start_attribute	0	2	bool	XMLWriter writer	string name
+xmlwriter_start_attribute_ns	0	4	bool	XMLWriter writer	?string prefix	string name	?string namespace
+xmlwriter_start_cdata	0	1	bool	XMLWriter writer
+xmlwriter_start_comment	0	1	bool	XMLWriter writer
+xmlwriter_start_document	0	1	bool	XMLWriter writer	?string version sMS4w	?string encoding n	?string standalone n
+xmlwriter_start_dtd	0	2	bool	XMLWriter writer	string qualifiedName	?string publicId n	?string systemId n
+xmlwriter_start_dtd_attlist	0	2	bool	XMLWriter writer	string name
+xmlwriter_start_dtd_element	0	2	bool	XMLWriter writer	string qualifiedName
+xmlwriter_start_dtd_entity	0	3	bool	XMLWriter writer	string name	bool isParam
+xmlwriter_start_element	0	2	bool	XMLWriter writer	string name
+xmlwriter_start_element_ns	0	4	bool	XMLWriter writer	?string prefix	string name	?string namespace
+xmlwriter_start_pi	0	2	bool	XMLWriter writer	string target
+xmlwriter_text	0	2	bool	XMLWriter writer	string content
+xmlwriter_write_attribute	0	3	bool	XMLWriter writer	string name	string value
+xmlwriter_write_attribute_ns	0	5	bool	XMLWriter writer	?string prefix	string name	?string namespace	string value
+xmlwriter_write_cdata	0	2	bool	XMLWriter writer	string content
+xmlwriter_write_comment	0	2	bool	XMLWriter writer	string content
+xmlwriter_write_dtd	0	2	bool	XMLWriter writer	string name	?string publicId n	?string systemId n	?string content n
+xmlwriter_write_dtd_attlist	0	3	bool	XMLWriter writer	string name	string content
+xmlwriter_write_dtd_element	0	3	bool	XMLWriter writer	string name	string content
+xmlwriter_write_dtd_entity	0	3	bool	XMLWriter writer	string name	string content	bool isParam f	?string publicId n	?string systemId n	?string notationData n
+xmlwriter_write_element	0	2	bool	XMLWriter writer	string name	?string content n
+xmlwriter_write_element_ns	0	4	bool	XMLWriter writer	?string prefix	string name	?string namespace	?string content n
+xmlwriter_write_pi	0	3	bool	XMLWriter writer	string target	string content
+xmlwriter_write_raw	0	2	bool	XMLWriter writer	string content
+zend_version	0	0	string
+zlib_decode	0	1	string|false	string data	int max_length i0
+zlib_encode	0	2	string|false	string data	int encoding	int level i-1
+zlib_get_coding_type	0	0	string|false
+InternalIterator::__construct	4	0
+InternalIterator::current	1	0	mixed
+InternalIterator::key	1	0	mixed
+InternalIterator::next	1	0	void
+InternalIterator::valid	1	0	bool
+InternalIterator::rewind	1	0	void
+Exception::__clone	4	0	void
+Exception::__construct	1	0		string message s	int code i0	?Throwable previous n
+Exception::__wakeup	1	0
+Exception::getMessage	33	0	string
+Exception::getCode	33	0
+Exception::getFile	33	0	string
+Exception::getLine	33	0	int
+Exception::getTrace	33	0	array
+Exception::getPrevious	33	0	?Throwable
+Exception::getTraceAsString	33	0	string
+Exception::__toString	1	0	string
+ErrorException::__construct	1	0		string message s	int code i0	int severity cE_ERROR	?string filename n	?int line n	?Throwable previous n
+ErrorException::getSeverity	33	0	int
+Error::__clone	4	0	void
+Error::__construct	1	0		string message s	int code i0	?Throwable previous n
+Error::__wakeup	1	0
+Error::getMessage	33	0	string
+Error::getCode	33	0
+Error::getFile	33	0	string
+Error::getLine	33	0	int
+Error::getTrace	33	0	array
+Error::getPrevious	33	0	?Throwable
+Error::getTraceAsString	33	0	string
+Error::__toString	1	0	string
+Closure::__construct	4	0
+Closure::bind	17	2	?Closure	Closure closure	?object newThis	object|string|null newScope sc3RhdGlj
+Closure::bindTo	1	1	?Closure	?object newThis	object|string|null newScope sc3RhdGlj
+Closure::call	1	1	mixed	object newThis	mixed ...args
+Closure::fromCallable	17	1	Closure	callable callback
+Closure::getCurrent	17	0	Closure
+Closure::__invoke	1	0
+Generator::rewind	1	0	void
+Generator::valid	1	0	bool
+Generator::current	1	0	mixed
+Generator::key	1	0	mixed
+Generator::next	1	0	void
+Generator::send	1	1	mixed	mixed value
+Generator::throw	1	1	mixed	Throwable exception
+Generator::getReturn	1	0	mixed
+Generator::__debugInfo	1	0	array
+WeakReference::__construct	1	0
+WeakReference::create	17	1	WeakReference	object object
+WeakReference::get	1	0	?object
+WeakMap::offsetGet	1	1	mixed	 object
+WeakMap::offsetSet	1	2	void	 object	mixed value
+WeakMap::offsetExists	1	1	bool	 object
+WeakMap::offsetUnset	1	1	void	 object
+WeakMap::count	1	0	int
+WeakMap::getIterator	1	0	Iterator
+Attribute::__construct	1	0		int flags cAttribute::TARGET_ALL
+ReturnTypeWillChange::__construct	1	0
+AllowDynamicProperties::__construct	1	0
+SensitiveParameter::__construct	1	0
+SensitiveParameterValue::__construct	1	1		mixed value
+SensitiveParameterValue::getValue	1	0	mixed
+SensitiveParameterValue::__debugInfo	1	0	array
+Override::__construct	1	0
+Deprecated::__construct	1	0		?string message n	?string since n
+NoDiscard::__construct	1	0		?string message n
+Fiber::__construct	1	1		callable callback
+Fiber::start	1	0	mixed	mixed ...args
+Fiber::resume	1	0	mixed	mixed value n
+Fiber::throw	1	1	mixed	Throwable exception
+Fiber::isStarted	1	0	bool
+Fiber::isSuspended	1	0	bool
+Fiber::isRunning	1	0	bool
+Fiber::isTerminated	1	0	bool
+Fiber::getReturn	1	0	mixed
+Fiber::getCurrent	17	0	?Fiber
+Fiber::suspend	17	0	mixed	mixed value n
+FiberError::__construct	1	0
+DateTime::__construct	1	0		string datetime sbm93	?DateTimeZone timezone n
+DateTime::__serialize	1	0	array
+DateTime::__unserialize	1	1	void	array data
+DateTime::__wakeup	1	0
+DateTime::__set_state	17	1		array array
+DateTime::createFromImmutable	17	1		DateTimeImmutable object
+DateTime::createFromInterface	17	1	DateTime	DateTimeInterface object
+DateTime::createFromFormat	17	2		string format	string datetime	?DateTimeZone timezone n
+DateTime::createFromTimestamp	17	1		int|float timestamp
+DateTime::getLastErrors	17	0
+DateTime::format	1	1		string format
+DateTime::modify	1	1		string modifier
+DateTime::add	1	1		DateInterval interval
+DateTime::sub	1	1		DateInterval interval
+DateTime::getTimezone	1	0
+DateTime::setTimezone	1	1		DateTimeZone timezone
+DateTime::getOffset	1	0
+DateTime::getMicrosecond	1	0	int
+DateTime::setTime	1	2		int hour	int minute	int second i0	int microsecond i0
+DateTime::setDate	1	3		int year	int month	int day
+DateTime::setISODate	1	2		int year	int week	int dayOfWeek i1
+DateTime::setTimestamp	1	1		int timestamp
+DateTime::setMicrosecond	1	1	static	int microsecond
+DateTime::getTimestamp	1	0
+DateTime::diff	1	1		DateTimeInterface targetObject	bool absolute f
+DateTimeImmutable::__construct	1	0		string datetime sbm93	?DateTimeZone timezone n
+DateTimeImmutable::__serialize	1	0	array
+DateTimeImmutable::__unserialize	1	1	void	array data
+DateTimeImmutable::__wakeup	1	0
+DateTimeImmutable::__set_state	17	1		array array
+DateTimeImmutable::createFromFormat	17	2		string format	string datetime	?DateTimeZone timezone n
+DateTimeImmutable::createFromTimestamp	17	1		int|float timestamp
+DateTimeImmutable::getLastErrors	17	0
+DateTimeImmutable::format	1	1		string format
+DateTimeImmutable::getTimezone	1	0
+DateTimeImmutable::getOffset	1	0
+DateTimeImmutable::getTimestamp	1	0
+DateTimeImmutable::getMicrosecond	1	0	int
+DateTimeImmutable::diff	1	1		DateTimeInterface targetObject	bool absolute f
+DateTimeImmutable::modify	1	1		string modifier
+DateTimeImmutable::add	1	1		DateInterval interval
+DateTimeImmutable::sub	1	1		DateInterval interval
+DateTimeImmutable::setTimezone	1	1		DateTimeZone timezone
+DateTimeImmutable::setTime	1	2		int hour	int minute	int second i0	int microsecond i0
+DateTimeImmutable::setDate	1	3		int year	int month	int day
+DateTimeImmutable::setISODate	1	2		int year	int week	int dayOfWeek i1
+DateTimeImmutable::setTimestamp	1	1		int timestamp
+DateTimeImmutable::setMicrosecond	1	1	static	int microsecond
+DateTimeImmutable::createFromMutable	17	1		DateTime object
+DateTimeImmutable::createFromInterface	17	1	DateTimeImmutable	DateTimeInterface object
+DateTimeZone::__construct	1	1		string timezone
+DateTimeZone::getName	1	0
+DateTimeZone::getOffset	1	1		DateTimeInterface datetime
+DateTimeZone::getTransitions	1	0		int timestampBegin cPHP_INT_MIN	int timestampEnd i2147483647
+DateTimeZone::getLocation	1	0
+DateTimeZone::listAbbreviations	17	0
+DateTimeZone::listIdentifiers	17	0		int timezoneGroup cDateTimeZone::ALL	?string countryCode n
+DateTimeZone::__serialize	1	0	array
+DateTimeZone::__unserialize	1	1	void	array data
+DateTimeZone::__wakeup	1	0
+DateTimeZone::__set_state	17	1		array array
+DateInterval::__construct	1	1		string duration
+DateInterval::createFromDateString	17	1		string datetime
+DateInterval::format	1	1		string format
+DateInterval::__serialize	1	0	array
+DateInterval::__unserialize	1	1	void	array data
+DateInterval::__wakeup	1	0
+DateInterval::__set_state	17	1		array array
+DatePeriod::createFromISO8601String	17	1	static	string specification	int options i0
+DatePeriod::__construct	1	1		 start	 interval	 end	 options
+DatePeriod::getStartDate	1	0
+DatePeriod::getEndDate	1	0
+DatePeriod::getDateInterval	1	0
+DatePeriod::getRecurrences	1	0
+DatePeriod::__serialize	1	0	array
+DatePeriod::__unserialize	1	1	void	array data
+DatePeriod::__wakeup	1	0
+DatePeriod::__set_state	17	1		array array
+DatePeriod::getIterator	1	0	Iterator
+SQLite3::__construct	1	1		string filename	int flags i6	string encryptionKey s
+SQLite3::open	1	1		string filename	int flags i6	string encryptionKey s
+SQLite3::close	1	0
+SQLite3::version	17	0
+SQLite3::lastInsertRowID	1	0
+SQLite3::lastErrorCode	1	0
+SQLite3::lastExtendedErrorCode	1	0
+SQLite3::lastErrorMsg	1	0
+SQLite3::changes	1	0
+SQLite3::busyTimeout	1	1		int milliseconds
+SQLite3::loadExtension	1	1		string name
+SQLite3::backup	1	1		SQLite3 destination	string sourceDatabase sbWFpbg==	string destinationDatabase sbWFpbg==
+SQLite3::escapeString	17	1		string string
+SQLite3::prepare	1	1		string query
+SQLite3::exec	1	1		string query
+SQLite3::query	1	1		string query
+SQLite3::querySingle	1	1		string query	bool entireRow f
+SQLite3::createFunction	1	2		string name	callable callback	int argCount i-1	int flags i0
+SQLite3::createAggregate	1	3		string name	callable stepCallback	callable finalCallback	int argCount i-1
+SQLite3::createCollation	1	2		string name	callable callback
+SQLite3::openBlob	1	3		string table	string column	int rowid	string database sbWFpbg==	int flags cSQLITE3_OPEN_READONLY
+SQLite3::enableExceptions	1	0		bool enable f
+SQLite3::enableExtendedResultCodes	1	0		bool enable t
+SQLite3::setAuthorizer	1	1		?callable callback
+SQLite3Stmt::__construct	4	2		SQLite3 sqlite3	string query
+SQLite3Stmt::bindParam	1	2		string|int param	mixed &var	int type cSQLITE3_TEXT
+SQLite3Stmt::bindValue	1	2		string|int param	mixed value	int type cSQLITE3_TEXT
+SQLite3Stmt::clear	1	0
+SQLite3Stmt::close	1	0
+SQLite3Stmt::execute	1	0
+SQLite3Stmt::getSQL	1	0		bool expand f
+SQLite3Stmt::paramCount	1	0
+SQLite3Stmt::readOnly	1	0
+SQLite3Stmt::reset	1	0
+SQLite3Stmt::busy	1	0	bool
+SQLite3Stmt::explain	1	0	int
+SQLite3Stmt::setExplain	1	1	bool	int mode
+SQLite3Result::__construct	4	0
+SQLite3Result::numColumns	1	0
+SQLite3Result::columnName	1	1		int column
+SQLite3Result::columnType	1	1		int column
+SQLite3Result::fetchArray	1	0		int mode cSQLITE3_BOTH
+SQLite3Result::fetchAll	1	0	array|false	int mode cSQLITE3_BOTH
+SQLite3Result::reset	1	0
+SQLite3Result::finalize	1	0
+CURLFile::__construct	1	1		string filename	?string mime_type n	?string posted_filename n
+CURLFile::getFilename	1	0
+CURLFile::getMimeType	1	0
+CURLFile::getPostFilename	1	0
+CURLFile::setMimeType	1	1		string mime_type
+CURLFile::setPostFilename	1	1		string posted_filename
+CURLStringFile::__construct	1	2		string data	string postname	string mime sYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFt
+Uri\Rfc3986\Uri::parse	17	1	?static	string uri	?Uri\Rfc3986\Uri baseUrl n
+Uri\Rfc3986\Uri::__construct	1	1		string uri	?Uri\Rfc3986\Uri baseUrl n
+Uri\Rfc3986\Uri::getScheme	1	0	?string
+Uri\Rfc3986\Uri::getRawScheme	1	0	?string
+Uri\Rfc3986\Uri::withScheme	1	1	static	?string scheme
+Uri\Rfc3986\Uri::getUserInfo	1	0	?string
+Uri\Rfc3986\Uri::getRawUserInfo	1	0	?string
+Uri\Rfc3986\Uri::withUserInfo	1	1	static	?string userinfo
+Uri\Rfc3986\Uri::getUsername	1	0	?string
+Uri\Rfc3986\Uri::getRawUsername	1	0	?string
+Uri\Rfc3986\Uri::getPassword	1	0	?string
+Uri\Rfc3986\Uri::getRawPassword	1	0	?string
+Uri\Rfc3986\Uri::getHost	1	0	?string
+Uri\Rfc3986\Uri::getRawHost	1	0	?string
+Uri\Rfc3986\Uri::withHost	1	1	static	?string host
+Uri\Rfc3986\Uri::getPort	1	0	?int
+Uri\Rfc3986\Uri::withPort	1	1	static	?int port
+Uri\Rfc3986\Uri::getPath	1	0	string
+Uri\Rfc3986\Uri::getRawPath	1	0	string
+Uri\Rfc3986\Uri::withPath	1	1	static	string path
+Uri\Rfc3986\Uri::getQuery	1	0	?string
+Uri\Rfc3986\Uri::getRawQuery	1	0	?string
+Uri\Rfc3986\Uri::withQuery	1	1	static	?string query
+Uri\Rfc3986\Uri::getFragment	1	0	?string
+Uri\Rfc3986\Uri::getRawFragment	1	0	?string
+Uri\Rfc3986\Uri::withFragment	1	1	static	?string fragment
+Uri\Rfc3986\Uri::equals	1	1	bool	Uri\Rfc3986\Uri uri	Uri\UriComparisonMode comparisonMode cUri\UriComparisonMode::ExcludeFragment
+Uri\Rfc3986\Uri::toString	1	0	string
+Uri\Rfc3986\Uri::toRawString	1	0	string
+Uri\Rfc3986\Uri::resolve	1	1	static	string uri
+Uri\Rfc3986\Uri::__serialize	1	0	array
+Uri\Rfc3986\Uri::__unserialize	1	1	void	array data
+Uri\Rfc3986\Uri::__debugInfo	1	0	array
+Uri\WhatWg\Url::parse	17	1	?static	string uri	?Uri\WhatWg\Url baseUrl n	 &errors n
+Uri\WhatWg\Url::__construct	1	1		string uri	?Uri\WhatWg\Url baseUrl n	 &softErrors n
+Uri\WhatWg\Url::getScheme	1	0	string
+Uri\WhatWg\Url::withScheme	1	1	static	string scheme
+Uri\WhatWg\Url::getUsername	1	0	?string
+Uri\WhatWg\Url::withUsername	1	1	static	?string username
+Uri\WhatWg\Url::getPassword	1	0	?string
+Uri\WhatWg\Url::withPassword	1	1	static	?string password
+Uri\WhatWg\Url::getAsciiHost	1	0	?string
+Uri\WhatWg\Url::getUnicodeHost	1	0	?string
+Uri\WhatWg\Url::withHost	1	1	static	?string host
+Uri\WhatWg\Url::getPort	1	0	?int
+Uri\WhatWg\Url::withPort	1	1	static	?int port
+Uri\WhatWg\Url::getPath	1	0	string
+Uri\WhatWg\Url::withPath	1	1	static	string path
+Uri\WhatWg\Url::getQuery	1	0	?string
+Uri\WhatWg\Url::withQuery	1	1	static	?string query
+Uri\WhatWg\Url::getFragment	1	0	?string
+Uri\WhatWg\Url::withFragment	1	1	static	?string fragment
+Uri\WhatWg\Url::equals	1	1	bool	Uri\WhatWg\Url url	Uri\UriComparisonMode comparisonMode cUri\UriComparisonMode::ExcludeFragment
+Uri\WhatWg\Url::toAsciiString	1	0	string
+Uri\WhatWg\Url::toUnicodeString	1	0	string
+Uri\WhatWg\Url::resolve	1	1	static	string uri	 &softErrors n
+Uri\WhatWg\Url::__serialize	1	0	array
+Uri\WhatWg\Url::__unserialize	1	1	void	array data
+Uri\WhatWg\Url::__debugInfo	1	0	array
+Uri\UriComparisonMode::cases	17	0	array
+Uri\WhatWg\InvalidUrlException::__construct	1	0		string message s	array errors a	int code i0	?Throwable previous n
+Uri\WhatWg\UrlValidationError::__construct	1	3		string context	Uri\WhatWg\UrlValidationErrorType type	bool failure
+Uri\WhatWg\UrlValidationErrorType::cases	17	0	array
+finfo::__construct	1	0		int flags cFILEINFO_NONE	?string magic_database n
+finfo::file	1	1		string filename	int flags cFILEINFO_NONE	 context n
+finfo::buffer	1	1		string string	int flags cFILEINFO_NONE	 context n
+finfo::set_flags	1	1		int flags
+HashContext::__construct	4	0
+HashContext::__serialize	1	0	array
+HashContext::__unserialize	1	1	void	array data
+HashContext::__debugInfo	1	0	array
+RecursiveIteratorIterator::__construct	1	1		Traversable iterator	int mode cRecursiveIteratorIterator::LEAVES_ONLY	int flags i0
+RecursiveIteratorIterator::rewind	1	0
+RecursiveIteratorIterator::valid	1	0
+RecursiveIteratorIterator::key	1	0
+RecursiveIteratorIterator::current	1	0
+RecursiveIteratorIterator::next	1	0
+RecursiveIteratorIterator::getDepth	1	0
+RecursiveIteratorIterator::getSubIterator	1	0		?int level n
+RecursiveIteratorIterator::getInnerIterator	1	0
+RecursiveIteratorIterator::beginIteration	1	0
+RecursiveIteratorIterator::endIteration	1	0
+RecursiveIteratorIterator::callHasChildren	1	0
+RecursiveIteratorIterator::callGetChildren	1	0
+RecursiveIteratorIterator::beginChildren	1	0
+RecursiveIteratorIterator::endChildren	1	0
+RecursiveIteratorIterator::nextElement	1	0
+RecursiveIteratorIterator::setMaxDepth	1	0		int maxDepth i-1
+RecursiveIteratorIterator::getMaxDepth	1	0
+IteratorIterator::__construct	1	1		Traversable iterator	?string class n
+IteratorIterator::getInnerIterator	1	0
+IteratorIterator::rewind	1	0
+IteratorIterator::valid	1	0
+IteratorIterator::key	1	0
+IteratorIterator::current	1	0
+IteratorIterator::next	1	0
+FilterIterator::accept	65	0
+FilterIterator::__construct	1	1		Iterator iterator
+FilterIterator::rewind	1	0
+FilterIterator::next	1	0
+RecursiveFilterIterator::__construct	1	1		RecursiveIterator iterator
+RecursiveFilterIterator::hasChildren	1	0
+RecursiveFilterIterator::getChildren	1	0
+CallbackFilterIterator::__construct	1	2		Iterator iterator	callable callback
+CallbackFilterIterator::accept	1	0
+RecursiveCallbackFilterIterator::__construct	1	2		RecursiveIterator iterator	callable callback
+RecursiveCallbackFilterIterator::hasChildren	1	0
+RecursiveCallbackFilterIterator::getChildren	1	0
+ParentIterator::__construct	1	1		RecursiveIterator iterator
+ParentIterator::accept	1	0
+LimitIterator::__construct	1	1		Iterator iterator	int offset i0	int limit i-1
+LimitIterator::rewind	1	0
+LimitIterator::valid	1	0
+LimitIterator::next	1	0
+LimitIterator::seek	1	1		int offset
+LimitIterator::getPosition	1	0
+CachingIterator::__construct	1	1		Iterator iterator	int flags cCachingIterator::CALL_TOSTRING
+CachingIterator::rewind	1	0
+CachingIterator::valid	1	0
+CachingIterator::next	1	0
+CachingIterator::hasNext	1	0
+CachingIterator::__toString	1	0	string
+CachingIterator::getFlags	1	0
+CachingIterator::setFlags	1	1		int flags
+CachingIterator::offsetGet	1	1		 key
+CachingIterator::offsetSet	1	2		 key	mixed value
+CachingIterator::offsetUnset	1	1		 key
+CachingIterator::offsetExists	1	1		 key
+CachingIterator::getCache	1	0
+CachingIterator::count	1	0
+RecursiveCachingIterator::__construct	1	1		Iterator iterator	int flags cRecursiveCachingIterator::CALL_TOSTRING
+RecursiveCachingIterator::hasChildren	1	0
+RecursiveCachingIterator::getChildren	1	0
+NoRewindIterator::__construct	1	1		Iterator iterator
+NoRewindIterator::rewind	1	0
+NoRewindIterator::valid	1	0
+NoRewindIterator::key	1	0
+NoRewindIterator::current	1	0
+NoRewindIterator::next	1	0
+AppendIterator::__construct	1	0
+AppendIterator::append	1	1		Iterator iterator
+AppendIterator::rewind	1	0
+AppendIterator::valid	1	0
+AppendIterator::current	1	0
+AppendIterator::next	1	0
+AppendIterator::getIteratorIndex	1	0
+AppendIterator::getArrayIterator	1	0
+InfiniteIterator::__construct	1	1		Iterator iterator
+InfiniteIterator::next	1	0
+RegexIterator::__construct	1	2		Iterator iterator	string pattern	int mode cRegexIterator::MATCH	int flags i0	int pregFlags i0
+RegexIterator::accept	1	0
+RegexIterator::getMode	1	0
+RegexIterator::setMode	1	1		int mode
+RegexIterator::getFlags	1	0
+RegexIterator::setFlags	1	1		int flags
+RegexIterator::getRegex	1	0
+RegexIterator::getPregFlags	1	0
+RegexIterator::setPregFlags	1	1		int pregFlags
+RecursiveRegexIterator::__construct	1	2		RecursiveIterator iterator	string pattern	int mode cRecursiveRegexIterator::MATCH	int flags i0	int pregFlags i0
+RecursiveRegexIterator::accept	1	0
+RecursiveRegexIterator::hasChildren	1	0
+RecursiveRegexIterator::getChildren	1	0
+EmptyIterator::current	1	0
+EmptyIterator::next	1	0
+EmptyIterator::key	1	0
+EmptyIterator::valid	1	0
+EmptyIterator::rewind	1	0
+RecursiveTreeIterator::__construct	1	1		RecursiveIterator|IteratorAggregate iterator	int flags cRecursiveTreeIterator::BYPASS_KEY	int cachingIteratorFlags cCachingIterator::CATCH_GET_CHILD	int mode cRecursiveTreeIterator::SELF_FIRST
+RecursiveTreeIterator::key	1	0
+RecursiveTreeIterator::current	1	0
+RecursiveTreeIterator::getPrefix	1	0
+RecursiveTreeIterator::setPostfix	1	1		string postfix
+RecursiveTreeIterator::setPrefixPart	1	2		int part	string value
+RecursiveTreeIterator::getEntry	1	0
+RecursiveTreeIterator::getPostfix	1	0
+ArrayObject::__construct	1	0		object|array array a	int flags i0	string iteratorClass sQXJyYXlJdGVyYXRvcg==
+ArrayObject::offsetExists	1	1		mixed key
+ArrayObject::offsetGet	1	1		mixed key
+ArrayObject::offsetSet	1	2		mixed key	mixed value
+ArrayObject::offsetUnset	1	1		mixed key
+ArrayObject::append	1	1		mixed value
+ArrayObject::getArrayCopy	1	0
+ArrayObject::count	1	0
+ArrayObject::getFlags	1	0
+ArrayObject::setFlags	1	1		int flags
+ArrayObject::asort	1	0		int flags cSORT_REGULAR
+ArrayObject::ksort	1	0		int flags cSORT_REGULAR
+ArrayObject::uasort	1	1		callable callback
+ArrayObject::uksort	1	1		callable callback
+ArrayObject::natsort	1	0
+ArrayObject::natcasesort	1	0
+ArrayObject::unserialize	1	1		string data
+ArrayObject::serialize	1	0
+ArrayObject::__serialize	1	0
+ArrayObject::__unserialize	1	1		array data
+ArrayObject::getIterator	1	0
+ArrayObject::exchangeArray	1	1		object|array array
+ArrayObject::setIteratorClass	1	1		string iteratorClass
+ArrayObject::getIteratorClass	1	0
+ArrayObject::__debugInfo	1	0
+ArrayIterator::__construct	1	0		object|array array a	int flags i0
+ArrayIterator::offsetExists	1	1		mixed key
+ArrayIterator::offsetGet	1	1		mixed key
+ArrayIterator::offsetSet	1	2		mixed key	mixed value
+ArrayIterator::offsetUnset	1	1		mixed key
+ArrayIterator::append	1	1		mixed value
+ArrayIterator::getArrayCopy	1	0
+ArrayIterator::count	1	0
+ArrayIterator::getFlags	1	0
+ArrayIterator::setFlags	1	1		int flags
+ArrayIterator::asort	1	0		int flags cSORT_REGULAR
+ArrayIterator::ksort	1	0		int flags cSORT_REGULAR
+ArrayIterator::uasort	1	1		callable callback
+ArrayIterator::uksort	1	1		callable callback
+ArrayIterator::natsort	1	0
+ArrayIterator::natcasesort	1	0
+ArrayIterator::unserialize	1	1		string data
+ArrayIterator::serialize	1	0
+ArrayIterator::__serialize	1	0
+ArrayIterator::__unserialize	1	1		array data
+ArrayIterator::rewind	1	0
+ArrayIterator::current	1	0
+ArrayIterator::key	1	0
+ArrayIterator::next	1	0
+ArrayIterator::valid	1	0
+ArrayIterator::seek	1	1		int offset
+ArrayIterator::__debugInfo	1	0
+RecursiveArrayIterator::hasChildren	1	0
+RecursiveArrayIterator::getChildren	1	0
+SplFileInfo::__construct	1	1		string filename
+SplFileInfo::getPath	1	0
+SplFileInfo::getFilename	1	0
+SplFileInfo::getExtension	1	0
+SplFileInfo::getBasename	1	0		string suffix s
+SplFileInfo::getPathname	1	0
+SplFileInfo::getPerms	1	0
+SplFileInfo::getInode	1	0
+SplFileInfo::getSize	1	0
+SplFileInfo::getOwner	1	0
+SplFileInfo::getGroup	1	0
+SplFileInfo::getATime	1	0
+SplFileInfo::getMTime	1	0
+SplFileInfo::getCTime	1	0
+SplFileInfo::getType	1	0
+SplFileInfo::isWritable	1	0
+SplFileInfo::isReadable	1	0
+SplFileInfo::isExecutable	1	0
+SplFileInfo::isFile	1	0
+SplFileInfo::isDir	1	0
+SplFileInfo::isLink	1	0
+SplFileInfo::getLinkTarget	1	0
+SplFileInfo::getRealPath	1	0
+SplFileInfo::getFileInfo	1	0		?string class n
+SplFileInfo::getPathInfo	1	0		?string class n
+SplFileInfo::openFile	1	0		string mode scg==	bool useIncludePath f	 context n
+SplFileInfo::setFileClass	1	0		string class sU3BsRmlsZU9iamVjdA==
+SplFileInfo::setInfoClass	1	0		string class sU3BsRmlsZUluZm8=
+SplFileInfo::__toString	1	0	string
+SplFileInfo::__debugInfo	1	0
+SplFileInfo::_bad_state_ex	33	0	void
+DirectoryIterator::__construct	1	1		string directory
+DirectoryIterator::getFilename	1	0
+DirectoryIterator::getExtension	1	0
+DirectoryIterator::getBasename	1	0		string suffix s
+DirectoryIterator::isDot	1	0
+DirectoryIterator::rewind	1	0
+DirectoryIterator::valid	1	0
+DirectoryIterator::key	1	0
+DirectoryIterator::current	1	0
+DirectoryIterator::next	1	0
+DirectoryIterator::seek	1	1		int offset
+DirectoryIterator::__toString	1	0	string
+FilesystemIterator::__construct	1	1		string directory	int flags i4096
+FilesystemIterator::rewind	1	0
+FilesystemIterator::key	1	0
+FilesystemIterator::current	1	0
+FilesystemIterator::getFlags	1	0
+FilesystemIterator::setFlags	1	1		int flags
+RecursiveDirectoryIterator::__construct	1	1		string directory	int flags i0
+RecursiveDirectoryIterator::hasChildren	1	0		bool allowLinks f
+RecursiveDirectoryIterator::getChildren	1	0
+RecursiveDirectoryIterator::getSubPath	1	0
+RecursiveDirectoryIterator::getSubPathname	1	0
+GlobIterator::__construct	1	1		string pattern	int flags i0
+GlobIterator::count	1	0
+SplFileObject::__construct	1	1		string filename	string mode scg==	bool useIncludePath f	 context n
+SplFileObject::rewind	1	0
+SplFileObject::eof	1	0
+SplFileObject::valid	1	0
+SplFileObject::fgets	1	0
+SplFileObject::fread	1	1		int length
+SplFileObject::fgetcsv	1	0		string separator sLA==	string enclosure sIg==	string escape sXA==
+SplFileObject::fputcsv	1	1		array fields	string separator sLA==	string enclosure sIg==	string escape sXA==	string eol sCg==
+SplFileObject::setCsvControl	1	0		string separator sLA==	string enclosure sIg==	string escape sXA==
+SplFileObject::getCsvControl	1	0
+SplFileObject::flock	1	1		int operation	 &wouldBlock n
+SplFileObject::fflush	1	0
+SplFileObject::ftell	1	0
+SplFileObject::fseek	1	1		int offset	int whence cSEEK_SET
+SplFileObject::fgetc	1	0
+SplFileObject::fpassthru	1	0
+SplFileObject::fscanf	1	1		string format	mixed &...vars
+SplFileObject::fwrite	1	1		string data	?int length n
+SplFileObject::fstat	1	0
+SplFileObject::ftruncate	1	1		int size
+SplFileObject::current	1	0
+SplFileObject::key	1	0
+SplFileObject::next	1	0
+SplFileObject::setFlags	1	1		int flags
+SplFileObject::getFlags	1	0
+SplFileObject::setMaxLineLen	1	1		int maxLength
+SplFileObject::getMaxLineLen	1	0
+SplFileObject::hasChildren	1	0
+SplFileObject::getChildren	1	0
+SplFileObject::seek	1	1		int line
+SplFileObject::getCurrentLine	1	0
+SplFileObject::__toString	1	0	string
+SplTempFileObject::__construct	1	0		int maxMemory i2097152
+SplDoublyLinkedList::add	1	2		int index	mixed value
+SplDoublyLinkedList::pop	1	0
+SplDoublyLinkedList::shift	1	0
+SplDoublyLinkedList::push	1	1		mixed value
+SplDoublyLinkedList::unshift	1	1		mixed value
+SplDoublyLinkedList::top	1	0
+SplDoublyLinkedList::bottom	1	0
+SplDoublyLinkedList::__debugInfo	1	0
+SplDoublyLinkedList::count	1	0
+SplDoublyLinkedList::isEmpty	1	0
+SplDoublyLinkedList::setIteratorMode	1	1		int mode
+SplDoublyLinkedList::getIteratorMode	1	0
+SplDoublyLinkedList::offsetExists	1	1		 index
+SplDoublyLinkedList::offsetGet	1	1		 index
+SplDoublyLinkedList::offsetSet	1	2		 index	mixed value
+SplDoublyLinkedList::offsetUnset	1	1		 index
+SplDoublyLinkedList::rewind	1	0
+SplDoublyLinkedList::current	1	0
+SplDoublyLinkedList::key	1	0
+SplDoublyLinkedList::prev	1	0
+SplDoublyLinkedList::next	1	0
+SplDoublyLinkedList::valid	1	0
+SplDoublyLinkedList::unserialize	1	1		string data
+SplDoublyLinkedList::serialize	1	0
+SplDoublyLinkedList::__serialize	1	0
+SplDoublyLinkedList::__unserialize	1	1		array data
+SplQueue::enqueue	1	1		mixed value
+SplQueue::dequeue	1	0
+SplHeap::extract	1	0
+SplHeap::insert	1	1		mixed value
+SplHeap::top	1	0
+SplHeap::count	1	0
+SplHeap::isEmpty	1	0
+SplHeap::rewind	1	0
+SplHeap::current	1	0
+SplHeap::key	1	0
+SplHeap::next	1	0
+SplHeap::valid	1	0
+SplHeap::recoverFromCorruption	1	0
+SplHeap::compare	66	2		mixed value1	mixed value2
+SplHeap::isCorrupted	1	0
+SplHeap::__debugInfo	1	0
+SplHeap::__serialize	1	0
+SplHeap::__unserialize	1	1		array data
+SplMinHeap::compare	2	2		mixed value1	mixed value2
+SplMaxHeap::compare	2	2		mixed value1	mixed value2
+SplPriorityQueue::compare	1	2		mixed priority1	mixed priority2
+SplPriorityQueue::insert	1	2		mixed value	mixed priority
+SplPriorityQueue::setExtractFlags	1	1		int flags
+SplPriorityQueue::top	1	0
+SplPriorityQueue::extract	1	0
+SplPriorityQueue::count	1	0
+SplPriorityQueue::isEmpty	1	0
+SplPriorityQueue::rewind	1	0
+SplPriorityQueue::current	1	0
+SplPriorityQueue::key	1	0
+SplPriorityQueue::next	1	0
+SplPriorityQueue::valid	1	0
+SplPriorityQueue::recoverFromCorruption	1	0
+SplPriorityQueue::isCorrupted	1	0
+SplPriorityQueue::getExtractFlags	1	0
+SplPriorityQueue::__debugInfo	1	0
+SplPriorityQueue::__serialize	1	0
+SplPriorityQueue::__unserialize	1	1		array data
+SplFixedArray::__construct	1	0		int size i0
+SplFixedArray::__wakeup	1	0
+SplFixedArray::__serialize	1	0	array
+SplFixedArray::__unserialize	1	1	void	array data
+SplFixedArray::count	1	0
+SplFixedArray::toArray	1	0
+SplFixedArray::fromArray	17	1		array array	bool preserveKeys t
+SplFixedArray::getSize	1	0
+SplFixedArray::setSize	1	1		int size
+SplFixedArray::offsetExists	1	1		 index
+SplFixedArray::offsetGet	1	1		 index
+SplFixedArray::offsetSet	1	2		 index	mixed value
+SplFixedArray::offsetUnset	1	1		 index
+SplFixedArray::getIterator	1	0	Iterator
+SplFixedArray::jsonSerialize	1	0	array
+SplObjectStorage::attach	1	1		object object	mixed info n
+SplObjectStorage::detach	1	1		object object
+SplObjectStorage::contains	1	1		object object
+SplObjectStorage::addAll	1	1		SplObjectStorage storage
+SplObjectStorage::removeAll	1	1		SplObjectStorage storage
+SplObjectStorage::removeAllExcept	1	1		SplObjectStorage storage
+SplObjectStorage::getInfo	1	0
+SplObjectStorage::setInfo	1	1		mixed info
+SplObjectStorage::count	1	0		int mode cCOUNT_NORMAL
+SplObjectStorage::rewind	1	0
+SplObjectStorage::valid	1	0
+SplObjectStorage::key	1	0
+SplObjectStorage::current	1	0
+SplObjectStorage::next	1	0
+SplObjectStorage::seek	1	1	void	int offset
+SplObjectStorage::unserialize	1	1		string data
+SplObjectStorage::serialize	1	0
+SplObjectStorage::offsetExists	1	1		 object
+SplObjectStorage::offsetGet	1	1		 object
+SplObjectStorage::offsetSet	1	1		 object	mixed info n
+SplObjectStorage::offsetUnset	1	1		 object
+SplObjectStorage::getHash	1	1		object object
+SplObjectStorage::__serialize	1	0
+SplObjectStorage::__unserialize	1	1		array data
+SplObjectStorage::__debugInfo	1	0
+MultipleIterator::__construct	1	0		int flags i1
+MultipleIterator::getFlags	1	0
+MultipleIterator::setFlags	1	1		int flags
+MultipleIterator::attachIterator	1	1		Iterator iterator	string|int|null info n
+MultipleIterator::detachIterator	1	1		Iterator iterator
+MultipleIterator::containsIterator	1	1		Iterator iterator
+MultipleIterator::countIterators	1	0
+MultipleIterator::rewind	1	0
+MultipleIterator::valid	1	0
+MultipleIterator::key	1	0
+MultipleIterator::current	1	0
+MultipleIterator::next	1	0
+MultipleIterator::__debugInfo	1	0
+SessionHandler::open	1	2		string path	string name
+SessionHandler::close	1	0
+SessionHandler::read	1	1		string id
+SessionHandler::write	1	2		string id	string data
+SessionHandler::destroy	1	1		string id
+SessionHandler::gc	1	1		int max_lifetime
+SessionHandler::create_sid	1	0
+RoundingMode::cases	17	0	array
+php_user_filter::filter	1	4		 in	 out	 &consumed	bool closing
+php_user_filter::onCreate	1	0
+php_user_filter::onClose	1	0
+Directory::close	1	0	void
+Directory::rewind	1	0	void
+Directory::read	1	0	string|false
+PDO::__construct	1	1		string dsn	?string username n	?string password n	?array options n
+PDO::connect	17	1	static	string dsn	?string username n	?string password n	?array options n
+PDO::beginTransaction	1	0
+PDO::commit	1	0
+PDO::errorCode	1	0
+PDO::errorInfo	1	0
+PDO::exec	1	1		string statement
+PDO::getAttribute	1	1		int attribute
+PDO::getAvailableDrivers	17	0
+PDO::inTransaction	1	0
+PDO::lastInsertId	1	0		?string name n
+PDO::prepare	1	1		string query	array options a
+PDO::query	1	1		string query	?int fetchMode n	mixed ...fetchModeArgs
+PDO::quote	1	1		string string	int type cPDO::PARAM_STR
+PDO::rollBack	1	0
+PDO::setAttribute	1	2		int attribute	mixed value
+PDOStatement::bindColumn	1	2		string|int column	mixed &var	int type cPDO::PARAM_STR	int maxLength i0	mixed driverOptions n
+PDOStatement::bindParam	1	2		string|int param	mixed &var	int type cPDO::PARAM_STR	int maxLength i0	mixed driverOptions n
+PDOStatement::bindValue	1	2		string|int param	mixed value	int type cPDO::PARAM_STR
+PDOStatement::closeCursor	1	0
+PDOStatement::columnCount	1	0
+PDOStatement::debugDumpParams	1	0
+PDOStatement::errorCode	1	0
+PDOStatement::errorInfo	1	0
+PDOStatement::execute	1	0		?array params n
+PDOStatement::fetch	1	0		int mode cPDO::FETCH_DEFAULT	int cursorOrientation cPDO::FETCH_ORI_NEXT	int cursorOffset i0
+PDOStatement::fetchAll	1	0		int mode cPDO::FETCH_DEFAULT	mixed ...args
+PDOStatement::fetchColumn	1	0		int column i0
+PDOStatement::fetchObject	1	0		?string class sc3RkQ2xhc3M=	array constructorArgs a
+PDOStatement::getAttribute	1	1		int name
+PDOStatement::getColumnMeta	1	1		int column
+PDOStatement::nextRowset	1	0
+PDOStatement::rowCount	1	0
+PDOStatement::setAttribute	1	2		int attribute	mixed value
+PDOStatement::setFetchMode	1	1		int mode	mixed ...args
+PDOStatement::getIterator	1	0	Iterator
+Pdo\Sqlite::createAggregate	1	3	bool	string name	callable step	callable finalize	int numArgs i-1
+Pdo\Sqlite::createCollation	1	2	bool	string name	callable callback
+Pdo\Sqlite::createFunction	1	2	bool	string function_name	callable callback	int num_args i-1	int flags i0
+Pdo\Sqlite::loadExtension	1	1	void	string name
+Pdo\Sqlite::openBlob	1	3		string table	string column	int rowid	?string dbname sbWFpbg==	int flags cPdo\Sqlite::OPEN_READONLY
+Pdo\Sqlite::setAuthorizer	1	1	void	?callable callback
+Phar::__construct	1	1		string filename	int flags i12288	?string alias n
+Phar::__destruct	1	0
+Phar::addEmptyDir	1	1		string directory
+Phar::addFile	1	1		string filename	?string localName n
+Phar::addFromString	1	2		string localName	string contents
+Phar::buildFromDirectory	1	1		string directory	string pattern s
+Phar::buildFromIterator	1	1		Traversable iterator	?string baseDirectory n
+Phar::compressFiles	1	1		int compression
+Phar::decompressFiles	1	0
+Phar::compress	1	1		int compression	?string extension n
+Phar::decompress	1	0		?string extension n
+Phar::convertToExecutable	1	0		?int format n	?int compression n	?string extension n
+Phar::convertToData	1	0		?int format n	?int compression n	?string extension n
+Phar::copy	1	2		string from	string to
+Phar::count	1	0		int mode cCOUNT_NORMAL
+Phar::delete	1	1		string localName
+Phar::delMetadata	1	0
+Phar::extractTo	1	1		string directory	array|string|null files n	bool overwrite f
+Phar::getAlias	1	0
+Phar::getPath	1	0
+Phar::getMetadata	1	0		array unserializeOptions a
+Phar::getModified	1	0
+Phar::getSignature	1	0
+Phar::getStub	1	0
+Phar::getVersion	1	0
+Phar::hasMetadata	1	0
+Phar::isBuffering	1	0
+Phar::isCompressed	1	0
+Phar::isFileFormat	1	1		int format
+Phar::isWritable	1	0
+Phar::offsetExists	1	1		 localName
+Phar::offsetGet	1	1		 localName
+Phar::offsetSet	1	2		 localName	 value
+Phar::offsetUnset	1	1		 localName
+Phar::setAlias	1	1		string alias
+Phar::setDefaultStub	1	0		?string index n	?string webIndex n
+Phar::setMetadata	1	1		mixed metadata
+Phar::setSignatureAlgorithm	1	1		int algo	?string privateKey n
+Phar::setStub	1	1		 stub	int length
+Phar::startBuffering	1	0
+Phar::stopBuffering	1	0
+Phar::apiVersion	49	0	string
+Phar::canCompress	49	0	bool	int compression i0
+Phar::canWrite	49	0	bool
+Phar::createDefaultStub	49	0	string	?string index n	?string webIndex n
+Phar::getSupportedCompression	49	0	array
+Phar::getSupportedSignatures	49	0	array
+Phar::interceptFileFuncs	49	0	void
+Phar::isValidPharFilename	49	1	bool	string filename	bool executable t
+Phar::loadPhar	49	1	bool	string filename	?string alias n
+Phar::mapPhar	49	0	bool	?string alias n	int offset i0
+Phar::running	49	0	string	bool returnPhar t
+Phar::mount	49	2	void	string pharPath	string externalPath
+Phar::mungServer	49	1	void	array variables
+Phar::unlinkArchive	49	1	true	string filename
+Phar::webPhar	49	0	void	?string alias n	?string index n	?string fileNotFoundScript n	array mimeTypes a	?callable rewrite n
+PharData::__construct	1	1		string filename	int flags i12288	?string alias n	int format i0
+PharData::__destruct	1	0
+PharData::addEmptyDir	1	1		string directory
+PharData::addFile	1	1		string filename	?string localName n
+PharData::addFromString	1	2		string localName	string contents
+PharData::buildFromDirectory	1	1		string directory	string pattern s
+PharData::buildFromIterator	1	1		Traversable iterator	?string baseDirectory n
+PharData::compressFiles	1	1		int compression
+PharData::decompressFiles	1	0
+PharData::compress	1	1		int compression	?string extension n
+PharData::decompress	1	0		?string extension n
+PharData::convertToExecutable	1	0		?int format n	?int compression n	?string extension n
+PharData::convertToData	1	0		?int format n	?int compression n	?string extension n
+PharData::copy	1	2		string from	string to
+PharData::count	1	0		int mode cCOUNT_NORMAL
+PharData::delete	1	1		string localName
+PharData::delMetadata	1	0
+PharData::extractTo	1	1		string directory	array|string|null files n	bool overwrite f
+PharData::getAlias	1	0
+PharData::getPath	1	0
+PharData::getMetadata	1	0		array unserializeOptions a
+PharData::getModified	1	0
+PharData::getSignature	1	0
+PharData::getStub	1	0
+PharData::getVersion	1	0
+PharData::hasMetadata	1	0
+PharData::isBuffering	1	0
+PharData::isCompressed	1	0
+PharData::isFileFormat	1	1		int format
+PharData::isWritable	1	0
+PharData::offsetExists	1	1		 localName
+PharData::offsetGet	1	1		 localName
+PharData::offsetSet	1	2		 localName	 value
+PharData::offsetUnset	1	1		 localName
+PharData::setAlias	1	1		string alias
+PharData::setDefaultStub	1	0		?string index n	?string webIndex n
+PharData::setMetadata	1	1		mixed metadata
+PharData::setSignatureAlgorithm	1	1		int algo	?string privateKey n
+PharData::setStub	1	1	true	 stub	int length
+PharData::startBuffering	1	0
+PharData::stopBuffering	1	0
+PharData::apiVersion	49	0	string
+PharData::canCompress	49	0	bool	int compression i0
+PharData::canWrite	49	0	bool
+PharData::createDefaultStub	49	0	string	?string index n	?string webIndex n
+PharData::getSupportedCompression	49	0	array
+PharData::getSupportedSignatures	49	0	array
+PharData::interceptFileFuncs	49	0	void
+PharData::isValidPharFilename	49	1	bool	string filename	bool executable t
+PharData::loadPhar	49	1	bool	string filename	?string alias n
+PharData::mapPhar	49	0	bool	?string alias n	int offset i0
+PharData::running	49	0	string	bool returnPhar t
+PharData::mount	49	2	void	string pharPath	string externalPath
+PharData::mungServer	49	1	void	array variables
+PharData::unlinkArchive	49	1	true	string filename
+PharData::webPhar	49	0	void	?string alias n	?string index n	?string fileNotFoundScript n	array mimeTypes a	?callable rewrite n
+PharFileInfo::__construct	1	1		string filename
+PharFileInfo::__destruct	1	0
+PharFileInfo::chmod	1	1		int perms
+PharFileInfo::compress	1	1		int compression
+PharFileInfo::decompress	1	0
+PharFileInfo::delMetadata	1	0
+PharFileInfo::getCompressedSize	1	0
+PharFileInfo::getCRC32	1	0
+PharFileInfo::getContent	1	0
+PharFileInfo::getMetadata	1	0		array unserializeOptions a
+PharFileInfo::getPharFlags	1	0
+PharFileInfo::hasMetadata	1	0
+PharFileInfo::isCompressed	1	0		?int compression n
+PharFileInfo::isCRCChecked	1	0
+PharFileInfo::setMetadata	1	1		mixed metadata
+Random\Engine\Mt19937::__construct	1	0		?int seed n	int mode cMT_RAND_MT19937
+Random\Engine\Mt19937::generate	1	0	string
+Random\Engine\Mt19937::__serialize	1	0	array
+Random\Engine\Mt19937::__unserialize	1	1	void	array data
+Random\Engine\Mt19937::__debugInfo	1	0	array
+Random\Engine\PcgOneseq128XslRr64::__construct	1	0		string|int|null seed n
+Random\Engine\PcgOneseq128XslRr64::generate	1	0	string
+Random\Engine\PcgOneseq128XslRr64::jump	1	1	void	int advance
+Random\Engine\PcgOneseq128XslRr64::__serialize	1	0	array
+Random\Engine\PcgOneseq128XslRr64::__unserialize	1	1	void	array data
+Random\Engine\PcgOneseq128XslRr64::__debugInfo	1	0	array
+Random\Engine\Xoshiro256StarStar::__construct	1	0		string|int|null seed n
+Random\Engine\Xoshiro256StarStar::generate	1	0	string
+Random\Engine\Xoshiro256StarStar::jump	1	0	void
+Random\Engine\Xoshiro256StarStar::jumpLong	1	0	void
+Random\Engine\Xoshiro256StarStar::__serialize	1	0	array
+Random\Engine\Xoshiro256StarStar::__unserialize	1	1	void	array data
+Random\Engine\Xoshiro256StarStar::__debugInfo	1	0	array
+Random\Engine\Secure::generate	1	0	string
+Random\Randomizer::__construct	1	0		?Random\Engine engine n
+Random\Randomizer::nextInt	1	0	int
+Random\Randomizer::nextFloat	1	0	float
+Random\Randomizer::getFloat	1	2	float	float min	float max	Random\IntervalBoundary boundary cRandom\IntervalBoundary::ClosedOpen
+Random\Randomizer::getInt	1	2	int	int min	int max
+Random\Randomizer::getBytes	1	1	string	int length
+Random\Randomizer::getBytesFromString	1	2	string	string string	int length
+Random\Randomizer::shuffleArray	1	1	array	array array
+Random\Randomizer::shuffleBytes	1	1	string	string bytes
+Random\Randomizer::pickArrayKeys	1	2	array	array array	int num
+Random\Randomizer::__serialize	1	0	array
+Random\Randomizer::__unserialize	1	1	void	array data
+Random\IntervalBoundary::cases	17	0	array
+Reflection::getModifierNames	17	1		int modifiers
+ReflectionFunctionAbstract::__clone	4	0	void
+ReflectionFunctionAbstract::inNamespace	1	0
+ReflectionFunctionAbstract::isClosure	1	0
+ReflectionFunctionAbstract::isDeprecated	1	0
+ReflectionFunctionAbstract::isInternal	1	0
+ReflectionFunctionAbstract::isUserDefined	1	0
+ReflectionFunctionAbstract::isGenerator	1	0
+ReflectionFunctionAbstract::isVariadic	1	0
+ReflectionFunctionAbstract::isStatic	1	0
+ReflectionFunctionAbstract::getClosureThis	1	0
+ReflectionFunctionAbstract::getClosureScopeClass	1	0
+ReflectionFunctionAbstract::getClosureCalledClass	1	0
+ReflectionFunctionAbstract::getClosureUsedVariables	1	0	array
+ReflectionFunctionAbstract::getDocComment	1	0
+ReflectionFunctionAbstract::getEndLine	1	0
+ReflectionFunctionAbstract::getExtension	1	0
+ReflectionFunctionAbstract::getExtensionName	1	0
+ReflectionFunctionAbstract::getFileName	1	0
+ReflectionFunctionAbstract::getName	1	0
+ReflectionFunctionAbstract::getNamespaceName	1	0
+ReflectionFunctionAbstract::getNumberOfParameters	1	0
+ReflectionFunctionAbstract::getNumberOfRequiredParameters	1	0
+ReflectionFunctionAbstract::getParameters	1	0
+ReflectionFunctionAbstract::getShortName	1	0
+ReflectionFunctionAbstract::getStartLine	1	0
+ReflectionFunctionAbstract::getStaticVariables	1	0
+ReflectionFunctionAbstract::returnsReference	1	0
+ReflectionFunctionAbstract::hasReturnType	1	0
+ReflectionFunctionAbstract::getReturnType	1	0
+ReflectionFunctionAbstract::hasTentativeReturnType	1	0	bool
+ReflectionFunctionAbstract::getTentativeReturnType	1	0	?ReflectionType
+ReflectionFunctionAbstract::getAttributes	1	0	array	?string name n	int flags i0
+ReflectionFunction::__construct	1	1		Closure|string function
+ReflectionFunction::__toString	1	0	string
+ReflectionFunction::isAnonymous	1	0	bool
+ReflectionFunction::isDisabled	1	0
+ReflectionFunction::invoke	1	0		mixed ...args
+ReflectionFunction::invokeArgs	1	1		array args
+ReflectionFunction::getClosure	1	0
+ReflectionGenerator::__construct	1	1		Generator generator
+ReflectionGenerator::getExecutingLine	1	0	int
+ReflectionGenerator::getExecutingFile	1	0	string
+ReflectionGenerator::getTrace	1	0	array	int options cDEBUG_BACKTRACE_PROVIDE_OBJECT
+ReflectionGenerator::getFunction	1	0	ReflectionFunctionAbstract
+ReflectionGenerator::getThis	1	0	?object
+ReflectionGenerator::getExecutingGenerator	1	0	Generator
+ReflectionGenerator::isClosed	1	0	bool
+ReflectionParameter::__clone	4	0	void
+ReflectionParameter::__construct	1	2		 function	string|int param
+ReflectionParameter::__toString	1	0	string
+ReflectionParameter::getName	1	0
+ReflectionParameter::isPassedByReference	1	0
+ReflectionParameter::canBePassedByValue	1	0
+ReflectionParameter::getDeclaringFunction	1	0
+ReflectionParameter::getDeclaringClass	1	0
+ReflectionParameter::getClass	1	0
+ReflectionParameter::hasType	1	0
+ReflectionParameter::getType	1	0
+ReflectionParameter::isArray	1	0
+ReflectionParameter::isCallable	1	0
+ReflectionParameter::allowsNull	1	0
+ReflectionParameter::getPosition	1	0
+ReflectionParameter::isOptional	1	0
+ReflectionParameter::isDefaultValueAvailable	1	0
+ReflectionParameter::getDefaultValue	1	0
+ReflectionParameter::isDefaultValueConstant	1	0
+ReflectionParameter::getDefaultValueConstantName	1	0
+ReflectionParameter::isVariadic	1	0
+ReflectionParameter::isPromoted	1	0	bool
+ReflectionParameter::getAttributes	1	0	array	?string name n	int flags i0
+ReflectionType::__clone	4	0	void
+ReflectionType::allowsNull	1	0
+ReflectionType::__toString	1	0	string
+ReflectionNamedType::getName	1	0
+ReflectionNamedType::isBuiltin	1	0
+ReflectionUnionType::getTypes	1	0	array
+ReflectionIntersectionType::getTypes	1	0	array
+ReflectionMethod::__construct	1	1		object|string objectOrMethod	?string method n
+ReflectionMethod::createFromMethodName	17	1	static	string method
+ReflectionMethod::__toString	1	0	string
+ReflectionMethod::isPublic	1	0
+ReflectionMethod::isPrivate	1	0
+ReflectionMethod::isProtected	1	0
+ReflectionMethod::isAbstract	1	0
+ReflectionMethod::isFinal	1	0
+ReflectionMethod::isConstructor	1	0
+ReflectionMethod::isDestructor	1	0
+ReflectionMethod::getClosure	1	0		?object object n
+ReflectionMethod::getModifiers	1	0
+ReflectionMethod::invoke	1	1		?object object	mixed ...args
+ReflectionMethod::invokeArgs	1	2		?object object	array args
+ReflectionMethod::getDeclaringClass	1	0
+ReflectionMethod::getPrototype	1	0
+ReflectionMethod::hasPrototype	1	0	bool
+ReflectionMethod::setAccessible	1	1		bool accessible
+ReflectionClass::__clone	4	0	void
+ReflectionClass::__construct	1	1		object|string objectOrClass
+ReflectionClass::__toString	1	0	string
+ReflectionClass::getName	1	0
+ReflectionClass::isInternal	1	0
+ReflectionClass::isUserDefined	1	0
+ReflectionClass::isAnonymous	1	0
+ReflectionClass::isInstantiable	1	0
+ReflectionClass::isCloneable	1	0
+ReflectionClass::getFileName	1	0
+ReflectionClass::getStartLine	1	0
+ReflectionClass::getEndLine	1	0
+ReflectionClass::getDocComment	1	0
+ReflectionClass::getConstructor	1	0
+ReflectionClass::hasMethod	1	1		string name
+ReflectionClass::getMethod	1	1		string name
+ReflectionClass::getMethods	1	0		?int filter n
+ReflectionClass::hasProperty	1	1		string name
+ReflectionClass::getProperty	1	1		string name
+ReflectionClass::getProperties	1	0		?int filter n
+ReflectionClass::hasConstant	1	1		string name
+ReflectionClass::getConstants	1	0		?int filter n
+ReflectionClass::getReflectionConstants	1	0		?int filter n
+ReflectionClass::getConstant	1	1		string name
+ReflectionClass::getReflectionConstant	1	1		string name
+ReflectionClass::getInterfaces	1	0
+ReflectionClass::getInterfaceNames	1	0
+ReflectionClass::isInterface	1	0
+ReflectionClass::getTraits	1	0
+ReflectionClass::getTraitNames	1	0
+ReflectionClass::getTraitAliases	1	0
+ReflectionClass::isTrait	1	0
+ReflectionClass::isEnum	1	0	bool
+ReflectionClass::isAbstract	1	0
+ReflectionClass::isFinal	1	0
+ReflectionClass::isReadOnly	1	0	bool
+ReflectionClass::getModifiers	1	0
+ReflectionClass::isInstance	1	1		object object
+ReflectionClass::newInstance	1	0		mixed ...args
+ReflectionClass::newInstanceWithoutConstructor	1	0
+ReflectionClass::newInstanceArgs	1	0		array args a
+ReflectionClass::newLazyGhost	1	1	object	callable initializer	int options i0
+ReflectionClass::newLazyProxy	1	1	object	callable factory	int options i0
+ReflectionClass::resetAsLazyGhost	1	2	void	object object	callable initializer	int options i0
+ReflectionClass::resetAsLazyProxy	1	2	void	object object	callable factory	int options i0
+ReflectionClass::initializeLazyObject	1	1	object	object object
+ReflectionClass::isUninitializedLazyObject	1	1	bool	object object
+ReflectionClass::markLazyObjectAsInitialized	1	1	object	object object
+ReflectionClass::getLazyInitializer	1	1	?callable	object object
+ReflectionClass::getParentClass	1	0
+ReflectionClass::isSubclassOf	1	1		ReflectionClass|string class
+ReflectionClass::getStaticProperties	1	0
+ReflectionClass::getStaticPropertyValue	1	1		string name	mixed default
+ReflectionClass::setStaticPropertyValue	1	2		string name	mixed value
+ReflectionClass::getDefaultProperties	1	0
+ReflectionClass::isIterable	1	0
+ReflectionClass::isIterateable	1	0
+ReflectionClass::implementsInterface	1	1		ReflectionClass|string interface
+ReflectionClass::getExtension	1	0
+ReflectionClass::getExtensionName	1	0
+ReflectionClass::inNamespace	1	0
+ReflectionClass::getNamespaceName	1	0
+ReflectionClass::getShortName	1	0
+ReflectionClass::getAttributes	1	0	array	?string name n	int flags i0
+ReflectionObject::__construct	1	1		object object
+ReflectionProperty::__clone	4	0	void
+ReflectionProperty::__construct	1	2		object|string class	string property
+ReflectionProperty::__toString	1	0	string
+ReflectionProperty::getName	1	0
+ReflectionProperty::getMangledName	1	0	string
+ReflectionProperty::getValue	1	0		?object object n
+ReflectionProperty::setValue	1	1		mixed objectOrValue	mixed value
+ReflectionProperty::getRawValue	1	1	mixed	object object
+ReflectionProperty::setRawValue	1	2	void	object object	mixed value
+ReflectionProperty::setRawValueWithoutLazyInitialization	1	2	void	object object	mixed value
+ReflectionProperty::skipLazyInitialization	1	1	void	object object
+ReflectionProperty::isLazy	1	1	bool	object object
+ReflectionProperty::isInitialized	1	0		?object object n
+ReflectionProperty::isPublic	1	0
+ReflectionProperty::isPrivate	1	0
+ReflectionProperty::isProtected	1	0
+ReflectionProperty::isPrivateSet	1	0	bool
+ReflectionProperty::isProtectedSet	1	0	bool
+ReflectionProperty::isStatic	1	0
+ReflectionProperty::isReadOnly	1	0	bool
+ReflectionProperty::isDefault	1	0
+ReflectionProperty::isDynamic	1	0	bool
+ReflectionProperty::isAbstract	1	0	bool
+ReflectionProperty::isVirtual	1	0	bool
+ReflectionProperty::isPromoted	1	0	bool
+ReflectionProperty::getModifiers	1	0
+ReflectionProperty::getDeclaringClass	1	0
+ReflectionProperty::getDocComment	1	0
+ReflectionProperty::setAccessible	1	1		bool accessible
+ReflectionProperty::getType	1	0
+ReflectionProperty::getSettableType	1	0	?ReflectionType
+ReflectionProperty::hasType	1	0
+ReflectionProperty::hasDefaultValue	1	0	bool
+ReflectionProperty::getDefaultValue	1	0
+ReflectionProperty::getAttributes	1	0	array	?string name n	int flags i0
+ReflectionProperty::hasHooks	1	0	bool
+ReflectionProperty::getHooks	1	0	array
+ReflectionProperty::hasHook	1	1	bool	PropertyHookType type
+ReflectionProperty::getHook	1	1	?ReflectionMethod	PropertyHookType type
+ReflectionProperty::isFinal	1	0	bool
+ReflectionClassConstant::__clone	4	0	void
+ReflectionClassConstant::__construct	1	2		object|string class	string constant
+ReflectionClassConstant::__toString	1	0	string
+ReflectionClassConstant::getName	1	0
+ReflectionClassConstant::getValue	1	0
+ReflectionClassConstant::isPublic	1	0
+ReflectionClassConstant::isPrivate	1	0
+ReflectionClassConstant::isProtected	1	0
+ReflectionClassConstant::isFinal	1	0	bool
+ReflectionClassConstant::getModifiers	1	0
+ReflectionClassConstant::getDeclaringClass	1	0
+ReflectionClassConstant::getDocComment	1	0
+ReflectionClassConstant::getAttributes	1	0	array	?string name n	int flags i0
+ReflectionClassConstant::isEnumCase	1	0	bool
+ReflectionClassConstant::isDeprecated	1	0	bool
+ReflectionClassConstant::hasType	1	0	bool
+ReflectionClassConstant::getType	1	0	?ReflectionType
+ReflectionExtension::__clone	4	0	void
+ReflectionExtension::__construct	1	1		string name
+ReflectionExtension::__toString	1	0	string
+ReflectionExtension::getName	1	0
+ReflectionExtension::getVersion	1	0
+ReflectionExtension::getFunctions	1	0
+ReflectionExtension::getConstants	1	0
+ReflectionExtension::getINIEntries	1	0
+ReflectionExtension::getClasses	1	0
+ReflectionExtension::getClassNames	1	0
+ReflectionExtension::getDependencies	1	0
+ReflectionExtension::info	1	0
+ReflectionExtension::isPersistent	1	0
+ReflectionExtension::isTemporary	1	0
+ReflectionZendExtension::__clone	4	0	void
+ReflectionZendExtension::__construct	1	1		string name
+ReflectionZendExtension::__toString	1	0	string
+ReflectionZendExtension::getName	1	0
+ReflectionZendExtension::getVersion	1	0
+ReflectionZendExtension::getAuthor	1	0
+ReflectionZendExtension::getURL	1	0
+ReflectionZendExtension::getCopyright	1	0
+ReflectionReference::fromArrayElement	17	2	?ReflectionReference	array array	string|int key
+ReflectionReference::getId	1	0	string
+ReflectionReference::__clone	4	0	void
+ReflectionReference::__construct	4	0
+ReflectionAttribute::getName	1	0	string
+ReflectionAttribute::getTarget	1	0	int
+ReflectionAttribute::isRepeated	1	0	bool
+ReflectionAttribute::getArguments	1	0	array
+ReflectionAttribute::newInstance	1	0	object
+ReflectionAttribute::__toString	1	0	string
+ReflectionAttribute::__clone	4	0	void
+ReflectionAttribute::__construct	4	0
+ReflectionEnum::__construct	1	1		object|string objectOrClass
+ReflectionEnum::hasCase	1	1	bool	string name
+ReflectionEnum::getCase	1	1	ReflectionEnumUnitCase	string name
+ReflectionEnum::getCases	1	0	array
+ReflectionEnum::isBacked	1	0	bool
+ReflectionEnum::getBackingType	1	0	?ReflectionNamedType
+ReflectionEnumUnitCase::__construct	1	2		object|string class	string constant
+ReflectionEnumUnitCase::getEnum	1	0	ReflectionEnum
+ReflectionEnumUnitCase::getValue	1	0	UnitEnum
+ReflectionEnumBackedCase::__construct	1	2		object|string class	string constant
+ReflectionEnumBackedCase::getBackingValue	1	0	string|int
+ReflectionFiber::__construct	1	1		Fiber fiber
+ReflectionFiber::getFiber	1	0	Fiber
+ReflectionFiber::getExecutingFile	1	0	?string
+ReflectionFiber::getExecutingLine	1	0	?int
+ReflectionFiber::getCallable	1	0	callable
+ReflectionFiber::getTrace	1	0	array	int options cDEBUG_BACKTRACE_PROVIDE_OBJECT
+ReflectionConstant::__construct	1	1		string name
+ReflectionConstant::getName	1	0	string
+ReflectionConstant::getNamespaceName	1	0	string
+ReflectionConstant::getShortName	1	0	string
+ReflectionConstant::getValue	1	0	mixed
+ReflectionConstant::isDeprecated	1	0	bool
+ReflectionConstant::getFileName	1	0	string|false
+ReflectionConstant::getExtension	1	0	?ReflectionExtension
+ReflectionConstant::getExtensionName	1	0	string|false
+ReflectionConstant::__toString	1	0	string
+ReflectionConstant::getAttributes	1	0	array	?string name n	int flags i0
+PropertyHookType::cases	17	0	array
+PropertyHookType::from	17	1	static	string|int value
+PropertyHookType::tryFrom	17	1	?static	string|int value
+SimpleXMLElement::xpath	1	1		string expression
+SimpleXMLElement::registerXPathNamespace	1	2		string prefix	string namespace
+SimpleXMLElement::asXML	1	0		?string filename n
+SimpleXMLElement::saveXML	1	0		?string filename n
+SimpleXMLElement::getNamespaces	1	0		bool recursive f
+SimpleXMLElement::getDocNamespaces	1	0		bool recursive f	bool fromRoot t
+SimpleXMLElement::children	1	0		?string namespaceOrPrefix n	bool isPrefix f
+SimpleXMLElement::attributes	1	0		?string namespaceOrPrefix n	bool isPrefix f
+SimpleXMLElement::__construct	1	1		string data	int options i0	bool dataIsURL f	string namespaceOrPrefix s	bool isPrefix f
+SimpleXMLElement::addChild	1	1		string qualifiedName	?string value n	?string namespace n
+SimpleXMLElement::addAttribute	1	2		string qualifiedName	string value	?string namespace n
+SimpleXMLElement::getName	1	0
+SimpleXMLElement::__toString	1	0	string
+SimpleXMLElement::__debugInfo	1	0	?array
+SimpleXMLElement::count	1	0
+SimpleXMLElement::rewind	1	0
+SimpleXMLElement::valid	1	0
+SimpleXMLElement::current	1	0
+SimpleXMLElement::key	1	0
+SimpleXMLElement::next	1	0
+SimpleXMLElement::hasChildren	1	0
+SimpleXMLElement::getChildren	1	0
+PhpToken::tokenize	17	1	array	string code	int flags i0
+PhpToken::__construct	33	2		int id	string text	int line i-1	int pos i-1
+PhpToken::is	1	1	bool	 kind
+PhpToken::isIgnorable	1	0	bool
+PhpToken::getTokenName	1	0	?string
+PhpToken::__toString	1	0	string
+Dom\AdjacentPosition::cases	17	0	array
+Dom\AdjacentPosition::from	17	1	static	string|int value
+Dom\AdjacentPosition::tryFrom	17	1	?static	string|int value
+DOMImplementation::hasFeature	1	2		string feature	string version
+DOMImplementation::createDocumentType	1	1		string qualifiedName	string publicId s	string systemId s
+DOMImplementation::createDocument	1	0		?string namespace n	string qualifiedName s	?DOMDocumentType doctype n
+Dom\Implementation::createDocumentType	1	3	Dom\DocumentType	string qualifiedName	string publicId	string systemId
+Dom\Implementation::createDocument	1	2	Dom\XMLDocument	?string namespace	string qualifiedName	?Dom\DocumentType doctype n
+Dom\Implementation::createHTMLDocument	1	0	Dom\HTMLDocument	?string title n
+DOMNode::appendChild	1	1		DOMNode node
+DOMNode::C14N	1	0		bool exclusive f	bool withComments f	?array xpath n	?array nsPrefixes n
+DOMNode::C14NFile	1	1		string uri	bool exclusive f	bool withComments f	?array xpath n	?array nsPrefixes n
+DOMNode::cloneNode	1	0		bool deep f
+DOMNode::getLineNo	1	0
+DOMNode::getNodePath	1	0
+DOMNode::hasAttributes	1	0
+DOMNode::hasChildNodes	1	0
+DOMNode::insertBefore	1	1		DOMNode node	?DOMNode child n
+DOMNode::isDefaultNamespace	1	1		string namespace
+DOMNode::isSameNode	1	1		DOMNode otherNode
+DOMNode::isEqualNode	1	1	bool	?DOMNode otherNode
+DOMNode::isSupported	1	2		string feature	string version
+DOMNode::lookupNamespaceURI	1	1		?string prefix
+DOMNode::lookupPrefix	1	1		string namespace
+DOMNode::normalize	1	0
+DOMNode::removeChild	1	1		DOMNode child
+DOMNode::replaceChild	1	2		DOMNode node	DOMNode child
+DOMNode::contains	1	1	bool	DOMNode|DOMNameSpaceNode|null other
+DOMNode::getRootNode	1	0	DOMNode	?array options n
+DOMNode::compareDocumentPosition	1	1	int	DOMNode other
+DOMNode::__sleep	1	0	array
+DOMNode::__wakeup	1	0	void
+Dom\Node::__construct	36	0
+Dom\Node::getRootNode	1	0	Dom\Node	array options a
+Dom\Node::hasChildNodes	1	0	bool
+Dom\Node::normalize	1	0	void
+Dom\Node::cloneNode	1	0	Dom\Node	bool deep f
+Dom\Node::isEqualNode	1	1	bool	?Dom\Node otherNode
+Dom\Node::isSameNode	1	1	bool	?Dom\Node otherNode
+Dom\Node::compareDocumentPosition	1	1	int	Dom\Node other
+Dom\Node::contains	1	1	bool	?Dom\Node other
+Dom\Node::lookupPrefix	1	1	?string	?string namespace
+Dom\Node::lookupNamespaceURI	1	1	?string	?string prefix
+Dom\Node::isDefaultNamespace	1	1	bool	?string namespace
+Dom\Node::insertBefore	1	2	Dom\Node	Dom\Node node	?Dom\Node child
+Dom\Node::appendChild	1	1	Dom\Node	Dom\Node node
+Dom\Node::replaceChild	1	2	Dom\Node	Dom\Node node	Dom\Node child
+Dom\Node::removeChild	1	1	Dom\Node	Dom\Node child
+Dom\Node::getLineNo	1	0	int
+Dom\Node::getNodePath	1	0	string
+Dom\Node::C14N	1	0	string|false	bool exclusive f	bool withComments f	?array xpath n	?array nsPrefixes n
+Dom\Node::C14NFile	1	1	int|false	string uri	bool exclusive f	bool withComments f	?array xpath n	?array nsPrefixes n
+Dom\Node::__sleep	1	0	array
+Dom\Node::__wakeup	1	0	void
+DOMNameSpaceNode::__sleep	1	0	array
+DOMNameSpaceNode::__wakeup	1	0	void
+Dom\NamespaceInfo::__construct	4	0
+DOMDocumentFragment::__construct	1	0
+DOMDocumentFragment::appendXML	1	1		string data
+DOMDocumentFragment::append	1	0	void	 ...nodes
+DOMDocumentFragment::prepend	1	0	void	 ...nodes
+DOMDocumentFragment::replaceChildren	1	0	void	 ...nodes
+Dom\DocumentFragment::appendXml	1	1	bool	string data
+Dom\DocumentFragment::append	1	0	void	Dom\Node|string ...nodes
+Dom\DocumentFragment::prepend	1	0	void	Dom\Node|string ...nodes
+Dom\DocumentFragment::replaceChildren	1	0	void	Dom\Node|string ...nodes
+Dom\DocumentFragment::querySelector	1	1	?Dom\Element	string selectors
+Dom\DocumentFragment::querySelectorAll	1	1	Dom\NodeList	string selectors
+Dom\Document::getElementsByTagName	1	1	Dom\HTMLCollection	string qualifiedName
+Dom\Document::getElementsByTagNameNS	1	2	Dom\HTMLCollection	?string namespace	string localName
+Dom\Document::getElementsByClassName	1	1	Dom\HTMLCollection	string classNames
+Dom\Document::createElement	1	1	Dom\Element	string localName
+Dom\Document::createElementNS	1	2	Dom\Element	?string namespace	string qualifiedName
+Dom\Document::createDocumentFragment	1	0	Dom\DocumentFragment
+Dom\Document::createTextNode	1	1	Dom\Text	string data
+Dom\Document::createCDATASection	1	1	Dom\CDATASection	string data
+Dom\Document::createComment	1	1	Dom\Comment	string data
+Dom\Document::createProcessingInstruction	1	2	Dom\ProcessingInstruction	string target	string data
+Dom\Document::importNode	1	1	Dom\Node	?Dom\Node node	bool deep f
+Dom\Document::adoptNode	1	1	Dom\Node	Dom\Node node
+Dom\Document::createAttribute	1	1	Dom\Attr	string localName
+Dom\Document::createAttributeNS	1	2	Dom\Attr	?string namespace	string qualifiedName
+Dom\Document::getElementById	1	1	?Dom\Element	string elementId
+Dom\Document::registerNodeClass	1	2	void	string baseClass	?string extendedClass
+Dom\Document::schemaValidate	1	1	bool	string filename	int flags i0
+Dom\Document::schemaValidateSource	1	1	bool	string source	int flags i0
+Dom\Document::relaxNgValidate	1	1	bool	string filename
+Dom\Document::relaxNgValidateSource	1	1	bool	string source
+Dom\Document::append	1	0	void	Dom\Node|string ...nodes
+Dom\Document::prepend	1	0	void	Dom\Node|string ...nodes
+Dom\Document::replaceChildren	1	0	void	Dom\Node|string ...nodes
+Dom\Document::importLegacyNode	1	1	Dom\Node	DOMNode node	bool deep f
+Dom\Document::querySelector	1	1	?Dom\Element	string selectors
+Dom\Document::querySelectorAll	1	1	Dom\NodeList	string selectors
+DOMDocument::__construct	1	0		string version sMS4w	string encoding s
+DOMDocument::createAttribute	1	1		string localName
+DOMDocument::createAttributeNS	1	2		?string namespace	string qualifiedName
+DOMDocument::createCDATASection	1	1		string data
+DOMDocument::createComment	1	1		string data
+DOMDocument::createDocumentFragment	1	0
+DOMDocument::createElement	1	1		string localName	string value s
+DOMDocument::createElementNS	1	2		?string namespace	string qualifiedName	string value s
+DOMDocument::createEntityReference	1	1		string name
+DOMDocument::createProcessingInstruction	1	1		string target	string data s
+DOMDocument::createTextNode	1	1		string data
+DOMDocument::getElementById	1	1		string elementId
+DOMDocument::getElementsByTagName	1	1		string qualifiedName
+DOMDocument::getElementsByTagNameNS	1	2		?string namespace	string localName
+DOMDocument::importNode	1	1		DOMNode node	bool deep f
+DOMDocument::load	1	1		string filename	int options i0
+DOMDocument::loadXML	1	1		string source	int options i0
+DOMDocument::normalizeDocument	1	0
+DOMDocument::registerNodeClass	1	2		string baseClass	?string extendedClass
+DOMDocument::save	1	1		string filename	int options i0
+DOMDocument::loadHTML	1	1		string source	int options i0
+DOMDocument::loadHTMLFile	1	1		string filename	int options i0
+DOMDocument::saveHTML	1	0		?DOMNode node n
+DOMDocument::saveHTMLFile	1	1		string filename
+DOMDocument::saveXML	1	0		?DOMNode node n	int options i0
+DOMDocument::schemaValidate	1	1		string filename	int flags i0
+DOMDocument::schemaValidateSource	1	1		string source	int flags i0
+DOMDocument::relaxNGValidate	1	1		string filename
+DOMDocument::relaxNGValidateSource	1	1		string source
+DOMDocument::validate	1	0
+DOMDocument::xinclude	1	0		int options i0
+DOMDocument::adoptNode	1	1		DOMNode node
+DOMDocument::append	1	0	void	 ...nodes
+DOMDocument::prepend	1	0	void	 ...nodes
+DOMDocument::replaceChildren	1	0	void	 ...nodes
+Dom\HTMLDocument::createEmpty	17	0	Dom\HTMLDocument	string encoding sVVRGLTg=
+Dom\HTMLDocument::createFromFile	17	1	Dom\HTMLDocument	string path	int options i0	?string overrideEncoding n
+Dom\HTMLDocument::createFromString	17	1	Dom\HTMLDocument	string source	int options i0	?string overrideEncoding n
+Dom\HTMLDocument::saveXml	1	0	string|false	?Dom\Node node n	int options i0
+Dom\HTMLDocument::saveXmlFile	1	1	int|false	string filename	int options i0
+Dom\HTMLDocument::saveHtml	1	0	string	?Dom\Node node n
+Dom\HTMLDocument::saveHtmlFile	1	1	int|false	string filename
+Dom\XMLDocument::createEmpty	17	0	Dom\XMLDocument	string version sMS4w	string encoding sVVRGLTg=
+Dom\XMLDocument::createFromFile	17	1	Dom\XMLDocument	string path	int options i0	?string overrideEncoding n
+Dom\XMLDocument::createFromString	17	1	Dom\XMLDocument	string source	int options i0	?string overrideEncoding n
+Dom\XMLDocument::createEntityReference	1	1	Dom\EntityReference	string name
+Dom\XMLDocument::validate	1	0	bool
+Dom\XMLDocument::xinclude	1	0	int	int options i0
+Dom\XMLDocument::saveXml	1	0	string|false	?Dom\Node node n	int options i0
+Dom\XMLDocument::saveXmlFile	1	1	int|false	string filename	int options i0
+DOMNodeList::count	1	0
+DOMNodeList::getIterator	1	0	Iterator
+DOMNodeList::item	1	1		int index
+Dom\NodeList::count	1	0	int
+Dom\NodeList::getIterator	1	0	Iterator
+Dom\NodeList::item	1	1	?Dom\Node	int index
+DOMNamedNodeMap::getNamedItem	1	1		string qualifiedName
+DOMNamedNodeMap::getNamedItemNS	1	2		?string namespace	string localName
+DOMNamedNodeMap::item	1	1		int index
+DOMNamedNodeMap::count	1	0
+DOMNamedNodeMap::getIterator	1	0	Iterator
+Dom\NamedNodeMap::item	1	1	?Dom\Attr	int index
+Dom\NamedNodeMap::getNamedItem	1	1	?Dom\Attr	string qualifiedName
+Dom\NamedNodeMap::getNamedItemNS	1	2	?Dom\Attr	?string namespace	string localName
+Dom\NamedNodeMap::count	1	0	int
+Dom\NamedNodeMap::getIterator	1	0	Iterator
+Dom\DtdNamedNodeMap::item	1	1	Dom\Entity|Dom\Notation|null	int index
+Dom\DtdNamedNodeMap::getNamedItem	1	1	Dom\Entity|Dom\Notation|null	string qualifiedName
+Dom\DtdNamedNodeMap::getNamedItemNS	1	2	Dom\Entity|Dom\Notation|null	?string namespace	string localName
+Dom\DtdNamedNodeMap::count	1	0	int
+Dom\DtdNamedNodeMap::getIterator	1	0	Iterator
+Dom\HTMLCollection::item	1	1	?Dom\Element	int index
+Dom\HTMLCollection::namedItem	1	1	?Dom\Element	string key
+Dom\HTMLCollection::count	1	0	int
+Dom\HTMLCollection::getIterator	1	0	Iterator
+DOMCharacterData::appendData	1	1		string data
+DOMCharacterData::substringData	1	2		int offset	int count
+DOMCharacterData::insertData	1	2		int offset	string data
+DOMCharacterData::deleteData	1	2		int offset	int count
+DOMCharacterData::replaceData	1	3		int offset	int count	string data
+DOMCharacterData::replaceWith	1	0	void	 ...nodes
+DOMCharacterData::remove	1	0	void
+DOMCharacterData::before	1	0	void	 ...nodes
+DOMCharacterData::after	1	0	void	 ...nodes
+Dom\CharacterData::substringData	1	2	string	int offset	int count
+Dom\CharacterData::appendData	1	1	void	string data
+Dom\CharacterData::insertData	1	2	void	int offset	string data
+Dom\CharacterData::deleteData	1	2	void	int offset	int count
+Dom\CharacterData::replaceData	1	3	void	int offset	int count	string data
+Dom\CharacterData::remove	1	0	void
+Dom\CharacterData::before	1	0	void	Dom\Node|string ...nodes
+Dom\CharacterData::after	1	0	void	Dom\Node|string ...nodes
+Dom\CharacterData::replaceWith	1	0	void	Dom\Node|string ...nodes
+DOMAttr::__construct	1	1		string name	string value s
+DOMAttr::isId	1	0
+Dom\Attr::isId	1	0	bool
+Dom\Attr::rename	1	2	void	?string namespaceURI	string qualifiedName
+DOMElement::__construct	1	1		string qualifiedName	?string value n	string namespace s
+DOMElement::getAttribute	1	1		string qualifiedName
+DOMElement::getAttributeNames	1	0	array
+DOMElement::getAttributeNS	1	2		?string namespace	string localName
+DOMElement::getAttributeNode	1	1		string qualifiedName
+DOMElement::getAttributeNodeNS	1	2		?string namespace	string localName
+DOMElement::getElementsByTagName	1	1		string qualifiedName
+DOMElement::getElementsByTagNameNS	1	2		?string namespace	string localName
+DOMElement::hasAttribute	1	1		string qualifiedName
+DOMElement::hasAttributeNS	1	2		?string namespace	string localName
+DOMElement::removeAttribute	1	1		string qualifiedName
+DOMElement::removeAttributeNS	1	2		?string namespace	string localName
+DOMElement::removeAttributeNode	1	1		DOMAttr attr
+DOMElement::setAttribute	1	2		string qualifiedName	string value
+DOMElement::setAttributeNS	1	3		?string namespace	string qualifiedName	string value
+DOMElement::setAttributeNode	1	1		DOMAttr attr
+DOMElement::setAttributeNodeNS	1	1		DOMAttr attr
+DOMElement::setIdAttribute	1	2		string qualifiedName	bool isId
+DOMElement::setIdAttributeNS	1	3		string namespace	string qualifiedName	bool isId
+DOMElement::setIdAttributeNode	1	2		DOMAttr attr	bool isId
+DOMElement::toggleAttribute	1	1	bool	string qualifiedName	?bool force n
+DOMElement::remove	1	0	void
+DOMElement::before	1	0	void	 ...nodes
+DOMElement::after	1	0	void	 ...nodes
+DOMElement::replaceWith	1	0	void	 ...nodes
+DOMElement::append	1	0	void	 ...nodes
+DOMElement::prepend	1	0	void	 ...nodes
+DOMElement::replaceChildren	1	0	void	 ...nodes
+DOMElement::insertAdjacentElement	1	2	?DOMElement	string where	DOMElement element
+DOMElement::insertAdjacentText	1	2	void	string where	string data
+Dom\Element::hasAttributes	1	0	bool
+Dom\Element::getAttributeNames	1	0	array
+Dom\Element::getAttribute	1	1	?string	string qualifiedName
+Dom\Element::getAttributeNS	1	2	?string	?string namespace	string localName
+Dom\Element::setAttribute	1	2	void	string qualifiedName	string value
+Dom\Element::setAttributeNS	1	3	void	?string namespace	string qualifiedName	string value
+Dom\Element::removeAttribute	1	1	void	string qualifiedName
+Dom\Element::removeAttributeNS	1	2	void	?string namespace	string localName
+Dom\Element::toggleAttribute	1	1	bool	string qualifiedName	?bool force n
+Dom\Element::hasAttribute	1	1	bool	string qualifiedName
+Dom\Element::hasAttributeNS	1	2	bool	?string namespace	string localName
+Dom\Element::getAttributeNode	1	1	?Dom\Attr	string qualifiedName
+Dom\Element::getAttributeNodeNS	1	2	?Dom\Attr	?string namespace	string localName
+Dom\Element::setAttributeNode	1	1	?Dom\Attr	Dom\Attr attr
+Dom\Element::setAttributeNodeNS	1	1	?Dom\Attr	Dom\Attr attr
+Dom\Element::removeAttributeNode	1	1	Dom\Attr	Dom\Attr attr
+Dom\Element::getElementsByTagName	1	1	Dom\HTMLCollection	string qualifiedName
+Dom\Element::getElementsByTagNameNS	1	2	Dom\HTMLCollection	?string namespace	string localName
+Dom\Element::getElementsByClassName	1	1	Dom\HTMLCollection	string classNames
+Dom\Element::insertAdjacentElement	1	2	?Dom\Element	Dom\AdjacentPosition where	Dom\Element element
+Dom\Element::insertAdjacentText	1	2	void	Dom\AdjacentPosition where	string data
+Dom\Element::insertAdjacentHTML	1	2	void	Dom\AdjacentPosition where	string string
+Dom\Element::setIdAttribute	1	2	void	string qualifiedName	bool isId
+Dom\Element::setIdAttributeNS	1	3	void	?string namespace	string qualifiedName	bool isId
+Dom\Element::setIdAttributeNode	1	2	void	Dom\Attr attr	bool isId
+Dom\Element::remove	1	0	void
+Dom\Element::before	1	0	void	Dom\Node|string ...nodes
+Dom\Element::after	1	0	void	Dom\Node|string ...nodes
+Dom\Element::replaceWith	1	0	void	Dom\Node|string ...nodes
+Dom\Element::append	1	0	void	Dom\Node|string ...nodes
+Dom\Element::prepend	1	0	void	Dom\Node|string ...nodes
+Dom\Element::replaceChildren	1	0	void	Dom\Node|string ...nodes
+Dom\Element::querySelector	1	1	?Dom\Element	string selectors
+Dom\Element::querySelectorAll	1	1	Dom\NodeList	string selectors
+Dom\Element::closest	1	1	?Dom\Element	string selectors
+Dom\Element::matches	1	1	bool	string selectors
+Dom\Element::getInScopeNamespaces	1	0	array
+Dom\Element::getDescendantNamespaces	1	0	array
+Dom\Element::rename	1	2	void	?string namespaceURI	string qualifiedName
+DOMText::__construct	1	0		string data s
+DOMText::isWhitespaceInElementContent	1	0
+DOMText::isElementContentWhitespace	1	0
+DOMText::splitText	1	1		int offset
+Dom\Text::splitText	1	1	Dom\Text	int offset
+DOMComment::__construct	1	0		string data s
+DOMCdataSection::__construct	1	1		string data
+Dom\DocumentType::remove	1	0	void
+Dom\DocumentType::before	1	0	void	Dom\Node|string ...nodes
+Dom\DocumentType::after	1	0	void	Dom\Node|string ...nodes
+Dom\DocumentType::replaceWith	1	0	void	Dom\Node|string ...nodes
+DOMEntityReference::__construct	1	1		string name
+DOMProcessingInstruction::__construct	1	1		string name	string value s
+DOMXPath::__construct	1	1		DOMDocument document	bool registerNodeNS t
+DOMXPath::evaluate	1	1		string expression	?DOMNode contextNode n	bool registerNodeNS t
+DOMXPath::query	1	1		string expression	?DOMNode contextNode n	bool registerNodeNS t
+DOMXPath::registerNamespace	1	2		string prefix	string namespace
+DOMXPath::registerPhpFunctions	1	0		array|string|null restrict n
+DOMXPath::registerPhpFunctionNS	1	3	void	string namespaceURI	string name	callable callable
+DOMXPath::quote	17	1	string	string str
+Dom\XPath::__construct	1	1		Dom\Document document	bool registerNodeNS t
+Dom\XPath::evaluate	1	1	Dom\NodeList|string|float|bool|null	string expression	?Dom\Node contextNode n	bool registerNodeNS t
+Dom\XPath::query	1	1	Dom\NodeList	string expression	?Dom\Node contextNode n	bool registerNodeNS t
+Dom\XPath::registerNamespace	1	2	bool	string prefix	string namespace
+Dom\XPath::registerPhpFunctions	1	0	void	array|string|null restrict n
+Dom\XPath::registerPhpFunctionNS	1	3	void	string namespaceURI	string name	callable callable
+Dom\XPath::quote	17	1	string	string str
+Dom\TokenList::__construct	4	0
+Dom\TokenList::item	1	1	?string	int index
+Dom\TokenList::contains	1	1	bool	string token
+Dom\TokenList::add	1	0	void	string ...tokens
+Dom\TokenList::remove	1	0	void	string ...tokens
+Dom\TokenList::toggle	1	1	bool	string token	?bool force n
+Dom\TokenList::replace	1	2	bool	string token	string newToken
+Dom\TokenList::supports	1	1	bool	string token
+Dom\TokenList::count	1	0	int
+Dom\TokenList::getIterator	1	0	Iterator
+XMLReader::close	1	0
+XMLReader::getAttribute	1	1		string name
+XMLReader::getAttributeNo	1	1		int index
+XMLReader::getAttributeNs	1	2		string name	string namespace
+XMLReader::getParserProperty	1	1		int property
+XMLReader::isValid	1	0
+XMLReader::lookupNamespace	1	1		string prefix
+XMLReader::moveToAttribute	1	1		string name
+XMLReader::moveToAttributeNo	1	1		int index
+XMLReader::moveToAttributeNs	1	2		string name	string namespace
+XMLReader::moveToElement	1	0
+XMLReader::moveToFirstAttribute	1	0
+XMLReader::moveToNextAttribute	1	0
+XMLReader::read	1	0
+XMLReader::next	1	0		?string name n
+XMLReader::open	17	1		string uri	?string encoding n	int flags i0
+XMLReader::fromUri	17	1	static	string uri	?string encoding n	int flags i0
+XMLReader::fromStream	17	1	static	 stream	?string encoding n	int flags i0	?string documentUri n
+XMLReader::readInnerXml	1	0
+XMLReader::readOuterXml	1	0
+XMLReader::readString	1	0
+XMLReader::setSchema	1	1		?string filename
+XMLReader::setParserProperty	1	2		int property	bool value
+XMLReader::setRelaxNGSchema	1	1		?string filename
+XMLReader::setRelaxNGSchemaSource	1	1		?string source
+XMLReader::XML	17	1		string source	?string encoding n	int flags i0
+XMLReader::fromString	17	1	static	string source	?string encoding n	int flags i0
+XMLReader::expand	1	0		?DOMNode baseNode n
+XMLWriter::openUri	1	1		string uri
+XMLWriter::toUri	17	1	static	string uri
+XMLWriter::openMemory	1	0
+XMLWriter::toMemory	17	0	static
+XMLWriter::toStream	17	1	static	 stream
+XMLWriter::setIndent	1	1		bool enable
+XMLWriter::setIndentString	1	1		string indentation
+XMLWriter::startComment	1	0
+XMLWriter::endComment	1	0
+XMLWriter::startAttribute	1	1		string name
+XMLWriter::endAttribute	1	0
+XMLWriter::writeAttribute	1	2		string name	string value
+XMLWriter::startAttributeNs	1	3		?string prefix	string name	?string namespace
+XMLWriter::writeAttributeNs	1	4		?string prefix	string name	?string namespace	string value
+XMLWriter::startElement	1	1		string name
+XMLWriter::endElement	1	0
+XMLWriter::fullEndElement	1	0
+XMLWriter::startElementNs	1	3		?string prefix	string name	?string namespace
+XMLWriter::writeElement	1	1		string name	?string content n
+XMLWriter::writeElementNs	1	3		?string prefix	string name	?string namespace	?string content n
+XMLWriter::startPi	1	1		string target
+XMLWriter::endPi	1	0
+XMLWriter::writePi	1	2		string target	string content
+XMLWriter::startCdata	1	0
+XMLWriter::endCdata	1	0
+XMLWriter::writeCdata	1	1		string content
+XMLWriter::text	1	1		string content
+XMLWriter::writeRaw	1	1		string content
+XMLWriter::startDocument	1	0		?string version sMS4w	?string encoding n	?string standalone n
+XMLWriter::endDocument	1	0
+XMLWriter::writeComment	1	1		string content
+XMLWriter::startDtd	1	1		string qualifiedName	?string publicId n	?string systemId n
+XMLWriter::endDtd	1	0
+XMLWriter::writeDtd	1	1		string name	?string publicId n	?string systemId n	?string content n
+XMLWriter::startDtdElement	1	1		string qualifiedName
+XMLWriter::endDtdElement	1	0
+XMLWriter::writeDtdElement	1	2		string name	string content
+XMLWriter::startDtdAttlist	1	1		string name
+XMLWriter::endDtdAttlist	1	0
+XMLWriter::writeDtdAttlist	1	2		string name	string content
+XMLWriter::startDtdEntity	1	2		string name	bool isParam
+XMLWriter::endDtdEntity	1	0
+XMLWriter::writeDtdEntity	1	2		string name	string content	bool isParam f	?string publicId n	?string systemId n	?string notationData n
+XMLWriter::outputMemory	1	0		bool flush t
+XMLWriter::flush	1	0		bool empty t
+IteratorAggregate::getIterator	65	0
+Iterator::current	65	0
+Iterator::next	65	0
+Iterator::key	65	0
+Iterator::valid	65	0
+Iterator::rewind	65	0
+Serializable::serialize	65	0
+Serializable::unserialize	65	1		string data
+ArrayAccess::offsetExists	65	1		mixed offset
+ArrayAccess::offsetGet	65	1		mixed offset
+ArrayAccess::offsetSet	65	2		mixed offset	mixed value
+ArrayAccess::offsetUnset	65	1		mixed offset
+Countable::count	65	0
+Stringable::__toString	65	0	string
+Throwable::getMessage	65	0	string
+Throwable::getCode	65	0
+Throwable::getFile	65	0	string
+Throwable::getLine	65	0	int
+Throwable::getTrace	65	0	array
+Throwable::getPrevious	65	0	?Throwable
+Throwable::getTraceAsString	65	0	string
+UnitEnum::cases	81	0	array
+BackedEnum::from	81	1	static	string|int value
+BackedEnum::tryFrom	81	1	?static	string|int value
+DateTimeInterface::format	65	1		string format
+DateTimeInterface::getTimezone	65	0
+DateTimeInterface::getOffset	65	0
+DateTimeInterface::getTimestamp	65	0
+DateTimeInterface::getMicrosecond	65	0	int
+DateTimeInterface::diff	65	1		DateTimeInterface targetObject	bool absolute f
+DateTimeInterface::__wakeup	65	0
+DateTimeInterface::__serialize	65	0	array
+DateTimeInterface::__unserialize	65	1	void	array data
+JsonSerializable::jsonSerialize	65	0
+RecursiveIterator::hasChildren	65	0
+RecursiveIterator::getChildren	65	0
+OuterIterator::getInnerIterator	65	0
+SeekableIterator::seek	65	1		int offset
+SplObserver::update	65	1		SplSubject subject
+SplSubject::attach	65	1		SplObserver observer
+SplSubject::detach	65	1		SplObserver observer
+SplSubject::notify	65	0
+SessionHandlerInterface::open	65	2		string path	string name
+SessionHandlerInterface::close	65	0
+SessionHandlerInterface::read	65	1		string id
+SessionHandlerInterface::write	65	2		string id	string data
+SessionHandlerInterface::destroy	65	1		string id
+SessionHandlerInterface::gc	65	1		int max_lifetime
+SessionIdInterface::create_sid	65	0
+SessionUpdateTimestampHandlerInterface::validateId	65	1		string id
+SessionUpdateTimestampHandlerInterface::updateTimestamp	65	2		string id	string data
+Random\Engine::generate	65	0	string
+DOMParentNode::append	65	0	void	 ...nodes
+DOMParentNode::prepend	65	0	void	 ...nodes
+DOMParentNode::replaceChildren	65	0	void	 ...nodes
+Dom\ParentNode::append	65	0	void	Dom\Node|string ...nodes
+Dom\ParentNode::prepend	65	0	void	Dom\Node|string ...nodes
+Dom\ParentNode::replaceChildren	65	0	void	Dom\Node|string ...nodes
+Dom\ParentNode::querySelector	65	1	?Dom\Element	string selectors
+Dom\ParentNode::querySelectorAll	65	1	Dom\NodeList	string selectors
+DOMChildNode::remove	65	0	void
+DOMChildNode::before	65	0	void	 ...nodes
+DOMChildNode::after	65	0	void	 ...nodes
+DOMChildNode::replaceWith	65	0	void	 ...nodes
+Dom\ChildNode::remove	65	0	void
+Dom\ChildNode::before	65	0	void	Dom\Node|string ...nodes
+Dom\ChildNode::after	65	0	void	Dom\Node|string ...nodes
+Dom\ChildNode::replaceWith	65	0	void	Dom\Node|string ...nodes

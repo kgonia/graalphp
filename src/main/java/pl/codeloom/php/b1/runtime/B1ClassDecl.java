@@ -68,6 +68,8 @@ public final class B1ClassDecl {
     /** Own constants (owner: this class), their values UNEVALUATED when a request must evaluate them. */
     final List<B1Linkage.ConstDef> constants;
     public final IrSourceSpan at;
+    public final int endLine;
+    public final Set<String> promoted;
     final boolean allowDynamicProperties;
     final UnaryOperator<B1Bytes> intern;
     /** The class's own #[...] attributes, resolved names and unevaluated arguments (ReflectionClass::getAttributes). */
@@ -87,6 +89,17 @@ public final class B1ClassDecl {
                        List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
                        UnaryOperator<B1Bytes> intern, List<IrUnit.Attribute> attributes,
                        Map<String, List<IrUnit.Attribute>> constantAttributes) {
+        this(name, flags, parent, interfaces, traits, methods, signatures, props, constants, at,
+                allowDynamicProperties, intern, attributes, constantAttributes, at == null ? 0 : at.line(), Set.of());
+    }
+
+    public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
+                       LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,
+                       List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
+                       UnaryOperator<B1Bytes> intern, List<IrUnit.Attribute> attributes,
+                       Map<String, List<IrUnit.Attribute>> constantAttributes, int endLine, Set<String> promoted) {
+        this.endLine = endLine;
+        this.promoted = Set.copyOf(promoted);
         this.name = name;
         this.lower = AsciiCase.lower(name).intern();
         this.flags = flags;
@@ -154,6 +167,7 @@ public final class B1ClassDecl {
         final LinkedHashMap<String, Sig> sigs = new LinkedHashMap<>();
         final LinkedHashMap<String, B1Linkage.Abstract> abstracts = new LinkedHashMap<>();
         final List<B1Linkage.Diagnostic> diagnostics = new ArrayList<>();
+        final Map<String, String> prototypes = new HashMap<>();
         final Set<String> ancestors = new LinkedHashSet<>();
         final List<String> ifaceNames = new ArrayList<>();
         /** Methods and properties (folded names, names) with a parent, interface or abstract trait method or a parent
@@ -220,7 +234,10 @@ public final class B1ClassDecl {
                 else abstracts.put(e.getKey(), new B1Linkage.Abstract(name, sig.name(), sig.flags(), sig.params(), sig.returnType()));
             }
             bindTraits();
-            if (parentDef != null) inherit();
+            if (parentDef != null) {
+                prototypes.putAll(parentDef.link().prototypes);
+                inherit();
+            }
             implementInterfaces();
             if (!isInterface() && !isTrait() && (flags & B1Linkage.ABSTRACT) == 0 && !abstracts.isEmpty()) verifyAbstract();
 
@@ -265,6 +282,18 @@ public final class B1ClassDecl {
             Map<String, List<IrUnit.Attribute>> propAttrs = new LinkedHashMap<>();
             for (Prop p : own) if (!p.attributes().isEmpty()) propAttrs.put(p.name(), p.attributes());
             if (!propAttrs.isEmpty()) link.propertyAttributes = java.util.Collections.unmodifiableMap(propAttrs);
+            Map<String, List<IrUnit.Attribute>> constAttrs = new HashMap<>(constantAttributes);
+            Set<String> promotedNames = new HashSet<>(promoted);
+            for (B1RequestContext.ClassDef trait : traitDefs) {
+                trait.link().constantAttributes.forEach((key, attrs) -> {
+                    if (constants.stream().noneMatch(c -> c.name().equals(key))) constAttrs.putIfAbsent(key, attrs);
+                });
+                promotedNames.addAll(trait.link().promoted);
+            }
+            link.constantAttributes = Map.copyOf(constAttrs);
+            link.promoted = Set.copyOf(promotedNames);
+            link.prototypes = Map.copyOf(prototypes);
+            link.ownProperties = own.stream().map(Prop::name).toList();
             link.decl = B1ClassDecl.this;
             return new B1RequestContext.ClassDef(name, instance, table, visibility, properties, at, folded,
                     allowDynamic, sites, link);
@@ -330,6 +359,7 @@ public final class B1ClassDecl {
             if (!parent.isStatic() && child.isStatic())
                 throw fatal("Cannot make non static method " + parentName + "::" + parent.name() + "() static in class " + name, child.at());
             boolean ctor = parent.name().equalsIgnoreCase("__construct");
+            if (!ctor || parent.isAbstract()) prototypes.putIfAbsent(m, parent.owner());
             Sig protoSig = parent;
             String protoName = parentName;
             boolean checkCtorSig = parent.isAbstract();
@@ -776,6 +806,7 @@ public final class B1ClassDecl {
                         }
                         continue;
                     }
+                    if (fn != null) prototypes.put(m, AsciiCase.lower(required.ownerName()));
                     if (fn != null && (m.equals("__construct") || fn.root == null || fn.root.equals(fn.scope)))
                         table.put(m, fn.withInheritance(fn.access, AsciiCase.lower(required.ownerName())));
                     if (impl == null) continue; // a builtin parent's method

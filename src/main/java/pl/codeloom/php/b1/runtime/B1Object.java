@@ -555,6 +555,18 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (id < 0) throw new IllegalStateException("missing internal property " + name);
         assign(ctx, slots, id, next);
     }
+    B1Ref reflectedSlot(B1RequestContext ctx, String name, String declaring) {
+        for (int i = slots.length - 1; i >= 0; i--)
+            if (layout.names[i].equals(name) && (declaring == null || declaring.equals(owner(i))))
+                return box(slots, i);
+        int d = dynamic(name);
+        return d >= 0 ? box(dynValues, d) : null;
+    }
+    java.util.List<String> dynamicNames() {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (int i = 0; i < dynCount; i++) if (defined(dynValues[i])) names.add(dynamicKey(i).toString());
+        return names;
+    }
     boolean accessible(B1RequestContext ctx,String name) {
         int i = slot(name);
         return i < 0 || visible(ctx,i);

@@ -17,7 +17,10 @@ public abstract class B1Callable implements Cloneable {
     public String declaredFile, scope, root;
     /** The prototype's declaring root class (zend_get_function_root_class) for protected access checks. */
     String root() { return root != null ? root : scope; }
-    public int declaredLine;
+    public int declaredLine, endLine;
+    public java.util.List<pl.codeloom.php.ir.IrUnit.Param> parameters = java.util.List.of();
+    public String returnType;
+    public boolean generator;
     public B1Callable[] siblings;
     public java.util.Map<Integer,B1ClassDecl> statementClasses = java.util.Map.of();
     public String display;
