@@ -203,4 +203,28 @@ class B1LintTest {
         assertTrue(emittedFindings.stream().anyMatch(f -> f.startsWith("B1-10")));
         assertTrue(emittedFindings.stream().anyMatch(f -> f.startsWith("B1-12")));
     }
+
+    static final class BadW4Runtime {
+        static final java.util.BitSet BITS = new java.util.BitSet();
+        static final StringBuilder BUF = new StringBuilder();
+        static void mutateGlobals() {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+            java.util.Locale.setDefault(java.util.Locale.ROOT);
+            System.setProperty("b1.test", "1");
+        }
+    }
+
+    @Test void enforcesB108GraalvmB111ExtendedAndB114JvmGlobals() throws Exception {
+        try (var stream = BadW4Runtime.class.getResourceAsStream("B1LintTest$BadW4Runtime.class")) {
+            assertNotNull(stream);
+            var findings = B1Lint.inspect(stream.readAllBytes(), B1Lint.Kind.RUNTIME);
+            assertEquals(2, findings.stream().filter(f -> f.startsWith("B1-11")).count());
+            assertEquals(3, findings.stream().filter(f -> f.startsWith("B1-14")).count());
+        }
+        var polyglot = ClassDesc.of("org.graalvm.polyglot.Context");
+        byte[] graalRef = ClassFile.of().build(SAMPLE, cb -> cb.withSuperclass(BASE).withMethodBody("test",
+                MethodTypeDesc.of(CD_void, CTX), ACC_STATIC, c -> c.aconst_null()
+                        .invokevirtual(polyglot, "close", MethodTypeDesc.of(CD_void)).return_()));
+        assertTrue(B1Lint.inspect(graalRef, B1Lint.Kind.EMITTED).stream().anyMatch(f -> f.startsWith("B1-08")));
+    }
 }

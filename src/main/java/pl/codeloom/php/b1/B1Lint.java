@@ -33,10 +33,14 @@ public final class B1Lint {
             "java/util/concurrent/ConcurrentHashMap", "java/util/concurrent/ConcurrentSkipListMap",
             "java/util/ArrayList", "java/util/LinkedList", "java/util/Vector", "java/util/ArrayDeque",
             "java/util/HashSet", "java/util/LinkedHashSet", "java/util/TreeSet",
+            "java/util/BitSet", "java/util/EnumMap", "java/util/EnumSet", "java/util/PriorityQueue",
             "java/util/concurrent/CopyOnWriteArrayList", "java/util/concurrent/CopyOnWriteArraySet",
-            "java/util/concurrent/ConcurrentLinkedQueue", "java/util/concurrent/LinkedBlockingQueue",
+            "java/util/concurrent/ConcurrentLinkedQueue", "java/util/concurrent/ConcurrentLinkedDeque",
+            "java/util/concurrent/LinkedBlockingQueue",
             "java/util/concurrent/atomic/AtomicReference", "java/util/concurrent/atomic/AtomicInteger",
-            "java/util/concurrent/atomic/AtomicLong", "java/util/concurrent/atomic/AtomicBoolean"
+            "java/util/concurrent/atomic/AtomicLong", "java/util/concurrent/atomic/AtomicBoolean",
+            "java/util/concurrent/atomic/AtomicReferenceArray", "java/util/concurrent/atomic/LongAdder",
+            "java/lang/StringBuilder", "java/lang/StringBuffer"
     );
 
     public static List<String> inspect(byte[] bytes, Kind kind) {
@@ -97,8 +101,10 @@ public final class B1Lint {
     }
 
     private static void checkType(String type, Kind kind, String cls, List<String> errors) {
-        if (type.startsWith("com/oracle/truffle/") || type.contains("Lcom/oracle/truffle/"))
-            errors.add("B1-08 Truffle reference in " + cls + ": " + type);
+        if (type.startsWith("com/oracle/truffle/") || type.contains("Lcom/oracle/truffle/")
+                || !cls.equals("pl/codeloom/php/ffi/NativeCallsFeature")
+                && (type.startsWith("org/graalvm/") || type.contains("Lorg/graalvm/")))
+            errors.add("B1-08 Truffle/GraalVM reference in " + cls + ": " + type);
         if (kind == Kind.EMITTED) {
             for (String retained : List.of("pl/codeloom/php/ir/", "pl/codeloom/php/parser/", "pl/codeloom/php/b1/B1Cfg")) {
                 if (type.startsWith(retained) || type.contains("L" + retained))
@@ -184,6 +190,11 @@ public final class B1Lint {
             if (owner.equals("java/lang/Thread") && (target.equals("ofVirtual") || target.equals("startVirtualThread"))
                     || owner.equals("java/util/concurrent/Executors") && target.equals("newVirtualThreadPerTaskExecutor"))
                 errors.add("B1-13 virtual thread forbidden in " + where);
+            if (owner.equals("java/util/TimeZone") && target.equals("setDefault")
+                    || owner.equals("java/util/Locale") && target.equals("setDefault")
+                    || owner.equals("java/lang/System") && (target.equals("setProperty") || target.equals("clearProperty"))
+                    || owner.equals("java/sql/DriverManager") && target.equals("setLoginTimeout"))
+                errors.add("B1-14 JVM-global state mutation forbidden in " + where + ": " + owner + "." + target);
             if (call.opcode() == Opcode.INVOKEINTERFACE && (owner.startsWith("pl/codeloom/php/b1/") || dispatchName(target)
                     || call.type().stringValue().startsWith("(" + CTX)
                     || (kind == Kind.EMITTED || hot.isPresent()) && functionalInterface(owner)))
