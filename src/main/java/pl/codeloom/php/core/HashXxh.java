@@ -2,8 +2,9 @@ package pl.codeloom.php.core;
 
 /**
  * xxHash (Yann Collet's public-domain mix) as ext/hash's {@code xxh32}, {@code xxh64}, {@code xxh3} and
- * {@code xxh128}: seed 0 uses the standard secret, any other seed the secret xxHash derives from it. Digests are
- * the canonical big-endian form PHP's hash extension writes.
+ * {@code xxh128}. A seed on XXH3 uses the default secret for inputs of at most 240 bytes and a derived secret
+ * only past that ({@code XXH3_*_withSeed}); a custom secret is used unchanged on every length
+ * ({@code XXH3_*_withSecret}). Digests are the canonical big-endian form PHP's hash extension writes.
  */
 final class HashXxh {
     private HashXxh() {
@@ -114,7 +115,17 @@ final class HashXxh {
     }
 
     static byte[] xxh3(byte[] data, int length, long seed) {
-        byte[] secret = secret(seed);
+        // withSeed keeps kSecret through midsize; folding the seed into the secret as well hashes it twice.
+        byte[] secret = length <= 240 ? SECRET : secret(seed);
+        return xxh3With(data, length, secret, seed);
+    }
+
+    /** {@code XXH3_64bits_withSecret}: the supplied secret and a zero seed, on the short, mid and long paths. */
+    static byte[] xxh3WithSecret(byte[] data, int length, byte[] secret) {
+        return xxh3With(data, length, secret, 0);
+    }
+
+    private static byte[] xxh3With(byte[] data, int length, byte[] secret, long seed) {
         long hash;
         if (length <= 16) {
             hash = xxh3Short(data, length, secret, seed);
@@ -131,7 +142,16 @@ final class HashXxh {
 
     /** Canonical 16 bytes: high 64 then low 64, both big-endian (XXH128_canonicalFromHash). */
     static byte[] xxh128(byte[] data, int length, long seed) {
-        byte[] secret = secret(seed);
+        byte[] secret = length <= 240 ? SECRET : secret(seed);
+        return xxh128With(data, length, secret, seed);
+    }
+
+    /** {@code XXH3_128bits_withSecret}: the supplied secret and a zero seed, on the short, mid and long paths. */
+    static byte[] xxh128WithSecret(byte[] data, int length, byte[] secret) {
+        return xxh128With(data, length, secret, 0);
+    }
+
+    private static byte[] xxh128With(byte[] data, int length, byte[] secret, long seed) {
         long low;
         long high;
         if (length <= 16) {

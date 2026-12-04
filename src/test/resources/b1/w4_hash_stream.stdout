@@ -28,7 +28,7 @@ oneshot 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
 oneshot-hmac 5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0
 sha512224 fe8509ed1fb7dcefc27e6ac1a80eddbec4cb3d2c6fe565244374061c
 opts 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
-xxseed 
+xxseed:
 Deprecated: hash(): Passing a seed of a type other than int is deprecated because it is the same as setting the seed to 0 in /fixtures/w4_hash_stream.php on line 65
 550d7456
 xx0 550d7456

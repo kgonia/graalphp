@@ -62,5 +62,5 @@ echo 'oneshot ', hash('sha256', 'hello'), "\n";
 echo 'oneshot-hmac ', hash_hmac('sha256', 'data', 'key'), "\n";
 echo 'sha512224 ', hash('sha512/224', 'hello'), "\n";
 echo 'opts ', hash('sha256', 'hello', false, ['foo' => 1]), "\n";
-echo 'xxseed ', hash('xxh32', 'a', false, ['seed' => 'nope']), "\n";
+echo 'xxseed:', hash('xxh32', 'a', false, ['seed' => 'nope']), "\n";
 echo 'xx0 ', hash('xxh32', 'a', false, ['seed' => 0]), "\n";

@@ -10,8 +10,9 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * ext/hash streaming and the one-shot helpers both backends share. A {@link Context} keeps the bytes fed so far
  * and hashes them when finished: {@code hash_copy} and {@code clone} duplicate that buffer, so the two streams
- * diverge, and freeing the object drops it (nothing native is held). HMAC contexts refuse serialization the way
- * PHP 8.5 does; the others round-trip through {@code __serialize} as the bytes still to be hashed.
+ * diverge, and freeing the object drops it (nothing native is held). HMAC contexts and {@code xxh3}/{@code xxh128}
+ * refuse serialization the way PHP 8.5 does; the others round-trip through {@code __serialize} as the bytes still
+ * to be hashed.
  */
 public final class HashCore {
     /** PHP's {@code HASH_HMAC}. */
@@ -96,11 +97,11 @@ public final class HashCore {
         return names;
     }
 
-    /** {@code hash()} / {@code hash_file()}: a known algorithm, options only read for an xxHash seed. */
+    /** {@code hash()} / {@code hash_file()}: a known algorithm. Options are an xxHash seed or an XXH3 secret. */
     public static byte[] hash(PhpHost host, String function, String algo, byte[] data, boolean binary, Object options) {
         Algo found = require(host, function, algo, false);
-        long seed = seed(host, function, found, options);
-        return present(raw(found, data, data.length, false, null, seed), binary);
+        XxhOptions xxh = xxhOptions(host, function, found, options);
+        return present(raw(found, data, data.length, false, null, xxh.seed, xxh.secret), binary);
     }
 
     /** {@code hash_hmac()} / {@code hash_hmac_file()}. An empty key is legal here (zero-padded by HMAC). */
@@ -126,8 +127,8 @@ public final class HashCore {
         if (hmac && (key == null || key.length == 0)) {
             throw host.error("ValueError", "hash_init(): Argument #3 ($key) must not be empty when HMAC is requested");
         }
-        long seed = seed(host, "hash_init", found, options);
-        return new Context(found, hmac, hmac ? key : null, seed);
+        XxhOptions xxh = xxhOptions(host, "hash_init", found, options);
+        return new Context(found, hmac, hmac ? key : null, xxh.seed, xxh.secret);
     }
 
     /** The context object, finalized or not. Not a {@code HashContext}: PHP's type error. */
@@ -200,21 +201,25 @@ public final class HashCore {
      */
     public static byte[] hashFile(PhpHost host, String algo, byte[] filename, boolean binary, Object options) {
         Algo found = require(host, "hash_file", algo, false);
-        long hashedSeed = seed(host, "hash_file", found, options);
-        byte[] bytes = readFile(host, "hash_file", filename);
-        return bytes == null ? null : present(raw(found, bytes, bytes.length, false, null, hashedSeed), binary);
+        XxhOptions xxh = xxhOptions(host, "hash_file", found, options);
+        // php-src's path check on hash_file reports argument #1 ($algo), not the filename.
+        byte[] bytes = readFile(host, "hash_file", filename, 1, "algo");
+        return bytes == null ? null : present(raw(found, bytes, bytes.length, false, null, xxh.seed, xxh.secret), binary);
     }
 
     /** {@code hash_hmac_file}, with the same check-then-open order as {@link #hashFile}. */
     public static byte[] hmacFile(PhpHost host, String algo, byte[] filename, byte[] key, boolean binary) {
         Algo found = require(host, "hash_hmac_file", algo, true);
-        byte[] bytes = readFile(host, "hash_hmac_file", filename);
+        byte[] bytes = readFile(host, "hash_hmac_file", filename, 2, "filename");
         return bytes == null ? null : present(raw(found, bytes, bytes.length, true, key, 0), binary);
     }
 
-    /** The file's bytes, or null when it cannot be opened (the open already warned). */
-    public static byte[] readFile(PhpHost host, String function, byte[] filename) {
-        String name = FileCore.path(host, filename, function, 1, "filename");
+    /**
+     * The file's bytes, or null when it cannot be opened (the open already warned). {@code index} and {@code param}
+     * are the argument php-src's NUL check names.
+     */
+    public static byte[] readFile(PhpHost host, String function, byte[] filename, int index, String param) {
+        String name = FileCore.path(host, filename, function, index, param);
         PhpStream stream = StreamCore.open(host, function, name, "rb");
         if (stream == null) {
             return null;
@@ -250,7 +255,7 @@ public final class HashCore {
 
     /** {@code hash_update_file} once the context is known to be open. */
     public static boolean updateFile(PhpHost host, Context context, byte[] filename) {
-        byte[] bytes = readFile(host, "hash_update_file", filename);
+        byte[] bytes = readFile(host, "hash_update_file", filename, 2, "filename");
         if (bytes == null) {
             return false;
         }
@@ -271,30 +276,73 @@ public final class HashCore {
         return CoreArgs.valueError(host, function, 1, "algo", "must be " + what);
     }
 
+    /** XXH3 rejects a secret shorter than this and keeps only the first {@link #XXH3_SECRET_MAX} bytes. */
+    private static final int XXH3_SECRET_MIN = 136;
+    private static final int XXH3_SECRET_MAX = 256;
+
     /**
-     * An xxHash {@code seed} option. Anything other than an int is PHP 8.5's deprecation and seed 0; every other
-     * option is ignored, as ext/hash ignores keys the algorithm does not read.
+     * xxHash {@code seed} and, for {@code xxh3}/{@code xxh128}, {@code secret}. PHP 8.5 checks seed and secret
+     * together first, then a non-string secret, then the length. A non-int seed is ignored on XXH3 and becomes 0
+     * on {@code xxh32}/{@code xxh64}; the deprecation text differs. Any other option is ignored.
      */
-    private static long seed(PhpHost host, String function, Algo algo, Object options) {
+    private static XxhOptions xxhOptions(PhpHost host, String function, Algo algo, Object options) {
         if (options != null && !host.isArray(options)) {
             throw CoreArgs.typeError(host, function, 4, "options", "array", options);
         }
         if (options == null || !algo.name.startsWith("xxh")) {
-            return 0;
+            return XxhOptions.NONE;
         }
-        Object value = host.get(options, host.string("seed".getBytes(StandardCharsets.US_ASCII)));
-        if (value == PhpHost.MISSING) {
-            return 0;
+        Object seedValue = host.get(options, host.string("seed".getBytes(StandardCharsets.US_ASCII)));
+        boolean xxh3 = algo == Algo.XXH3 || algo == Algo.XXH128;
+        Object secretValue = xxh3
+                ? host.get(options, host.string("secret".getBytes(StandardCharsets.US_ASCII)))
+                : PhpHost.MISSING;
+        boolean hasSeed = seedValue != PhpHost.MISSING;
+        boolean hasSecret = secretValue != PhpHost.MISSING;
+        if (hasSeed && hasSecret) {
+            throw host.error("Error", algo.name + ": Only one of seed or secret is to be passed for initialization");
         }
-        if (!(value instanceof Long)) {
-            host.deprecated(function + "(): Passing a seed of a type other than int is deprecated because it is the "
-                    + "same as setting the seed to 0");
-            return 0;
+        if (hasSecret) {
+            return new XxhOptions(0, secretBytes(host, function, algo, secretValue));
         }
-        return (Long) value;
+        if (!hasSeed) {
+            return XxhOptions.NONE;
+        }
+        if (!(seedValue instanceof Long)) {
+            String why = xxh3 ? "because it is ignored" : "because it is the same as setting the seed to 0";
+            host.deprecated(function + "(): Passing a seed of a type other than int is deprecated " + why);
+            return XxhOptions.NONE;
+        }
+        return new XxhOptions((Long) seedValue, null);
+    }
+
+    /** The custom XXH3 secret, clamped to {@link #XXH3_SECRET_MAX}, after PHP 8.5's type and length checks. */
+    private static byte[] secretBytes(PhpHost host, String function, Algo algo, Object value) {
+        byte[] bytes;
+        if (host.isString(value)) {
+            bytes = host.bytes(value);
+        } else {
+            host.deprecated(function + "(): Passing a secret of a type other than string is deprecated because it "
+                    + "implicitly converts to a string, potentially hiding bugs");
+            bytes = host.toBytes(value);
+        }
+        if (bytes.length < XXH3_SECRET_MIN) {
+            throw host.error("Error", algo.name + ": Secret length must be >= " + XXH3_SECRET_MIN + " bytes, "
+                    + bytes.length + " bytes passed");
+        }
+        if (bytes.length > XXH3_SECRET_MAX) {
+            host.warning(function + "(): " + algo.name + ": Secret content exceeding " + XXH3_SECRET_MAX
+                    + " bytes discarded");
+            return Arrays.copyOf(bytes, XXH3_SECRET_MAX);
+        }
+        return bytes.clone();
     }
 
     static byte[] raw(Algo algo, byte[] data, int length, boolean hmac, byte[] key, long seed) {
+        return raw(algo, data, length, hmac, key, seed, null);
+    }
+
+    static byte[] raw(Algo algo, byte[] data, int length, boolean hmac, byte[] key, long seed, byte[] xxhSecret) {
         if (hmac) {
             return mac(algo, key, data, length);
         }
@@ -312,8 +360,10 @@ public final class HashCore {
             case FNV1A64 -> HashChecksums.fnv64(data, length, true);
             case XXH32 -> HashXxh.xxh32(data, length, seed);
             case XXH64 -> HashXxh.xxh64(data, length, seed);
-            case XXH3 -> HashXxh.xxh3(data, length, seed);
-            case XXH128 -> HashXxh.xxh128(data, length, seed);
+            case XXH3 -> xxhSecret != null ? HashXxh.xxh3WithSecret(data, length, xxhSecret)
+                    : HashXxh.xxh3(data, length, seed);
+            case XXH128 -> xxhSecret != null ? HashXxh.xxh128WithSecret(data, length, xxhSecret)
+                    : HashXxh.xxh128(data, length, seed);
             default -> throw new IllegalStateException(algo.name);
         };
     }
@@ -380,32 +430,60 @@ public final class HashCore {
         return out;
     }
 
+    /** Seed, or a custom XXH3 secret (seed is then zero). {@code secret} is null when the call is seeded. */
+    private static final class XxhOptions {
+        static final XxhOptions NONE = new XxhOptions(0, null);
+        final long seed;
+        final byte[] secret;
+
+        XxhOptions(long seed, byte[] secret) {
+            this.seed = seed;
+            this.secret = secret;
+        }
+    }
+
     /**
      * One {@code HashContext}. The buffered input is the cloneable state; {@code hash_final} drops it and later
-     * updates, copies and (for a plain context) serialization fail.
+     * updates, copies and (for a plain context) serialization fail. An XXH3 secret is part of that state, so a
+     * copy keeps hashing with it.
      */
     public static final class Context implements AutoCloseable {
         private Algo algo;
         private boolean hmac;
         private byte[] key;
         private long seed;
+        private byte[] secret;
         private byte[] data = EMPTY;
         private int length;
         private boolean finalized;
         private boolean closed;
+        /** Set only by {@link #blank()}; a second {@code __unserialize} is PHP's "initialized object" error. */
+        private boolean blank;
 
-        Context(Algo algo, boolean hmac, byte[] key, long seed) {
+        Context(Algo algo, boolean hmac, byte[] key, long seed, byte[] secret) {
             this.algo = algo;
             this.hmac = hmac;
             this.key = key;
             this.seed = seed;
+            this.secret = secret;
         }
 
         /** A blank context {@code unserialize} fills before {@code __unserialize} runs. */
         public static Context blank() {
-            Context context = new Context(Algo.MD5, false, null, 0);
+            Context context = new Context(Algo.MD5, false, null, 0, null);
             context.finalized = true;
+            context.blank = true;
             return context;
+        }
+
+        /** True only for {@link #blank()}. */
+        public boolean isBlank() {
+            return blank;
+        }
+
+        /** {@code xxh3} and {@code xxh128} cannot be serialized on PHP 8.5. */
+        public boolean xxh3() {
+            return algo == Algo.XXH3 || algo == Algo.XXH128;
         }
 
         public String algoName() {
@@ -440,7 +518,7 @@ public final class HashCore {
         }
 
         public byte[] finish(boolean binary) {
-            byte[] raw = HashCore.raw(algo, data, length, hmac, key, seed);
+            byte[] raw = HashCore.raw(algo, data, length, hmac, key, seed, secret);
             finalized = true;
             data = EMPTY;
             length = 0;
@@ -450,7 +528,8 @@ public final class HashCore {
 
         /** An independent stream at this same point. The caller has already rejected a finalized context. */
         public Context copy() {
-            Context copy = new Context(algo, hmac, key == null ? null : key.clone(), seed);
+            Context copy = new Context(algo, hmac, key == null ? null : key.clone(), seed,
+                    secret == null ? null : secret.clone());
             copy.data = Arrays.copyOf(data, length);
             copy.length = length;
             return copy;
@@ -475,10 +554,12 @@ public final class HashCore {
             this.hmac = false;
             this.key = null;
             this.seed = seed;
+            this.secret = null;
             this.data = pending.clone();
             this.length = pending.length;
             this.finalized = false;
             this.closed = false;
+            this.blank = false;
             return true;
         }
 

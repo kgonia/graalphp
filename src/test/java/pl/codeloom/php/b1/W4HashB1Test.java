@@ -16,12 +16,13 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Milestone B1 W4: ext/hash streaming and {@code HashContext}. The fixture is the PHP 8.5.13 stdout of
- * {@code w4_hash.php}, checked at method budgets 7500 and 220 and across 3 snapshot-restored requests.
+ * Milestone B1 W4: ext/hash streaming and {@code HashContext}. Each fixture is PHP 8.5.13 stdout, checked at
+ * method budgets 7500 and 220 and across 3 snapshot-restored requests.
  */
 class W4HashB1Test {
     private static final Path FIXTURES = Path.of("src/test/resources/b1");
-    private static final String[] NAMES = {"w4_hash_stream", "w4_hash_file", "w4_hash_errors"};
+    private static final String[] NAMES = {
+            "w4_hash_stream", "w4_hash_file", "w4_hash_errors", "w4_hash_xxh_options"};
 
     private static String run(String name, int budget) throws IOException {
         byte[] source = Files.readAllBytes(FIXTURES.resolve(name + ".php"));

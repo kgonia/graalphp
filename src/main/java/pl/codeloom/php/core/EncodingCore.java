@@ -144,7 +144,7 @@ public final class EncodingCore {
         return hash(host, algo, data, binary, null);
     }
 
-    /** hash() with its options array (an xxHash seed); null options are the default. */
+    /** hash() with its options array (an xxHash seed or XXH3 secret); null options are the default. */
     public static byte[] hash(PhpHost host, String algo, byte[] data, boolean binary, Object options) {
         return HashCore.hash(host, "hash", algo, data, binary, options);
     }

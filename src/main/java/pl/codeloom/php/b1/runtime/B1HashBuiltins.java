@@ -223,7 +223,7 @@ final class B1HashBuiltins extends B1Module {
             if (state.hmac()) {
                 throw ctx.error("Exception", "HashContext with HASH_HMAC option cannot be serialized");
             }
-            if (state.finalized()) {
+            if (state.finalized() || state.xxh3()) {
                 throw ctx.error("Exception", "HashContext for algorithm \"" + state.algoName()
                         + "\" cannot be serialized");
             }
@@ -235,6 +235,9 @@ final class B1HashBuiltins extends B1Module {
         }
 
         private static Object unserialize(B1RequestContext ctx, HashCore.Context state, Object arg) {
+            if (!state.isBlank()) {
+                throw ctx.error("Exception", "HashContext::__unserialize called on initialized object");
+            }
             if (!(arg instanceof B1Array data)) {
                 throw CoreArgs.typeError(host(ctx), "HashContext::__unserialize", 1, "data", "array", arg);
             }
@@ -249,7 +252,7 @@ final class B1HashBuiltins extends B1Module {
                 throw ctx.error("Exception", "Incomplete or ill-formed serialization data");
             }
             if (!state.restore(textOf(B1Bytes.bytes(name)), B1Bytes.bytes(raw), (Long) seed)) {
-                throw ctx.error("Exception", "Unknown hash algorithm");
+                throw ctx.error("Exception", "Incomplete or ill-formed serialization data");
             }
             return null;
         }
