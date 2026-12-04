@@ -1,0 +1,5 @@
+ints-ok => [1,2,3]
+ints-str-fail => THROW TypeError: strictInts(): Argument #2 must be of type int, string given, called in /fixtures/w4_4_typed_variadic_strict.php on line 16
+ints-named-fail => THROW TypeError: strictInts(): Argument #2 must be of type int, string given, called in /fixtures/w4_4_typed_variadic_strict.php on line 17
+floats-widen-ok => [1,2.5,3]
+floats-str-fail => THROW TypeError: strictFloats(): Argument #2 must be of type float, string given, called in /fixtures/w4_4_typed_variadic_strict.php on line 19

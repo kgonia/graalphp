@@ -12,31 +12,81 @@ final class B1Types {
     /** A value the type does not accept. */
     static final Object REJECT = new Object();
 
-    /** A declared type as PHP shows it in a type error: self, parent and static name their classes, and iterable is Traversable|array. */
+    /** A declared type as PHP shows it in a type error: self, parent and static name their classes, iterable is
+     * Traversable|array, and union types follow zend_type_to_string_resolved's canonical order. */
     static String display(B1RequestContext ctx, String type, String scope) {
-        if (!type.contains("self") && !type.contains("parent") && !type.contains("static") && !type.contains("iterable")) return type;
+        if (type.indexOf('|') < 0 && !type.contains("self") && !type.contains("parent") && !type.contains("static") && !type.contains("iterable"))
+            return type;
         if (type.equals("?iterable")) return "Traversable|array|null";
-        StringBuilder out = new StringBuilder();
-        for (String part : type.split("[|]", -1)) {
-            if (!out.isEmpty()) out.append('|');
-            String bare = part.startsWith("?") ? part.substring(1) : part;
-            boolean nullable = bare.length() < part.length();
-            if (bare.equals("iterable")) {
-                out.append("Traversable|array");
-                if (nullable) out.append("|null");
-                continue;
-            }
-            if (nullable) out.append('?');
-            B1RequestContext.ClassDef self = scope == null ? null : ctx.classDefinition(scope);
-            B1RequestContext.ClassDef resolved = switch (bare) {
-                case "self" -> self;
-                case "parent" -> self == null ? null : self.parent();
-                case "static" -> self == null ? null : ctx.calledClassOrNull();
-                default -> null;
-            };
-            out.append(resolved == null ? bare : resolved.name());
+        boolean nullable = type.startsWith("?");
+        String body = nullable ? type.substring(1) : type;
+        if (body.indexOf('|') < 0) {
+            if (body.equals("iterable")) return nullable ? "Traversable|array|null" : "Traversable|array";
+            String resolved = resolveTypeName(ctx, body, scope);
+            return nullable ? "?" + resolved : resolved;
         }
-        return out.toString();
+        java.util.List<String> classes = new java.util.ArrayList<>();
+        boolean hasStatic = false, hasCallable = false, hasObject = false, hasArray = false, hasString = false,
+                hasInt = false, hasFloat = false, hasBool = false, hasFalse = false, hasTrue = false,
+                hasVoid = false, hasNever = false, hasMixed = false;
+        for (String raw : body.split("[|]", -1)) {
+            String part = raw.startsWith("?") ? raw.substring(1) : raw;
+            if (part.length() < raw.length()) nullable = true;
+            switch (part) {
+                case "null" -> nullable = true;
+                case "mixed" -> hasMixed = true;
+                case "iterable" -> { if (!classes.contains("Traversable")) classes.add("Traversable"); hasArray = true; }
+                case "callable" -> hasCallable = true;
+                case "object" -> hasObject = true;
+                case "array" -> hasArray = true;
+                case "string" -> hasString = true;
+                case "int" -> hasInt = true;
+                case "float" -> hasFloat = true;
+                case "bool" -> hasBool = true;
+                case "false" -> hasFalse = true;
+                case "true" -> hasTrue = true;
+                case "void" -> hasVoid = true;
+                case "never" -> hasNever = true;
+                case "static" -> hasStatic = true;
+                default -> {
+                    String resolved = resolveTypeName(ctx, part, scope);
+                    if (!classes.contains(resolved)) classes.add(resolved);
+                }
+            }
+        }
+        if (hasMixed) return "mixed";
+        if (hasTrue && hasFalse) { hasBool = true; hasTrue = false; hasFalse = false; }
+        java.util.List<String> parts = new java.util.ArrayList<>(classes);
+        if (hasStatic) parts.add(resolveTypeName(ctx, "static", scope));
+        if (hasCallable) parts.add("callable");
+        if (hasObject) parts.add("object");
+        if (hasArray) parts.add("array");
+        if (hasString) parts.add("string");
+        if (hasInt) parts.add("int");
+        if (hasFloat) parts.add("float");
+        if (hasBool) parts.add("bool");
+        else if (hasFalse) parts.add("false");
+        else if (hasTrue) parts.add("true");
+        if (hasVoid) parts.add("void");
+        if (hasNever) parts.add("never");
+        if (parts.isEmpty()) return nullable ? "null" : type;
+        if (nullable) {
+            return parts.size() == 1 ? "?" + parts.getFirst() : String.join("|", parts) + "|null";
+        }
+        return String.join("|", parts);
+    }
+
+    private static String resolveTypeName(B1RequestContext ctx, String bare, String scope) {
+        B1RequestContext.ClassDef self = scope == null ? null : ctx.classDefinition(scope);
+        B1RequestContext.ClassDef resolved = switch (bare) {
+            case "self" -> self;
+            case "parent" -> self == null ? null : self.parent();
+            case "static" -> self == null ? null : ctx.calledClassOrNull();
+            default -> null;
+        };
+        String name = resolved == null ? bare : resolved.name();
+        int nul = name.indexOf('\0');
+        return nul >= 0 ? name.substring(0, nul) : name;
     }
 
     /**

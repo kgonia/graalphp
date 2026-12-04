@@ -1368,7 +1368,7 @@ public final class PhpIrLowerer {
             else if ((param.flags & ~24) != 0) throw unsupported(param, (param.flags & 7) != 0 ? "promoted"
                     : (param.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : "modifiers", "flags " + param.flags);
             if (!extended && attributes(param,Set.of()) == null) throw unsupported(param, attributesForm(param));
-            check(param.flags != 16 || type == null, param, "typed variadic");
+            check(extended || param.flags != 16 || type == null, param, "typed variadic");
             String name = name(param);
             check(body.local(name) == params.size(), param, "duplicate");
             String ptype = extended
@@ -1634,6 +1634,7 @@ public final class PhpIrLowerer {
 
         /** Destructuring sources are operands, never entries in the PHP symbol table. */
         List<Statement> destructure(Ast n) {
+            if (extended) refuseNullsafeList(n.node("var"), n.get("expr"), n);
             beginOperands();
             int source = reserve(TempKind.VALUE);
             Expr value = expr(n.get("expr"), false);
@@ -1882,6 +1883,10 @@ public final class PhpIrLowerer {
                 }
                 case "AST_FOREACH": {
                     Ast value = n.node("value"), key = n.node("key");
+                    if (extended) {
+                        if (nullsafeTarget(value) || nullsafeTarget(key))
+                            throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(n), "#0 {main}");
+                    }
                     if (extended && value.is("AST_REF")) {
                         // FE_RESET_RW: the source place is fetched for writing; each element becomes a reference.
                         Ast target = value.node("var");
@@ -1946,6 +1951,14 @@ public final class PhpIrLowerer {
             Action action = switch (n.kind) {
                 case "AST_ASSIGN_REF" -> {
                     Ast dest = n.node("var");
+                    if (extended) {
+                        if (dest != null && dest.is("AST_NULLSAFE_METHOD_CALL"))
+                            throw new PhpCompileFatal("Can't use method return value in write context", at(n), "#0 {main}");
+                        if (deepestNullsafe(dest) != null)
+                            throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(n), "#0 {main}");
+                        if (deepestNullsafe(n.get("expr")) != null)
+                            throw new PhpCompileFatal("Cannot take reference of a nullsafe chain", at(n), "#0 {main}");
+                    }
                     Expr source = expr(n.get("expr"),false);
                     if (!dest.is("AST_VAR")) throw unsupported(n, "to " + dest.kind);
                     check(addressable(source),n,"from a value");
@@ -1961,6 +1974,7 @@ public final class PhpIrLowerer {
                 }
                 case "AST_UNSET" -> {
                     Ast place = n.node("var");
+                    if (extended) refuseNullsafeTarget(place, n);
                     if (place.is("AST_VAR")) yield new Unset(expr(place,false), null);
                     if (place.is("AST_DIM") && globalsVar(place.get("expr"))) yield new Unset(new GlobalVar(globalName(place), false), null);
                     if (extended && place.is("AST_PROP")) {
@@ -1993,9 +2007,11 @@ public final class PhpIrLowerer {
                 }
                 case "AST_THROW" -> new Raise(expr(n.get("expr"), false));
                 case "AST_ASSIGN" -> assignAction(n, false);
-                case "AST_CALL", "AST_METHOD_CALL", "AST_STATIC_CALL", "AST_NEW" -> new Evaluate(call(n, false, false));
+                case "AST_CALL", "AST_METHOD_CALL", "AST_STATIC_CALL", "AST_NEW" ->
+                        extended && deepestNullsafe(n) != null ? new Evaluate(expr(n, false)) : new Evaluate(call(n, false, false));
                 case "AST_ASSIGN_OP" -> {
                     Ast place = n.node("var");
+                    if (extended) refuseNullsafeTarget(place, n);
                     if (n.flags == 260) {
                         if (extended) yield new Evaluate(coalesceAssign(n));
                         if (!(place.is("AST_DIM") && place.node("expr") != null && place.node("expr").is("AST_VAR")
@@ -2020,6 +2036,7 @@ public final class PhpIrLowerer {
         /** Lowers an AST_ASSIGN target into its write Action (shared by statement and expression forms). */
         Action assignAction(Ast n, boolean asValue) {
             Ast place = n.node("var");
+            if (extended) refuseNullsafeTarget(place, n);
             if (place.is("AST_STATIC_PROP")) return new WriteStatic(staticProperty(place), expr(n.get("expr"), false));
             if (place.is("AST_VAR")) return new Write(local(name(place)), expr(n.get("expr"), false));
             if (place.is("AST_DIM")) {
@@ -2243,6 +2260,7 @@ public final class PhpIrLowerer {
         Expr expr(Object value, boolean argument) {
             if (!(value instanceof Ast)) return value instanceof Boolean ? new Literal(value) : scalar(value);
             Ast n = node(value);
+            if (extended && deepestNullsafe(n) != null) return nullsafeChain(n, deepestNullsafe(n), false, false);
             return switch (n.kind) {
                 case "AST_YIELD", "AST_YIELD_FROM" -> {
                     check(!enclosing.equals(file), n, "outside a function");
@@ -2259,6 +2277,7 @@ public final class PhpIrLowerer {
                     // ZEND_ASSIGN's result is its own copy of the assigned value.
                     Ast place = n.node("var");
                     check(extended, n, "result used");
+                    refuseNullsafeTarget(place, n);
                     if (place.is("AST_VAR")) {
                         check(!"this".equals(name(place)), n, "result used, to $this");
                         int id = local(name(place));
@@ -2327,6 +2346,8 @@ public final class PhpIrLowerer {
                         // A spread (...$a) is an AST_UNPACK element.
                         check(e.is("AST_ARRAY_ELEM"), e);
                         check(e.flags == 0 || extended && e.flags == 1, e, "by reference");
+                        if (e.flags == 1 && extended && deepestNullsafe(e.get("value")) != null)
+                            throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(e), "#0 {main}");
                         Expr key = e.get("key") == null ? null : expr(e.get("key"), false);
                         Expr item = expr(e.get("value"), false);
                         if (e.flags == 1) {
@@ -2342,13 +2363,22 @@ public final class PhpIrLowerer {
                 case "AST_ISSET" -> {
                     Ast place = n.node("var");
                     if (extended && place != null && place.is("AST_STATIC_PROP")) yield new IsSet(staticProperty(place));
+                    if (extended && place != null && (place.is("AST_DIM") || place.is("AST_PROP") || place.is("AST_NULLSAFE_PROP"))
+                            && deepestNullsafe(place) != null) {
+                        yield nullsafeChain(place, deepestNullsafe(place), true, true);
+                    }
                     if (place == null || !(place.is("AST_VAR") || place.is("AST_DIM") || place.is("AST_PROP"))) {
                         if (place != null && (place.is("AST_STATIC_PROP") || place.is("AST_NULLSAFE_PROP"))) throw unsupported(place, "isset");
                         throw new PhpCompileFatal("Cannot use isset() on the result of an expression (you can use \"null !== expression\" instead)",at(n),"#0 {main}");
                     }
                     yield new IsSet(quiet(place));
                 }
-                case "AST_EMPTY" -> new Not(quiet(n.get("expr")));
+                case "AST_EMPTY" -> {
+                    Object inner = n.get("expr");
+                    boolean isPlace = !extended || (inner instanceof Ast a && (a.is("AST_VAR") || a.is("AST_DIM")
+                            || a.is("AST_PROP") || a.is("AST_STATIC_PROP") || a.is("AST_NULLSAFE_PROP")));
+                    yield new Not(isPlace ? quiet(inner) : expr(inner, false));
+                }
                 case "AST_CAST" -> {
                     if (extended && n.flags == 18) yield new Not(new Not(expr(n.get("expr"),false)));
                     if (extended && n.flags == 8) yield owned(new Convert(expr(n.get("expr"),false), "object"));
@@ -2377,6 +2407,7 @@ public final class PhpIrLowerer {
                 }
                 case "AST_ASSIGN_OP" -> {
                     Ast place = n.node("var");
+                    if (extended) refuseNullsafeTarget(place, n);
                     if (extended && n.flags == 260) yield owned(coalesceAssign(n));
                     if (extended && !place.is("AST_VAR") && n.flags != 260) yield owned(updatePlace(n));
                     if (!place.is("AST_VAR")) throw unsupported(n, form(n) + " on " + placeKind(place));
@@ -2390,6 +2421,7 @@ public final class PhpIrLowerer {
                 }
                 case "AST_PRE_INC", "AST_PRE_DEC", "AST_POST_INC", "AST_POST_DEC" -> {
                     Ast v = n.node("var");
+                    if (extended) refuseNullsafeTarget(v, n);
                     if (v.is("AST_PROP") || v.is("AST_DIM") || v.is("AST_STATIC_PROP")) yield new IncrementPlace(expr(v,false),n.kind.endsWith("INC"),n.kind.startsWith("AST_PRE"));
                     if (!v.is("AST_VAR")) throw unsupported(n, "on " + v.kind);
                     yield new Increment(local(name(v)), n.kind.endsWith("INC"), n.kind.startsWith("AST_PRE"));
@@ -2450,8 +2482,17 @@ public final class PhpIrLowerer {
                     Expr echoed = expr(new Ast("AST_CALL", 0, n.line, n.line, null, java.util.Map.of("expr", callee, "args", args)), false);
                     yield new Choose(echoed, new Literal(1L), new Literal(1L));
                 }
+                case "AST_MATCH" -> {
+                    check(extended, n);
+                    yield matchExpr(n);
+                }
+                case "AST_THROW" -> {
+                    check(extended, n);
+                    yield new ThrowExpr(expr(n.get("expr"), false), at(n));
+                }
                 // a destructuring target's element (FETCH_LIST_R), built by Body.unpack
                 case "B1_LIST" -> new ListDim(new LoadTemp(((Long) n.get("temp")).intValue()), expr(n.get("key"), false));
+                case "B1_TEMP" -> new LoadTemp(((Long) n.get("temp")).intValue());
                 // Declarations reach here inside a block or a function (if (!function_exists(...)) function f() {}).
                 case "AST_FUNC_DECL", "AST_CLASS" -> throw unsupported(n, "nested");
                 default -> throw unsupported(n);
@@ -2469,6 +2510,11 @@ public final class PhpIrLowerer {
             return value instanceof StoreTemp || value instanceof Literal ? value : owned(value);
         }
         Expr quiet(Object value) {
+            if (extended && value instanceof Ast a) {
+                if (a.is("B1_TEMP")) return new LoadTemp(((Long) a.get("temp")).intValue());
+                Ast ns = deepestNullsafe(a);
+                if (ns != null) return nullsafeChain(a, ns, true, false);
+            }
             if (globalsVar(value)) return expr(value, false);
             if (value instanceof Ast n && n.is("AST_VAR")) return name(n).equals("this") ? expr(n,false) : new QuietRead(local(name(n)));
             if (value instanceof Ast n && n.is("AST_DIM")) return dim(n, true);
@@ -2569,6 +2615,11 @@ public final class PhpIrLowerer {
         }
 
         Expr call(Ast n, boolean argument, boolean used) {
+            Ast arguments = n.node("args");
+            if (arguments != null && arguments.is("AST_CALLABLE_CONVERT")) {
+                if (!extended) throw unsupported(arguments);
+                return callableConvert(n);
+            }
             Target target;
             if (n.is("AST_NEW")) {
                 Ast cls = n.node("class");
@@ -2646,72 +2697,35 @@ public final class PhpIrLowerer {
                     if (extended && name.equalsIgnoreCase("clone") && n.node("args").is("AST_ARG_LIST") && n.node("args").size() == 1
                             && !(n.node("args").child(0) instanceof Ast arg && (arg.is("AST_UNPACK") || arg.is("AST_NAMED_ARG"))))
                         return owned(new Clone(operand(expr(n.node("args").child(0), false))));
-                    if (name.equalsIgnoreCase("call_user_func") && n.node("args").size() == 1)
+                    if (!extended && name.equalsIgnoreCase("call_user_func") && n.node("args").size() == 1)
                         return owned(new Forward(hold(expr(n.node("args").child(0),false)),owned(new ArrayValue(List.of())),null,null));
-                    if (extended && name.equalsIgnoreCase("call_user_func") && n.node("args").is("AST_ARG_LIST") && n.node("args").size() > 1
-                            && !(n.node("args").child(0) instanceof Ast firstArg && (firstArg.is("AST_UNPACK") || firstArg.is("AST_NAMED_ARG")))
-                            && n.node("args").children().stream().noneMatch(a -> a instanceof Ast arg && arg.is("AST_NAMED_ARG"))) {
-                        boolean hasUnpack = false;
-                        for (int i = 1; i < n.node("args").size(); i++) {
-                            if (n.node("args").child(i) instanceof Ast a && a.is("AST_UNPACK")) { hasUnpack = true; break; }
-                        }
-                        Expr callback = hold(expr(n.node("args").child(0), false));
-                        if (!hasUnpack) {
-                            // call_user_func($f, $a, $b) passes its arguments by value, as call_user_func_array($f, [$a, $b]) does
-                            List<Item> items = new ArrayList<>();
-                            for (int i = 1; i < n.node("args").size(); i++) items.add(new Item(null, expr(n.node("args").child(i), false)));
-                            return owned(new Forward(callback, owned(new ArrayValue(List.copyOf(items))), null, null));
-                        }
-                        Target dynTarget = new Target(Dispatch.DYNAMIC, null, callback);
-                        List<Argument> dynArgs = new ArrayList<>();
-                        boolean seenUnpack = false;
-                        for (int i = 1; i < n.node("args").size(); i++) {
-                            Object rawArg = n.node("args").child(i);
-                            if (rawArg instanceof Ast a && a.is("AST_UNPACK")) {
-                                seenUnpack = true;
-                                Expr operand = expr(a.get("expr"), true);
-                                int id = operand instanceof StoreTemp res ? res.id() : slot(TempKind.SEND);
-                                dynArgs.add(new Argument(id, operand, false, true));
-                            } else {
-                                if (seenUnpack) throw new PhpCompileFatal("Cannot use positional argument after argument unpacking",
-                                        at(rawArg instanceof Ast a ? a : n), "#0 {main}");
-                                Expr operand = expr(rawArg, true);
-                                int id = operand instanceof StoreTemp res ? res.id() : slot(TempKind.SEND);
-                                dynArgs.add(new Argument(id, operand, false, false));
-                            }
-                        }
-                        List<ReleaseTemp> dynSlots = new ArrayList<>();
-                        for (Argument a : dynArgs) dynSlots.add(new ReleaseTemp(a.slot()));
-                        if (dynTarget.receiver() instanceof StoreTemp recv) dynSlots.add(new ReleaseTemp(recv.id()));
-                        ReleaseTemps dynClean = new ReleaseTemps(List.copyOf(dynSlots));
-                        releases.addAll(dynSlots);
-                        int res = slot(argument ? TempKind.SEND : TempKind.VALUE);
-                        if (!argument) releases.add(new ReleaseTemp(res));
-                        return new StoreTemp(res, new Call(dynTarget, List.copyOf(dynArgs), dynClean, !used, at(n)));
-                    }
                     if (name.equalsIgnoreCase("call_user_func_array")) {
                         Ast args = n.node("args");
                         check(args.is("AST_ARG_LIST") && args.size() == 2,n,"call_user_func_array arguments");
-                        Expr callback = hold(expr(args.child(0), false));
-                        Object source = args.child(1);
-                        if (source instanceof Ast slice && slice.is("AST_CALL") && slice.node("expr") != null && slice.node("expr").is("AST_NAME")
+                        Object cbRaw = args.child(0);
+                        Object srcRaw = args.child(1);
+                        if (extended && (cbRaw instanceof Ast a0 && a0.is("AST_NAMED_ARG") || srcRaw instanceof Ast a1 && a1.is("AST_NAMED_ARG"))) {
+                            Expr lowered = lowerCallUserFuncArrayNamed(n, args);
+                            if (lowered != null) return lowered;
+                        }
+                        Expr callback = hold(expr(cbRaw, false));
+                        if (srcRaw instanceof Ast slice && slice.is("AST_CALL") && slice.node("expr") != null && slice.node("expr").is("AST_NAME")
                                 && "array_slice".equalsIgnoreCase(slice.node("expr").text("name"))
                                 && slice.node("args").size() >= 2 && slice.node("args").size() <= 3) {
-                            var parts = slice.node("args");
+                            Ast parts = slice.node("args");
                             return owned(new Forward(callback, hold(expr(parts.child(0),false)), expr(parts.child(1),false),
                                     parts.size() == 3 ? expr(parts.child(2),false) : null));
                         }
-                        return owned(new Forward(callback, expr(source,false), null, null));
+                        return owned(new Forward(callback, expr(srcRaw,false), null, null));
                     }
                     // Frame-sensitive builtins and intrinsics have their own lowering in the legacy frontend.
                     if (!(functionNames.contains(AsciiCase.lower(name)) || externalFunction.test(AsciiCase.lower(name))
-                            || extended && (!FRAME_SENSITIVE.contains(AsciiCase.lower(name)) || Set.of("get_class", "get_parent_class").contains(AsciiCase.lower(name))) || Set.of("set_exception_handler", "count", "strlen", "array_slice", "array_key_exists", "is_int", "is_string", "is_array", "str_repeat", "get_object_vars", "is_object", "spl_object_id", "gc_collect_cycles","is_callable","is_numeric","intval","var_dump","strtolower","array_map","implode","array_keys", "ucfirst", "trim", "array_pop","array_unshift","ksort","next","current","str_replace").contains(AsciiCase.lower(name))))
+                            || extended && (!FRAME_SENSITIVE.contains(AsciiCase.lower(name)) || Set.of("get_class", "get_parent_class", "call_user_func").contains(AsciiCase.lower(name))) || Set.of("set_exception_handler", "count", "strlen", "array_slice", "array_key_exists", "is_int", "is_string", "is_array", "str_repeat", "get_object_vars", "is_object", "spl_object_id", "gc_collect_cycles","is_callable","is_numeric","intval","var_dump","strtolower","array_map","implode","array_keys", "ucfirst", "trim", "array_pop","array_unshift","ksort","next","current","str_replace").contains(AsciiCase.lower(name))))
                         // Extended: a frame-sensitive builtin names the category (AST_CALL(compact)); otherwise any unknown one.
                         throw extended ? unsupported(n, AsciiCase.lower(name)) : unsupported(n, "unknown function", name);
                     target = new Target(Dispatch.FUNCTION, name, fallback == null ? null : new Literal(fallback));
                 }
             }
-            Ast arguments = n.node("args");
             // A first-class callable (f(...)) has AST_CALLABLE_CONVERT arguments.
             if (arguments == null || !arguments.is("AST_ARG_LIST")) throw arguments == null ? unsupported(n) : unsupported(arguments);
             if (target.kind() == Dispatch.FUNCTION && target.name().equalsIgnoreCase("set_exception_handler"))
@@ -2719,15 +2733,29 @@ public final class PhpIrLowerer {
                         && functionNames.contains(AsciiCase.lower(callback)), n, "set_exception_handler callback");
             List<Argument> args = new ArrayList<>();
             boolean seenUnpack = false;
+            boolean seenNamed = false;
             for (Object arg : arguments.children()) {
                 if (extended && arg instanceof Ast a && a.is("AST_UNPACK")) {
+                    if (seenNamed) throw new PhpCompileFatal("Cannot use argument unpacking after named arguments", at(a), "#0 {main}");
                     seenUnpack = true;
                     Expr operand = expr(a.get("expr"), true);
                     int id = operand instanceof StoreTemp result ? result.id() : slot(TempKind.SEND);
-                    args.add(new Argument(id, operand, operand instanceof Read, true));
+                    args.add(new Argument(id, operand, operand instanceof Read, true, null));
                     continue;
                 }
-                if (extended && seenUnpack && !(arg instanceof Ast a && a.is("AST_NAMED_ARG"))) {
+                if (extended && arg instanceof Ast a && a.is("AST_NAMED_ARG")) {
+                    seenNamed = true;
+                    String argName = name(a);
+                    Expr operand = expr(a.get("expr"), true);
+                    int id = operand instanceof StoreTemp result ? result.id() : slot(TempKind.SEND);
+                    args.add(new Argument(id, operand, addressable(operand), false, argName));
+                    continue;
+                }
+                if (extended && seenNamed) {
+                    throw new PhpCompileFatal("Cannot use positional argument after named argument",
+                            at(arg instanceof Ast a ? a : n), "#0 {main}");
+                }
+                if (extended && seenUnpack) {
                     throw new PhpCompileFatal("Cannot use positional argument after argument unpacking",
                             at(arg instanceof Ast a ? a : n), "#0 {main}");
                 }
@@ -2737,17 +2765,294 @@ public final class PhpIrLowerer {
             }
             // Nested calls registered their cleanup first. Each unfinished call frees sent
             // arguments in order, followed by its receiver.
-            var slots = new ArrayList<ReleaseTemp>();
+            List<ReleaseTemp> slots = new ArrayList<>();
             for (Argument arg : args) slots.add(new ReleaseTemp(arg.slot()));
             if (target.dynamicName() instanceof StoreTemp dn) slots.add(new ReleaseTemp(dn.id()));
             if (target.receiver() instanceof StoreTemp recv) slots.add(new ReleaseTemp(recv.id()));
-            var cleanup = new ReleaseTemps(List.copyOf(slots));
+            ReleaseTemps cleanup = new ReleaseTemps(List.copyOf(slots));
             releases.addAll(slots);
             int result = slot(argument ? TempKind.SEND : TempKind.VALUE);
             if (!argument) releases.add(new ReleaseTemp(result));
             return new StoreTemp(result, new Call(target, List.copyOf(args), cleanup,
                     !used || target.kind() == Dispatch.CONSTRUCTOR, at(n)));
         }
+
+        /** B1 level: call_user_func_array with named callback:/args: arguments. */
+        private Expr lowerCallUserFuncArrayNamed(Ast n, Ast args) {
+            Object cbRaw = null, srcRaw = null;
+            boolean argsFirst = false;
+            for (int i = 0; i < 2; i++) {
+                Object raw = args.child(i);
+                if (raw instanceof Ast na && na.is("AST_NAMED_ARG")) {
+                    String argName = name(na);
+                    if ("callback".equals(argName) && cbRaw == null) cbRaw = na.get("expr");
+                    else if ("args".equals(argName) && srcRaw == null) { srcRaw = na.get("expr"); if (i == 0) argsFirst = true; }
+                    else return null;
+                } else if (i == 0 && cbRaw == null) {
+                    cbRaw = raw;
+                } else if (i == 1 && srcRaw == null) {
+                    srcRaw = raw;
+                } else return null;
+            }
+            if (cbRaw == null || srcRaw == null) return null;
+            if (argsFirst) {
+                Expr src = hold(expr(srcRaw, false));
+                Expr cb = hold(expr(cbRaw, false));
+                return owned(new Forward(cb, src, null, null));
+            }
+            Expr cb = hold(expr(cbRaw, false));
+            return owned(new Forward(cb, expr(srcRaw, false), null, null));
+        }
+
+        /** B1 level: first-class callable syntax f(...), $o->m(...), Cls::m(...), $fn(...). */
+        private Expr callableConvert(Ast n) {
+            if (n.is("AST_NEW")) {
+                throw new PhpCompileFatal("Cannot create Closure for new expression", at(n), "#0 {main}");
+            }
+            Target target;
+            if (n.is("AST_STATIC_CALL")) {
+                Ast cls = n.node("class");
+                Expr clsExpr;
+                if (cls == null) clsExpr = hold(literalClass(n));
+                else if (cls.is("AST_NAME")) clsExpr = new Literal(staticClass(cls));
+                else clsExpr = hold(expr(cls, false));
+                if (n.get("method") instanceof String method) {
+                    target = new Target(Dispatch.STATIC, method, clsExpr);
+                } else {
+                    target = new Target(Dispatch.STATIC, null, clsExpr, hold(expr(n.get("method"), false)));
+                }
+            } else if (n.is("AST_METHOD_CALL")) {
+                if (n.get("method") instanceof String method) {
+                    target = new Target(Dispatch.METHOD, method, hold(receiver(n)));
+                } else {
+                    Expr recv = receiver(n);
+                    Expr heldRecv = new StoreTemp(slot(TempKind.RECEIVER), recv);
+                    releases.add(new ReleaseTemp(((StoreTemp) heldRecv).id()));
+                    target = new Target(Dispatch.METHOD, null, heldRecv, hold(expr(n.get("method"), false)));
+                }
+            } else {
+                Ast callee = n.node("expr");
+                if (callee == null || !callee.is("AST_NAME")) {
+                    target = new Target(Dispatch.DYNAMIC, null, hold(expr(n.get("expr"), false)));
+                } else {
+                    String[] resolved = names.functionName(name(callee), callee.flags);
+                    String fnName = resolved[0], fallback = resolved[1];
+                    target = new Target(Dispatch.FUNCTION, fnName, fallback == null ? null : new Literal(fallback));
+                }
+            }
+            return owned(new CallableConvert(target, at(n)));
+        }
+
+        /** B1 level: match ($subject) { c1, c2 => e1, default => e2 }. */
+        private Expr matchExpr(Ast n) {
+            Ast armList = n.node("stmts");
+            List<Ast> armNodes = new ArrayList<>();
+            Ast defaultArm = null;
+            for (int i = 0; armList != null && i < armList.size(); i++) {
+                Ast arm = node(armList.child(i));
+                if (arm.get("cond") == null) {
+                    if (defaultArm != null) {
+                        throw new PhpCompileFatal("Match expressions may only contain one default arm", at(arm), "#0 {main}");
+                    }
+                    defaultArm = arm;
+                } else {
+                    armNodes.add(arm);
+                }
+            }
+            int errorLine = defaultArm == null ? matchErrorLine(n, armNodes) : n.line;
+            boolean jumpTable = isJumpTableMatch(armNodes);
+            Object rawSubject = n.get("cond");
+            Expr subject;
+            if (!jumpTable && rawSubject instanceof Ast cvAst && cvAst.is("AST_VAR")
+                    && !globalsVar(cvAst) && cvAst.get("name") instanceof String cvName && !"this".equals(cvName)) {
+                subject = new Read(local(cvName));
+            } else {
+                Expr subjectVal = expr(rawSubject, false);
+                if (subjectVal instanceof StoreTemp st) {
+                    subject = st;
+                } else {
+                    int subjId = slot(TempKind.VALUE);
+                    releases.add(new ReleaseTemp(subjId));
+                    subject = new StoreTemp(subjId, subjectVal);
+                }
+            }
+            List<MatchArm> arms = new ArrayList<>(armNodes.size());
+            for (Ast arm : armNodes) {
+                List<Expr> conds = new ArrayList<>();
+                List<Integer> condLines = new ArrayList<>();
+                for (Object cond : arm.node("cond").children()) {
+                    conds.add(binaryOperand(expr(cond, false)));
+                    condLines.add(lastLine(cond, arm.line));
+                }
+                arms.add(new MatchArm(conds, condLines, expr(arm.get("expr"), false)));
+            }
+            Expr defaultBody = defaultArm == null ? null : expr(defaultArm.get("expr"), false);
+            return owned(new Match(subject, arms, defaultBody, new IrSourceSpan(file, errorLine)));
+        }
+
+        /** Whether zend_compile_match compiles arms into a jump table (all int/string literal conditions, >= 2). */
+        private boolean isJumpTableMatch(List<Ast> armNodes) {
+            boolean scanning = true;
+            int index = 0;
+            for (Ast arm : armNodes) {
+                for (Object condition : arm.node("cond").children()) {
+                    Object constant = foldLiteral(condition);
+                    index++;
+                    scanning &= constant instanceof Long || constant instanceof String || constant instanceof byte[];
+                }
+            }
+            return scanning && index >= 2;
+        }
+
+        /** zend_compile_match's UnhandledMatchError line: subject's line for empty/jump-table matches, else last condition's. */
+        private int matchErrorLine(Ast match, List<Ast> armNodes) {
+            int subjectLine = lastLine(match.get("cond"), match.line);
+            Object lastCondition = null;
+            int lastArmLine = match.line;
+            boolean lastFolded = false;
+            boolean scanning = true;
+            int index = 0;
+            for (Ast arm : armNodes) {
+                for (Object condition : arm.node("cond").children()) {
+                    Object constant = foldLiteral(condition);
+                    index++;
+                    lastCondition = condition;
+                    lastArmLine = arm.line;
+                    lastFolded = scanning && condition instanceof Ast && constant != NOT_FOLDED;
+                    scanning &= constant instanceof Long || constant instanceof String || constant instanceof byte[];
+                }
+            }
+            if (lastCondition == null || scanning && index >= 2 || lastFolded) return subjectLine;
+            return lastLine(lastCondition, lastArmLine);
+        }
+
+        private int lastLine(Object value, int fallback) {
+            if (!(value instanceof Ast ast)) return fallback;
+            if (ast.is("AST_CLOSURE") || ast.is("AST_ARROW_FUNC")) return ast.endLine > 0 ? ast.endLine : ast.line;
+            int line = ast.line > 0 ? ast.line : fallback;
+            for (Object child : ast.children()) {
+                int cl = lastLine(child, -1);
+                if (cl > line) line = cl;
+            }
+            for (Object child : ast.namedValues()) {
+                int cl = lastLine(child, -1);
+                if (cl > line) line = cl;
+            }
+            return line;
+        }
+
+        /** B1 level: short-circuiting nullsafe chain (?->). */
+        private Expr nullsafeChain(Ast node, Ast nullsafe, boolean quiet, boolean isset) {
+            Ast convert = convertInChain(node, nullsafe);
+            if (convert != null) {
+                throw new PhpCompileFatal("Cannot combine nullsafe operator with Closure creation", at(convert), "#0 {main}");
+            }
+            Expr recv = quiet ? quiet(nullsafe.get("expr")) : expr(nullsafe.get("expr"), false);
+            StoreTemp storeObj;
+            if (recv instanceof StoreTemp st) {
+                storeObj = st;
+            } else {
+                int objTemp = slot(TempKind.VALUE);
+                releases.add(new ReleaseTemp(objTemp));
+                storeObj = new StoreTemp(objTemp, recv);
+            }
+            int objTemp = storeObj.id();
+            Ast tempNode = new Ast("B1_TEMP", 0, nullsafe.line, nullsafe.endLine, null,
+                    java.util.Map.of("temp", Long.valueOf(objTemp)));
+            Ast rewritten = withNullsafeObject(node, nullsafe, tempNode);
+            Expr chain;
+            if (isset) {
+                Ast deeper = deepestNullsafe(rewritten);
+                chain = deeper != null ? nullsafeChain(rewritten, deeper, true, true) : new IsSet(quiet(rewritten));
+            } else {
+                chain = quiet ? quiet(rewritten) : expr(rewritten, false);
+            }
+            Nullsafe ns = new Nullsafe(storeObj, chain, isset);
+            return isset ? ns : owned(ns);
+        }
+
+        private void refuseNullsafeTarget(Ast target, Ast stmt) {
+            if (target == null) return;
+            if (target.is("AST_NULLSAFE_METHOD_CALL"))
+                throw new PhpCompileFatal("Can't use method return value in write context", at(stmt), "#0 {main}");
+            if (deepestNullsafe(target) != null)
+                throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(stmt), "#0 {main}");
+        }
+
+        private void refuseNullsafeList(Ast list, Object rhs, Ast stmt) {
+            verifyListNullsafe(list);
+            if (listHasRefs(list) && deepestNullsafe(rhs) != null)
+                throw new PhpCompileFatal("Cannot take reference of a nullsafe chain", at(stmt), "#0 {main}");
+        }
+
+        private void verifyListNullsafe(Ast list) {
+            for (Object child : list.children()) {
+                if (!(child instanceof Ast elem) || !(elem.get("value") instanceof Ast val)) continue;
+                if (val.is("AST_ARRAY")) { verifyListNullsafe(val); continue; }
+                if (deepestNullsafe(val) != null)
+                    throw new PhpCompileFatal("Assignments can only happen to writable values", at(val), "#0 {main}");
+            }
+        }
+    }
+
+    private static String nullsafeLink(Ast ast) {
+        return ast.is("AST_STATIC_PROP") || ast.is("AST_STATIC_CALL") ? "class" : "expr";
+    }
+    private static Ast deepestNullsafe(Object value) {
+        Ast found = null;
+        for (Object link = value; link instanceof Ast ast; link = ast.get(nullsafeLink(ast))) {
+            switch (ast.kind) {
+                case "AST_NULLSAFE_PROP", "AST_NULLSAFE_METHOD_CALL" -> found = ast;
+                case "AST_PROP", "AST_METHOD_CALL", "AST_DIM", "AST_STATIC_PROP", "AST_STATIC_CALL" -> {}
+                default -> { return found; }
+            }
+        }
+        return found;
+    }
+    private static boolean nullsafeTarget(Object target) {
+        if (target instanceof Ast list && list.is("AST_ARRAY")) {
+            for (Object element : list.children()) {
+                if (element instanceof Ast elem && nullsafeTarget(elem.get("value"))) return true;
+            }
+            return false;
+        }
+        if (target instanceof Ast ref && ref.is("AST_REF")) return nullsafeTarget(ref.get("var"));
+        return deepestNullsafe(target) != null;
+    }
+    private static boolean listHasRefs(Ast list) {
+        for (Object child : list.children()) {
+            if (!(child instanceof Ast elem)) continue;
+            if (elem.node("value") != null && elem.node("value").is("AST_ARRAY")) {
+                if (listHasRefs(elem.node("value"))) return true;
+            } else if (elem.flags == 1) return true;
+        }
+        return false;
+    }
+    private static Ast convertInChain(Ast node, Ast nullsafe) {
+        for (Ast link = node; ; link = link.node(nullsafeLink(link))) {
+            if ((link.is("AST_METHOD_CALL") || link.is("AST_NULLSAFE_METHOD_CALL"))
+                    && link.get("args") instanceof Ast args && args.is("AST_CALLABLE_CONVERT")) return link;
+            if (link == nullsafe) return null;
+        }
+    }
+    private static Ast withNullsafeObject(Ast node, Ast nullsafe, Ast object) {
+        java.util.Map<String, Object> parts = new java.util.LinkedHashMap<>();
+        String link = nullsafeLink(node);
+        Object next = node == nullsafe ? object : withNullsafeObject(node.node(link), nullsafe, object);
+        String kind = node == nullsafe ? (node.is("AST_NULLSAFE_PROP") ? "AST_PROP" : "AST_METHOD_CALL") : node.kind;
+        switch (node.kind) {
+            case "AST_NULLSAFE_PROP", "AST_PROP" -> { parts.put("expr", next); parts.put("prop", node.get("prop")); }
+            case "AST_NULLSAFE_METHOD_CALL", "AST_METHOD_CALL" -> {
+                parts.put("expr", next); parts.put("method", node.get("method")); parts.put("args", node.get("args"));
+            }
+            case "AST_DIM" -> { parts.put("expr", next); parts.put("dim", node.get("dim")); }
+            case "AST_STATIC_PROP" -> { parts.put("class", next); parts.put("prop", node.get("prop")); }
+            case "AST_STATIC_CALL" -> {
+                parts.put("class", next); parts.put("method", node.get("method")); parts.put("args", node.get("args"));
+            }
+            default -> throw new IllegalStateException("unexpected nullsafe link: " + node.kind);
+        }
+        return new Ast(kind, node.flags, node.line, node.endLine, null, parts);
     }
 
     /** Calls {@link Body#call} lowers to their own IR rather than to a function call: func_get_args() without

@@ -1,0 +1,50 @@
+null-prop => null
+null-dynprop => null
+null-meth => null
+null-dynmeth => null
+null-long => null
+null-statcall => null
+null-paren => null
+ok-prop => "root"
+ok-dynprop => "root"
+get:1
+ok-chain => "leaf:ok"
+ok-statcall => "sm:7"
+multi-hit-null => null
+multi-ok => "leaf:yes"
+side:add
+boundary-add => 5
+boundary-const => THROW Error: Class name must be a valid object or a string
+boundary-call => THROW Error: Value of type null is not callable
+isset-undef => false
+isset-null => false
+isset-ok => [true,false]
+isset-nested => [true,false]
+__isset:yes
+__isset:no
+isset-magic => [true,false]
+empty-undef-prop => true
+
+Warning: Undefined variable $undefVar3 in /fixtures/w4_4_nullsafe.php on line 85
+empty-undef-meth => true
+coal-undef-prop => "fb1"
+coal-undef-meth => "fb2"
+coal-null => "fb3"
+
+Warning: Attempt to read property "p" on int in /fixtures/w4_4_nullsafe.php on line 92
+int-prop => null
+int-meth => THROW Error: Call to a member function m() on int
+closure-invoke => 12
+--- D17 nullsafe receiver ---
+m:ns
+~ns
+after
+s=M!
+byref-nullsafe-prop => THROW Error: takeRef(): Argument #1 ($x) could not be passed by reference
+get:9
+
+Notice: Only variables should be passed by reference in /fixtures/w4_4_nullsafe.php on line 104
+byref-nullsafe-meth => null
+
+Notice: Only variables should be passed by reference in /fixtures/w4_4_nullsafe.php on line 105
+byref-nullsafe-null-meth => null

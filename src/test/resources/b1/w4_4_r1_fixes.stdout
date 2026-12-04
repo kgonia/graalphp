@@ -1,0 +1,145 @@
+=== P1-1: match live CV ===
+live-assign => live
+live-global => g9
+live-ref => r77
+f1
+
+Warning: Undefined variable $u1 in /fixtures/w4_4_r1_fixes.php on line 76
+u1 => Unhandled match case NULL @76
+f1
+
+Warning: Undefined variable $u2 in /fixtures/w4_4_r1_fixes.php on line 83
+f2
+
+Warning: Undefined variable $u2 in /fixtures/w4_4_r1_fixes.php on line 84
+u2 => Unhandled match case NULL @84
+u3-defonly => def
+u4-empty => Unhandled match case NULL @91
+
+Warning: Undefined variable $u5 in /fixtures/w4_4_r1_fixes.php on line 96
+u5-jt => Unhandled match case NULL @96
+u6-def-in-cond => m42
+~c1
+~c2
+live-d17 => d
+~subj
+gen-yield => wait
+gen-return => gen-live
+=== P1-2: call_user_func Forward semantics ===
+
+Warning: r(): Argument #1 ($x) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 123
+int(7)
+int(1)
+
+Warning: r(): Argument #1 ($x) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 124
+int(0)
+int(1)
+
+Warning: r(): Argument #1 ($x) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 125
+int(0)
+
+Warning: r(): Argument #1 ($x) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 126
+cuf-unknown-after-byref => THROW Error: Unknown named parameter $zz
+cuf-invalid-named => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, function "nope" not found or invalid function name
+cuf-invalid-pos => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, function "nope" not found or invalid function name
+cuf-dup-callback => THROW Error: Named parameter $callback overwrites previous argument
+
+Warning: r(): Argument #1 ($x) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 130
+int(6)
+
+Warning: r(): Argument #1 ($x) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 131
+int(9)
+int(1)
+
+Warning: r(): Argument #1 ($x) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 132
+int(8)
+int(1)
+cuf-builtin-named => el
+
+Warning: vr(): Argument #1 ($a) must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 135
+
+Warning: vr(): Argument #2 must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 135
+
+Warning: vr(): Argument #2 must be passed by reference, value given in /fixtures/w4_4_r1_fixes.php on line 135
+int(2)
+int(1)
+int(2)
+int(1)
+~cuf1
+~cuf2
+cuf-d17-ok => ok
+~cuf3
+~cuf4
+cuf-d17-badcb => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, function "nope" not found or invalid function name
+=== P1-3: by-ref variadic tail ===
+int(1)
+int(2)
+int(3)
+int(1)
+int(99)
+int(100)
+string(2) "a!"
+string(2) "b!"
+string(2) "c!"
+string(2) "d!"
+int(15)
+int(25)
+int(35)
+int(1)
+int(99)
+int(100)
+string(2) "x!"
+string(2) "y!"
+string(2) "z!"
+tr-lit-1 => THROW Error: tr(): Argument #1 could not be passed by reference
+tr-lit-2 => THROW Error: tr(): Argument #2 could not be passed by reference
+=== P2-1: fake-closure == ===
+fcc-eq => [true,false,false,0,false,1,true,false,true,false,true,true,true,true,true,true,false,true,false,true,false,false,false]
+=== P2-2: nullsafe static FCC ===
+
+Warning: Undefined variable $undefNs in /fixtures/w4_4_r1_fixes.php on line 221
+NULL
+NULL
+ns-static-fcc => P2Static:7
+=== P2-3: typed variadic func_get_args & trace ===
+array(1) {
+  [0]=>
+  int(1)
+}
+array(3) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+  [2]=>
+  int(3)
+}
+array(1) {
+  [0]=>
+  int(1)
+}
+#0 /fixtures/w4_4_r1_fixes.php(241): th(5)
+#1 /fixtures/w4_4_r1_fixes.php(256): testP2_3()
+#2 {main}
+#0 /fixtures/w4_4_r1_fixes.php(242): th(5, 6)
+#1 /fixtures/w4_4_r1_fixes.php(256): testP2_3()
+#2 {main}
+#0 /fixtures/w4_4_r1_fixes.php(243): th(5, k: 6)
+#1 /fixtures/w4_4_r1_fixes.php(256): testP2_3()
+#2 {main}
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(99)
+}
+int(1)
+int(99)
+~Str:hi
+~Str:lo
+array(2) {
+  [0]=>
+  string(2) "hi"
+  [1]=>
+  string(2) "lo"
+}

@@ -14,14 +14,26 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     B1Object self;
     /** The called class (static::) of a closure without $this whose body reads it: its creator's (called_scope). */
     final B1RequestContext.ClassDef called;
+    /** True for first-class callables (f(...), $o->m(...), Cls::m(...)): fake closure wrapping an existing callable. */
+    final boolean fake;
     private int owners = 1;
     public B1Closure(B1RequestContext ctx, B1Callable body, int count) { this(ctx,body,count,null); }
     public B1Closure(B1RequestContext ctx, B1Callable body, int count, B1Object self) {
+        this.fake = false;
         this.self = body.isStatic ? null : (B1Object)B1Object.retain(self);
         this.body = body;
         called = body.usesCalled && this.self == null ? ctx.classRuntime.calledOrNull() : null;
         id = ctx.acquireObjectId();
         captures = new Object[count];
+    }
+    /** First-class callable fake closure wrapping a resolved function, method, static method or magic handler. */
+    public B1Closure(B1RequestContext ctx, B1Callable body, B1Object self, B1RequestContext.ClassDef called, boolean fake) {
+        this.fake = fake;
+        this.self = body.isStatic ? null : (B1Object) B1Object.retain(self);
+        this.body = called != null && this.self == null ? B1CalledCallable.of(body, called) : body;
+        this.called = called;
+        this.id = ctx.acquireObjectId();
+        this.captures = new Object[0];
     }
     public B1Closure capture(int i, Object value) {
         if (value instanceof B1Ref ref) ref.bind();
@@ -30,29 +42,47 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         return this;
     }
     B1Array debugInfo(B1RequestContext ctx) {
-        var info = new B1Array(6);
-        info.put(ctx,"name",body.display.substring(body.display.indexOf("{closure:")));
-        info.put(ctx,"file",body.declaredFile);
-        info.put(ctx,"line",(long)body.declaredLine);
+        B1Array info = new B1Array(6);
+        int closureIdx = body.display == null ? -1 : body.display.indexOf("{closure:");
+        if (fake || closureIdx < 0) {
+            info.put(ctx, "function", body.display == null ? "" : body.display);
+        } else {
+            info.put(ctx, "name", body.display.substring(closureIdx));
+            info.put(ctx, "file", body.declaredFile);
+            info.put(ctx, "line", (long) body.declaredLine);
+        }
         if (captures.length > 0) {
-            var values = new B1Array(captures.length);
+            B1Array values = new B1Array(captures.length);
             for (int i = 0; i < captures.length; i++)
-                if (captures[i] != B1Frame.UNDEF) values.put(ctx,body.locals[body.arity()+i],captures[i]);
-            info.put(ctx,"static",values);
+                if (captures[i] != B1Frame.UNDEF) values.put(ctx, body.locals[body.arity() + i], captures[i]);
+            info.put(ctx, "static", values);
             values.release(ctx);
         }
-        if (self != null) info.put(ctx,"this",self);
-        if (body.arity() > 0) {
-            var params = new B1Array(body.arity());
-            for (int i = 0; i < body.arity(); i++) params.put(ctx,(body.byRef(i) ? "&$" : "$") + body.locals[i],
+        if (self != null) info.put(ctx, "this", self);
+        if (body.isMagicCall()) {
+            B1Array params = new B1Array(1);
+            params.put(ctx, "$arguments", "<optional>");
+            info.put(ctx, "parameter", params);
+            params.release(ctx);
+        } else if (body.arity() > 0) {
+            B1Array params = new B1Array(body.arity());
+            for (int i = 0; i < body.arity(); i++) params.put(ctx, (body.byRef(i) ? "&$" : "$") + body.locals[i],
                     i < body.requiredParams ? "<required>" : "<optional>");
-            info.put(ctx,"parameter",params);
+            info.put(ctx, "parameter", params);
             params.release(ctx);
         }
         return info;
     }
     Object capture(int index) { return captures[index]; }
     boolean hasCaptures() { return captures.length != 0; }
+    /** zend_closure_compare: two fake closures are equal when wrapping the same callable, $this, and called scope. */
+    boolean fakeEquals(B1Closure other) {
+        if (!fake || !other.fake || self != other.self || called != other.called) return false;
+        B1Callable a = body instanceof B1CalledCallable cc ? cc.target() : body;
+        B1Callable b = other.body instanceof B1CalledCallable cc ? cc.target() : other.body;
+        if (a == b) return true;
+        return a instanceof B1MagicCall ma && b instanceof B1MagicCall mb && ma.sameAs(mb);
+    }
     public int gcCount() { return owners; }
     public void gcEdges(java.util.function.Consumer<Object> visit) {
         visit.accept(self);

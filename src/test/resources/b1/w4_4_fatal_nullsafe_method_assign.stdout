@@ -1,0 +1,4 @@
+
+Fatal error: Can't use method return value in write context in /fixtures/w4_4_fatal_nullsafe_method_assign.php on line 2
+Stack trace:
+#0 {main}

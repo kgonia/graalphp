@@ -63,8 +63,8 @@ class W3CoverageTest {
             {"<?php function &f() { static $a; return $a; }", "AST_FUNC_DECL(return by reference)", "AST_FUNC_DECL(return by reference)"},
             {"<?php try {} catch (A | B $e) {}", "lowered", "AST_CATCH(several types)"},
             {"<?php try {} catch (InvalidArgumentException $e) {}", "lowered", "AST_CATCH(class)"},
-            {"<?php echo match(1) { 1 => 2 };", "AST_MATCH", "AST_MATCH"},
-            {"<?php $f = strlen(...);", "AST_CALLABLE_CONVERT", "AST_CALLABLE_CONVERT"},
+            {"<?php echo match(1) { 1 => 2 };", "lowered", "AST_MATCH"},
+            {"<?php $f = strlen(...);", "lowered", "AST_CALLABLE_CONVERT"},
             {"<?php class A { const X = 1; }", "lowered", "AST_CLASS_CONST_GROUP"},
             {"<?php class A { use T; }", "lowered", "AST_USE_TRAIT"},
             {"<?php class A { function __construct(private $x) {} }", "lowered", "AST_PARAM(promoted)"},
@@ -104,8 +104,8 @@ class W3CoverageTest {
         assertEquals("AST_CONST@3 (engine constant): STDIN", declined.getMessage());
         assertEquals("AST_CONST(engine constant)", declined.category());
         var plain = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
-                "<?php\necho match(1) { 1 => 2 };".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
-        assertEquals("AST_MATCH@2", plain.getMessage());
+                "<?php\n__halt_compiler();".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
+        assertEquals("AST_HALT_COMPILER@2", plain.getMessage());
         // W3-4a lowers a class implementing an internal interface; linking it names the missing methods in the
         // interface's declaration order (php-src's), in every JVM.
         for (String[] c : new String[][]{{"Iterator", "5", "Iterator::current, Iterator::next, Iterator::key"},
@@ -124,10 +124,10 @@ class W3CoverageTest {
         assertEquals("lowered", category(true, "<?php function f() { return func_get_args(); }"));
         assertEquals("AST_CALL(func_get_args)", category(true, "<?php function f() { return func_get_args(1); }"));
         assertEquals("lowered", category(true, "<?php call_user_func('f');"));
-        // W3-4a/W4-3: call_user_func with arguments or unpack lowers; a named argument is still declined.
+        // W3-4a/W4-3/W4-4: call_user_func with arguments, unpack, or named arguments lowers.
         assertEquals("lowered", category(true, "<?php call_user_func('f', 1);"));
         assertEquals("lowered", category(true, "<?php call_user_func('f', ...$a);"));
-        assertEquals("AST_CALL(call_user_func)", category(true, "<?php call_user_func('f', a: 1);"));
+        assertEquals("lowered", category(true, "<?php call_user_func('f', a: 1);"));
         // Not in the Truffle-level builtin list: only its own lowering accepts it.
         assertEquals("lowered", category(false, "<?php function f() {} call_user_func_array('f', []);"));
         for (String name : List.of("func_get_args", "call_user_func", "call_user_func_array"))

@@ -344,11 +344,7 @@ final class B1BytecodeEmit {
                         }
                         case METHOD -> {
                             slots.loadTemp(t.receiver() instanceof StoreTemp st ? st.id() : ((LoadTemp) t.receiver()).id());
-                            if (t.dynamicName() != null) {
-                                c.astore(dynamic).aload(0).aload(dynamic).invokevirtual(CTX,"dynamicMethodReceiver",sig(OBJ,CD_Object));
-                            } else {
-                                c.checkcast(OBJ);
-                            }
+                            c.astore(dynamic).aload(0).aload(dynamic).invokevirtual(CTX,"dynamicMethodReceiver",sig(OBJ,CD_Object));
                         }
                         case STATIC -> {
                             if (fiberStatic(t)) c.aconst_null();
@@ -1007,11 +1003,22 @@ final class B1BytecodeEmit {
                     cleanup(call.cleanup(), false);
                     return;
                 }
+                case Nullsafe ns when ns.isset() -> {
+                    expr(ns.object()); c.pop();
+                    Label notNull = c.newLabel(), done = c.newLabel();
+                    slots.loadTemp(ns.object().id()); c.ifnonnull(notNull);
+                    c.iconst_0().goto_(done).labelBinding(notNull);
+                    truth(ns.chain());
+                    c.labelBinding(done);
+                    cleanup(new ReleaseTemps(List.of(new ReleaseTemp(ns.object().id()))), false);
+                    return;
+                }
                 // Every other value is tested through the runtime's truth.
                 case Binary _, StoreTemp _, Yield _, Literal _, Read _, This _, Property _, ArrayValue _, Prepared _,
                      LoadTemp _, Dim _, QuietRead _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _,
                      IncrementPlace _, Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Allocate _, Call _,
                      Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _,
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _,
                      StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
             }
         }
@@ -1306,7 +1313,7 @@ final class B1BytecodeEmit {
             case Yield _, Literal _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _,
                  Not _, Choose _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
                  Forward _, Eval _, DynamicAllocate _, StoreTemp _, Allocate _, InstanceOf _, UpdatePlace _,
-                 ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
+                 ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
 
@@ -1374,7 +1381,7 @@ final class B1BytecodeEmit {
             case Literal _, Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, IsSet _,
                  Not _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _,
                  Eval _, DynamicAllocate _, Allocate _, Call _, InstanceOf _, UpdatePlace _, ByReference _, Convert _,
-                 Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ ->
+                 Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ ->
                     throw new IllegalStateException("not a float expression: " + e);
         }
     }
@@ -1431,7 +1438,7 @@ final class B1BytecodeEmit {
         boolean assigned = assignedOperand != null && !B1Analysis.walk(value, new B1Analysis.Visitor() {
             @Override public boolean expr(Expr e) { return e != assignedOperand; }
         });
-        if (fragment && !assigned && !(value instanceof Read || value instanceof Literal || value instanceof This)) {
+        if (fragment && !assigned && !(value instanceof Read || value instanceof Literal || value instanceof This || value instanceof LoadTemp)) {
             for (int i = 0; i < 6; i++) c.aload(i);
             c.aload(frame).invokestatic(fragments.cls,fragments.value(value),VALUE);
         } else inline(value);
@@ -1614,6 +1621,19 @@ final class B1BytecodeEmit {
                 emitAssignAction(write);
                 c.labelBinding(done);
             }
+            case Match m -> emitMatch(m, -1);
+            case MatchError(Expr subject, IrSourceSpan at) -> {
+                line(at.line());
+                c.aload(0); expr(subject);
+                c.invokestatic(CTX, "unhandledMatch", sig(CD_Object, CTX, CD_Object));
+            }
+            case CallableConvert cc -> emitCallableConvert(cc);
+            case Nullsafe ns -> emitNullsafe(ns, -1);
+            case ThrowExpr(Expr value, IrSourceSpan at) -> {
+                line(at.line());
+                c.aload(0); expr(value);
+                c.invokestatic(THROWN, "raise", sig(CD_Object, CTX, CD_Object));
+            }
             case Include(Expr path, int kind, IrSourceSpan at) -> {
                 line(at.line()); c.aload(0); expr(path);
                 c.loadConstant(kind).aload(2).getfield(CALLABLE,"methodBudget",CD_int).aload(1)
@@ -1694,6 +1714,10 @@ final class B1BytecodeEmit {
                 if (mark >= 0) c.aload(0).invokevirtual(CTX, "keptMark", sig(CD_int)).istore(mark);
                 if (value instanceof ArrayValue array && !B1LiteralBlob.useBlob(array)) {
                     array(array,id);
+                } else if (value instanceof Match m) {
+                    emitMatch(m, id);
+                } else if (value instanceof Nullsafe ns) {
+                    emitNullsafe(ns, id);
                 } else {
                     slots.storeTemp(id, B1Analysis.owned(value), () -> expr(value));
                     if (value instanceof Call call) cleanup(call.cleanup(), false);
@@ -1848,7 +1872,7 @@ final class B1BytecodeEmit {
             case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _, Update _,
                  Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
                  DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
-                 Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, QuietProperty _, ClassConstant _, Clone _ -> throw new IllegalStateException("not a place: " + root);
+                 Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _, Clone _ -> throw new IllegalStateException("not a place: " + root);
             case GlobalVar(Expr name, boolean quiet) -> {
                 if (name == null) throw new IllegalStateException("$GLOBALS is no place");
                 c.aload(0); expr(name); c.invokevirtual(CTX,"globalPlace",sig(REF,CD_Object));
@@ -1876,7 +1900,7 @@ final class B1BytecodeEmit {
             case Read _, Property _, StaticProperty _, Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _,
                  IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
                  Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _,
-                 InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> place(root);
+                 InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> place(root);
         }
     }
 
@@ -1908,7 +1932,7 @@ final class B1BytecodeEmit {
             case Prepared _, StoreTemp _, StaticProperty _, Dim _, Yield _, Literal _, This _, ArrayValue _, LoadTemp _,
                  QuietRead _, IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _,
                  IncrementPlace _, Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _,
-                 Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _,
+                 Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _,
                  QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> place(u.root());
         }
         for (int i = 0; i < keys.size(); i++) {
@@ -1933,7 +1957,7 @@ final class B1BytecodeEmit {
             case Yield _, Literal _, Read _, This _, Property _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _,
                  Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
                  Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
-                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
 
@@ -1955,7 +1979,7 @@ final class B1BytecodeEmit {
             case Read _, StaticProperty _, Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _,
                  Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
-                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> place(root);
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> place(root);
         }
     }
 
@@ -2118,6 +2142,19 @@ final class B1BytecodeEmit {
         return true;
     }
 
+    private static boolean isCallResult(Expr value, int argSlot) {
+        if (value instanceof LoadTemp t && t.id() == argSlot) return true;
+        if (!(value instanceof StoreTemp st)) return false;
+        Expr inner = st.value();
+        while (inner instanceof Nullsafe ns) {
+            inner = ns.chain();
+            if (inner instanceof StoreTemp cst) inner = cst.value();
+        }
+        return inner instanceof Call || inner instanceof Forward || inner instanceof Eval || inner instanceof Include
+                || inner instanceof Assign || inner instanceof AssignAction || inner instanceof CoalesceAssign
+                || inner instanceof Yield;
+    }
+
     /** Sends argument i: a by-reference-capable variable (the callee decides), or a value, into its slot. */
     void send(Argument arg, int i, int callee) {
         send(arg, i, callee, false);
@@ -2126,13 +2163,14 @@ final class B1BytecodeEmit {
         int mark = B1Analysis.mayKeepSend(arg, fragments.plainThis, arrayCvs) ? c.allocateLocal(TypeKind.INT) : -1;
         if (mark >= 0) c.aload(0).invokevirtual(CTX, "keptMark", sig(CD_int)).istore(mark);
         boolean stored = arg.value() instanceof StoreTemp || arg.value() instanceof LoadTemp t && t.id() == arg.slot();
+        boolean callResult = isCallResult(arg.value(), arg.slot());
         if (arg.bindVariable() && !stored && slots instanceof JvmLocal jl) {
             jl.sendAndStoreVariable(arg.slot(), arg.value(), i, callee, deadMove);
         } else {
             Runnable value = arg.bindVariable() ? () -> slots.sendVariable(arg.value(), i, callee) : () -> {
                 frameCtx(); c.aload(callee).loadConstant(i);
                 expr(arg.value());
-                c.loadConstant(stored ? 1 : 0)
+                c.loadConstant(callResult ? 1 : 0)
                         .invokevirtual(FRAME, slots instanceof JvmLocal ? "checkSendValue" : "sendValue",
                                 sig(CD_Object,CTX,CALLABLE,CD_int,CD_Object,CD_boolean));
             };
@@ -2214,12 +2252,19 @@ final class B1BytecodeEmit {
                     c.aload(0).aload(dynamic).aload(mname)
                             .invokevirtual(CTX,"resolveDynamicMethod",sig(CALLABLE,CD_Object,CD_Object));
                     c.aload(0).aload(dynamic).invokevirtual(CTX,"dynamicMethodReceiver",sig(OBJ,CD_Object)).astore(receiver);
+                } else if (t.kind() == Dispatch.CONSTRUCTOR) {
+                    expr(t.receiver());
+                    c.checkcast(OBJ).astore(receiver).aload(0).aload(receiver)
+                            .invokevirtual(CTX,"constructor",sig(CALLABLE,OBJ));
                 } else {
                     expr(t.receiver());
-                    c.checkcast(OBJ).astore(receiver).aload(0).aload(receiver);
-                    if (t.kind() == Dispatch.CONSTRUCTOR) c.invokevirtual(CTX,"constructor",sig(CALLABLE,OBJ));
-                    else c.ldc(lower(t.name())).ldc(t.name()).loadConstant(sym(lower(t.name())))
-                            .invokevirtual(CTX,"resolve",sig(CALLABLE,OBJ,CD_String,CD_String,CD_int));
+                    c.astore(dynamic).aload(0).aload(dynamic).ldc(lower(t.name())).ldc(t.name()).loadConstant(sym(lower(t.name())))
+                            .invokevirtual(CTX,"resolveMethod",sig(CALLABLE,CD_Object,CD_String,CD_String,CD_int));
+                    if (t.name().equalsIgnoreCase("__invoke")) {
+                        c.aload(0).aload(dynamic).invokevirtual(CTX,"dynamicMethodReceiver",sig(OBJ,CD_Object)).astore(receiver);
+                    } else {
+                        c.aload(dynamic).checkcast(OBJ).astore(receiver);
+                    }
                 }
             }
         }
@@ -2312,9 +2357,211 @@ final class B1BytecodeEmit {
         return true;
     }
 
+    void emitMatch(Match m, int resultSlot) {
+        int subjId = -1;
+        int liveCv = -1;
+        if (m.subject() instanceof StoreTemp st) {
+            expr(st); c.pop();
+            subjId = st.id();
+        } else {
+            liveCv = ((Read) m.subject()).local();
+        }
+        if (fragment && m.arms().size() > 1) {
+            emitMatchFragment(subjId, liveCv, m.arms(), 0, m.defaultBody(), m.errorAt(), resultSlot);
+        } else {
+            Label done = c.newLabel();
+            List<MatchArm> arms = m.arms();
+            Label[] armLabels = new Label[arms.size()];
+            for (int i = 0; i < arms.size(); i++) armLabels[i] = c.newLabel();
+            for (int i = 0; i < arms.size(); i++) {
+                MatchArm arm = arms.get(i);
+                for (int j = 0; j < arm.conditions().size(); j++) {
+                    Expr cond = arm.conditions().get(j);
+                    line(arm.conditionLines().get(j));
+                    Expr cmp = liveCv >= 0
+                            ? new Binary(Operator.IDENTICAL, cond, new Read(liveCv))
+                            : new Binary(Operator.IDENTICAL, new LoadTemp(subjId), cond);
+                    truth(cmp);
+                    c.ifne(armLabels[i]);
+                }
+            }
+            if (m.defaultBody() != null) {
+                if (resultSlot >= 0) { slots.storeTemp(resultSlot, false, () -> expr(m.defaultBody())); c.pop(); }
+                else expr(m.defaultBody());
+            } else {
+                line(m.errorAt().line());
+                c.aload(0);
+                if (liveCv >= 0) expr(new QuietRead(liveCv)); else slots.loadTemp(subjId);
+                c.invokestatic(CTX, "unhandledMatch", sig(CD_Object, CTX, CD_Object));
+                if (resultSlot >= 0) c.pop();
+            }
+            c.goto_(done);
+            for (int i = 0; i < arms.size(); i++) {
+                c.labelBinding(armLabels[i]);
+                Expr body = arms.get(i).body();
+                if (resultSlot >= 0) { slots.storeTemp(resultSlot, false, () -> expr(body)); c.pop(); }
+                else expr(body);
+                c.goto_(done);
+            }
+            c.labelBinding(done);
+        }
+        if (subjId >= 0) {
+            if (resultSlot >= 0) {
+                cleanup(new ReleaseTemps(List.of(new ReleaseTemp(subjId))), false);
+                slots.loadTemp(resultSlot);
+            } else {
+                int saved = ref();
+                c.astore(saved);
+                cleanup(new ReleaseTemps(List.of(new ReleaseTemp(subjId))), false);
+                c.aload(saved);
+            }
+        } else if (resultSlot >= 0) {
+            slots.loadTemp(resultSlot);
+        }
+    }
+
+    private void emitMatchFragment(int subjId, int liveCv, List<MatchArm> arms, int from, Expr defaultBody, IrSourceSpan errorAt, int resultSlot) {
+        if (from >= arms.size()) {
+            if (defaultBody != null) {
+                if (resultSlot >= 0) { slots.storeTemp(resultSlot, false, () -> expr(defaultBody)); c.pop(); }
+                else expr(defaultBody);
+            } else {
+                line(errorAt.line());
+                c.aload(0);
+                if (liveCv >= 0) expr(new QuietRead(liveCv)); else slots.loadTemp(subjId);
+                c.invokestatic(CTX, "unhandledMatch", sig(CD_Object, CTX, CD_Object));
+                if (resultSlot >= 0) c.pop();
+            }
+            return;
+        }
+        MethodTypeDesc sigType = resultSlot >= 0 ? STEP.changeReturnType(CD_void) : VALUE;
+        String helper = fragments.helper(sigType, body -> {
+            MatchArm arm = arms.get(from);
+            Label matched = body.c.newLabel(), done = body.c.newLabel();
+            for (int j = 0; j < arm.conditions().size(); j++) {
+                Expr cond = arm.conditions().get(j);
+                body.line(arm.conditionLines().get(j));
+                Expr cmp = liveCv >= 0
+                        ? new Binary(Operator.IDENTICAL, cond, new Read(liveCv))
+                        : new Binary(Operator.IDENTICAL, new LoadTemp(subjId), cond);
+                body.truth(cmp);
+                body.c.ifne(matched);
+            }
+            body.emitMatchFragment(subjId, liveCv, arms, from + 1, defaultBody, errorAt, resultSlot);
+            body.c.goto_(done).labelBinding(matched);
+            if (resultSlot >= 0) { body.slots.storeTemp(resultSlot, false, () -> body.expr(arm.body())); body.c.pop(); }
+            else body.expr(arm.body());
+            body.c.labelBinding(done);
+            if (resultSlot >= 0) body.c.return_(); else body.c.areturn();
+        });
+        for (int i = 0; i < 6; i++) c.aload(i);
+        c.aload(frame).invokestatic(fragments.cls, helper, sigType);
+    }
+
+    void emitNullsafe(Nullsafe ns, int resultSlot) {
+        expr(ns.object()); c.pop();
+        int objId = ns.object().id();
+        Label notNull = c.newLabel(), done = c.newLabel();
+        slots.loadTemp(objId); c.ifnonnull(notNull);
+        if (resultSlot >= 0) {
+            slots.storeTemp(resultSlot, false, () -> {
+                if (ns.isset()) c.getstatic(CD_Boolean, "FALSE", CD_Boolean);
+                else c.aconst_null();
+            });
+            c.pop();
+        } else {
+            if (ns.isset()) c.getstatic(CD_Boolean, "FALSE", CD_Boolean);
+            else c.aconst_null();
+        }
+        c.goto_(done).labelBinding(notNull);
+        if (resultSlot >= 0) {
+            slots.storeTemp(resultSlot, false, () -> expr(ns.chain()));
+            c.pop();
+        } else {
+            expr(ns.chain());
+        }
+        c.labelBinding(done);
+        if (resultSlot >= 0) {
+            cleanup(new ReleaseTemps(List.of(new ReleaseTemp(objId))), false);
+            slots.loadTemp(resultSlot);
+        } else {
+            int saved = ref();
+            c.astore(saved);
+            cleanup(new ReleaseTemps(List.of(new ReleaseTemp(objId))), false);
+            c.aload(saved);
+        }
+    }
+
+    void emitCallableConvert(CallableConvert cc) {
+        Target t = cc.target();
+        line(cc.at().line());
+        switch (t.kind()) {
+            case FUNCTION -> {
+                c.aload(0).aload(0).ldc(lower(t.name()));
+                if (t.receiver() instanceof Literal(Object fallback)) c.ldc(lower((String) fallback)).ldc(t.name())
+                        .invokestatic(CTX, "namespacedFunction", sig(CALLABLE, CTX, CD_String, CD_String, CD_String));
+                else if (t.name().indexOf('\\') >= 0) c.ldc(lower(t.name())).ldc(t.name())
+                        .invokestatic(CTX, "namespacedFunction", sig(CALLABLE, CTX, CD_String, CD_String, CD_String));
+                else c.loadConstant(sym(lower(t.name()))).invokestatic(CTX, "function", sig(CALLABLE, CTX, CD_String, CD_int));
+                c.invokevirtual(CTX, "callableConvertFunction", sig(CLOSURE, CALLABLE));
+            }
+            case DYNAMIC -> {
+                c.aload(0);
+                expr(t.receiver());
+                c.invokevirtual(CTX, "callableConvertDynamic", sig(CLOSURE, CD_Object));
+            }
+            case METHOD -> {
+                if (t.dynamicName() != null) {
+                    int recv = ref(), mname = ref();
+                    boolean deferredRecv = t.receiver() instanceof StoreTemp st && st.value() instanceof Read;
+                    if (deferredRecv) {
+                        expr(t.dynamicName()); c.astore(mname);
+                        expr(t.receiver()); c.astore(recv);
+                    } else {
+                        expr(t.receiver()); c.astore(recv);
+                        expr(t.dynamicName()); c.astore(mname);
+                    }
+                    c.aload(0).aload(recv).aload(mname)
+                            .invokevirtual(CTX, "callableConvertDynamicMethod", sig(CLOSURE, CD_Object, CD_Object));
+                } else {
+                    c.aload(0);
+                    expr(t.receiver());
+                    c.ldc(lower(t.name())).ldc(t.name()).loadConstant(sym(lower(t.name())))
+                            .invokevirtual(CTX, "callableConvertMethod", sig(CLOSURE, CD_Object, CD_String, CD_String, CD_int));
+                }
+            }
+            case STATIC -> {
+                if (t.dynamicName() != null) {
+                    if (t.receiver() instanceof Literal(Object named)) {
+                        int mname = ref();
+                        expr(t.dynamicName()); c.astore(mname);
+                        c.aload(0).ldc((String) named).aload(mname).aload(1)
+                                .invokevirtual(CTX, "callableConvertStaticDynamic", sig(CLOSURE, CD_String, CD_Object, OBJ));
+                    } else {
+                        int clsVal = ref(), mname = ref();
+                        expr(t.receiver()); c.astore(clsVal);
+                        c.aload(0).aload(clsVal).invokevirtual(CTX, "fetchDynamicClass", sig(CD_Object, CD_Object)).pop();
+                        expr(t.dynamicName()); c.astore(mname);
+                        c.aload(0).aload(clsVal).aload(mname).aload(1)
+                                .invokevirtual(CTX, "callableConvertDynamicStaticDynamic", sig(CLOSURE, CD_Object, CD_Object, OBJ));
+                    }
+                } else if (t.receiver() instanceof Literal(Object named)) {
+                    c.aload(0).ldc((String) named).ldc(lower(t.name())).ldc(t.name()).aload(1)
+                            .invokevirtual(CTX, "callableConvertStatic", sig(CLOSURE, CD_String, CD_String, CD_String, OBJ));
+                } else {
+                    int clsVal = ref();
+                    expr(t.receiver()); c.astore(clsVal);
+                    c.aload(0).aload(clsVal).ldc(lower(t.name())).ldc(t.name()).aload(1)
+                            .invokevirtual(CTX, "callableConvertDynamicStatic", sig(CLOSURE, CD_Object, CD_String, CD_String, OBJ));
+                }
+            }
+            case CONSTRUCTOR -> throw new IllegalStateException("Cannot convert constructor to closure");
+        }
+    }
+
     void call(Call call) {
         if (intrinsic(call)) return;
-        if (call.hasUnpack()) { callUnpack(call); return; }
+        if (call.usesCollector()) { callUnpack(call); return; }
         line(call.at().line());
         int receiver = ref(), callee = ref(), dynamic = ref();
         resolve(call.target(),receiver,dynamic);
@@ -2346,8 +2593,12 @@ final class B1BytecodeEmit {
                 .invokespecial(COLLECTOR, "<init>", sig(CD_void, CALLABLE, CD_boolean))
                 .astore(collector);
         Label tryStart = c.newBoundLabel(), tryEnd = c.newLabel(), catchAll = c.newLabel(), done = c.newLabel();
-        for (Argument arg : call.args()) {
-            emitFeedCollector(arg, collector);
+        if (fragment && !call.args().isEmpty()) {
+            feedCollectorRange(call.args(), collector, 0, call.args().size());
+        } else {
+            for (Argument arg : call.args()) {
+                emitFeedCollector(arg, collector);
+            }
         }
         emitInvokeCollector(call, callee, receiver, dynamic, collector);
         c.labelBinding(tryEnd).goto_(done);
@@ -2357,6 +2608,23 @@ final class B1BytecodeEmit {
                 .invokevirtual(COLLECTOR, "unwind", sig(CD_void, CTX, CD_Throwable));
         c.aload(ex).athrow();
         c.labelBinding(done).exceptionCatchAll(tryStart, tryEnd, catchAll);
+    }
+
+    /** Outlines B1ArgCollector argument feeding into per-argument / binary-split helpers under small budgets. */
+    void feedCollectorRange(List<Argument> args, int collector, int start, int end) {
+        MethodTypeDesc signature = STEP.changeReturnType(CD_void).insertParameterTypes(7, COLLECTOR);
+        String name = fragments.helper(signature, body -> {
+            if (end - start == 1) {
+                body.emitFeedCollector(args.get(start), 7);
+            } else {
+                int mid = (start + end) >>> 1;
+                body.feedCollectorRange(args, 7, start, mid);
+                body.feedCollectorRange(args, 7, mid, end);
+            }
+            body.c.return_();
+        });
+        for (int i = 0; i < 6; i++) c.aload(i);
+        c.aload(frame).aload(collector).invokestatic(fragments.cls, name, signature);
     }
 
     void emitFeedCollector(Argument arg, int collector) {
@@ -2383,6 +2651,24 @@ final class B1BytecodeEmit {
                 expr(arg.value());
                 c.invokevirtual(COLLECTOR, "unpackValue", sig(CD_void, CTX, CD_Object));
             }
+        } else if (arg.name() != null) {
+            if (arg.bindVariable()) {
+                Label byVal = c.newLabel(), fed = c.newLabel();
+                c.aload(collector).aload(0).ldc(arg.name())
+                        .invokevirtual(COLLECTOR, "prepareNamed", sig(CD_boolean, CTX, CD_String)).ifeq(byVal);
+                c.aload(collector).aload(0);
+                place(arg.value());
+                c.invokevirtual(COLLECTOR, "addPreparedRef", sig(CD_void, CTX, REF)).goto_(fed);
+                c.labelBinding(byVal).aload(collector).aload(0);
+                expr(arg.value());
+                c.invokevirtual(COLLECTOR, "addPreparedValue", sig(CD_void, CTX, CD_Object)).labelBinding(fed);
+            } else {
+                boolean callResult = isCallResult(arg.value(), arg.slot());
+                c.aload(collector).aload(0).ldc(arg.name());
+                expr(arg.value());
+                c.loadConstant(callResult ? 1 : 0)
+                        .invokevirtual(COLLECTOR, "addNamedValue", sig(CD_void, CTX, CD_String, CD_Object, CD_boolean));
+            }
         } else if (arg.bindVariable()) {
             Label byVal = c.newLabel(), fed = c.newLabel();
             c.aload(collector).invokevirtual(COLLECTOR, "nextByRef", sig(CD_boolean)).ifeq(byVal);
@@ -2393,9 +2679,11 @@ final class B1BytecodeEmit {
             expr(arg.value());
             c.invokevirtual(COLLECTOR, "addValue", sig(CD_void, CTX, CD_Object)).labelBinding(fed);
         } else {
+            boolean callResult = isCallResult(arg.value(), arg.slot());
             c.aload(collector).aload(0);
             expr(arg.value());
-            c.invokevirtual(COLLECTOR, "addValueChecked", sig(CD_void, CTX, CD_Object));
+            c.loadConstant(callResult ? 1 : 0)
+                    .invokevirtual(COLLECTOR, "addValueChecked", sig(CD_void, CTX, CD_Object, CD_boolean));
         }
         if (tempId >= 0) cleanup(new ReleaseTemps(List.of(new ReleaseTemp(tempId))), false);
         if (mark >= 0) c.aload(0).iload(mark).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
@@ -2457,7 +2745,8 @@ final class B1BytecodeEmit {
             else c.aload(0).aload(callee).aload(dynamic).aload(receiver)
                     .invokevirtual(CTX,"prepareDynamicStatic",sig(CD_void,CALLABLE,CD_Object,OBJ));
         }
-        if (t.kind() == Dispatch.DYNAMIC || (t.kind() == Dispatch.METHOD && t.dynamicName() != null)) {
+        if (t.kind() == Dispatch.DYNAMIC
+                || (t.kind() == Dispatch.METHOD && (t.name() == null || t.name().equalsIgnoreCase("__invoke")))) {
             Label other = c.newLabel();
             c.aload(dynamic).instanceOf(CLOSURE).ifeq(other).aload(frame).aload(dynamic).checkcast(CLOSURE)
                     .putfield(FRAME,"nextClosure",CLOSURE).labelBinding(other);
@@ -2641,7 +2930,12 @@ final class B1BytecodeEmit {
         void parameter(int i, int required) {
             Param p = f.params().get(i);
             line(p.at().line());
-            if (p.variadic()) { frameCtx(); c.loadConstant(i).invokevirtual(FRAME,"bindVariadic",sig(CD_void,CTX,CD_int)); return; }
+            if (p.variadic()) {
+                frameCtx(); c.loadConstant(i);
+                if (p.type() == null) c.invokevirtual(FRAME,"bindVariadic",sig(CD_void,CTX,CD_int));
+                else { c.ldc(p.type()); c.invokevirtual(FRAME,"bindVariadicTyped",sig(CD_void,CTX,CD_int,CD_String)); }
+                return;
+            }
             Label checked = c.newLabel();
             if (p.defaultValue() != null) {
                 Label given = c.newLabel();
@@ -2656,7 +2950,8 @@ final class B1BytecodeEmit {
                 if (defaultSlot >= 0) c.aload(0).aload(defaultSlot).invokestatic(OBJ,"release",sig(CD_void,CTX,CD_Object));
                 c.goto_(checked).labelBinding(given);
             }
-            frameCtx(); c.loadConstant(i).loadConstant(required).loadConstant(f.params().size());
+            int fixedCount = f.params().size() - (!f.params().isEmpty() && f.params().getLast().variadic() ? 1 : 0);
+            frameCtx(); c.loadConstant(i).loadConstant(required).loadConstant(fixedCount);
             if (p.type() == null) c.aconst_null(); else c.ldc(p.type());
             c.invokevirtual(FRAME,"checkParameter",sig(CD_void,CTX,CD_int,CD_int,CD_int,CD_String));
             c.labelBinding(checked);
@@ -2890,11 +3185,15 @@ final class B1BytecodeEmit {
             c.labelBinding(bound);
             c.aload(frame).aload(0).invokevirtual(FRAME,"bound",sig(CD_void,CTX));
             int required = f.requiredParams();
+            int fixedCount = f.params().size() - (hasVariadic ? 1 : 0);
             for (int i = 0; i < f.params().size(); i++) {
                 Param p = f.params().get(i);
                 line(p.at().line());
                 if (p.variadic()) {
-                    c.aload(frame).aload(0).loadConstant(i).invokevirtual(FRAME,"variadicFast",sig(CD_Object,CTX,CD_int)).astore(cvs[i]);
+                    c.aload(frame).aload(0).loadConstant(i);
+                    if (p.type() == null) c.invokevirtual(FRAME,"variadicFast",sig(CD_Object,CTX,CD_int));
+                    else { c.ldc(p.type()); c.invokevirtual(FRAME,"variadicFastTyped",sig(CD_Object,CTX,CD_int,CD_String)); }
+                    c.astore(cvs[i]);
                     continue;
                 }
                 Label checked = c.newLabel();
@@ -2925,7 +3224,7 @@ final class B1BytecodeEmit {
                 }
                 if (p.type() == null) c.aload(cvs[i]).getstatic(FRAME,"UNDEF",CD_Object).if_acmpne(checked);
                 else if (B1Analysis.simpleType(p.type())) c.aload(cvs[i]).instanceOf(simpleTypeDesc(p.type())).ifne(checked);
-                c.aload(frame).aload(0).aload(cvs[i]).loadConstant(i).loadConstant(required).loadConstant(f.params().size());
+                c.aload(frame).aload(0).aload(cvs[i]).loadConstant(i).loadConstant(required).loadConstant(fixedCount);
                 if (p.type() == null) c.aconst_null(); else c.ldc(p.type());
                 c.invokevirtual(FRAME,"checkFast",sig(CD_Object,CTX,CD_Object,CD_int,CD_int,CD_int,CD_String)).astore(cvs[i]);
                 c.labelBinding(checked);

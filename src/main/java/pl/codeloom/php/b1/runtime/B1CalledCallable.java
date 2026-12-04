@@ -22,8 +22,10 @@ final class B1CalledCallable extends B1Callable {
         this.strictTypes = target.strictTypes;
         this.refTail = target.refTail;
         this.hasByRef = target.hasByRef;
+        this.requiredParams = target.requiredParams;
         this.declaredFile = target.declaredFile;
     }
+    @Override boolean isMagicCall() { return target.isMagicCall(); }
     /** The target as called with called as its called class. */
     static B1Callable of(B1Callable target, B1RequestContext.ClassDef called) {
         if (!target.usesCalled || called == null || called.lower().equals(target.scope)) return target;
@@ -33,6 +35,7 @@ final class B1CalledCallable extends B1Callable {
     }
 
     B1Callable target() { return target; }
+    B1RequestContext.ClassDef called() { return called; }
     private void prepare(B1RequestContext ctx) { ctx.classRuntime.prepareCallable(target, called); }
     @Override public Object invoke0(B1RequestContext ctx, B1Object self) { prepare(ctx); return target.invoke0(ctx, self); }
     @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) { prepare(ctx); return target.invoke1(ctx, self, a); }

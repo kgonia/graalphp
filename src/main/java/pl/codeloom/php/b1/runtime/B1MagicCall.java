@@ -20,6 +20,11 @@ final class B1MagicCall extends B1Callable {
         this.strictTypes = handler.strictTypes;
     }
 
+    @Override boolean isMagicCall() { return true; }
+    boolean sameAs(B1MagicCall other) {
+        return handler == other.handler && isStatic == other.isStatic && name.equals(other.name);
+    }
+
     /** Runs the handler with the arguments' array, which it owns and releases. */
     private Object dispatch(B1RequestContext ctx, B1Object self, B1Array list) {
         if (ctx.nextNamedExtras != null) {

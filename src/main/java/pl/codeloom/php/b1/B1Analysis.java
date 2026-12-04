@@ -121,6 +121,17 @@ final class B1Analysis {
             case ListDim d -> walk(d.base(), v) && walk(d.key(), v);
             case AssignAction a -> walk(a.write(), v);
             case CoalesceAssign c -> walk(c.operands(), v) && walk(c.quietRead(), v) && walk(c.write(), v);
+            case Match m -> {
+                if (!walk(m.subject(), v)) yield false;
+                for (MatchArm arm : m.arms()) {
+                    if (!walk(arm.conditions(), v) || !walk(arm.body(), v)) yield false;
+                }
+                yield walk(m.defaultBody(), v);
+            }
+            case MatchError m -> walk(m.subject(), v);
+            case CallableConvert c -> walk(c.target().receiver(), v) && walk(c.target().dynamicName(), v);
+            case Nullsafe n -> walk(n.object(), v) && walk(n.chain(), v);
+            case ThrowExpr t -> walk(t.value(), v);
             case Literal _, Read _, This _, LoadTemp _, QuietRead _, PassedArguments _, Increment _, Allocate _,
                  Constant _, StaticProperty _ -> true;
         };
@@ -166,6 +177,7 @@ final class B1Analysis {
                 case Eval _, Include _ -> false;  // read and write CVs by name
                 case Yield _ -> false;            // suspends the frame
                 case ByReference _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _,
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _,
                      Literal _, Read _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _,
                      IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
                      Increment _, Closure _, Forward _, DynamicAllocate _, Binary _, StoreTemp _, Allocate _, Call _,
@@ -514,7 +526,7 @@ final class B1Analysis {
                      QuietProperty _, This _, Assign _, InstanceOf _, Constant _ -> true;
                 case ArrayValue _, Yield _, PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _,
                      Allocate _, IncrementPlace _, UpdatePlace _, ByReference _, Convert _, Include _, GlobalVar _,
-                     Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
+                     Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
             };
         }
     };
@@ -525,9 +537,27 @@ final class B1Analysis {
         if (f.returnType() != null && f.returnType().contains("static")) return true;
         return !walk(f.body(), f.owner() == null ? CALLED_FREE : CALLED_FREE_IN_CLASS);
     }
-    /** In a class, a closure created there captures the called class (zend_create_closure's called_scope). */
+    /** Builtins that may resolve a relative class callable (self/static/parent) in the caller's class scope. */
+    private static final Set<String> CALLABLE_BUILTINS = Set.of(
+            "call_user_func", "call_user_func_array", "is_callable",
+            "forward_static_call", "forward_static_call_array",
+            "array_map", "array_filter", "array_reduce", "array_walk",
+            "array_find", "array_find_key", "array_any", "array_all",
+            "usort", "uasort", "uksort", "set_error_handler",
+            "register_shutdown_function", "spl_autoload_register");
+    /** In a class, a closure created there captures the called class (zend_create_closure's called_scope), and
+     * dynamic/callable-resolving calls may resolve 'self::', 'static::', or 'parent::' in this frame's scope. */
     private static final Visitor CALLED_FREE_IN_CLASS = new Visitor() {
-        @Override public boolean expr(Expr e) { return !(e instanceof Closure) && CALLED_FREE.expr(e); }
+        @Override public boolean expr(Expr e) {
+            return switch (e) {
+                case Closure _, Forward _, Eval _ -> false;
+                case CallableConvert cc when cc.target().kind() == Dispatch.DYNAMIC -> false;
+                case Call call when call.target().kind() == Dispatch.DYNAMIC
+                        || (call.target().kind() == Dispatch.FUNCTION
+                        && CALLABLE_BUILTINS.contains(lower(call.target().name()))) -> false;
+                default -> CALLED_FREE.expr(e);
+            };
+        }
     };
     private static final Visitor CALLED_FREE = new Visitor() {
         @Override public boolean expr(Expr e) {
@@ -537,6 +567,8 @@ final class B1Analysis {
                 case StaticProperty p -> !"static".equals(p.owner());
                 case InstanceOf i -> !"static".equals(i.className());
                 case Call call when call.target().kind() == Dispatch.STATIC && call.target().receiver() instanceof Literal(Object cls) ->
+                        !("self".equals(cls) || "parent".equals(cls) || "static".equals(cls));
+                case CallableConvert cc when cc.target().kind() == Dispatch.STATIC && cc.target().receiver() instanceof Literal(Object cls) ->
                         !("self".equals(cls) || "parent".equals(cls) || "static".equals(cls));
                 default -> true;
             };
@@ -565,7 +597,7 @@ final class B1Analysis {
                      Not _, Choose _, Update _, Cast _, CheckedReturn _, Increment _, IncrementPlace _, Binary _, Property _,
                      QuietProperty _, This _, Assign _, InstanceOf _, Constant _ -> true;
                 case Yield _, PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _,
-                     Allocate _, UpdatePlace _, ByReference _, Convert _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, ClassConstant _, Clone _,
+                     Allocate _, UpdatePlace _, ByReference _, Convert _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, ClassConstant _, Clone _,
                      NamedProperty _ -> false;
             };
         }
@@ -594,9 +626,10 @@ final class B1Analysis {
                      "array_key_exists", "trim", "ucfirst", "key", "sqrt" -> true;
                 default -> false;
             };
+            case Nullsafe ns when ns.isset() -> true;
             case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _,
                  CheckedReturn _, PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _,
-                 Allocate _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _,
+                 Allocate _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _,
                  QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
@@ -706,9 +739,9 @@ final class B1Analysis {
         return switch (e) {
             case GlobalVar g -> g.name() == null;
             case Silence s -> owned(s.value());
-            case ListDim _, AssignAction _, CoalesceAssign _ -> false;
+            case ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, Nullsafe _, ThrowExpr _ -> false;
             case Call _, Allocate _, DynamicAllocate _, Eval _, Include _, Convert _, Assign _, Forward _,
-                 PassedArguments _, Closure _, ArrayValue _, Clone _ -> true;
+                 PassedArguments _, Closure _, CallableConvert _, ArrayValue _, Clone _ -> true;
             case Yield _, Literal _, Read _, This _, Property _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _,
                  Not _, Choose _, Update _, Cast _, CheckedReturn _, IncrementPlace _, Increment _, Binary _,
                  StoreTemp _, InstanceOf _, UpdatePlace _, ByReference _, Constant _, StaticProperty _,
@@ -725,7 +758,7 @@ final class B1Analysis {
             case Yield _, Property _, ArrayValue _, Prepared _, Dim _, IsSet _, Not _, Choose _, Update _, Cast _,
                  CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
                  DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
-                 Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
+                 Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
 
@@ -790,7 +823,7 @@ final class B1Analysis {
                     case Yield _, Literal _, Read _, This _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _,
                          IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
                          Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, StoreTemp _, Allocate _,
-                         Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _,
+                         Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _,
                          QuietProperty _, ClassConstant _, Clone _ -> mayKeepExpr(root, residual, plainThis, arrayCvs);
                 };
                 yield nestedUnset(root) || mayKeepPlace(root, residual, plainThis, arrayCvs) || mayKeepExpr(key, residual, plainThis, arrayCvs);
@@ -833,7 +866,7 @@ final class B1Analysis {
                      QuietRead _, IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _,
                      IncrementPlace _, Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _,
                      StoreTemp _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _,
-                     Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, ClassConstant _, Clone _ -> mayKeepExpr(inner, residual, plainThis, arrayCvs);
+                     Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, ClassConstant _, Clone _ -> mayKeepExpr(inner, residual, plainThis, arrayCvs);
             };
             case ByReference(Expr source) -> mayKeepPlace(source, residual, plainThis, arrayCvs);
             case StoreTemp(_, Expr value) -> {
@@ -884,6 +917,20 @@ final class B1Analysis {
                     (!residual && anyMayKeepTemps(ops, plainThis, arrayCvs))
                             || mayKeepExpr(q, residual, plainThis, arrayCvs)
                             || mayKeepAction(w, residual, plainThis, arrayCvs);
+            case Match m -> {
+                if (!residual && mayKeepExpr(m.subject(), false, plainThis, arrayCvs)) yield true;
+                for (MatchArm arm : m.arms()) {
+                    if (anyMayKeep(arm.conditions(), residual, plainThis, arrayCvs)
+                            || mayKeepExpr(arm.body(), residual, plainThis, arrayCvs)) yield true;
+                }
+                yield mayKeepExpr(m.defaultBody(), residual, plainThis, arrayCvs);
+            }
+            case MatchError m -> mayKeepExpr(m.subject(), residual, plainThis, arrayCvs);
+            case CallableConvert cc -> mayKeepExpr(cc.target().receiver(), residual, plainThis, arrayCvs)
+                    || mayKeepExpr(cc.target().dynamicName(), residual, plainThis, arrayCvs);
+            case Nullsafe ns -> (!residual && mayKeepExpr(ns.object(), false, plainThis, arrayCvs))
+                    || mayKeepExpr(ns.chain(), residual, plainThis, arrayCvs);
+            case ThrowExpr t -> mayKeepExpr(t.value(), residual, plainThis, arrayCvs);
             case Assign(_, Expr v) -> mayKeepExpr(v, residual, plainThis, arrayCvs);
             case Update(_, Binary v) -> mayKeepExpr(v, residual, plainThis, arrayCvs);
             case Choose(Expr t, Expr y, Expr n) ->
@@ -912,7 +959,7 @@ final class B1Analysis {
             case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _, Update _,
                  Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
                  DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
-                 Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, QuietProperty _, ClassConstant _, Clone _ ->
+                 Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _, Clone _ ->
                     mayKeepExpr(root, residual, plainThis, arrayCvs);
         };
     }
@@ -924,7 +971,7 @@ final class B1Analysis {
             case Yield _, Literal _, Read _, This _, Property _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _,
                  Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
                  Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
-                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _,
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, QuietProperty _,
                  ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }
@@ -967,7 +1014,7 @@ final class B1Analysis {
      * conversion, so it releases nothing either way.)
      */
     static boolean framelessCall(Call call) {
-        if (call.hasUnpack()) return false;
+        if (call.usesCollector()) return false;
         Target t = call.target();
         if (t.kind() != Dispatch.FUNCTION) return false;
         String name = lower(t.name());
@@ -977,7 +1024,7 @@ final class B1Analysis {
 
     /** A global builtin call bound statically (INTRINSICS). */
     static boolean intrinsicCall(Call call) {
-        if (call.hasUnpack()) return false;
+        if (call.usesCollector()) return false;
         Target t = call.target();
         if (t.kind() != Dispatch.FUNCTION) return false;
         int[] spec = INTRINSICS.get(lower(t.name()));
@@ -989,7 +1036,7 @@ final class B1Analysis {
 
     /** is_array/is_string/is_int/is_null/is_object of one by-value operand: a type test without a result temporary. */
     static String typeTest(Call call) {
-        if (call.hasUnpack() || call.target().kind() != Dispatch.FUNCTION || call.args().size() != 1) return null;
+        if (call.usesCollector() || call.target().kind() != Dispatch.FUNCTION || call.args().size() != 1) return null;
         String name = lower(call.target().name());
         return switch (name) { case "is_array", "is_string", "is_int", "is_null", "is_object" -> name; default -> null; };
     }
@@ -1101,9 +1148,21 @@ final class B1Analysis {
                 case CoalesceAssign(_, _, Action w) -> {
                     if (w instanceof WriteDim d) placeRoot(d.root(), boxable);
                 }
+                case Match m -> {
+                    if (m.subject() instanceof StoreTemp st) {
+                        usedTemps.add(st.id());
+                        loaded.add(st.id());
+                        if (!scalar(st.value())) counted.add(st.id());
+                    }
+                }
+                case Nullsafe ns -> {
+                    usedTemps.add(ns.object().id());
+                    loaded.add(ns.object().id());
+                    if (!scalar(ns.object().value())) counted.add(ns.object().id());
+                }
                 case Yield _, Literal _, Read _, This _, Property _, ArrayValue _, Prepared _, Dim _, IsSet _, Not _,
                      Choose _, Cast _, CheckedReturn _, PassedArguments _, Forward _, Eval _, DynamicAllocate _,
-                     Binary _, Allocate _, InstanceOf _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, StaticProperty _,
+                     Binary _, Allocate _, InstanceOf _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, MatchError _, CallableConvert _, ThrowExpr _, StaticProperty _,
                      QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
             }
             return true;
@@ -1203,7 +1262,7 @@ final class B1Analysis {
             case Yield _, Literal _, This _, Property _, ArrayValue _, LoadTemp _, IsSet _, Not _, Choose _, Update _,
                  Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
                  DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
-                 Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
+                 Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
         }
     }
 
@@ -1389,7 +1448,7 @@ final class B1Analysis {
                     case Yield _, Literal _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _,
                          IsSet _, Not _, Choose _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
                          Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, StoreTemp _, Allocate _,
-                         Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _,
+                         Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _,
                          StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> {}
                 }
                 return true;
@@ -1501,7 +1560,9 @@ final class B1Analysis {
                 case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _,
                      Not _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _,
                      Forward _, Eval _, DynamicAllocate _, Allocate _, InstanceOf _, UpdatePlace _,
-                     ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
+                     ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _,
+                     CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _,
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _ -> false;
             };
         }
         /** A double operand: statically a float, or an int literal (converted at compile time). */
@@ -1556,7 +1617,8 @@ final class B1Analysis {
                      CheckedReturn _, PassedArguments _, IncrementPlace _, Closure _, Forward _, Eval _,
                      DynamicAllocate _, Allocate _, InstanceOf _, UpdatePlace _, ByReference _, Convert _,
                      Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _,
-                     ClassConstant _, Clone _, NamedProperty _ -> false;
+                     ClassConstant _, Clone _, NamedProperty _,
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _ -> false;
             };
         }
         /** Side-effect-free long expression: safe to bail to the boxed path on overflow without duplicating effects. */
@@ -1571,7 +1633,8 @@ final class B1Analysis {
                      Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                      Closure _, Forward _, Eval _, DynamicAllocate _, Allocate _, Call _, Assign _, InstanceOf _,
                      UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _,
-                     ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
+                     ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _,
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _ -> false;
             };
         }
         /** Always yields a primitive long without overflow (may throw on invalid runtime input). */
@@ -1588,7 +1651,7 @@ final class B1Analysis {
                      Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Assign _,
                      InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _,
                      Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _,
-                     NamedProperty _ -> false;
+                     NamedProperty _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _ -> false;
             };
         }
         boolean direct(Binary b) {
@@ -1692,7 +1755,7 @@ final class B1Analysis {
             case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _, IsSet _, Not _,
                  Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, StoreTemp _, Allocate _, Call _, Assign _,
-                 InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _,
+                 InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, StaticProperty _,
                  QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
         };
     }

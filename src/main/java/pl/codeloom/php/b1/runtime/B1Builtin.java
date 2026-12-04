@@ -26,16 +26,20 @@ public final class B1Builtin extends B1Callable {
     public final int intrinsic;
     /** ZEND_SEND_PREFER_REF (array_multisort): its by-reference parameters take a value as it is. */
     final boolean preferRef;
+    /** Builtins that accept and forward arbitrary unknown named arguments (call_user_func). */
+    final boolean acceptsNamedExtras;
 
     B1Builtin(String name, BuiltinMetadata.Signature signature, B1BuiltinRegistry.Module module, int id, int intrinsic) {
         super(references(signature), signature.params());
         this.name = name;
         this.required = signature.required();
+        this.requiredParams = signature.required();
         this.max = signature.max();
         this.module = module;
         this.id = id;
         this.intrinsic = intrinsic;
         preferRef = signature.refMask().indexOf('2') >= 0;
+        acceptsNamedExtras = name.equals("call_user_func");
         display = name;
         variadic = signature.variadic();
         refTail = signature.variadic() && signature.refMask().endsWith("*");
@@ -154,6 +158,11 @@ public final class B1Builtin extends B1Callable {
         // the frameless forms (-2, -3) carry no args array: their call sites never move arguments (moveArguments)
         if (owns && count < -1) throw new IllegalStateException(name + ": a frameless call owns no arguments");
         if (owns) ctx.moved = null;
+        B1Array named = null;
+        if (acceptsNamedExtras && ctx.nextNamedExtras != null) {
+            named = ctx.nextNamedExtras;
+            named.retain();
+        }
         B1ArgFrame outer = ctx.argFrame;
         B1ArgFrame frame = owns && B1ArgFrame.anyObject(count, a, b, c, args) ? new B1ArgFrame(this, a, b, c, args) : null;
         ctx.argFrame = frame;
@@ -162,9 +171,25 @@ public final class B1Builtin extends B1Callable {
         try { result = dispatch(ctx, count, a, b, c, args); }
         catch (Throwable ex) { thrown = ex; }
         finally { ctx.argFrame = outer; }
-        if (frame != null) return frame.left(ctx, result, thrown);
+        if (frame != null) {
+            Throwable raised = null;
+            boolean resultReleased = thrown != null;
+            try { result = frame.left(ctx, result, thrown); }
+            catch (Throwable ex) { raised = ex; resultReleased = true; }
+            if (named != null) raised = B1Thrown.released(ctx, named, raised);
+            if (raised != null) {
+                if (!resultReleased) raised = B1Thrown.released(ctx, result, raised);
+                B1Thrown.propagate(raised);
+            }
+            return result;
+        }
         if (!owns) {
-            B1Thrown.propagate(thrown);
+            Throwable raised = thrown;
+            if (named != null) raised = B1Thrown.released(ctx, named, raised);
+            if (raised != null) {
+                if (thrown == null) raised = B1Thrown.released(ctx, result, raised);
+                B1Thrown.propagate(raised);
+            }
             return result;
         }
         Throwable raised = thrown;
@@ -174,6 +199,7 @@ public final class B1Builtin extends B1Callable {
             if (count > 1) raised = B1Frame.unwindOwned(ctx, b, raised);
             if (count > 2) raised = B1Frame.unwindOwned(ctx, c, raised);
         }
+        if (named != null) raised = B1Thrown.released(ctx, named, raised);
         if (raised == null) return result;
         if (thrown == null) raised = B1Thrown.released(ctx, result, raised);
         B1Thrown.propagate(raised);

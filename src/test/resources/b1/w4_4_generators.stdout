@@ -1,0 +1,24 @@
+m1:subj
+m2:c1
+m3:c2
+m4:arm2
+m5:r1:matched2
+m6:u-subj
+m7:u-c1
+m8:ume:Unhandled match case 99
+n1:c
+n2:a
+n3:[100,20,300]
+ns-a:obj1
+ns-b:ns1:null
+ns-c:obj2
+ns-d:arg2b
+ns-e:arg2a
+ns-f:ns2:28
+t1:ex
+t2:caught:from-yield
+cc1:recv
+cc2:meth
+cc3:cc:109
+gt-ok => ["0:1","1:2","k:3"]
+gt-err => genTyped(): Argument #2 must be of type int, string given, called in /fixtures/w4_4_generators.php on line 91

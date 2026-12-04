@@ -1,0 +1,4 @@
+
+Fatal error: Cannot use argument unpacking after named arguments in /fixtures/w4_4_fatal_unpack_after_named.php on line 4
+Stack trace:
+#0 {main}

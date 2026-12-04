@@ -299,6 +299,7 @@ public final class B1Compiler {
                 callable.declaredLine = function.at().line();
                 callable.methodBudget = maxMethodBytes;
                 callable.variadic = !function.params().isEmpty() && function.params().getLast().variadic();
+                callable.refTail = callable.variadic && function.params().getLast().byRef();
                 callable.strictTypes = unit.strictTypes();
                 callable.isStatic = function.isStatic();
                 callable.usesCalled = B1Analysis.usesCalledClass(function);

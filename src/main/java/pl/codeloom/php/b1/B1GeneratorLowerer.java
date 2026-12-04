@@ -154,7 +154,7 @@ final class B1GeneratorLowerer {
             case Read _, QuietRead _, StaticProperty _, This _, Literal _, LoadTemp _, Yield _, ArrayValue _, IsSet _,
                  Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
-                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, QuietProperty _, ClassConstant _,
+                 UpdatePlace _, ByReference _, Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _,
                  Clone _ -> e;
             case GlobalVar g -> g.name() == null || B1Analysis.delayable(g.name())
                     ? g : new GlobalVar(spill(expression(g.name())), g.quiet());
@@ -175,6 +175,9 @@ final class B1GeneratorLowerer {
             case StoreTemp t when t.value() instanceof Binary b -> binary(b,t.id());
             case StoreTemp t when t.value() instanceof Choose c -> chooseExpr(c,t.id());
             case StoreTemp t when t.value() instanceof CoalesceAssign ca -> coalesceAssign(ca,t.id());
+            case StoreTemp t when t.value() instanceof Match m -> matchExpr(m,t.id());
+            case StoreTemp t when t.value() instanceof Nullsafe ns -> nullsafeExpr(ns,t.id());
+            case StoreTemp t when t.value() instanceof CallableConvert cc -> callableConvert(cc,t.id());
             case StoreTemp t -> new StoreTemp(t.id(),expression(t.value()));
             case Binary b -> binary(b,-1);
             case Choose c -> chooseExpr(c,slot());
@@ -214,6 +217,11 @@ final class B1GeneratorLowerer {
             case ListDim d -> new ListDim(spill(expression(d.base())),expression(d.key()));
             case AssignAction(Action w) -> new AssignAction(assignAction(w));
             case CoalesceAssign ca -> coalesceAssign(ca,-1);
+            case Match m -> matchExpr(m,-1);
+            case MatchError me -> new MatchError(expression(me.subject()),me.at());
+            case CallableConvert cc -> callableConvert(cc,-1);
+            case Nullsafe ns -> nullsafeExpr(ns,-1);
+            case ThrowExpr te -> new ThrowExpr(expression(te.value()),te.at());
             case ByReference r -> new ByReference(address(r.place()));
             case UpdatePlace u -> {
                 // The emitter's order: early keys, the value, then the RW fetches of the root and the path.
@@ -366,15 +374,126 @@ final class B1GeneratorLowerer {
         if (dynName instanceof StoreTemp dst) trackScratch(dst.id());
         t = new Target(t.kind(),t.name(),receiver,dynName);
         int callee = slot();
-        int collector = call.hasUnpack() ? slot() : -1;
+        int collector = call.usesCollector() ? slot() : -1;
         emit(new ResolveCall(t,callee,collector));
         int index = 0;
         for (Argument arg : call.args()) {
             Expr value = arg.bindVariable() ? address(arg.value()) : expression(arg.value());
-            emit(new SendCall(new Argument(arg.slot(),value,arg.bindVariable(),arg.unpack()),index++,callee,collector));
+            emit(new SendCall(new Argument(arg.slot(),value,arg.bindVariable(),arg.unpack(),arg.name()),index++,callee,collector));
         }
         emit(new InvokeCall(new Call(t,call.args(),call.cleanup(),call.discardReturn(),call.at()),callee,dest,collector));
         return new LoadTemp(dest);
+    }
+
+    private Expr callableConvert(CallableConvert cc, int dest) {
+        Target t = cc.target();
+        boolean deferredMethodRecv = t.kind() == Dispatch.METHOD && t.dynamicName() != null
+                && t.receiver() instanceof StoreTemp st && st.value() instanceof Read;
+        Expr receiver;
+        Expr dynName;
+        if (deferredMethodRecv) {
+            dynName = hasYield(t.dynamicName()) ? spill(expression(t.dynamicName())) : t.dynamicName();
+            receiver = expression(t.receiver());
+            if (receiver instanceof StoreTemp rst) trackScratch(rst.id());
+        } else {
+            receiver = expression(t.receiver());
+            if (t.kind() == Dispatch.DYNAMIC || (t.dynamicName() != null && hasYield(t.dynamicName()))) receiver = spill(receiver);
+            else if (receiver instanceof StoreTemp rst) trackScratch(rst.id());
+            if (t.kind() == Dispatch.STATIC && !(t.receiver() instanceof Literal) && t.dynamicName() != null && hasYield(t.dynamicName())) {
+                emit(new ResolveClass(cc.at(), receiver));
+            }
+            dynName = t.dynamicName() == null ? null : (hasYield(t.dynamicName()) ? spill(expression(t.dynamicName())) : t.dynamicName());
+        }
+        if (dynName instanceof StoreTemp dst) trackScratch(dst.id());
+        Target nt = new Target(t.kind(), t.name(), receiver, dynName);
+        CallableConvert result = new CallableConvert(nt, cc.at());
+        if (dest < 0) return result;
+        trackScratch(dest);
+        emit(new Execute(cc.at(), new Evaluate(new StoreTemp(dest, result))));
+        return new LoadTemp(dest);
+    }
+
+    private Expr matchExpr(Match m, int dest) {
+        int target = dest >= 0 ? dest : slot();
+        if (dest >= 0) trackScratch(target);
+        int subjId = -1;
+        int liveCv = -1;
+        if (m.subject() instanceof StoreTemp st) {
+            subjId = st.id();
+            trackScratch(subjId);
+            Expr subjVal = expression(st.value());
+            emit(new Execute(at, new Evaluate(new StoreTemp(subjId, subjVal))));
+        } else {
+            liveCv = ((Read) m.subject()).local();
+        }
+        int done = label();
+        for (MatchArm arm : m.arms()) {
+            int armBlock = label();
+            int nextArm = label();
+            List<Expr> conds = arm.conditions();
+            List<Integer> condLines = arm.conditionLines();
+            for (int i = 0; i < conds.size(); i++) {
+                Expr rawCond = conds.get(i);
+                Expr condVal = expression(rawCond);
+                List<ReleaseTemp> condRels = new ArrayList<>(1);
+                if (rawCond instanceof StoreTemp st) {
+                    trackScratch(st.id());
+                    condRels.add(new ReleaseTemp(st.id()));
+                } else if (!(rawCond instanceof LoadTemp) && condVal instanceof LoadTemp lt) {
+                    condRels.add(new ReleaseTemp(lt.id()));
+                }
+                ReleaseTemps condClean = condRels.isEmpty() ? EMPTY : new ReleaseTemps(List.copyOf(condRels));
+                int noTarget = i + 1 < conds.size() ? label() : nextArm;
+                Expr cmp = liveCv >= 0
+                        ? new Binary(Operator.IDENTICAL, condVal, new Read(liveCv))
+                        : new Binary(Operator.IDENTICAL, new LoadTemp(subjId), condVal);
+                IrSourceSpan condAt = new IrSourceSpan(at.file(), condLines.get(i));
+                set(cursor, new TestBranch(new Test(condAt, cmp, condClean), noTarget), armBlock, handler);
+                cursor = noTarget;
+            }
+            cursor = armBlock;
+            Expr bodyVal = expression(arm.body());
+            if (bodyVal instanceof StoreTemp bt) trackScratch(bt.id());
+            emit(new Execute(at, new Evaluate(new StoreTemp(target, bodyVal))));
+            set(cursor, new Pass(), done, handler);
+            cursor = nextArm;
+        }
+        if (m.defaultBody() != null) {
+            Expr defVal = expression(m.defaultBody());
+            if (defVal instanceof StoreTemp dt) trackScratch(dt.id());
+            emit(new Execute(at, new Evaluate(new StoreTemp(target, defVal))));
+            set(cursor, new Pass(), done, handler);
+        } else {
+            Expr errSubj = liveCv >= 0 ? new QuietRead(liveCv) : new LoadTemp(subjId);
+            emit(new Execute(m.errorAt(), new Evaluate(new MatchError(errSubj, m.errorAt()))));
+            set(cursor, new Pass(), done, handler);
+        }
+        cursor = done;
+        if (subjId >= 0) emit(new Cleanup(new ReleaseTemps(List.of(new ReleaseTemp(subjId))), false));
+        return new LoadTemp(target);
+    }
+
+    private Expr nullsafeExpr(Nullsafe ns, int dest) {
+        int target = dest >= 0 ? dest : slot();
+        if (dest >= 0) trackScratch(target);
+        int objId = ns.object().id();
+        trackScratch(objId);
+        Expr objVal = expression(ns.object().value());
+        emit(new Execute(at, new Evaluate(new StoreTemp(objId, objVal))));
+        int isNull = label(), notNull = label(), done = label();
+        Expr nullTest = new Binary(Operator.IDENTICAL, new LoadTemp(objId), new Literal(null));
+        set(cursor, new TestBranch(new Test(at, nullTest, EMPTY), notNull), isNull, handler);
+        cursor = isNull;
+        emit(new Execute(at, new Evaluate(new StoreTemp(target, new Literal(ns.isset() ? Boolean.FALSE : null)))));
+        set(cursor, new Pass(), done, handler);
+        cursor = notNull;
+        Expr chainVal = expression(ns.chain());
+        if (chainVal instanceof StoreTemp ct) trackScratch(ct.id());
+        emit(new Execute(at, new Evaluate(new StoreTemp(target, chainVal))));
+        set(cursor, new Pass(), done, handler);
+        cursor = done;
+        emit(new Cleanup(new ReleaseTemps(List.of(new ReleaseTemp(objId))), false));
+        return new LoadTemp(target);
     }
 
     private Action assignAction(Action w) {

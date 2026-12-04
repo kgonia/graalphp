@@ -1,0 +1,4 @@
+
+Fatal error: Cannot use positional argument after named argument in /fixtures/w4_4_fatal_pos_after_named.php on line 3
+Stack trace:
+#0 {main}

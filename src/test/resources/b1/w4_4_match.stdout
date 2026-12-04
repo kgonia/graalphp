@@ -1,0 +1,50 @@
+strict#0 => int0
+strict#1 => str0
+strict#2 => boolF
+strict#3 => null
+strict#4 => float0
+strict#5 => int1
+strict#6 => str1
+strict#7 => boolT
+strict#8 => other
+eval:s1
+eval:c1
+eval:c2
+eval:b1
+sc1 => hit2
+def-first => two
+def-mid => D
+obj => b1
+arr => a
+nested => 2x
+ume#0 => Unhandled match case NULL @94
+ume#1 => Unhandled match case true @94
+ume#2 => Unhandled match case false @94
+ume#3 => Unhandled match case 42 @94
+ume#4 => Unhandled match case -7 @94
+ume#5 => Unhandled match case 1.0 @94
+ume#6 => Unhandled match case 3.5 @94
+ume#7 => Unhandled match case INF @94
+ume#8 => Unhandled match case -INF @94
+ume#9 => Unhandled match case NAN @94
+ume#10 => Unhandled match case 'abc' @94
+ume#11 => Unhandled match case 'a'b\\c\nd\te' @94
+ume#12 => Unhandled match case '0123456789abcde...' @94
+ume#13 => Unhandled match case '0123456789abcde...' @94
+ume#14 => Unhandled match case of type array @94
+ume#15 => Unhandled match case of type stdClass @94
+ume#16 => Unhandled match case of type Box @94
+ume#17 => Unhandled match case of type Closure @94
+empty => Unhandled match case 123 @107
+dyn-line => Unhandled match case 1 @118
+--- D17 match subject ---
+~subj
+after
+res=ok!
+--- D17 match unhandled ---
+~unh
+caught: Unhandled match case of type D
+--- D17 match cond throws ---
+~cthr
+caught: cond-boom
+big => v0,v15,v29,vdef

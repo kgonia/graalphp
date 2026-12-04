@@ -12,6 +12,8 @@ public final class B1ArgCollector extends B1Counted {
     private final boolean construct;
     private final ArrayList<Object> values = new ArrayList<>();
     private B1Array namedExtras;
+    private int preparedSlot = Integer.MIN_VALUE;
+    private B1Bytes preparedName;
     private boolean released;
 
     public B1ArgCollector(B1Callable callee, boolean construct) {
@@ -49,11 +51,94 @@ public final class B1ArgCollector extends B1Counted {
     }
 
     public void addValueChecked(B1RequestContext ctx, Object val) {
-        if (callee != null && callee.byRef(values.size()) && !(callee instanceof B1Builtin b && b.preferRef)) {
+        addValueChecked(ctx, val, true);
+    }
+
+    public void addValueChecked(B1RequestContext ctx, Object val, boolean callResult) {
+        int slot = values.size();
+        if (callee != null && callee.byRef(slot) && !(callee instanceof B1Builtin b && b.preferRef)) {
+            if (!callResult) {
+                throw ctx.error("Error", callee.display + "(): Argument #" + (slot + 1)
+                        + callee.paramLabel(slot) + " could not be passed by reference");
+            }
             ctx.diagnostic("Notice", "Only variables should be passed by reference");
         }
         B1Object.retain(val);
         values.add(val);
+    }
+
+    /** Resolves a named variable/place argument before reading it; returns whether the target parameter takes a reference. */
+    public boolean prepareNamed(B1RequestContext ctx, String name) {
+        int slot = bindNamed(ctx, name);
+        preparedSlot = slot;
+        preparedName = slot < 0 ? B1Bytes.ofUtf8(name) : null;
+        return takesRef(slot);
+    }
+
+    public void addPreparedRef(B1RequestContext ctx, B1Ref ref) {
+        ref.markReference(ctx);
+        store(ctx, preparedSlot, preparedName, ref, false);
+    }
+
+    public void addPreparedValue(B1RequestContext ctx, Object val) {
+        store(ctx, preparedSlot, preparedName, val, false);
+    }
+
+    /** Binds a named non-place value argument after evaluating it. */
+    public void addNamedValue(B1RequestContext ctx, String name, Object val, boolean callResult) {
+        int slot = bindNamed(ctx, name);
+        if (takesRef(slot) && !(callee instanceof B1Builtin b && b.preferRef)) {
+            if (!callResult) {
+                int pIdx = paramIndex(slot);
+                throw ctx.error("Error", callee.display + "(): Argument #" + (pIdx + 1)
+                        + callee.paramLabel(pIdx) + " could not be passed by reference");
+            }
+            ctx.diagnostic("Notice", "Only variables should be passed by reference");
+        }
+        store(ctx, slot, slot < 0 ? B1Bytes.ofUtf8(name) : null, val, false);
+    }
+
+    /** Unpacks a slice of an array for call_user_func_array() on variadic or __call targets with string keys. */
+    void unpackSlice(B1RequestContext ctx, B1Array array, int start, int count) {
+        boolean seenNamed = false;
+        for (int i = 0; i < count; i++) {
+            int p = start + i;
+            Object key = array.keyAt(p);
+            int slot;
+            B1Bytes nameBytes = null;
+            if (key instanceof B1Bytes nb) {
+                seenNamed = true;
+                nameBytes = nb;
+                slot = bindNamed(ctx, nb.toString());
+            } else if (seenNamed) {
+                throw ctx.error("Error", "Cannot use positional argument after named argument");
+            } else {
+                slot = values.size();
+            }
+            Object elem;
+            boolean freshRef = false;
+            if (takesRef(slot)) {
+                Object raw = array.rawAt(p);
+                if (raw instanceof B1Ref ref && ref.reference()) {
+                    elem = ref;
+                } else {
+                    int pIdx = paramIndex(slot);
+                    if (!(callee instanceof B1Builtin b && b.preferRef)) {
+                        ctx.diagnostic("Warning", callee.display + "(): Argument #" + (pIdx + 1)
+                                + (slot < 0 ? "" : callee.paramLabel(pIdx))
+                                + " must be passed by reference, value given");
+                    }
+                    B1Ref fresh = new B1Ref();
+                    fresh.set(ctx, array.valueAt(p));
+                    fresh.markReference(ctx);
+                    elem = fresh;
+                    freshRef = true;
+                }
+            } else {
+                elem = array.valueAt(p);
+            }
+            store(ctx, slot, nameBytes, elem, freshRef);
+        }
     }
 
     /** Unpacks a variable place ({@code ...$var}): separates shared arrays when an element lands on a by-ref param. */
@@ -107,7 +192,7 @@ public final class B1ArgCollector extends B1Counted {
         if (callee == null) {
             throw ctx.error("Error", "Unknown named parameter $" + name);
         }
-        if (!(callee instanceof B1MagicCall)) {
+        if (!callee.isMagicCall()) {
             int fixed = callee.arity() - (callee.variadic ? 1 : 0);
             for (int i = 0; i < fixed; i++) {
                 if (callee.locals[i].equals(name)) {
@@ -244,7 +329,7 @@ public final class B1ArgCollector extends B1Counted {
             callerFrame.nextClosure = closure;
         }
         if (namedExtras != null) {
-            if (callee instanceof B1Builtin b) {
+            if (callee instanceof B1Builtin b && !b.acceptsNamedExtras) {
                 Throwable err = values.size() < b.required || values.size() > b.max
                         ? b.arityError(ctx, values.size())
                         : ctx.error("ArgumentCountError", b.name + "() does not accept unknown named parameters");
@@ -259,7 +344,7 @@ public final class B1ArgCollector extends B1Counted {
         for (int i = 0; i < n; i++) {
             if (values.get(i) == B1Callable.OMITTED) { hasHoles = true; break; }
         }
-        boolean canMove = callee.consumes(ctx) && !(callee instanceof B1MagicCall);
+        boolean canMove = callee.consumes(ctx) && !callee.isMagicCall();
         if (canMove) ctx.moved = callee;
         Object result = null;
         Throwable pending = null;

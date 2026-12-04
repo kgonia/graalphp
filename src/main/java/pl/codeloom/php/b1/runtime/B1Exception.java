@@ -21,7 +21,7 @@ final class B1Exception {
                 row.put(ctx,"class", f.function.substring(0, scope));
                 row.put(ctx,"type", f.staticCall ? "::" : "->");
             }
-            B1Array args = f.traceArguments(ctx);
+            B1Array args = f.traceArguments(ctx, true);
             B1Callable sensitive = f.sensitiveCallee();
             if (sensitive != null) args = masked(ctx, sensitive, args);
             row.put(ctx,"args",args); B1Object.release(ctx,args);
@@ -38,12 +38,16 @@ final class B1Exception {
         boolean variadic = fn.variadic && declared > 0 && sensitive.get(declared - 1);
         B1Array out = new B1Array(args.size());
         for (int i = 0; i < args.size(); i++) {
+            Object key = args.keyAt(i);
             Object value = args.valueAt(i);
+            Object next;
             if (i < declared ? sensitive.get(i) : variadic) {
-                B1Object wrapped = ctx.sensitiveParameterValue(value);
-                out.append(ctx, wrapped);
-                B1Object.release(ctx, wrapped);
-            } else out.append(ctx, value);
+                next = ctx.sensitiveParameterValue(value);
+                if (key instanceof B1Bytes) out.putInit(ctx, key, next); else out.append(ctx, next);
+                B1Object.release(ctx, next);
+            } else {
+                if (key instanceof B1Bytes) out.putInit(ctx, key, value); else out.append(ctx, value);
+            }
         }
         B1Object.release(ctx, args);
         return out;
@@ -62,10 +66,12 @@ final class B1Exception {
             var args = new StringJoiner(", ");
             B1Array values = (B1Array)row.get("args");
             for (int j = 0; j < values.size(); j++) {
+                Object key = values.keyAt(j);
                 Object value = values.valueAt(j);
-                args.add(value instanceof String || value instanceof B1Bytes ? quoted(value)
+                String formatted = value instanceof String || value instanceof B1Bytes ? quoted(value)
                         : value instanceof B1Object || value instanceof B1Closure ? "Object(" + ctx.typeName(value) + ")"
-                        : value instanceof Map || value instanceof B1Array ? "Array" : value == null ? "NULL" : value.toString());
+                        : value instanceof Map || value instanceof B1Array ? "Array" : value == null ? "NULL" : value.toString();
+                args.add(key instanceof B1Bytes ? key + ": " + formatted : formatted);
             }
             result.append(args).append(")\n");
         }
@@ -107,7 +113,7 @@ final class B1Exception {
         return B1Bytes.of(out.toByteArray());
     }
 
-    private static String quoted(Object text) {
+    static String quoted(Object text) {
         byte[] bytes = B1Bytes.bytes(text);
         var result = new StringBuilder("'");
         for (int i = 0; i < Math.min(15, bytes.length); i++) {

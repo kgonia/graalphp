@@ -1,0 +1,4 @@
+
+Fatal error: Cannot combine nullsafe operator with Closure creation in /fixtures/w4_4_fatal_nullsafe_chain_callable.php on line 2
+Stack trace:
+#0 {main}

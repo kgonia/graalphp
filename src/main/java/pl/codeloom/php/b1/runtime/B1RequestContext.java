@@ -535,7 +535,7 @@ public final class B1RequestContext {
             }
             if (value instanceof B1Bytes name && !scopedName(name)) return functionBytes(name).callSlice(this, null, args, start, count);
             if (value instanceof B1Closure closure) {
-                if (closure.hasCaptures()) frame().nextClosure = closure;
+                if (closure.hasCaptures() || closure.called != null) frame().nextClosure = closure;
                 return closure.body.callSlice(this, closure.self, args, start, count);
             }
             if (value instanceof B1Array pair && pair.size() == 2) {
@@ -617,6 +617,108 @@ public final class B1RequestContext {
         if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
         return result;
     }
+    record ResolvedCallable(B1Callable target, B1Object self) {}
+
+    /**
+     * Resolves a relative class callable ('self::m', 'static::m', 'parent::m', or ['self'|'static'|'parent', 'm'])
+     * in the active caller's scope and called class, emitting PHP 8.2+'s deprecation diagnostic. Returns null when
+     * {@code callback} does not name a relative class keyword.
+     */
+    ResolvedCallable resolveRelativeCallable(B1Builtin fn, Object callback, int index) {
+        String rawClass, method;
+        if (callback instanceof B1Bytes || callback instanceof String) {
+            String text = callback.toString();
+            int separator = text.indexOf("::");
+            if (separator <= 0) return null;
+            rawClass = text.substring(0, separator);
+            method = text.substring(separator + 2);
+        } else if (callback instanceof B1Array pair && pair.size() == 2 && pair.contains(0L) && pair.contains(1L)) {
+            Object first = pair.get(0L), second = pair.get(1L);
+            if (!(first instanceof B1Bytes || first instanceof String)
+                    || !(second instanceof B1Bytes || second instanceof String)) return null;
+            rawClass = first.toString();
+            method = second.toString();
+        } else {
+            return null;
+        }
+        String rel = pl.codeloom.php.ir.AsciiCase.lower(rawClass);
+        if (!rel.equals("self") && !rel.equals("static") && !rel.equals("parent")) return null;
+        String scope = scope();
+        ClassDef scopeDef = scope == null ? null : classDefinition(scope);
+        if (scopeDef == null) {
+            throw invalidCallback(fn, index, "cannot access \"" + rel + "\" when no class scope is active");
+        }
+        ClassDef currentCalled = classRuntime.calledOrNull();
+        ClassDef def = switch (rel) {
+            case "self" -> scopeDef;
+            case "parent" -> {
+                ClassDef parent = scopeDef.parent();
+                if (parent == null) {
+                    throw invalidCallback(fn, index, "cannot access \"parent\" when current class scope has no parent");
+                }
+                yield parent;
+            }
+            default -> currentCalled != null ? currentCalled : scopeDef;
+        };
+        diagnostic("Deprecated", "Use of \"" + rel + "\" in callables is deprecated");
+        ClassDef calledScope = currentCalled != null && currentCalled.isA(def) ? currentCalled : def;
+        B1Frame active = frame();
+        B1Object callerThis = active != null ? active.calledThis : null;
+        B1Object recv = callerThis != null && callerThis.definition().isA(def) ? callerThis : null;
+        String foldedMethod = folded(method);
+        B1Callable found = def.method(this, foldedMethod);
+        if ((found == null || (found.visibility == 4 && !scope.equals(found.scope))) && def.isA(scopeDef)) {
+            B1Callable own = scopeDef.method(this, foldedMethod);
+            if (own != null && own.visibility == 4 && scope.equals(own.scope)) found = own;
+        }
+        if (found == null) {
+            B1Linkage.Abstract abs = def.link().abstracts.get(foldedMethod);
+            if (abs != null) {
+                throw invalidCallback(fn, index, "cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()");
+            }
+            ResolvedCallable magic = relativeMagic(def, method, recv, calledScope);
+            if (magic != null) return magic;
+            throw invalidCallback(fn, index, "class " + def.name() + " does not have a method \"" + method + "\"");
+        }
+        if (!callableFromScope(found)) {
+            ResolvedCallable magic = relativeMagic(def, method, recv, calledScope);
+            if (magic != null) return magic;
+            throw invalidCallback(fn, index, "cannot access "
+                    + (found.visibility == 2 ? "protected" : "private") + " method " + found.display + "()");
+        }
+        if (!found.isStatic) {
+            if (recv != null) return new ResolvedCallable(found, recv);
+            throw invalidCallback(fn, index, "non-static method " + found.display + "() cannot be called statically");
+        }
+        return new ResolvedCallable(B1CalledCallable.of(found, calledScope), null);
+    }
+
+    private ResolvedCallable relativeMagic(ClassDef def, String method, B1Object recv, ClassDef calledScope) {
+        if (recv != null) {
+            B1Callable call = def.method(this, "__call");
+            if (call != null) return new ResolvedCallable(new B1MagicCall(call, method, false), recv);
+        }
+        B1Callable callStatic = def.method(this, "__callstatic");
+        if (callStatic != null) return new ResolvedCallable(B1CalledCallable.of(new B1MagicCall(callStatic, method, true), calledScope), null);
+        return null;
+    }
+
+    private B1Thrown invalidCallback(B1Builtin fn, int index, String reason) {
+        return error("TypeError", fn.name + "(): Argument #" + (index + 1) + " ($" + fn.paramName(index)
+                + ") must be a valid callback, " + reason);
+    }
+
+    /** Forwards an owned argument array directly to a pre-resolved callable and receiver. */
+    Object forwardResolvedOwned(B1Callable target, B1Object self, B1Array source) {
+        Object result = null;
+        Throwable pending = null;
+        try { result = forwardCall(target, self, null, source, 0, source.size()); }
+        catch (Throwable ex) { pending = ex; }
+        pending = B1Thrown.released(this, source, pending);
+        if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
+        return result;
+    }
+
     private Object forwardCall(B1Callable target, B1Object self, Object value, B1Array args, int start, int count) {
         if (value instanceof B1Closure closure) frame().nextClosure = closure;
         if (!args.packed()) {
@@ -687,9 +789,9 @@ public final class B1RequestContext {
             if (separator > 0) {
                 B1Callable fn = staticCallable(name.toString().substring(0, separator), name.toString().substring(separator + 2));
                 if (fn != null) return fn;
-                throw error("Error", "Value is not callable");
+                throw error("Error", "Value of type " + typeName(value) + " is not callable");
             }
-            throw error("Error", "Value is not callable");
+            throw error("Error", "Value of type " + typeName(value) + " is not callable");
         }
         if (value instanceof B1Bytes name) return function(this, name.symbolKey(), name.symbol(this));
         if (value instanceof String name) return function(this, folded(name));
@@ -704,7 +806,7 @@ public final class B1RequestContext {
                 if (fn != null) return fn;
             }
         }
-        throw error("Error", "Value is not callable");
+        throw error("Error", "Value of type " + typeName(value) + " is not callable");
     }
     /** 'Class::method' or [Class, 'method'] of a static method (the class autoloads): zend_is_callable's errors. */
     private B1Callable staticCallable(String cls, String method) {
@@ -1087,6 +1189,7 @@ public final class B1RequestContext {
             return lhs ? order(casted, value) : order(value, casted);
         }
         if (a == b) return 0;
+        if (a instanceof B1Closure ca && b instanceof B1Closure cb) return ca.fakeEquals(cb) ? 0 : 1;
         if (!(a instanceof B1Object x) || !(b instanceof B1Object y) || x.definition() != y.definition()) return 1;
         return x.compareMembers(this, y);
     }
@@ -1214,7 +1317,7 @@ public final class B1RequestContext {
         }
         if (name.equals("class")) throw error("TypeError", "Cannot use \"::class\" on " + typeName(value));
         if (value instanceof B1Bytes || value instanceof String) return classConstant(value.toString(), name);
-        throw error("Error", "Cannot fetch a constant from a value of type " + typeName(value));
+        throw error("Error", "Class name must be a valid object or a string");
     }
 
     /** A static call: Class::method(), self::, parent::, static:: (with __callStatic, or __call with a compatible
@@ -1294,6 +1397,143 @@ public final class B1RequestContext {
     /** Receiver object for a dynamic method call (unwraps Closure::$self or returns the B1Object). */
     public B1Object dynamicMethodReceiver(Object rawRecv) {
         return rawRecv instanceof B1Closure closure ? closure.self : (B1Object) rawRecv;
+    }
+
+    /** Resolves a statically named method call on any receiver (object, Closure::__invoke, or non-object error). */
+    public B1Callable resolveMethod(Object rawRecv, String lowerName, String name, int symbol) {
+        if (rawRecv instanceof B1Object obj) return resolve(obj, lowerName, name, symbol);
+        if (rawRecv instanceof B1Closure closure) {
+            if (lowerName.equals("__invoke")) return closure.body;
+            throw error("Error", "Call to undefined method Closure::" + name + "()");
+        }
+        throw error("Error", "Call to a member function " + name + "() on " + typeName(rawRecv));
+    }
+
+    /** PHP 8 match expression fallback: throws UnhandledMatchError with exact PHP 8.5.13 zend_match_unhandled_error text. */
+    public static Object unhandledMatch(B1RequestContext ctx, Object value) {
+        String formatted;
+        if (value == null) formatted = "NULL";
+        else if (value instanceof Boolean b) formatted = b ? "true" : "false";
+        else if (value instanceof Long l) formatted = Long.toString(l);
+        else if (value instanceof Double d) {
+            String text = pl.codeloom.php.ir.PhpFloatFormat.formatDouble(d, 14);
+            formatted = Double.isFinite(d) && text.indexOf('.') < 0 && text.indexOf('E') < 0 ? text + ".0" : text;
+        } else if (value instanceof B1Bytes || value instanceof String) {
+            formatted = B1Exception.quoted(value);
+        } else {
+            formatted = "of type " + ctx.typeName(value);
+        }
+        throw ctx.error("UnhandledMatchError", "Unhandled match case " + formatted);
+    }
+
+    /** First-class callable: f(...). */
+    public B1Closure callableConvertFunction(B1Callable fn) {
+        return new B1Closure(this, fn, null, null, true);
+    }
+
+    /** First-class callable: $fn(...), [$o, 'm'](...), 'Cls::m'(...). */
+    public B1Closure callableConvertDynamic(Object value) {
+        if (value instanceof B1Closure closure) {
+            closure.retain();
+            return closure;
+        }
+        B1Callable fn = callable(value);
+        B1Object recv = receiver(value);
+        ClassDef called = null;
+        if (fn.isStatic) {
+            if (recv != null) called = recv.definition();
+            else if (fn instanceof B1CalledCallable cc) called = cc.called();
+            else if (value instanceof B1Bytes name && scopedName(name)) {
+                int sep = name.toString().indexOf("::");
+                if (sep > 0) called = classRuntime.reference(name.toString().substring(0, sep), false);
+            } else if (value instanceof B1Array pair && pair.size() == 2 && pair.get(0L) instanceof B1Bytes cls) {
+                called = classRuntime.reference(cls.toString(), false);
+            } else if (fn.scope != null) {
+                called = findClass(this, fn.scope);
+            }
+        }
+        return new B1Closure(this, fn, recv, called, true);
+    }
+
+    /** First-class callable: $obj->m(...). */
+    public B1Closure callableConvertMethod(Object rawRecv, String lowerName, String name, int symbol) {
+        if (rawRecv instanceof B1Closure closure) {
+            if (lowerName.equals("__invoke")) {
+                closure.retain();
+                return closure;
+            }
+            throw error("Error", "Call to undefined method Closure::" + name + "()");
+        }
+        if (!(rawRecv instanceof B1Object obj)) {
+            throw error("Error", "Call to a member function " + name + "() on " + typeName(rawRecv));
+        }
+        B1Callable fn = symbol >= 0 ? resolve(obj, lowerName, name, symbol) : resolve(obj, lowerName, name);
+        ClassDef called = fn.isStatic ? obj.definition() : null;
+        return new B1Closure(this, fn, fn.isStatic ? null : obj, called, true);
+    }
+
+    /** First-class callable: $obj->$m(...). */
+    public B1Closure callableConvertDynamicMethod(Object rawRecv, Object nameValue) {
+        if (!(nameValue instanceof B1Bytes || nameValue instanceof String)) {
+            throw error("Error", "Method name must be a string");
+        }
+        String name = nameValue.toString();
+        String lower = nameValue instanceof B1Bytes b ? b.symbolKey() : folded(name);
+        int sym = nameValue instanceof B1Bytes b ? b.symbol(this) : -1;
+        return callableConvertMethod(rawRecv, lower, name, sym);
+    }
+
+    /** First-class callable: Cls::m(...), self::m(...), parent::m(...), static::m(...). */
+    public B1Closure callableConvertStatic(String cls, String lowerMethod, String method, B1Object self) {
+        ClassDef def = classRuntime.reference(cls, true);
+        return finishStaticCallableConvert(def, cls, lowerMethod, method, self);
+    }
+
+    /** First-class callable: Cls::$m(...), self::$m(...), parent::$m(...), static::$m(...). */
+    public B1Closure callableConvertStaticDynamic(String cls, Object nameValue, B1Object self) {
+        ClassDef def = classRuntime.reference(cls, true);
+        if (!(nameValue instanceof B1Bytes || nameValue instanceof String)) {
+            throw error("Error", "Method name must be a string");
+        }
+        String name = nameValue.toString();
+        String lower = nameValue instanceof B1Bytes b ? b.symbolKey() : folded(name);
+        return finishStaticCallableConvert(def, cls, lower, name, self);
+    }
+
+    /** First-class callable: $cls::m(...). */
+    public B1Closure callableConvertDynamicStatic(Object clsVal, String lowerMethod, String method, B1Object self) {
+        ClassDef def = dynamicClass(clsVal);
+        return finishStaticCallableConvert(def, "", lowerMethod, method, self);
+    }
+
+    /** First-class callable: $cls::$m(...). */
+    public B1Closure callableConvertDynamicStaticDynamic(Object clsVal, Object nameValue, B1Object self) {
+        ClassDef def = dynamicClass(clsVal);
+        if (!(nameValue instanceof B1Bytes || nameValue instanceof String)) {
+            throw error("Error", "Method name must be a string");
+        }
+        String name = nameValue.toString();
+        String lower = nameValue instanceof B1Bytes b ? b.symbolKey() : folded(name);
+        return finishStaticCallableConvert(def, "", lower, name, self);
+    }
+
+    private B1Closure finishStaticCallableConvert(ClassDef def, String clsRef, String lowerMethod, String method, B1Object self) {
+        B1Callable fn = staticMethodOf(def, lowerMethod, method, self);
+        B1Object boundSelf = null;
+        if (!fn.isStatic) {
+            if (self != null && self.definition().isA(def)) boundSelf = self;
+            else throw error("Error", "Non-static method " + fn.display + "() cannot be called statically");
+        }
+        ClassDef called = null;
+        if (boundSelf == null) {
+            if (clsRef.equals("self") || clsRef.equals("parent") || clsRef.equals("static")) {
+                ClassDef cur = self != null ? self.definition() : classRuntime.calledOrNull();
+                called = cur != null && cur.isA(def) ? cur : def;
+            } else {
+                called = def;
+            }
+        }
+        return new B1Closure(this, fn, boundSelf, called, true);
     }
     private ClassDef dynamicClass(Object cls) {
         if (cls instanceof B1Object obj) return obj.definition();

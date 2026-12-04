@@ -646,6 +646,11 @@ public final class TruffleIrAdapter {
                     case ListDim ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case AssignAction ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case CoalesceAssign ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case Match ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case MatchError ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case CallableConvert ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case Nullsafe ignored -> throw new IllegalStateException("B1-only IR: " + expr);
+                    case ThrowExpr ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case Constant ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case IrUnit.Convert ignored -> throw new IllegalStateException("B1-only IR: " + expr);
                     case Yield(var key,var value,var delegate) -> {
@@ -937,7 +942,7 @@ public final class TruffleIrAdapter {
                     case Read r -> { if (f.fileBody()) fileVariable(r.local(),true); else b.emitRefVar(locals[r.local()]); }
                     case Dim d -> { b.beginRefRefNested(false); place(d.base()); expr(d.key()); b.endRefRefNested(); }
                     // The Truffle entry points never lower at the B1 language level (PhpIrLowerer.lowerB1*).
-                    case Assign _, InstanceOf _, UpdatePlace _, ByReference _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Constant _, IrUnit.Convert _,
+                    case Assign _, InstanceOf _, UpdatePlace _, ByReference _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, Constant _, IrUnit.Convert _,
                          ClassConstant _, IrUnit.Clone _, NamedProperty _ ->
                             throw new IllegalStateException("B1-only IR: " + p);
                     case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, Choose _,

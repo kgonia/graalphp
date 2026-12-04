@@ -261,14 +261,20 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
         public Target(Dispatch kind, String name, Expr receiver) { this(kind, name, receiver, null); }
     }
     /** A variable can bind to the resolved parameter by reference. Other operands send their value. */
-    public record Argument(int slot, Expr value, boolean bindVariable, boolean unpack) {
-        public Argument(int slot, Expr value, boolean bindVariable) { this(slot, value, bindVariable, false); }
+    public record Argument(int slot, Expr value, boolean bindVariable, boolean unpack, String name) {
+        public Argument(int slot, Expr value, boolean bindVariable) { this(slot, value, bindVariable, false, null); }
+        public Argument(int slot, Expr value, boolean bindVariable, boolean unpack) { this(slot, value, bindVariable, unpack, null); }
     }
     public record Call(Target target, List<Argument> args, ReleaseTemps cleanup, boolean discardReturn, IrSourceSpan at) implements Expr {
         public boolean hasUnpack() {
             for (Argument a : args) if (a.unpack()) return true;
             return false;
         }
+        public boolean hasNamed() {
+            for (Argument a : args) if (a.name() != null) return true;
+            return false;
+        }
+        public boolean usesCollector() { return hasUnpack() || hasNamed(); }
     }
 
     // Produced only by the B1 extended lowering (PhpIrLowerer.lowerB1*). The Truffle adapter never receives them.
@@ -320,4 +326,22 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     /** {@code place ??= value}: operands run once; quietRead is tested for non-null; if null, write runs and yields
      * the assigned (or coerced) value. */
     public record CoalesceAssign(List<StoreTemp> operands, Expr quietRead, Action write) implements Expr {}
+    /** One non-default arm of a PHP 8 match expression (conditions compared with === in order, then body). */
+    public record MatchArm(List<Expr> conditions, List<Integer> conditionLines, Expr body) {
+        public MatchArm { conditions = List.copyOf(conditions); conditionLines = List.copyOf(conditionLines); }
+    }
+    /** {@code match ($subject) { c1, c2 => e1, default => e2 }}: subject is either a StoreTemp (snapshot, released
+     * after arm body) or a Read (live CV read after each condition on non-jump-table matches, quiet on error). */
+    public record Match(Expr subject, List<MatchArm> arms, Expr defaultBody, IrSourceSpan errorAt) implements Expr {
+        public Match { arms = List.copyOf(arms); }
+    }
+    /** Unhandled match error thrown when no match arm matches (produced by B1GeneratorLowerer). */
+    public record MatchError(Expr subject, IrSourceSpan at) implements Expr {}
+    /** First-class callable syntax: {@code f(...)}, {@code $o->m(...)}, {@code Cls::m(...)}, {@code $fn(...)}. */
+    public record CallableConvert(Target target, IrSourceSpan at) implements Expr {}
+    /** Short-circuiting nullsafe chain ({@code ?->}): object held in temp; null yields null (or false when isset),
+     * else chain runs; object temp is released right after the chain finishes. */
+    public record Nullsafe(StoreTemp object, Expr chain, boolean isset) implements Expr {}
+    /** {@code throw $expr} used as an expression (PHP 8). */
+    public record ThrowExpr(Expr value, IrSourceSpan at) implements Expr {}
 }

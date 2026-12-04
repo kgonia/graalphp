@@ -67,6 +67,7 @@ public abstract class B1Callable implements Cloneable {
         };
     }
     Object named(B1RequestContext ctx, B1Object self, B1Array args, int start, int count) {
+        if (variadic || isMagicCall()) return namedViaCollector(ctx, self, args, start, count);
         if (count > 2) return namedMany(ctx,self,args,start,count);
         int first = position(ctx,args.keyAt(start),0);
         Object a = forwarded(ctx,args,start,first);
@@ -105,6 +106,18 @@ public abstract class B1Callable implements Cloneable {
     private Object namedMany(B1RequestContext ctx,B1Object self,B1Array args,int start,int count) {
         return invoke(ctx,self,namedArguments(ctx,args,start,count));
     }
+    /** Variadic or __call/__callStatic target invoked via call_user_func_array with string keys. */
+    private Object namedViaCollector(B1RequestContext ctx, B1Object self, B1Array args, int start, int count) {
+        B1ArgCollector col = new B1ArgCollector(this, false);
+        try {
+            col.unpackSlice(ctx, args, start, count);
+            return col.invoke(ctx, self, null, ctx.frame(), false, false, null, null);
+        } catch (Throwable ex) {
+            col.unwind(ctx, ex);
+            B1Thrown.propagate(ex);
+            return null;
+        }
+    }
     /** The positional arguments of an array's range whose string keys name parameters (OMITTED: skipped), with
      * named()'s errors and by-reference warnings. */
     final Object[] namedArguments(B1RequestContext ctx,B1Array args,int start,int count) {
@@ -126,8 +139,8 @@ public abstract class B1Callable implements Cloneable {
     final Object forwarded(B1RequestContext ctx,B1Array args,int offset,int param) {
         if (hasByRef && byRef(param)) {
             if (args.rawAt(offset) instanceof B1Ref ref && ref.reference()) return ref;
-            ctx.diagnostic("Warning",display + "(): Argument #" + (param+1) + " ($" + paramName(param)
-                    + ") must be passed by reference, value given");
+            ctx.diagnostic("Warning",display + "(): Argument #" + (param+1) + paramLabel(param)
+                    + " must be passed by reference, value given");
         }
         return args.valueAt(offset);
     }
@@ -144,11 +157,16 @@ public abstract class B1Callable implements Cloneable {
         for (boolean r : byRef) if (r) { anyRef = true; break; }
         this.hasByRef = anyRef;
     }
+    boolean isMagicCall() { return false; }
     final int arity() { return byRef.length; }
-    /** Arguments past the declared parameters are by reference too (a builtin's &...$vars, sscanf's). */
-    boolean refTail;
+    /** Arguments past the declared parameters are by reference too (a builtin's or user function's &...$vars). */
+    public boolean refTail;
     /** A parameter's name in messages; past the declared ones, the variadic parameter's. */
-    public final String paramName(int index) { return index < locals.length ? locals[index] : locals[locals.length - 1]; }
+    public final String paramName(int index) { return index < byRef.length ? locals[index] : locals[byRef.length - 1]; }
+    /** Formatted parameter label for by-reference diagnostics: empty for a variadic parameter, else " ($name)". */
+    final String paramLabel(int index) {
+        return variadic && index >= byRef.length - 1 ? "" : " ($" + paramName(index) + ")";
+    }
     /** A positional argument a leaf call can take as it is (no skipped parameter, no named arguments). */
     public static boolean positional(Object argument) { return argument != OMITTED && !(argument instanceof ShortNamed); }
     public final boolean byRef(int index) { return index < byRef.length ? byRef[index] : refTail; }

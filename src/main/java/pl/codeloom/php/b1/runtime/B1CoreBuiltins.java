@@ -14,7 +14,8 @@ final class B1CoreBuiltins extends B1Module {
             PHP_SAPI_NAME = 20, ZEND_VERSION = 21, EXTENSION_LOADED = 22, IS_CALLABLE = 23, ERROR_REPORTING = 24,
             INI_GET = 25, INI_SET = 26, SET_TIME_LIMIT = 27, HEADER = 28, HEADERS_SENT = 29, HTTP_RESPONSE_CODE = 30,
             GC_ENABLED = 31, IGNORE_USER_ABORT = 32, HEADERS_LIST = 33, HEADER_REMOVE = 34,
-            EXIT = 35, SET_ERROR_HANDLER = 36, RESTORE_ERROR_HANDLER = 37, TRIGGER_ERROR = 38, REGISTER_SHUTDOWN_FUNCTION = 39;
+            EXIT = 35, SET_ERROR_HANDLER = 36, RESTORE_ERROR_HANDLER = 37, TRIGGER_ERROR = 38, REGISTER_SHUTDOWN_FUNCTION = 39,
+            CALL_USER_FUNC = 40;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1CoreBuiltins m = new B1CoreBuiltins();
@@ -51,6 +52,7 @@ final class B1CoreBuiltins extends B1Module {
         b.add("trigger_error", m, TRIGGER_ERROR);
         b.add("user_error", m, TRIGGER_ERROR);
         b.add("register_shutdown_function", m, REGISTER_SHUTDOWN_FUNCTION);
+        b.add("call_user_func", m, CALL_USER_FUNC);
     }
 
     /**
@@ -250,7 +252,41 @@ final class B1CoreBuiltins extends B1Module {
                 if (has(args, 0) && args[0] != null) bool(ctx, fn, args[0], 0);
                 yield 0L;
             }
+            case CALL_USER_FUNC -> callUserFunc(ctx, fn, args);
             default -> throw new IllegalStateException(fn.name);
         };
+    }
+
+    private static Object callUserFunc(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        B1Array extra = ctx.nextNamedExtras;
+        ctx.nextNamedExtras = null;
+        Object callback = args[0];
+        B1Array fwdArgs = null;
+        B1RequestContext.ResolvedCallable relative = null;
+        try {
+            relative = ctx.resolveRelativeCallable(fn, callback, 0);
+            if (relative == null) B1ArrayBuiltins.callback(ctx, fn, callback, 0, false);
+            int posCount = args.length - 1;
+            fwdArgs = new B1Array(posCount + (extra == null ? 0 : extra.size()));
+            for (int i = 1; i < args.length; i++) fwdArgs.append(ctx, args[i]);
+            if (extra != null) {
+                for (int i = 0; i < extra.size(); i++) fwdArgs.putInit(ctx, extra.keyAt(i), extra.valueAt(i));
+            }
+        } catch (Throwable ex) {
+            Throwable pending = ex;
+            if (fwdArgs != null) pending = B1Thrown.released(ctx, fwdArgs, pending);
+            if (extra != null) pending = B1Thrown.released(ctx, extra, pending);
+            B1Thrown.propagate(pending);
+            return null;
+        }
+        if (extra != null) {
+            try { extra.release(ctx); }
+            catch (Throwable ex) {
+                B1Thrown.propagate(B1Thrown.released(ctx, fwdArgs, ex));
+                return null;
+            }
+        }
+        if (relative != null) return ctx.forwardResolvedOwned(relative.target(), relative.self(), fwdArgs);
+        return ctx.forwardOwned(callback, fwdArgs);
     }
 }

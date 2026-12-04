@@ -1,0 +1,4 @@
+
+Fatal error: Cannot create Closure for new expression in /fixtures/w4_4_fatal_new_callable.php on line 2
+Stack trace:
+#0 {main}

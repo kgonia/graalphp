@@ -1,0 +1,57 @@
+reorder => [1,20,3]
+mixed => [1,20,9]
+all-named => [1,2,3]
+fga-skip => [1,20,99]
+fga-reorder => [1,2]
+pos-unpack-named => [1,200,300]
+unpack-named => [1,2,9]
+variadic-named => [1,{"x":10,"y":20}]
+variadic-mixed => [1,{"x":10,"y":20}]
+err-req-skip => THROW ArgumentCountError: f3(): Argument #1 ($a) not passed
+err-too-few-var => THROW ArgumentCountError: Too few arguments to function fvar(), 0 passed in /fixtures/w4_4_named_args.php on line 57 and exactly 1 expected
+err-unknown => THROW Error: Unknown named parameter $nope
+err-dup => THROW Error: Named parameter $a overwrites previous argument
+err-pos-dup => THROW Error: Named parameter $a overwrites previous argument
+err-unpack-dup => THROW Error: Named parameter $a overwrites previous argument
+err-unpack-pos-after => THROW Error: Cannot use positional argument after named argument during unpacking
+err-noctor => THROW Error: Unknown named parameter $x
+eval-undef-unknown => THROW Error: Unknown named parameter $nope
+side:unk
+eval-side-unknown => THROW Error: Unknown named parameter $nope
+side:d1
+side:d2
+eval-side-dup => THROW Error: Named parameter $a overwrites previous argument
+ref-cv => [12,12]
+ref-lit => THROW Error: fref(): Argument #2 ($b) could not be passed by reference
+
+Notice: Only variables should be passed by reference in /fixtures/w4_4_named_args.php on line 74
+ref-call => 4
+ref-var => [{"first":"p!","second":"q!"},"p!","q!"]
+ctor => ["AA","B","CC"]
+method => "Yo Bob!"
+dyn-method => "Hi Ann?"
+static => 12
+dyn-static => 30
+closure => 7
+magic-call => ["call:foo",{"0":1,"k":2,"m":3}]
+magic-static => ["static:bar",{"0":1,"k":2}]
+cuf-fn => [2,20,7]
+cuf-method => "Hey Z!"
+cuf-var => [5,{"z":9}]
+cuf-magic => ["call:go",{"0":1,"k":2}]
+cufa-fn => [3,20,8]
+cufa-var => [4,{"k1":10,"k2":20}]
+cufa-magic => ["call:go",{"0":1,"x":2}]
+bi-str-replace => "X-b-X"
+bi-substr => "cde"
+bi-slice => {"1":20,"2":30,"3":40}
+bi-html => "&lt;a&amp;b&gt;"
+bi-err-req => THROW ArgumentCountError: substr(): Argument #1 ($string) not passed
+bi-err-unk => THROW Error: Unknown named parameter $nope
+--- D17 named error cleanup ---
+~bad2
+~ok1
+caught: Unknown named parameter $nope
+--- D17 omitted required cleanup ---
+caught: f3(): Argument #1 ($a) not passed
+~bval

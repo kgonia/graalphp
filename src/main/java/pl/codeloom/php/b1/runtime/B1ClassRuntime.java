@@ -111,6 +111,7 @@ final class B1ClassRuntime {
     void takeCalled(B1Frame frame, B1Object self) {
         frame.called = self != null ? self.definition()
                 : nextCalled == null && frame.closure != null ? frame.closure.called : nextCalled;
+        frame.calledThis = self;
         nextCalled = null;
     }
 

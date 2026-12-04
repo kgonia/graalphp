@@ -1,0 +1,22 @@
+coalesce-throw => THROW RuntimeException: coal
+coalesce-ok => "present"
+ternary-throw => THROW RuntimeException: tern
+ternary-ok => 1
+elvis-throw => THROW RuntimeException: elvis
+elvis-ok => 7
+or-throw => THROW RuntimeException: or
+or-ok => true
+and-throw => THROW RuntimeException: and
+and-ok => false
+match-throw => THROW InvalidArgumentException: match-def
+arrow-throw => THROW LogicException: arrow
+assign-throw => THROW RuntimeException: assign
+side:arg1
+arg-throw => THROW RuntimeException: arg2
+non-throwable => THROW Error: Cannot throw objects that do not implement Throwable
+non-object => THROW Error: Can only throw objects
+--- D17 temp cleanup on throw expr ---
+~first
+caught: boom
+~a1
+caught: arr-boom

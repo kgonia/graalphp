@@ -1,0 +1,218 @@
+=== N1: new A ===
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 34
+self-str: A::sm:x:A
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 35
+self-arr: A::sm:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 36
+static-str: A::sm:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 37
+static-arr: A::sm:x:A
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 38
+self-onlyA: A::onlyA:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 39
+static-onlyA: A::onlyA:x:A
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 40
+self-priv: A::priv:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 41
+static-priv: A::priv:x:A
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 42
+case-self: A::sm:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 43
+case-static: A::sm:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 44
+named-static: A::sm:y:A
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 45
+named-self: A::sm:w:A
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 46
+self-inst: A::inst:x:A:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 47
+~n1-ok
+named-dtor: A::sm:D(n1-ok):A
+~n1-noparent
+no-parent => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, cannot access "parent" when current class scope has no parent
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 49
+~n1-nope
+self-nope => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, class A does not have a method "nope"
+=== N1: new B -> runInA ===
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 34
+self-str: A::sm:x:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 35
+self-arr: A::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 36
+static-str: B::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 37
+static-arr: B::sm:x:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 38
+self-onlyA: A::onlyA:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 39
+static-onlyA: A::onlyA:x:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 40
+self-priv: A::priv:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 41
+static-priv: A::priv:x:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 42
+case-self: A::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 43
+case-static: B::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 44
+named-static: B::sm:y:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 45
+named-self: A::sm:w:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 46
+self-inst: A::inst:x:B:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 47
+~n1-ok
+named-dtor: B::sm:D(n1-ok):B
+~n1-noparent
+no-parent => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, cannot access "parent" when current class scope has no parent
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 49
+~n1-nope
+self-nope => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, class A does not have a method "nope"
+=== N1: A::runStaticInA ===
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 53
+s-self-str: A::sm:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 54
+s-static-str: A::sm:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 55
+s-static-arr: A::sm:x:A
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 56
+s-named-static: A::sm:y:A
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 57
+s-self-inst => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, non-static method A::inst() cannot be called statically
+=== N1: B::runStaticInA ===
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 53
+s-self-str: A::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 54
+s-static-str: B::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 55
+s-static-arr: B::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 56
+s-named-static: B::sm:y:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 57
+s-self-inst => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, non-static method A::inst() cannot be called statically
+=== N1: new B -> runInB ===
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 66
+parent-str: A::sm:x:B
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 67
+parent-arr: A::sm:x:B
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 68
+case-parent: A::sm:x:B
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 69
+named-parent: A::sm:z:B
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 70
+parent-onlyA: A::onlyA:x:B
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 71
+parent-inst: A::inst:x:B:B
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 72
+b-self-str: B::sm:x:B
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 73
+b-static-str: B::sm:x:B
+=== N1: new C -> runInB ===
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 66
+parent-str: A::sm:x:C
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 67
+parent-arr: A::sm:x:C
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 68
+case-parent: A::sm:x:C
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 69
+named-parent: A::sm:z:C
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 70
+parent-onlyA: A::onlyA:x:C
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 71
+parent-inst: A::inst:x:C:C
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 72
+b-self-str: B::sm:x:C
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 73
+b-static-str: B::sm:x:C
+=== N1: C::runStaticInB ===
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 77
+sb-parent-str: A::sm:x:C
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 78
+sb-parent-arr: A::sm:x:C
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 79
+sb-named-parent: A::sm:z:C
+=== N1: magic ===
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 89
+magic-inst: mcall:dyn:k
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w4_4_r2_fixes.php on line 92
+magic-static: mstatic:dyn:MagicRelSub:k
+=== N1: outside class ===
+out-self => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, cannot access "self" when no class scope is active
+out-static => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, cannot access "static" when no class scope is active
+out-parent => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, cannot access "parent" when no class scope is active
+out-self-arr => THROW TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, cannot access "self" when no class scope is active
+=== N2: named args ===
+g4-named: 1,2,3,4
+g4-mixed: 1,2,3,4
+g6-named: 1,2,3,4,5,6
+g8-named: a,b,c,d,e,f|h=h;g=g
+m-mixed: C:10,20,30,40|M:1,2,3,4
+m-named: C:10,20,30,40|M:5,6,7,8
+s-named: S:w,x,y,z
+c-named: C:11,22,33,44
+c-rev: C:11,22,33,44
+~mid-a
+~mid-b
+g4-throw-mid => THROW RuntimeException: arg-boom
+done

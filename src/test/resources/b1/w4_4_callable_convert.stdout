@@ -1,0 +1,66 @@
+is-closure => [true,true,true]
+calls => [5,7,7,9]
+methods => ["ChildOver:Child","ChildOver:Child","S:Base","ChildS:Child","ChildS:Child","ChildS:Child"]
+scope => ["Child:Child","S:Child","S:Child","ChildS:Child","secret:Child:7"]
+stat-via-obj => "ChildS:Child"
+closure-id => [true,true,12]
+invokable => [true,"INV:hi?","INV:ok!"]
+dyn-cb => [3,"ChildOver:Child","ChildS:Child"]
+magic => [["mc:ghost",{"0":1,"k":2}],["mcs:sghost",{"0":3,"z":4}]]
+--- var_dump ---
+object(Closure)#27 (2) {
+  ["function"]=>
+  string(6) "strlen"
+  ["parameter"]=>
+  array(1) {
+    ["$string"]=>
+    string(10) "<required>"
+  }
+}
+object(Closure)#27 (2) {
+  ["function"]=>
+  string(3) "add"
+  ["parameter"]=>
+  array(2) {
+    ["$a"]=>
+    string(10) "<required>"
+    ["$b"]=>
+    string(10) "<optional>"
+  }
+}
+object(Closure)#27 (2) {
+  ["function"]=>
+  string(10) "Child::who"
+  ["this"]=>
+  object(Child)#4 (1) {
+    ["prefix":protected]=>
+    string(5) "Child"
+  }
+}
+object(Closure)#27 (1) {
+  ["function"]=>
+  string(10) "Base::swho"
+}
+object(Closure)#27 (3) {
+  ["function"]=>
+  string(12) "Magic::ghost"
+  ["this"]=>
+  object(Magic)#24 (0) {
+  }
+  ["parameter"]=>
+  array(1) {
+    ["$arguments"]=>
+    string(10) "<optional>"
+  }
+}
+err-undef-fn => THROW Error: Call to undefined function no_such_func_xyz()
+err-non-obj => THROW Error: Call to a member function foo() on int
+err-undef-meth => THROW Error: Call to undefined method Child::nope()
+err-priv-out => THROW Error: Call to private method Base::secret() from global scope
+err-bad-cb => THROW Error: Value of type int is not callable
+err-nonstatic => THROW Error: Non-static method Base::inst() cannot be called statically
+--- D17 bound this ---
+before-call
+called => D:alive
+~alive
+after-drop

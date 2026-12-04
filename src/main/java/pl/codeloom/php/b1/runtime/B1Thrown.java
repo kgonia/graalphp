@@ -11,15 +11,23 @@ public final class B1Thrown extends RuntimeException {
         exception = (B1Object) B1Object.retain(obj);
     }
 
-    public static B1Thrown from(B1RequestContext ctx,Object value) {
-        if (value instanceof B1Object obj && throwable(obj)) return new B1Thrown(obj);
-        return ctx.error("Error","Can only throw objects that implement Throwable");
+    public static B1Thrown from(B1RequestContext ctx, Object value) {
+        if (value instanceof B1Object obj) {
+            if (throwable(obj)) return new B1Thrown(obj);
+            return ctx.error("Error", "Cannot throw objects that do not implement Throwable");
+        }
+        return ctx.error("Error", "Can only throw objects");
+    }
+
+    /** PHP 8 throw expression: always throws; Object return type keeps JVM verifier happy inside expressions. */
+    public static Object raise(B1RequestContext ctx, Object value) {
+        throw from(ctx, value);
     }
 
     /** Whether the object implements Throwable (its class extends Exception or Error). */
     static boolean throwable(B1Object obj) { return obj.definition().link().throwable; }
     static boolean throwable(String type) { return switch (type) {
-        case "exception", "closedgeneratorexception", "jsonexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror",
+        case "exception", "closedgeneratorexception", "jsonexception", "mysqli_sql_exception", "error", "typeerror", "argumentcounterror", "arithmeticerror", "divisionbyzeroerror", "valueerror", "fibererror", "parseerror", "compileerror", "unhandledmatcherror",
              "random\\randomerror", "random\\brokenrandomengineerror" -> true;
         default -> false;
     }; }

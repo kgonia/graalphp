@@ -1,0 +1,4 @@
+
+Fatal error: Match expressions may only contain one default arm in /fixtures/w4_4_fatal_match_dup_default.php on line 4
+Stack trace:
+#0 {main}

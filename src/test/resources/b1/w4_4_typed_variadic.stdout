@@ -1,0 +1,28 @@
+empty => []
+ints-weak => [1,2,1,3]
+ints-fail-pos1 => THROW TypeError: sumInts(): Argument #1 must be of type int, string given, called in /fixtures/w4_4_typed_variadic.php on line 37
+ints-fail-pos3 => THROW TypeError: sumInts(): Argument #3 must be of type int, string given, called in /fixtures/w4_4_typed_variadic.php on line 38
+union-ok => 3
+union-fail => THROW TypeError: unionVals(): Argument #2 must be of type Box|string|int, array given, called in /fixtures/w4_4_typed_variadic.php on line 40
+nullable-ok => [1,null,3]
+nullable-fail => THROW TypeError: nullableInts(): Argument #2 must be of type ?int, string given, called in /fixtures/w4_4_typed_variadic.php on line 42
+tagged-ok => ["t",[1,2.5,3]]
+tagged-fail => THROW TypeError: tagged(): Argument #3 must be of type int|float, array given, called in /fixtures/w4_4_typed_variadic.php on line 44
+boxes-ok => [1,2]
+boxes-fail => THROW TypeError: boxes(): Argument #2 must be of type Box, stdClass given, called in /fixtures/w4_4_typed_variadic.php on line 46
+self-ok => 1
+self-fail => THROW TypeError: Holder::collect(): Argument #1 must be of type Holder, Box given, called in /fixtures/w4_4_typed_variadic.php on line 49
+named-ok => {"a":1,"b":2}
+named-fail-first => THROW TypeError: sumInts(): Argument #1 must be of type int, string given, called in /fixtures/w4_4_typed_variadic.php on line 53
+named-fail-second => THROW TypeError: sumInts(): Argument #1 must be of type int, string given, called in /fixtures/w4_4_typed_variadic.php on line 54
+mixed-named-fail => THROW TypeError: tagged(): Argument #4 must be of type int|float, string given, called in /fixtures/w4_4_typed_variadic.php on line 55
+unpack-ok => {"0":1,"1":2,"k":3}
+unpack-fail => THROW TypeError: sumInts(): Argument #3 must be of type int, string given, called in /fixtures/w4_4_typed_variadic.php on line 57
+gen-fail => THROW TypeError: sumInts(): Argument #3 must be of type int, string given, called in /fixtures/w4_4_typed_variadic.php on line 59
+ref-ok => [{"0":10,"x":20},"integer",10,"integer",20]
+ref-fail => THROW TypeError: coerceRefs(): Argument #2 must be of type int, string given, called in /fixtures/w4_4_typed_variadic.php on line 69
+after-ref-fail => ["integer",5,"string","nope"]
+--- D17 variadic type fail ---
+caught: mixedCleanup(): Argument #3 must be of type D|int, string given, called in /fixtures/w4_4_typed_variadic.php on line 76
+~v1
+~v2

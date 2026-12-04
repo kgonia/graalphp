@@ -9,6 +9,8 @@ public final class B1Frame {
     String scope;
     /** The called class (late static binding) of a call whose code reads it; null: the scope's class or $this's. */
     B1RequestContext.ClassDef called;
+    /** The active $this of a frame whose code reads its called class (for relative callables like 'self::inst'). */
+    B1Object calledThis;
     private String[] names;
     private final B1Ref[] locals;
     private final Object[] temps;
@@ -126,6 +128,7 @@ public final class B1Frame {
         pending = null;
         suspended = null;
         called = null;
+        calledThis = null;
     }
 
     // ------------------------------------------------------------------ fast frames
@@ -302,6 +305,69 @@ public final class B1Frame {
         }
         return args;
     }
+    /** The variadic parameter's array of extra arguments, checking each element against the declared type. */
+    public Object variadicFastTyped(B1RequestContext ctx, int id, String type) {
+        if (type == null || type.equals("mixed")) return variadicFast(ctx, id);
+        if (namedExtras == null && !hasExtra0 && (extras == null || extras.length == 0)) return B1Array.EMPTY_FROZEN;
+        boolean strict = caller != null && !caller.internalCall && caller.strictTypes;
+        int posCount = hasExtra0 ? 1 : (extras == null ? 0 : extras.length);
+        B1Array args = new B1Array(posCount + (namedExtras == null ? 0 : namedExtras.size()) + 1);
+        try {
+            if (hasExtra0) {
+                Object raw = extra0;
+                Object checked = checkVariadicElem(ctx, raw, id + 1, type, strict);
+                if (checked != raw) {
+                    extra0 = B1Object.retain(checked);
+                    B1Object.release(ctx, raw);
+                }
+                args.append(ctx, checked);
+            } else if (extras != null) {
+                for (int k = 0; k < extras.length; k++) {
+                    Object raw = extras[k];
+                    Object checked = checkVariadicElem(ctx, raw, id + 1 + k, type, strict);
+                    if (checked != raw) {
+                        extras[k] = B1Object.retain(checked);
+                        B1Object.release(ctx, raw);
+                    }
+                    args.append(ctx, checked);
+                }
+            }
+            if (namedExtras != null) {
+                int namedNum = id + 1 + posCount;
+                for (int k = 0; k < namedExtras.size(); k++) {
+                    Object raw = namedExtras.rawAt(k);
+                    Object elem = raw instanceof B1Ref ref && ref.reference() ? ref : namedExtras.valueAt(k);
+                    Object checked = checkVariadicElem(ctx, elem, namedNum, type, strict);
+                    if (checked != elem) {
+                        namedExtras.put(ctx, namedExtras.keyAt(k), checked);
+                    }
+                    args.putInit(ctx, namedExtras.keyAt(k), checked);
+                }
+            }
+            return args;
+        } catch (Throwable ex) {
+            Throwable pending = B1Thrown.released(ctx, args, ex);
+            holdUnchecked(id, UNDEF);
+            B1Thrown.propagate(pending);
+            return null;
+        }
+    }
+
+    private Object checkVariadicElem(B1RequestContext ctx, Object elem, int argNum, String type, boolean strict) {
+        Object val = elem instanceof B1Ref ref ? ref.get() : elem;
+        Object coerced = B1Types.accept(ctx, val, type, strict, scope);
+        if (coerced == B1Types.REJECT) {
+            throw ctx.error("TypeError", function + "(): Argument #" + argNum
+                    + " must be of type " + B1Types.display(ctx, type, scope) + ", " + ctx.typeName(val) + " given"
+                    + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
+        }
+        if (elem instanceof B1Ref ref) {
+            if (coerced != val) ref.set(ctx, coerced);
+            return ref;
+        }
+        return coerced;
+    }
+
     /** ZEND_RECV's checks on a fast CV. Returns the CV, replaced when a scalar parameter was coerced. */
     public Object checkFast(B1RequestContext ctx, Object local, int id, int required, int total, String type) {
         Object value, coerced;
@@ -1156,7 +1222,7 @@ public final class B1Frame {
     public Object sendValue(B1RequestContext ctx, B1Callable target, int index, Object value, boolean callResult) {
         if (target != null && target.byRef(index) && !(target instanceof B1Builtin builtin && builtin.preferRef)) {
             if (!callResult) throw ctx.error("Error", target.display + "(): Argument #" + (index + 1)
-                    + " ($" + target.paramName(index) + ") could not be passed by reference");
+                    + target.paramLabel(index) + " could not be passed by reference");
             ctx.diagnostic("Notice", "Only variables should be passed by reference");
         }
         return value;
@@ -1256,6 +1322,43 @@ public final class B1Frame {
         write(ctx,id,args); args.release(ctx);
     }
 
+    public void bindVariadicTyped(B1RequestContext ctx, int id, String type) {
+        if (type == null || type.equals("mixed")) { bindVariadic(ctx, id); return; }
+        boolean strict = caller != null && !caller.internalCall && caller.strictTypes;
+        int posCount = extras == null ? 0 : extras.length;
+        B1Array args = new B1Array(posCount + (namedExtras == null ? 0 : namedExtras.size()));
+        try {
+            if (extras != null) {
+                for (int k = 0; k < extras.length; k++) {
+                    Object raw = extras[k];
+                    Object checked = checkVariadicElem(ctx, raw, id + 1 + k, type, strict);
+                    if (checked != raw) {
+                        extras[k] = B1Object.retain(checked);
+                        B1Object.release(ctx, raw);
+                    }
+                    args.append(ctx, checked);
+                }
+            }
+            if (namedExtras != null) {
+                int namedNum = id + 1 + posCount;
+                for (int k = 0; k < namedExtras.size(); k++) {
+                    Object raw = namedExtras.rawAt(k);
+                    Object elem = raw instanceof B1Ref ref && ref.reference() ? ref : namedExtras.valueAt(k);
+                    Object checked = checkVariadicElem(ctx, elem, namedNum, type, strict);
+                    if (checked != elem) {
+                        namedExtras.put(ctx, namedExtras.keyAt(k), checked);
+                    }
+                    args.putInit(ctx, namedExtras.keyAt(k), checked);
+                }
+            }
+            write(ctx, id, args);
+            args.release(ctx);
+        } catch (Throwable ex) {
+            Throwable pending = B1Thrown.released(ctx, args, ex);
+            B1Thrown.propagate(pending);
+        }
+    }
+
     public void checkParameter(B1RequestContext ctx, int id, int required, int total,String type) {
         if (!supplied(id)) {
             if (passed > id) throw ctx.error("ArgumentCountError", function + "(): Argument #" + (id + 1)
@@ -1297,11 +1400,20 @@ public final class B1Frame {
     private int passed;
     boolean isTop() { return top && !eval; }
     public B1Array traceArguments(B1RequestContext ctx) {
-        B1Array args = new B1Array(passed + (hasExtra0 ? 1 : 0) + (extras == null ? 0 : extras.length));
+        return traceArguments(ctx, false);
+    }
+    B1Array traceArguments(B1RequestContext ctx, boolean includeNamed) {
+        B1Array args = new B1Array(passed + (hasExtra0 ? 1 : 0) + (extras == null ? 0 : extras.length)
+                + (includeNamed && namedExtras != null ? namedExtras.size() : 0));
         if (fast) for (int i = 0; i < passed; i++) args.append(ctx, mirrored(i));
         else for (int i = 0; i < passed; i++) args.append(ctx, locals[i] == null ? null : locals[i].get());
-        if (hasExtra0) args.append(ctx, extra0);
-        if (extras != null) for (Object extra : extras) args.append(ctx, extra);
+        if (hasExtra0) args.append(ctx, extra0 instanceof B1Ref ref ? ref.get() : extra0);
+        if (extras != null) for (Object extra : extras) args.append(ctx, extra instanceof B1Ref ref ? ref.get() : extra);
+        if (includeNamed && namedExtras != null) {
+            for (int i = 0; i < namedExtras.size(); i++) {
+                args.putInit(ctx, namedExtras.keyAt(i), namedExtras.valueAt(i));
+            }
+        }
         return args;
     }
 
