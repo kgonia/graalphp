@@ -551,6 +551,42 @@ class W4XmlB1Test {
         }
     }
 
+    @Test
+    void domElementNodeValueMatchesPhp85Oracle() throws Exception {
+        // R2 N-P1-1: DOMNode::$nodeValue on DOMElement returns xmlNodeGetContent (same as textContent),
+        // while DOMDocument::$nodeValue remains null.
+        String php = """
+                <?php
+                $d = new DOMDocument();
+                $d->loadXML('<r><a>q</a><empty/><nested>x<b>y</b>z</nested></r>');
+                var_dump($d->nodeValue);
+                var_dump($d->documentElement->nodeValue);
+                var_dump($d->getElementsByTagName('a')->item(0)->nodeValue);
+                var_dump($d->getElementsByTagName('empty')->item(0)->nodeValue);
+                var_dump($d->getElementsByTagName('nested')->item(0)->nodeValue);
+                var_dump($d->createElement('z', 'zz')->nodeValue);
+                $xp = new DOMXPath($d);
+                var_dump($xp->query('//a')->item(0)->nodeValue);
+                """;
+        String expected = """
+                NULL
+                string(4) "qxyz"
+                string(1) "q"
+                string(0) ""
+                string(3) "xyz"
+                string(2) "zz"
+                string(1) "q"
+                """;
+        for (int budget : BUDGETS) {
+            var out = new ByteArrayOutputStream();
+            var ctx = new B1RequestContext(out);
+            runEntry(ctx, compile(ctx, "r2_node_value.php", php, budget));
+            assertEquals(expected, out.toString(StandardCharsets.UTF_8), "budget=" + budget);
+            ctx.shutdown();
+            assertClean(ctx, "r2_node_value budget=" + budget);
+        }
+    }
+
     private static String phpString(Path path) {
         String s = path.toAbsolutePath().toString().replace("\\", "\\\\").replace("'", "\\'");
         return "'" + s + "'";

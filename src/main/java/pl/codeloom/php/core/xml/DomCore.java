@@ -866,14 +866,14 @@ public final class DomCore {
         return XmlStrings.bytes(DomTreeOps.effectiveUri(n));
     }
 
-    /** DOMNode::$nodeValue: the data of character nodes, PIs and attributes; null otherwise. */
+    /** DOMNode::$nodeValue: element content, character data, PIs and attributes (php-src xmlNodeGetContent); null otherwise. */
     public static byte[] nodeValue(XmlNode n) {
         return XmlStrings.bytes(nodeValueString(n));
     }
 
     static String nodeValueString(XmlNode n) {
         return switch (n.type) {
-            case XmlNode.TEXT, XmlNode.CDATA, XmlNode.COMMENT, XmlNode.PI, XmlNode.ATTRIBUTE, XmlXPath.NAMESPACE_NODE ->
+            case XmlNode.ELEMENT, XmlNode.TEXT, XmlNode.CDATA, XmlNode.COMMENT, XmlNode.PI, XmlNode.ATTRIBUTE, XmlXPath.NAMESPACE_NODE ->
                     n.textContent();
             default -> null;
         };
