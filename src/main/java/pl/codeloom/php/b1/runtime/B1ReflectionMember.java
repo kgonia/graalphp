@@ -64,10 +64,17 @@ final class B1ReflectionMember extends B1Reflection {
     }
     @Override Object query(B1RequestContext ctx, String op, Args args) {
         return switch (op) {
-            case "getType" -> B1ReflectionType.of(ctx, prop == null ? null : prop.type(), declaring);
-            case "hasType" -> prop != null && prop.type() != null;
+            case "__toString" -> bytes(format(ctx));
+            case "getType", "getSettableType" -> constant != null ? null : B1ReflectionType.of(ctx, prop == null ? null : prop.type(), declaring);
+            case "hasType" -> constant == null && prop != null && prop.type() != null;
             case "isReadOnly" -> prop != null && prop.isReadonly();
             case "isDefault" -> !dynamic;
+            case "isDynamic" -> dynamic;
+            case "isVirtual", "hasHooks", "isEnumCase" -> false;
+            case "getHooks" -> new B1Array(0);
+            case "isProtectedSet" -> (modifiers() & 2048) != 0;
+            case "isPrivateSet" -> (modifiers() & 4096) != 0;
+            case "isDeprecated" -> IrUnit.Attribute.any(attributes(), "deprecated");
             case "isPromoted" -> declaring.link().promoted.contains(name);
             case "hasDefaultValue" -> hasDefault();
             case "getDefaultValue" -> hasDefault() ? B1Object.retain(ctx.classRuntime.propertyDefault(prop.initial())) : null;
@@ -109,5 +116,23 @@ final class B1ReflectionMember extends B1Reflection {
         if (ref == null) ref = obj.reflectedSlot(ctx, name, null);
         if (ref == null) return obj.property(ctx, name);
         return ref;
+    }
+
+    String format(B1RequestContext ctx) {
+        if (constant != null) {
+            Object val = ctx.classRuntime.value(constant);
+            String vtype = val == null ? "null" : val instanceof Boolean ? "bool" : val instanceof Long ? "int"
+                    : val instanceof Double ? "float" : val instanceof String || val instanceof B1Bytes ? "string"
+                    : val instanceof B1Array ? "array" : ctx.typeName(val);
+            String vstr = val instanceof B1Array ? "Array" : ctx.string(val);
+            return "Constant [ " + (constant.isFinal() ? "final " : "") + visibilityName(visibility) + " " + vtype + " "
+                    + name + " ] { " + vstr + " }\n";
+        }
+        if (dynamic) return "Property [ <dynamic> public $" + name + " ]\n";
+        String mods = String.join(" ", modifierList(modifiers()));
+        String type = prop == null ? null : B1ReflectionType.spelling(ctx, prop.type(), declaring);
+        String suffix = hasDefault()
+                ? " = " + B1ReflectionParameter.formatValue(ctx.classRuntime.propertyDefault(prop.initial()), false) : "";
+        return "Property [ " + mods + (type == null ? "" : " " + type) + " $" + name + suffix + " ]\n";
     }
 }

@@ -33,14 +33,20 @@ final class B1ReflectionClass extends B1Reflection {
     @Override Object query(B1RequestContext ctx, String op, Args args) {
         B1Linkage link = cls.link();
         return switch (op) {
+            case "__toString" -> bytes(format(ctx));
             case "isInterface" -> cls.isInterface();
             case "isTrait" -> cls.isTrait();
+            case "isEnum" -> false;
             case "isReadOnly" -> cls.isReadonly();
             case "isAbstract" -> cls.isAbstract() || !link.abstracts.isEmpty();
             case "isAnonymous" -> name.contains("@anonymous\0");
-            case "isIterable" -> cls.isA("traversable") && !cls.isAbstract() && !cls.isInterface();
+            case "isIterable", "isIterateable" -> cls.isA("traversable") && !cls.isAbstract() && !cls.isInterface();
             case "isInternal" -> link.decl == null;
             case "isUserDefined" -> link.decl != null;
+            case "getExtensionName" -> {
+                String ext = extensionOfClass(cls);
+                yield ext == null ? false : bytes(ext);
+            }
             case "isInstantiable", "isCloneable" -> {
                 B1Callable fn = cls.methods().get(op.equals("isCloneable") ? "__clone" : "__construct");
                 yield !(cls.isAbstract() || cls.isInterface() || cls.isTrait() || fn != null && fn.visibility != 1
@@ -119,6 +125,7 @@ final class B1ReflectionClass extends B1Reflection {
     private B1Array methods(B1RequestContext ctx, Args args) {
         B1Array result = new B1Array(0);
         for (String n : cls.link().methodNames.values()) {
+            if (cls.lower().equals("closure") && instance == null && n.equals("__invoke")) continue;
             B1ReflectionFunction m = getMethod(ctx, n);
             if ((m.declaring == cls || (m.modifiers() & 4) == 0) && args.matches(m.modifiers()))
                 insert(ctx, result, null, m.object(ctx));
@@ -194,5 +201,73 @@ final class B1ReflectionClass extends B1Reflection {
             obj.constructing = false;
             return obj;
         } catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(ctx, obj, ex)); throw ex; }
+    }
+
+    private String format(B1RequestContext ctx) {
+        B1Linkage link = cls.link();
+        String title = instance != null ? "Object of class" : cls.isInterface() ? "Interface" : cls.isTrait() ? "Trait" : "Class";
+        String ext = extensionOfClass(cls);
+        String origin = link.decl != null ? "user" : ext == null ? "internal" : "internal:" + ext;
+        boolean iterateable = !cls.isInterface() && !cls.isTrait() && cls.isA("traversable");
+        int m = modifiers();
+        String kw = cls.isInterface() ? "interface " : cls.isTrait() ? "trait "
+                : ((m & 64) != 0 || !link.abstracts.isEmpty() ? "abstract " : "")
+                  + ((m & 32) != 0 ? "final " : "") + ((m & 65536) != 0 ? "readonly " : "") + "class ";
+        StringBuilder head = new StringBuilder(title).append(" [ <").append(origin).append("> ")
+                .append(iterateable ? "<iterateable> " : "").append(kw).append(name);
+        if (cls.parent() != null) head.append(" extends ").append(cls.parent().name());
+        if (!link.interfaceNames.isEmpty()) head.append(cls.isInterface() ? " extends " : " implements ")
+                .append(String.join(", ", link.interfaceNames));
+        head.append(" ] {\n");
+        if (cls.declaration() != null && link.decl != null) {
+            head.append("  @@ ").append(cls.declaration().file()).append(' ')
+                    .append(cls.declaration().line()).append('-').append(link.decl.endLine).append('\n');
+        }
+        head.append("\n  - Constants [").append(link.constants.size()).append("] {\n");
+        for (B1Linkage.ConstDef c : link.constants.values())
+            head.append("    ").append(B1ReflectionMember.constant(ctx, cls, c.name()).format(ctx));
+        head.append("  }\n");
+        Set<String> propNames = new LinkedHashSet<>();
+        for (ClassDef d = cls; d != null; d = d.parent())
+            propNames.addAll(d.link().decl == null ? d.props() : d.link().ownProperties);
+        List<B1ReflectionMember> staticProps = new java.util.ArrayList<>(), instanceProps = new java.util.ArrayList<>();
+        for (String pn : propNames) {
+            B1ReflectionMember p = property(ctx, pn);
+            if (p == null) continue;
+            if (p.isStatic()) staticProps.add(p);
+            else if (!p.dynamic) instanceProps.add(p);
+        }
+        List<B1ReflectionFunction> staticMethods = new java.util.ArrayList<>(), instanceMethods = new java.util.ArrayList<>();
+        for (String mn : link.methodNames.values()) {
+            if (cls.lower().equals("closure") && instance == null && mn.equals("__invoke")) continue;
+            B1ReflectionFunction fn = getMethod(ctx, mn);
+            if (fn.declaring != cls && (fn.modifiers() & 4) != 0) continue;
+            if ((fn.modifiers() & 16) != 0) staticMethods.add(fn);
+            else instanceMethods.add(fn);
+        }
+        head.append("\n  - Static properties [").append(staticProps.size()).append("] {\n");
+        for (B1ReflectionMember p : staticProps) head.append("    ").append(p.format(ctx));
+        head.append("  }\n");
+        appendMethods(ctx, head, "Static methods", staticMethods);
+        head.append("\n  - Properties [").append(instanceProps.size()).append("] {\n");
+        for (B1ReflectionMember p : instanceProps) head.append("    ").append(p.format(ctx));
+        head.append("  }\n");
+        if (instance != null) {
+            List<String> dyn = instance instanceof B1Object obj ? obj.dynamicNames() : List.of();
+            head.append("\n  - Dynamic properties [").append(dyn.size()).append("] {\n");
+            for (String dn : dyn) head.append("    Property [ <dynamic> public $").append(dn).append(" ]\n");
+            head.append("  }\n");
+        }
+        appendMethods(ctx, head, "Methods", instanceMethods);
+        return head.append("}\n").toString();
+    }
+
+    private static void appendMethods(B1RequestContext ctx, StringBuilder out, String label, List<B1ReflectionFunction> list) {
+        out.append("\n  - ").append(label).append(" [").append(list.size()).append("] {\n");
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) out.append('\n');
+            out.append(list.get(i).format(ctx, "    "));
+        }
+        out.append("  }\n");
     }
 }

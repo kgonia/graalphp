@@ -11,6 +11,14 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         if (statics == null) statics = new java.util.LinkedHashMap<>();
         return statics;
     }
+    java.util.Map<String, B1Ref> liveStatics() { return statics; }
+    java.util.List<String> boundNames() {
+        java.util.List<String> out = new java.util.ArrayList<>(captures.length + body.staticDecls.size());
+        for (int i = 0; i < captures.length; i++)
+            if (captures[i] != B1Frame.UNDEF) out.add(body.locals[body.arity() + i]);
+        for (B1Callable.StaticDecl decl : body.staticDecls) out.add(decl.name());
+        return out;
+    }
     B1Object self;
     /** The called class (static::) of a closure without $this whose body reads it: its creator's (called_scope). */
     final B1RequestContext.ClassDef called;

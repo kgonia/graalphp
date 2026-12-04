@@ -350,9 +350,12 @@ public final class B1Compiler {
                 unit.file(), java.util.Map.copyOf(functions), java.util.List.copyOf(classes), symbols, unit.diagnostics());
     }
 
-    /** A function's attributes and its parameters' (descriptor metadata: nothing a call executes reads them). */
+    /** A function's attributes, parameter attributes and static variable declarations (descriptor metadata). */
     private static void attributes(B1Callable callable, IrUnit.IrFunction function) {
         callable.attributes = function.attributes();
+        List<B1Callable.StaticDecl> statics = new ArrayList<>();
+        collectStatics(function.body(), function.locals(), statics);
+        if (!statics.isEmpty()) callable.staticDecls = List.copyOf(statics);
         boolean any = false;
         for (IrUnit.Param p : function.params()) any |= !p.attributes().isEmpty();
         if (!any) return;
@@ -365,6 +368,38 @@ public final class B1Compiler {
         }
         callable.paramAttributes = List.copyOf(params);
         callable.sensitiveParams = sensitive.isEmpty() ? null : sensitive;
+    }
+    private static void collectStatics(List<IrUnit.Statement> body, List<String> locals, List<B1Callable.StaticDecl> out) {
+        for (IrUnit.Statement s : body) switch (s) {
+            case IrUnit.Region r -> {
+                if (r.action() instanceof IrUnit.StaticVar sv)
+                    out.add(new B1Callable.StaticDecl(locals.get(sv.local()), constantStaticInit(sv.init()) ? sv.init() : null));
+            }
+            case IrUnit.Branch b -> { collectStatics(b.yes(), locals, out); collectStatics(b.no(), locals, out); }
+            case IrUnit.Loop l -> {
+                collectStatics(l.init(), locals, out);
+                collectStatics(l.body(), locals, out);
+                collectStatics(l.step(), locals, out);
+            }
+            case IrUnit.Each e -> collectStatics(e.body(), locals, out);
+            case IrUnit.TryCatch t -> { collectStatics(t.body(), locals, out); collectStatics(t.handler(), locals, out); }
+            case IrUnit.Finally f -> { collectStatics(f.body(), locals, out); collectStatics(f.cleanup(), locals, out); }
+            default -> {}
+        }
+    }
+    private static boolean constantStaticInit(IrUnit.Expr e) {
+        return switch (e) {
+            case null -> false;
+            case IrUnit.Literal _, IrUnit.Constant _ -> true;
+            case IrUnit.ClassConstant(IrUnit.Expr cls, _) -> cls instanceof IrUnit.Literal;
+            case IrUnit.ArrayValue a -> a.items().stream().allMatch(i ->
+                    (i.key() == null || constantStaticInit(i.key())) && constantStaticInit(i.value()));
+            case IrUnit.Binary b -> constantStaticInit(b.left()) && constantStaticInit(b.right());
+            case IrUnit.Not n -> constantStaticInit(n.value());
+            case IrUnit.Choose c -> constantStaticInit(c.test()) && constantStaticInit(c.yes()) && constantStaticInit(c.no());
+            case IrUnit.Dim d -> constantStaticInit(d.base()) && constantStaticInit(d.key());
+            default -> false;
+        };
     }
 
     /** A class declaration's template: its own methods, signatures, properties and constants. */

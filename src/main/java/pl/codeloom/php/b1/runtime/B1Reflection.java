@@ -34,6 +34,7 @@ abstract class B1Reflection {
         classes.put(reflector.lower(), reflector);
         define(classes, "Closure", null, List.of(), List.of(), Map.of(), B1Linkage.FINAL,
                 "__construct bind bindTo call fromCallable getCurrent __invoke");
+        define(classes, "Reflection", null, List.of(), List.of(), Map.of(), 0, "getModifierNames");
         List<ClassDef> reflects = List.of(stringable, reflector);
         List<String> named = List.of("name"), member = List.of("name", "class");
         Map<String, Object> access = Map.of("IS_PUBLIC", 1L, "IS_PROTECTED", 2L, "IS_PRIVATE", 4L, "IS_FINAL", 32L);
@@ -43,7 +44,7 @@ abstract class B1Reflection {
         for (String n : List.of("ReflectionUnionType", "ReflectionIntersectionType"))
             define(classes, n, type, List.of(), List.of(), Map.of(), 0, "getTypes");
         define(classes, "ReflectionAttribute", null, reflects, named, Map.of("IS_INSTANCEOF", 2L), 0,
-                "__clone __construct getName getArguments getTarget isRepeated newInstance");
+                "__clone __construct getName getArguments getTarget isRepeated newInstance __toString");
         Map<String, Object> flags = Map.of("TARGET_CLASS", 1L, "TARGET_FUNCTION", 2L, "TARGET_METHOD", 4L,
                 "TARGET_PROPERTY", 8L, "TARGET_CLASS_CONSTANT", 16L, "TARGET_PARAMETER", 32L,
                 "TARGET_CONSTANT", 64L, "TARGET_ALL", 127L, "IS_REPEATABLE", 128L);
@@ -58,33 +59,41 @@ abstract class B1Reflection {
                 B1Linkage.ABSTRACT, "__clone getName getShortName getNamespaceName inNamespace getNumberOfParameters "
                 + "getNumberOfRequiredParameters getParameters getReturnType hasReturnType isVariadic isClosure isGenerator "
                 + "isInternal isUserDefined isStatic getFileName getStartLine getEndLine getClosureThis getClosureScopeClass "
-                + "getClosureCalledClass getClosureUsedVariables getAttributes");
+                + "getClosureCalledClass getClosureUsedVariables getAttributes getDocComment getStaticVariables returnsReference "
+                + "isDeprecated getExtension getExtensionName hasTentativeReturnType getTentativeReturnType");
         define(classes, "ReflectionFunction", function, List.of(), named, Map.of(), 0,
-                "__construct invoke invokeArgs getClosure isAnonymous");
+                "__construct __toString invoke invokeArgs getClosure isAnonymous isDisabled");
         Map<String, Object> methods = new LinkedHashMap<>(access);
         methods.put("IS_ABSTRACT", 64L);
         methods.put("IS_STATIC", 16L);
         define(classes, "ReflectionMethod", function, List.of(), member, methods, 0,
-                "__construct isPublic isProtected isPrivate isAbstract isFinal isConstructor isDestructor getModifiers "
-                + "getDeclaringClass getPrototype invoke invokeArgs getClosure setAccessible createFromMethodName");
+                "__construct __toString isPublic isProtected isPrivate isAbstract isFinal isConstructor isDestructor getModifiers "
+                + "getDeclaringClass getPrototype hasPrototype invoke invokeArgs getClosure setAccessible createFromMethodName");
         Map<String, Object> properties = new LinkedHashMap<>(methods);
         properties.putAll(Map.of("IS_READONLY", 128L, "IS_PROTECTED_SET", 2048L, "IS_PRIVATE_SET", 4096L, "IS_VIRTUAL", 512L));
         define(classes, "ReflectionProperty", null, reflects, member, properties, 0,
-                "__clone __construct getName getValue setValue isInitialized hasDefaultValue getDefaultValue getType hasType "
-                + "isPublic isProtected isPrivate isStatic isReadOnly isPromoted isDefault getModifiers getDeclaringClass "
-                + "setAccessible getAttributes");
+                "__clone __construct __toString getName getValue setValue isInitialized hasDefaultValue getDefaultValue getType "
+                + "getSettableType hasType isPublic isProtected isPrivate isPrivateSet isProtectedSet isStatic isReadOnly isFinal "
+                + "isAbstract isDynamic isVirtual isPromoted isDefault getModifiers getDeclaringClass getDocComment hasHooks "
+                + "getHooks getMangledName getRawValue setRawValue setRawValueWithoutLazyInitialization skipLazyInitialization "
+                + "isLazy setAccessible getAttributes");
         define(classes, "ReflectionClassConstant", null, reflects, member, access, 0,
-                "__clone __construct getName getValue isPublic isProtected isPrivate isFinal getModifiers getDeclaringClass getAttributes");
+                "__clone __construct __toString getName getValue isPublic isProtected isPrivate isFinal getModifiers "
+                + "getDeclaringClass getDocComment isEnumCase isDeprecated hasType getType getAttributes");
         ClassDef cls = define(classes, "ReflectionClass", null, reflects, named, Map.of("IS_IMPLICIT_ABSTRACT", 16L,
                 "IS_EXPLICIT_ABSTRACT", 64L, "IS_FINAL", 32L, "IS_READONLY", 65536L), 0,
-                "__clone __construct getName getShortName getNamespaceName inNamespace isInternal isUserDefined isAbstract "
-                + "isFinal isInterface isTrait isReadOnly isInstantiable isCloneable isAnonymous isIterable isSubclassOf "
-                + "implementsInterface isInstance getParentClass getInterfaces getInterfaceNames getTraits getTraitNames "
-                + "getConstructor hasMethod getMethod getMethods hasProperty getProperty getProperties hasConstant getConstant "
-                + "getConstants getReflectionConstant getReflectionConstants getDefaultProperties getStaticProperties "
-                + "getStaticPropertyValue setStaticPropertyValue newInstance newInstanceArgs newInstanceWithoutConstructor "
-                + "getFileName getStartLine getEndLine getModifiers getAttributes");
+                "__clone __construct __toString getName getShortName getNamespaceName inNamespace isInternal isUserDefined "
+                + "isAbstract isFinal isInterface isTrait isEnum isReadOnly isInstantiable isCloneable isAnonymous isIterable "
+                + "isIterateable isSubclassOf implementsInterface isInstance getParentClass getInterfaces getInterfaceNames "
+                + "getTraits getTraitNames getTraitAliases getConstructor hasMethod getMethod getMethods hasProperty getProperty "
+                + "getProperties hasConstant getConstant getConstants getReflectionConstant getReflectionConstants "
+                + "getDefaultProperties getStaticProperties getStaticPropertyValue setStaticPropertyValue newInstance "
+                + "newInstanceArgs newInstanceWithoutConstructor newLazyGhost newLazyProxy resetAsLazyGhost resetAsLazyProxy "
+                + "initializeLazyObject isUninitializedLazyObject markLazyObjectAsInitialized getLazyInitializer getFileName "
+                + "getStartLine getEndLine getDocComment getExtension getExtensionName getModifiers getAttributes");
         define(classes, "ReflectionObject", cls, List.of(), named, Map.of(), 0, "__construct");
+        define(classes, "ReflectionEnum", cls, List.of(), named, Map.of(), 0,
+                "__construct hasCase getCase getCases isBacked getBackingType");
     }
 
     private static ClassDef define(Map<String, ClassDef> classes, String name, ClassDef parent, List<ClassDef> ifaces,
@@ -161,7 +170,7 @@ abstract class B1Reflection {
             returnType = sig.result();
             requiredParams = sig.required();
             variadic = !parameters.isEmpty() && parameters.getLast().variadic();
-            isStatic = op.equals("createFromMethodName") || cls.equals("Closure")
+            isStatic = op.equals("createFromMethodName") || op.equals("getModifierNames") || cls.equals("Closure")
                     && (op.equals("bind") || op.equals("fromCallable") || op.equals("getCurrent"));
             visibility = op.equals("__clone") || (cls.equals("ReflectionAttribute") || cls.equals("Closure")) && op.equals("__construct") ? 4 : 1;
             access = visibility;
@@ -212,11 +221,16 @@ abstract class B1Reflection {
             }
             if (cls.equals("SensitiveParameter") || cls.equals("ReturnTypeWillChange") || cls.equals("Override")
                     || cls.equals("AllowDynamicProperties")) return null;
+            if (cls.equals("Reflection")) return modifierNames(ctx, (Long) args.get(0));
             if (isStatic) return B1ReflectionFunction.method(ctx, args.get(0), null).object(ctx);
             if (op.equals("__construct")) {
                 B1Reflection state = switch (cls) {
                     case "ReflectionClass", "ReflectionObject" -> new B1ReflectionClass(classOf(ctx, args.get(0)),
                             cls.equals("ReflectionObject") ? args.get(0) : null);
+                    case "ReflectionEnum" -> {
+                        ClassDef c = classOf(ctx, args.get(0));
+                        throw failure(ctx, "Class \"" + c.name() + "\" is not an enum");
+                    }
                     case "ReflectionFunction" -> B1ReflectionFunction.function(ctx, args.get(0));
                     case "ReflectionMethod" -> {
                         if (args.count == 1) ctx.diagnostic("Deprecated", "Calling ReflectionMethod::__construct() with 1 argument is deprecated, use ReflectionMethod::createFromMethodName() instead");
@@ -290,8 +304,83 @@ abstract class B1Reflection {
             case "isStatic" -> (modifiers() & 16) != 0;
             case "isFinal" -> (modifiers() & 32) != 0;
             case "isAbstract" -> (modifiers() & 64) != 0;
+            case "getDocComment" -> false;
             default -> throw ctx.unsupported(kind() + "::" + op);
         };
+    }
+
+    static String visibilityName(int v) {
+        return v == 4 ? "private" : v == 2 ? "protected" : "public";
+    }
+    static List<String> modifierList(long m) {
+        List<String> out = new java.util.ArrayList<>(4);
+        if ((m & 64) != 0) out.add("abstract");
+        if ((m & 32) != 0) out.add("final");
+        if ((m & 512) != 0) out.add("virtual");
+        switch ((int) (m & 7)) {
+            case 1 -> out.add("public");
+            case 2 -> out.add("protected");
+            case 4 -> out.add("private");
+        }
+        switch ((int) (m & 6144)) {
+            case 2048 -> out.add("protected(set)");
+            case 4096 -> out.add("private(set)");
+        }
+        if ((m & 16) != 0) out.add("static");
+        if ((m & (128 | 65536)) != 0) out.add("readonly");
+        return out;
+    }
+    static B1Array modifierNames(B1RequestContext ctx, long m) {
+        List<String> list = modifierList(m);
+        B1Array out = new B1Array(list.size());
+        for (String s : list) out.append(ctx, bytes(s));
+        return out;
+    }
+    static String extensionOfClass(ClassDef cls) {
+        if (cls.link().decl != null) return null;
+        String lower = cls.lower();
+        if (lower.equals("reflector") || lower.startsWith("reflection")) return "Reflection";
+        return switch (lower) {
+            case "logicexception", "badfunctioncallexception", "badmethodcallexception", "domainexception",
+                 "invalidargumentexception", "lengthexception", "outofrangeexception", "runtimeexception",
+                 "outofboundsexception", "overflowexception", "rangeexception", "underflowexception",
+                 "unexpectedvalueexception" -> "SPL";
+            case "jsonexception", "jsonserializable" -> "json";
+            case "__php_incomplete_class" -> "standard";
+            case "hashcontext" -> "hash";
+            case "simplexmlelement" -> "SimpleXML";
+            default -> lower.startsWith("dom") ? "dom" : lower.startsWith("mysqli") ? "mysqli"
+                    : lower.startsWith("curl") ? "curl" : lower.startsWith("random\\") ? "random"
+                    : lower.startsWith("filter\\") ? "filter" : lower.startsWith("date") ? "date" : "Core";
+        };
+    }
+    static String extensionOfFunction(B1Callable body, ClassDef declaring) {
+        if (declaring != null) return extensionOfClass(declaring);
+        if (!(body instanceof B1Builtin b)) return "Core";
+        if (b.name.startsWith("spl_") || b.name.startsWith("class_implements") || b.name.startsWith("class_parents")
+                || b.name.startsWith("class_uses") || b.name.startsWith("iterator_")) return "SPL";
+        if (b.module instanceof B1ClassBuiltins || b.name.equals("strlen") || b.name.equals("strcmp")
+                || b.name.equals("strncmp") || b.name.equals("strcasecmp") || b.name.equals("strncasecmp")
+                || b.name.equals("get_resource_type") || b.name.equals("get_resource_id")) return "Core";
+        if (b.module instanceof B1CoreBuiltins) {
+            return switch (b.name) {
+                case "var_dump", "phpversion", "php_sapi_name", "call_user_func", "ini_get", "ini_set",
+                     "set_time_limit", "header", "headers_sent", "http_response_code", "headers_list",
+                     "header_remove", "ignore_user_abort", "register_shutdown_function" -> "standard";
+                default -> "Core";
+            };
+        }
+        if (b.module instanceof B1PcreBuiltins) return "pcre";
+        if (b.module instanceof B1JsonBuiltins) return "json";
+        if (b.module instanceof B1MbBuiltins) return "mbstring";
+        if (b.module instanceof B1DateBuiltins) return "date";
+        if (b.module instanceof B1MysqliBuiltins) return "mysqli";
+        if (b.module instanceof B1CurlBuiltins) return "curl";
+        if (b.module instanceof B1RandomBuiltins) return "random";
+        if (b.module instanceof B1FilterBuiltins) return "filter";
+        if (b.module instanceof B1HashBuiltins) return b.name.startsWith("hash") ? "hash" : "standard";
+        return b.name.startsWith("ctype_") ? "ctype" : b.name.startsWith("libxml_") ? "libxml"
+                : b.name.startsWith("simplexml_") ? "SimpleXML" : b.name.startsWith("dom_") ? "dom" : "standard";
     }
 
     static ClassDef classOf(B1RequestContext ctx, Object value) {

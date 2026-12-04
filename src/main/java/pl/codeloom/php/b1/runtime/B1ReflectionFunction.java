@@ -118,6 +118,9 @@ final class B1ReflectionFunction extends B1Reflection {
         throw failure(ctx, "The parameter specified by its name could not be found");
     }
 
+    boolean isInternal() {
+        return (body == null || body.declaredFile == null) && (signature == null || signature.at() == null);
+    }
     @Override String kind() { return lookup == null ? "ReflectionFunction" : "ReflectionMethod"; }
     @Override Object held() { return closure; }
     @Override int modifiers() { return closureInvocation() ? 1 : flags; }
@@ -128,6 +131,7 @@ final class B1ReflectionFunction extends B1Reflection {
     @Override Object query(B1RequestContext ctx, String op, Args args) {
         String file = body != null ? body.declaredFile : signature != null && signature.at() != null ? signature.at().file() : null;
         return switch (op) {
+            case "__toString" -> bytes(format(ctx, ""));
             case "getFileName" -> file == null ? false : bytes(file);
             case "getStartLine" -> file == null ? false : (long)(body != null ? body.declaredLine : signature.at().line());
             case "getEndLine" -> file == null ? false : (long)(body != null ? body.endLine : signature.at().line());
@@ -137,8 +141,23 @@ final class B1ReflectionFunction extends B1Reflection {
             case "isAnonymous" -> closure != null && !closure.fake;
             case "isGenerator" -> body != null && body.generator;
             case "isVariadic" -> !params.isEmpty() && params.getLast().variadic();
+            case "returnsReference" -> false;
+            case "isDeprecated" -> IrUnit.Attribute.any(attributes(), "deprecated");
+            case "getExtensionName" -> {
+                String ext = file != null ? null : extensionOfFunction(body, declaring);
+                yield ext == null ? false : bytes(ext);
+            }
+            case "getStaticVariables" -> staticVariables(ctx);
             case "hasReturnType" -> result != null;
             case "getReturnType" -> B1ReflectionType.of(ctx, result, declaring);
+            case "hasTentativeReturnType" -> {
+                if (file == null) throw ctx.unsupported(kind() + "::" + op);
+                yield false;
+            }
+            case "getTentativeReturnType" -> {
+                if (file == null) throw ctx.unsupported(kind() + "::" + op);
+                yield null;
+            }
             case "getNumberOfParameters" -> (long)params.size();
             case "getNumberOfRequiredParameters" -> (long)required;
             case "getParameters" -> {
@@ -148,6 +167,7 @@ final class B1ReflectionFunction extends B1Reflection {
             }
             case "isConstructor" -> name.equalsIgnoreCase("__construct");
             case "isDestructor" -> name.equalsIgnoreCase("__destruct");
+            case "hasPrototype" -> lookup.link().prototypes.containsKey(AsciiCase.lower(name));
             case "getPrototype" -> prototype(ctx).object(ctx);
             case "getClosureThis" -> closure == null ? null : B1Object.retain(closure.self);
             case "getClosureScopeClass" -> reflect(ctx, closure == null ? null : declaring);
@@ -198,5 +218,68 @@ final class B1ReflectionFunction extends B1Reflection {
         String prototype = lookup.link().prototypes.get(key);
         if (prototype != null) return method(ctx, ctx.classDefinition(prototype), name);
         throw failure(ctx, "Method " + lookup.name() + "::" + name + " does not have a prototype");
+    }
+
+    private B1Array staticVariables(B1RequestContext ctx) {
+        if (body == null || body.declaredFile == null) return new B1Array(0);
+        B1Array result = closure != null && !closure.fake ? closure.usedVariables(ctx) : new B1Array(body.staticDecls.size());
+        if (body.staticDecls.isEmpty()) return result;
+        java.util.Map<String, B1Ref> live = closure != null && !closure.fake ? closure.liveStatics() : ctx.liveStaticVariables(body);
+        try {
+            for (B1Callable.StaticDecl decl : body.staticDecls) {
+                B1Ref slot = live == null ? null : live.get(decl.name());
+                if (slot != null) result.put(ctx, bytes(decl.name()), slot.reference() && slot.shared() ? slot : slot.get());
+                else insert(ctx, result, decl.name(), decl.init() == null ? null : ctx.classRuntime.evaluate(decl.init(), body.scope));
+            }
+            return result;
+        } catch (Throwable ex) { result.release(ctx); throw ex; }
+    }
+
+    String format(B1RequestContext ctx, String indent) {
+        String file = body != null ? body.declaredFile : signature != null && signature.at() != null ? signature.at().file() : null;
+        String header = lookup != null ? "Method" : closure != null ? "Closure" : "Function";
+        String ext = file != null ? null : extensionOfFunction(body, declaring);
+        StringBuilder tag = new StringBuilder(file != null ? "user" : ext == null ? "internal" : "internal:" + ext);
+        if (lookup != null) {
+            String key = AsciiCase.lower(name);
+            if (declaring != lookup) tag.append(", inherits ").append(declaring.name());
+            else if (lookup.parent() != null && lookup.parent().link().methodNames.containsKey(key)) {
+                B1ReflectionFunction parentFn = method(ctx, lookup.parent(), name);
+                if ((parentFn.modifiers() & 4) == 0) tag.append(", overwrites ").append(parentFn.declaring.name());
+            }
+            String proto = (declaring == lookup ? lookup : declaring).link().prototypes.get(key);
+            if (proto != null) tag.append(", prototype ").append(ctx.classDefinition(proto).name());
+            if (name.equalsIgnoreCase("__construct")) tag.append(", ctor");
+        }
+        int m = modifiers();
+        String mods = lookup != null
+                ? ((m & 64) != 0 ? "abstract " : "") + ((m & 32) != 0 ? "final " : "")
+                  + ((m & 16) != 0 ? "static " : "") + visibilityName(m & 7) + " method " + name
+                : (closure != null && !closure.fake && body != null && body.isStatic ? "static " : "") + "function " + name;
+        StringBuilder sb = new StringBuilder(indent).append(header).append(" [ <").append(tag).append("> ")
+                .append(mods).append(" ] {\n");
+        if (file != null) {
+            int start = body != null ? body.declaredLine : signature.at().line();
+            int end = body != null ? body.endLine : signature.at().line();
+            sb.append(indent).append("  @@ ").append(file).append(' ').append(start).append(" - ").append(end).append('\n');
+        }
+        if (closure != null && !closure.fake) {
+            List<String> bound = closure.boundNames();
+            if (!bound.isEmpty()) {
+                sb.append('\n').append(indent).append("  - Bound Variables [").append(bound.size()).append("] {\n");
+                for (int i = 0; i < bound.size(); i++)
+                    sb.append(indent).append("      Variable #").append(i).append(" [ $").append(bound.get(i)).append(" ]\n");
+                sb.append(indent).append("  }\n");
+            }
+        }
+        if (!params.isEmpty() || result != null || file == null) {
+            sb.append('\n').append(indent).append("  - Parameters [").append(params.size()).append("] {\n");
+            for (int i = 0; i < params.size(); i++)
+                sb.append(indent).append("    ").append(new B1ReflectionParameter(this, i).format(ctx)).append('\n');
+            sb.append(indent).append("  }\n");
+            if (result != null) sb.append(indent).append("  - Return [ ")
+                    .append(B1ReflectionType.spelling(ctx, result, declaring)).append(" ]\n");
+        }
+        return sb.append(indent).append("}\n").toString();
     }
 }

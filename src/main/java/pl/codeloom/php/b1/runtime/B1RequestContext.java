@@ -1770,6 +1770,11 @@ public final class B1RequestContext {
     private final IdentityHashMap<B1Callable,LinkedHashMap<String,B1Ref>> staticVariables = new IdentityHashMap<>();
     /** Restored function statics ({@link B1Snapshot#staticKey}) whose function has not run in this request yet. */
     private Map<String,Map<String,Object>> unboundStatics = new HashMap<>();
+    Map<String,B1Ref> liveStaticVariables(B1Callable fn) {
+        LinkedHashMap<String,B1Ref> slots = staticVariables.get(fn);
+        if (slots != null) return slots;
+        return !unboundStatics.isEmpty() && unboundStatics.containsKey(B1Snapshot.staticKey(fn)) ? staticVariables(fn) : null;
+    }
     Map<String,B1Ref> staticVariables(B1Callable fn) {
         LinkedHashMap<String,B1Ref> slots = staticVariables.get(fn);
         if (slots != null) return slots;

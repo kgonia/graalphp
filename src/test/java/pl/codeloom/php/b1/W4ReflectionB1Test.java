@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** The stdout files come from php:8.5.13-cli executing each script at /fixtures/<name>.php. */
 class W4ReflectionB1Test {
     @ParameterizedTest
-    @ValueSource(strings = {"classes", "functions", "members", "lifetime"})
+    @ValueSource(strings = {"classes", "functions", "members", "lifetime", "r1_fixes"})
     void matchesPhpAcrossRestoredRequests(String group) throws IOException {
         String name = "w4_reflection_" + group;
         Path dir = Path.of("src/test/resources/b1");
@@ -89,6 +89,24 @@ class W4ReflectionB1Test {
                 assertEquals(expected, out.toString(StandardCharsets.UTF_8));
                 assertEquals(0, ctx.gcRootCount());
             } finally { ctx.shutdown(); }
+        }
+    }
+
+    @Test void unimplementedSurfaceMethodsDeclineCleanly() {
+        String[] scripts = {
+                "<?php try { (new ReflectionClass(stdClass::class))->newLazyGhost(fn($o) => null); } catch (Throwable $e) { echo 'caught'; }",
+                "<?php try { (new ReflectionClass(stdClass::class))->getExtension(); } catch (Throwable $e) { echo 'caught'; }",
+                "<?php try { (new ReflectionFunction('strlen'))->hasTentativeReturnType(); } catch (Throwable $e) { echo 'caught'; }",
+        };
+        for (String source : scripts) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            B1RequestContext ctx = new B1RequestContext(out);
+            IrUnit unit = PhpIrLowerer.lowerB1File("decline.php", source.getBytes(StandardCharsets.UTF_8), f -> false, c -> false);
+            assertThrows(B1RequestContext.Unsupported.class,
+                    () -> ctx.runScript(B1Compiler.compileB1(unit, ctx, 7500).entry()), source);
+            assertEquals("", out.toString(StandardCharsets.UTF_8));
+            assertEquals(0, ctx.liveDestructibleCount());
+            assertEquals(0, ctx.gcRootCount());
         }
     }
 }

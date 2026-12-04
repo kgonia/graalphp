@@ -66,8 +66,28 @@ final class B1ReflectionAttribute extends B1Reflection {
             case "getTarget" -> (long)location;
             case "isRepeated" -> repeated;
             case "newInstance" -> instantiate(ctx);
+            case "__toString" -> bytes(format(ctx));
             default -> super.query(ctx, op, args);
         };
+    }
+
+    private String format(B1RequestContext ctx) {
+        List<IrUnit.AttributeArg> args = attribute.args();
+        if (args.isEmpty()) return "Attribute [ " + name + " ]\n";
+        StringBuilder sb = new StringBuilder("Attribute [ ").append(name).append(" ] {\n  - Arguments [")
+                .append(args.size()).append("] {\n");
+        for (int i = 0; i < args.size(); i++) {
+            IrUnit.AttributeArg arg = args.get(i);
+            if (arg.declined() != null) throw ctx.unsupported("attribute argument " + arg.declined());
+            String text = B1ReflectionParameter.constantText(arg.value());
+            if (text == null) {
+                Object val = ctx.classRuntime.evaluate(arg.value(), declaring == null ? null : declaring.lower());
+                try { text = B1ReflectionParameter.formatValue(val, false); } finally { B1Object.release(ctx, val); }
+            }
+            sb.append("    Argument #").append(i).append(" [ ")
+                    .append(arg.name() == null ? text : arg.name() + " = " + text).append(" ]\n");
+        }
+        return sb.append("  }\n}\n").toString();
     }
 
     private Object instantiate(B1RequestContext ctx) {

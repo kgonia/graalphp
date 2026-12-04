@@ -803,6 +803,8 @@ public final class B1ClassDecl {
                         if (existing == null || iface.link().ancestors.contains(AsciiCase.lower(existing.ownerName()))) {
                             abstracts.put(m, required);
                             names.put(m, required.name());
+                            Sig ifaceSig = iface.signatures().get(m);
+                            if (ifaceSig != null) sigs.put(m, ifaceSig);
                         }
                         continue;
                     }

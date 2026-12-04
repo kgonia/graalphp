@@ -40,23 +40,24 @@ final class B1ReflectionParameter extends B1Reflection {
                     && declaring.link().promoted.contains(name);
             case "getDeclaringFunction" -> fn.closure != null && fn.closure.fake && declaring != null
                     ? B1ReflectionFunction.method(ctx, declaring, fn.name).object(ctx) : fn.object(ctx);
-            case "__toString" -> {
-                String type = B1ReflectionType.spelling(ctx, param.type(), declaring);
-                String suffix = "";
-                if (available()) {
-                    String text = constantName(param.defaultValue());
-                    if (text == null) {
-                        Object value = ctx.classRuntime.evaluate(param.defaultValue(), declaring == null ? null : declaring.lower());
-                        try { text = format(value); } finally { B1Object.release(ctx, value); }
-                    }
-                    suffix = " = " + text;
-                }
-                yield bytes("Parameter #" + position + " [ <" + (position >= fn.required ? "optional" : "required") + "> "
-                        + (type == null ? "" : type + " ") + (param.byRef() ? "&" : "") + (param.variadic() ? "..." : "")
-                        + "$" + name + suffix + " ]");
-            }
+            case "__toString" -> bytes(format(ctx));
             default -> super.query(ctx, op, args);
         };
+    }
+    String format(B1RequestContext ctx) {
+        String type = B1ReflectionType.spelling(ctx, param.type(), declaring);
+        String suffix = "";
+        if (available()) {
+            String text = constantText(param.defaultValue());
+            if (text == null) {
+                Object value = ctx.classRuntime.evaluate(param.defaultValue(), declaring == null ? null : declaring.lower());
+                try { text = formatValue(value, fn.isInternal()); } finally { B1Object.release(ctx, value); }
+            }
+            suffix = " = " + text;
+        }
+        return "Parameter #" + position + " [ <" + (position >= fn.required ? "optional" : "required") + "> "
+                + (type == null ? "" : type + " ") + (param.byRef() ? "&" : "") + (param.variadic() ? "..." : "")
+                + "$" + name + suffix + " ]";
     }
     private boolean available() { return position >= fn.required && param.defaultValue() != null; }
     private IrUnit.Expr defaultExpr(B1RequestContext ctx) {
@@ -70,16 +71,25 @@ final class B1ReflectionParameter extends B1Reflection {
             default -> null;
         };
     }
-    private static String format(Object value) {
-        if (value == null) return "NULL";
+    static String constantText(IrUnit.Expr expr) {
+        return switch (expr) {
+            case IrUnit.Constant(String n, String fallback) -> n;
+            case IrUnit.ClassConstant(IrUnit.Literal(Object cls), String n) -> {
+                String c = cls.toString();
+                yield (c.indexOf('\\') >= 0 && !c.startsWith("\\") ? "\\" + c : c) + "::" + n;
+            }
+            default -> null;
+        };
+    }
+    static String formatValue(Object value, boolean internal) {
+        if (value == null) return internal ? "null" : "NULL";
         if (value instanceof B1Array a) {
             List<String> entries = new ArrayList<>();
-            for (int i = 0; i < a.size(); i++) entries.add(format(a.keyAt(i)) + " => " + format(a.valueAt(i)));
+            for (int i = 0; i < a.size(); i++) entries.add(formatValue(a.keyAt(i), internal) + " => " + formatValue(a.valueAt(i), internal));
             return "[" + String.join(", ", entries) + "]";
         }
         if (value instanceof String || value instanceof B1Bytes)
-            return "'" + value.toString().replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
-                    .replace("\r", "\\r").replace("\t", "\\t") + "'";
+            return internal ? "\"" + value + "\"" : "'" + value + "'";
         return value.toString();
     }
 }

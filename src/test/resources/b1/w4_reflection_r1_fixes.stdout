@@ -1,0 +1,384 @@
+unser_closure: Exception: Unserialization of 'Closure' is not allowed
+unser_closure_lc: Exception: Unserialization of 'Closure' is not allowed
+unser_pair: Exception: Unserialization of 'Closure' is not allowed
+ser_closure: Exception: Serialization of 'Closure' is not allowed
+ser_rc: Exception: Serialization of 'ReflectionClass' is not allowed
+unser_rc: Exception: Unserialization of 'ReflectionClass' is not allowed
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+string(4) "Core"
+Class [ <internal:Core> final class Closure ] {
+
+  - Constants [0] {
+  }
+
+  - Static properties [0] {
+  }
+
+  - Static methods [3] {
+    Method [ <internal:Core> static public method bind ] {
+
+      - Parameters [3] {
+        Parameter #0 [ <required> Closure $closure ]
+        Parameter #1 [ <required> ?object $newThis ]
+        Parameter #2 [ <optional> object|string|null $newScope = "static" ]
+      }
+      - Return [ ?Closure ]
+    }
+
+    Method [ <internal:Core> static public method fromCallable ] {
+
+      - Parameters [1] {
+        Parameter #0 [ <required> callable $callback ]
+      }
+      - Return [ Closure ]
+    }
+
+    Method [ <internal:Core> static public method getCurrent ] {
+
+      - Parameters [0] {
+      }
+      - Return [ Closure ]
+    }
+  }
+
+  - Properties [0] {
+  }
+
+  - Methods [3] {
+    Method [ <internal:Core, ctor> private method __construct ] {
+
+      - Parameters [0] {
+      }
+    }
+
+    Method [ <internal:Core> public method bindTo ] {
+
+      - Parameters [2] {
+        Parameter #0 [ <required> ?object $newThis ]
+        Parameter #1 [ <optional> object|string|null $newScope = "static" ]
+      }
+      - Return [ ?Closure ]
+    }
+
+    Method [ <internal:Core> public method call ] {
+
+      - Parameters [2] {
+        Parameter #0 [ <required> object $newThis ]
+        Parameter #1 [ <optional> mixed ...$args ]
+      }
+      - Return [ mixed ]
+    }
+  }
+}
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+string(4) "Core"
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+array(0) {
+}
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+Class "stdClass" is not an enum
+base before: {"a":1,"b":null,"c":7,"dead":"never"}
+int(2)
+base after: {"a":2,"b":null,"c":7,"dead":"never"}
+tracked before: {"dyn":null}
+int(35)
+tracked after: {"dyn":35}
+fcc: {"dyn":35}
+int(11)
+stamp1: {"count":11}
+stamp2: {"count":10}
+int(11)
+c1 before: {"delta":3,"sharedRef":"v1","acc":100}
+int(105)
+c1 after: {"delta":3,"sharedRef":"v2","acc":105}
+c2 untouched: {"delta":7,"sharedRef":"v2","acc":100}
+strlen sv: []
+Closure [ <user> function {closure:FixR1\checkStaticVariables():155} ] {
+  @@ /fixtures/w4_reflection_r1_fixes.php 155 - 159
+
+  - Bound Variables [3] {
+      Variable #0 [ $delta ]
+      Variable #1 [ $sharedRef ]
+      Variable #2 [ $acc ]
+  }
+
+  - Parameters [1] {
+    Parameter #0 [ <optional> int $p = 2 ]
+  }
+  - Return [ int ]
+}
+0: []
+1: ["public"]
+2: ["protected"]
+4: ["private"]
+17: ["public","static"]
+66: ["abstract","protected"]
+33: ["final","public"]
+2177: ["public","protected(set)","readonly"]
+4608: ["virtual","private(set)"]
+65568: ["final","readonly"]
+-1: ["abstract","final","virtual","static","readonly"]
+Class [ <user> abstract class FixR1\BaseBox implements FixR1\Spec ] {
+  @@ /fixtures/w4_reflection_r1_fixes.php 23-40
+
+  - Constants [4] {
+    Constant [ public int BASE_N ] { 4 }
+    Constant [ protected string LABEL ] { box }
+    Constant [ final public bool LOCKED ] { 1 }
+    Constant [ public string KIND ] { spec }
+  }
+
+  - Static properties [1] {
+    Property [ public static int $shared = 2 ]
+  }
+
+  - Static methods [1] {
+    Method [ <user> static public method ping ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 31 - 31
+
+      - Parameters [0] {
+      }
+      - Return [ int ]
+    }
+  }
+
+  - Properties [2] {
+    Property [ protected string $title = 'seed' ]
+    Property [ public protected(set) readonly string $code ]
+  }
+
+  - Methods [3] {
+    Method [ <user> abstract public method compute ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 32 - 32
+
+      - Parameters [1] {
+        Parameter #0 [ <optional> ?string $in = NULL ]
+      }
+      - Return [ mixed ]
+    }
+
+    Method [ <user> public method step ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 33 - 39
+
+      - Parameters [0] {
+      }
+      - Return [ int ]
+    }
+
+    Method [ <user, inherits FixR1\Spec> abstract public method describe ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 11 - 11
+
+      - Parameters [1] {
+        Parameter #0 [ <required> int $n ]
+      }
+      - Return [ string ]
+    }
+  }
+}
+Class [ <user> final class FixR1\ConcreteBox extends FixR1\BaseBox implements FixR1\Spec ] {
+  @@ /fixtures/w4_reflection_r1_fixes.php 42-50
+
+  - Constants [4] {
+    Constant [ public int BASE_N ] { 4 }
+    Constant [ protected string LABEL ] { box }
+    Constant [ final public bool LOCKED ] { 1 }
+    Constant [ public string KIND ] { spec }
+  }
+
+  - Static properties [1] {
+    Property [ public static int $shared = 2 ]
+  }
+
+  - Static methods [1] {
+    Method [ <user, inherits FixR1\BaseBox> static public method ping ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 31 - 31
+
+      - Parameters [0] {
+      }
+      - Return [ int ]
+    }
+  }
+
+  - Properties [3] {
+    Property [ public protected(set) readonly int $id ]
+    Property [ protected string $title = 'seed' ]
+    Property [ public protected(set) readonly string $code ]
+  }
+
+  - Methods [5] {
+    Method [ <user, ctor> public method __construct ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 44 - 46
+
+      - Parameters [1] {
+        Parameter #0 [ <optional> int $id = 9 ]
+      }
+    }
+
+    Method [ <user, overwrites FixR1\Spec, prototype FixR1\Spec> public method describe ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 47 - 47
+
+      - Parameters [1] {
+        Parameter #0 [ <required> int $n ]
+      }
+      - Return [ string ]
+    }
+
+    Method [ <user, overwrites FixR1\BaseBox, prototype FixR1\BaseBox> public method compute ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 48 - 48
+
+      - Parameters [1] {
+        Parameter #0 [ <optional> ?string $in = NULL ]
+      }
+      - Return [ mixed ]
+    }
+
+    Method [ <user, overwrites FixR1\BaseBox, prototype FixR1\BaseBox> final public method step ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 49 - 49
+
+      - Parameters [0] {
+      }
+      - Return [ int ]
+    }
+
+    Method [ <user> public method tick ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 15 - 18
+
+      - Parameters [0] {
+      }
+      - Return [ int ]
+    }
+  }
+}
+Interface [ <user> interface FixR1\Spec ] {
+  @@ /fixtures/w4_reflection_r1_fixes.php 9-12
+
+  - Constants [1] {
+    Constant [ public string KIND ] { spec }
+  }
+
+  - Static properties [0] {
+  }
+
+  - Static methods [0] {
+  }
+
+  - Properties [0] {
+  }
+
+  - Methods [1] {
+    Method [ <user> abstract public method describe ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 11 - 11
+
+      - Parameters [1] {
+        Parameter #0 [ <required> int $n ]
+      }
+      - Return [ string ]
+    }
+  }
+}
+Trait [ <user> trait FixR1\Stamp ] {
+  @@ /fixtures/w4_reflection_r1_fixes.php 14-19
+
+  - Constants [0] {
+  }
+
+  - Static properties [0] {
+  }
+
+  - Static methods [0] {
+  }
+
+  - Properties [0] {
+  }
+
+  - Methods [1] {
+    Method [ <user> public method tick ] {
+      @@ /fixtures/w4_reflection_r1_fixes.php 15 - 18
+
+      - Parameters [0] {
+      }
+      - Return [ int ]
+    }
+  }
+}
+Method [ <user, overwrites FixR1\Spec, prototype FixR1\Spec> public method describe ] {
+  @@ /fixtures/w4_reflection_r1_fixes.php 47 - 47
+
+  - Parameters [1] {
+    Parameter #0 [ <required> int $n ]
+  }
+  - Return [ string ]
+}
+Property [ protected string $title = 'seed' ]
+Constant [ final public bool LOCKED ] { 1 }
+bool(true)
+Object of class [ <internal:Core> class stdClass ] {
+
+  - Constants [0] {
+  }
+
+  - Static properties [0] {
+  }
+
+  - Static methods [0] {
+  }
+
+  - Properties [0] {
+  }
+
+  - Dynamic properties [1] {
+    Property [ <dynamic> public $extra ]
+  }
+
+  - Methods [0] {
+  }
+}
+Function [ <user> function FixR1\tracked ] {
+  @@ /fixtures/w4_reflection_r1_fixes.php 59 - 63
+
+  - Parameters [2] {
+    Parameter #0 [ <required> int $x ]
+    Parameter #1 [ <optional> string $y = 'hi' ]
+  }
+  - Return [ int ]
+}
+Function [ <internal:Core> function strlen ] {
+
+  - Parameters [1] {
+    Parameter #0 [ <required> string $string ]
+  }
+  - Return [ int ]
+}
+Attribute [ FixR1\Note ] {
+  - Arguments [2] {
+    Argument #0 [ \FixR1\OtherStamp::TAG_N ]
+    Argument #1 [ b = [0 => 1, 'k' => 'v'] ]
+  }
+}
+Attribute [ FixR1\Note ]

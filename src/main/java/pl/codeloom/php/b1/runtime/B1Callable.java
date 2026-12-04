@@ -45,6 +45,9 @@ public abstract class B1Callable implements Cloneable {
      * for Reflection, which no call reads. */
     public java.util.List<pl.codeloom.php.ir.IrUnit.Attribute> attributes = java.util.List.of();
     public java.util.List<java.util.List<pl.codeloom.php.ir.IrUnit.Attribute>> paramAttributes = java.util.List.of();
+    /** Static variables declared in the function body in AST order (init null when omitted or dynamic). */
+    public record StaticDecl(String name, pl.codeloom.php.ir.IrUnit.Expr init) {}
+    public java.util.List<StaticDecl> staticDecls = java.util.List.of();
     /** The #[\SensitiveParameter] parameters (null: none): a trace shows their arguments as SensitiveParameterValue;
      * past the declared parameters, the variadic one's. */
     public java.util.BitSet sensitiveParams;
