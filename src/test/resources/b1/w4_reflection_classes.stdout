@@ -1,0 +1,50 @@
+clock/ok
+string(7) "App\Job"
+string(3) "Job"
+string(3) "App"
+bool(true)
+string(8) "App\Base"
+bool(true)
+bool(true)
+bool(true)
+int(32)
+array(1) {
+  [0]=>
+  string(9) "App\Label"
+}
+string(9) "App\Label"
+array(2) {
+  ["CODE"]=>
+  int(7)
+  ["PIN"]=>
+  int(12)
+}
+int(12)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+int(2177)
+bool(false)
+bool(true)
+string(5) "clock"
+string(5) "named"
+string(2) "ok"
+string(11) "App\Service"
+array(1) {
+  [0]=>
+  string(11) "App\Service"
+}
+bool(true)
+bool(true)
+int(65536)
+bool(true)
+string(35) "/fixtures/w4_reflection_classes.php"
+int(12)
+int(12)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)

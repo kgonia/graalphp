@@ -204,9 +204,9 @@ public final class B1CoreHost implements PhpHost {
      */
     @Override public Object findClass(String name, boolean autoload) {
         String lower = ctx.folded(name);
+        if (lower.equals("closure")) return CLOSURE_CLASS;
         B1RequestContext.ClassDef def = ctx.classDefinition(lower);
         if (def != null) return def;
-        if (lower.equals("closure")) return CLOSURE_CLASS;
         if (B1SerializeBuiltins.builtinClass(lower)) throw ctx.unsupported("unserialize() of the built-in class " + name);
         return autoload ? ctx.classRuntime.lookup(name, true) : null;
     }
@@ -214,14 +214,16 @@ public final class B1CoreHost implements PhpHost {
         return cls == CLOSURE_CLASS ? "Closure" : ((B1RequestContext.ClassDef) cls).name();
     }
     /**
-     * User classes, stdClass and __PHP_Incomplete_Class; Closure, Generator and Fiber refuse serialization. B1's
-     * exception classes (whose properties aren't php-src's) and the extensions' internal classes decline.
+     * User classes, stdClass and __PHP_Incomplete_Class; Closure, Generator, Fiber and Reflection objects refuse
+     * serialization. B1's exception classes (whose properties aren't php-src's) and the extensions' internal classes
+     * decline.
      */
     @Override public int serialFlags(Object cls) {
         if (cls == CLOSURE_CLASS) return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
         String lower = ctx.folded(def.name());
-        if (lower.equals("generator") || lower.equals("fiber") || lower.equals("sensitiveparametervalue"))
+        if (lower.equals("closure") || lower.equals("generator") || lower.equals("fiber")
+                || lower.equals("sensitiveparametervalue") || B1Reflection.internalLayout(def.link().ancestors))
             return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         if (lower.equals("hashcontext"))
             return pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE | pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;

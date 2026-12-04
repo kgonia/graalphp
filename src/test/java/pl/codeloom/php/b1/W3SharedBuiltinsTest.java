@@ -241,7 +241,7 @@ class W3SharedBuiltinsTest {
 
     /** The reference's extensions B1 registers nothing of: PHP's answer (true) would send the script into them. */
     @Test void unmodeledExtensionsAreDeclined() {
-        for (String name : List.of("Reflection", "Zend OPcache")) {
+        for (String name : List.of("iconv", "Zend OPcache")) {
             assertTrue(declined("ext.php", "<?php var_dump(extension_loaded('" + name + "'));").contains(name));
             assertTrue(declined("ext.php", "<?php var_dump(phpversion('" + name + "'));").contains(name));
         }

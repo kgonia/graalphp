@@ -17,7 +17,10 @@ public abstract class B1Callable implements Cloneable {
     public String declaredFile, scope, root;
     /** The prototype's declaring root class (zend_get_function_root_class) for protected access checks. */
     String root() { return root != null ? root : scope; }
-    public int declaredLine;
+    public int declaredLine, endLine;
+    public java.util.List<pl.codeloom.php.ir.IrUnit.Param> parameters = java.util.List.of();
+    public String returnType;
+    public boolean generator;
     public B1Callable[] siblings;
     public java.util.Map<Integer,B1ClassDecl> statementClasses = java.util.Map.of();
     public String display;
@@ -42,6 +45,9 @@ public abstract class B1Callable implements Cloneable {
      * for Reflection, which no call reads. */
     public java.util.List<pl.codeloom.php.ir.IrUnit.Attribute> attributes = java.util.List.of();
     public java.util.List<java.util.List<pl.codeloom.php.ir.IrUnit.Attribute>> paramAttributes = java.util.List.of();
+    /** Static variables declared in the function body in AST order (init null when omitted or dynamic). */
+    public record StaticDecl(String name, pl.codeloom.php.ir.IrUnit.Expr init) {}
+    public java.util.List<StaticDecl> staticDecls = java.util.List.of();
     /** The #[\SensitiveParameter] parameters (null: none): a trace shows their arguments as SensitiveParameterValue;
      * past the declared parameters, the variadic one's. */
     public java.util.BitSet sensitiveParams;

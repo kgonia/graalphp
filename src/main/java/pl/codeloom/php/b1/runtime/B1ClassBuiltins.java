@@ -168,7 +168,6 @@ final class B1ClassBuiltins extends B1Module {
             case CLASS_EXISTS, INTERFACE_EXISTS, TRAIT_EXISTS, ENUM_EXISTS -> {
                 String name = className(name(ctx, fn, args[0], 0));
                 boolean autoload = !has(args, 1) || bool(ctx, fn, args[1], 1);
-                if (fn.id == CLASS_EXISTS && ctx.folded(name).equals("closure")) yield true;
                 B1RequestContext.ClassDef cls = ctx.classRuntime.lookup(name, autoload);
                 if (cls == null) yield false;
                 yield switch (fn.id) {
@@ -217,9 +216,6 @@ final class B1ClassBuiltins extends B1Module {
                 }
                 if (target instanceof B1Object obj) own = obj.definition();
                 else if (allowString && (target instanceof B1Bytes || target instanceof String)) {
-                    // Closure is a final internal class B1 keeps no definition for
-                    if (ctx.folded(className(target.toString())).equals("closure"))
-                        yield fn.id == IS_A && ctx.folded(cls).equals("closure");
                     own = ctx.classRuntime.lookup(className(target.toString()), true);
                     if (own == null) yield false;
                 } else yield false;

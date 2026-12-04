@@ -1,0 +1,18 @@
+held
+drop 1
+parameter x
+drop 2
+ReflectionException Class "Absent" does not exist
+ReflectionException Function absent() does not exist
+ReflectionException Method Item::absent() does not exist
+ReflectionException Property Item::$absent does not exist
+ReflectionException Constant Item::ABSENT does not exist
+ReflectionException The parameter specified by its name could not be found
+ReflectionException The parameter specified by its offset could not be found
+ReflectionException Trying to invoke non static method Item::hidden() without an object
+ReflectionException Access to non-public constructor of class Locked
+Attribute "PropertyOnly" cannot target class (allowed targets: property)
+Attribute "Once" must not be repeated
+Attribute "Once" must not be repeated
+Attribute class "Missing" not found
+Attempting to use non-attribute class "stdClass" as attribute

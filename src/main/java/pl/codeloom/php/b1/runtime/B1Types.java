@@ -15,6 +15,16 @@ final class B1Types {
     /** A declared type as PHP shows it in a type error: self, parent and static name their classes, iterable is
      * Traversable|array, and union types follow zend_type_to_string_resolved's canonical order. */
     static String display(B1RequestContext ctx, String type, String scope) {
+        return display(ctx, type, scope, false);
+    }
+
+    /** Reflection preserves static and standalone iterable, but uses the same canonical union ordering. */
+    static String reflectionName(B1RequestContext ctx, String type, String scope) {
+        return type == null ? null : display(ctx, type, scope, true);
+    }
+    private static String display(B1RequestContext ctx, String type, String scope, boolean reflection) {
+        if (reflection && (type.equals("iterable") || type.equals("?iterable") || type.equals("static")
+                || type.equals("?static"))) return type;
         if (type.indexOf('|') < 0 && !type.contains("self") && !type.contains("parent") && !type.contains("static") && !type.contains("iterable"))
             return type;
         if (type.equals("?iterable")) return "Traversable|array|null";
@@ -57,7 +67,7 @@ final class B1Types {
         if (hasMixed) return "mixed";
         if (hasTrue && hasFalse) { hasBool = true; hasTrue = false; hasFalse = false; }
         java.util.List<String> parts = new java.util.ArrayList<>(classes);
-        if (hasStatic) parts.add(resolveTypeName(ctx, "static", scope));
+        if (hasStatic) parts.add(reflection ? "static" : resolveTypeName(ctx, "static", scope));
         if (hasCallable) parts.add("callable");
         if (hasObject) parts.add("object");
         if (hasArray) parts.add("array");
@@ -71,7 +81,8 @@ final class B1Types {
         if (hasNever) parts.add("never");
         if (parts.isEmpty()) return nullable ? "null" : type;
         if (nullable) {
-            return parts.size() == 1 ? "?" + parts.getFirst() : String.join("|", parts) + "|null";
+            return parts.size() == 1 && !(reflection && parts.getFirst().contains("&"))
+                    ? "?" + parts.getFirst() : String.join("|", parts) + "|null";
         }
         return String.join("|", parts);
     }

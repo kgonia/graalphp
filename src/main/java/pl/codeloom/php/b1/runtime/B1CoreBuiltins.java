@@ -60,7 +60,7 @@ final class B1CoreBuiltins extends B1Module {
      * registers: extension_loaded() is true and phpversion() names the release.
      */
     private static final java.util.Set<String> EXTENSIONS = java.util.Set.of("core", "standard", "pcre", "json",
-            "ctype", "date", "hash", "spl", "mbstring"
+            "ctype", "date", "hash", "spl", "mbstring", "reflection"
             // W3-3b: an extension B1 now registers is added below its marker (and removed from UNMODELED)
             // W3-3b serialize
             // W3-3b date
@@ -85,7 +85,7 @@ final class B1CoreBuiltins extends B1Module {
             "fileinfo", "iconv", "lexbor",
             "mysqlnd",
             "openssl", "pdo", "pdo_sqlite", "phar", "posix",
-            "readline", "reflection", "session", "sodium", "sqlite3", "tokenizer", "uri", "xml",
+            "readline", "session", "sodium", "sqlite3", "tokenizer", "uri", "xml",
             "xmlreader", "xmlwriter", "zend opcache", "zlib");
 
     /** extension_loaded() / phpversion() of an extension name (case-insensitive, as zend_hash_str_find_ptr_lc). */

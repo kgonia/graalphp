@@ -18,6 +18,15 @@ public final class B1InternalObject extends B1Object {
     B1InternalObject(B1RequestContext ctx, long id, String type, B1RequestContext.ClassDef definition, Object internal) {
         super(ctx, id, type, definition);
         this.internal = internal;
+        if (B1Reflection.internalLayout(definition.link().ancestors)) {
+            for (String name : definition.props()) {
+                B1RequestContext.Property p = definition.properties().get(name);
+                if (p == null) p = definition.sites().declarations[slot(name)];
+                if (p != null && p.owner() != null && (name.equals("name") || name.equals("class"))
+                        && ctx.classDefinition(p.owner()).link().decl == null)
+                    reflectedSlot(ctx, name, null).reflectionIdentity(definition.name() + "::$" + name);
+            }
+        }
         constructing = false;
     }
 
