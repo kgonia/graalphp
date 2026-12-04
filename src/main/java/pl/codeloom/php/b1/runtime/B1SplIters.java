@@ -11,11 +11,13 @@ final class B1SplIters {
     static final int FI_CONSTRUCT = 170, FI_ACCEPT = 171, FI_REWIND = 172, FI_NEXT = 173;
     static final int CB_CONSTRUCT = 174, CB_ACCEPT = 175;
     static final int AP_CONSTRUCT = 180, AP_APPEND = 181, AP_REWIND = 182, AP_VALID = 183, AP_CURRENT = 184,
-            AP_KEY = 185, AP_NEXT = 186, AP_INNER = 187;
+            AP_KEY = 185, AP_NEXT = 186, AP_INNER = 187, AP_INDEX = 188, AP_ARRAY_ITER = 189;
     static final int LI_CONSTRUCT = 190, LI_REWIND = 191, LI_VALID = 192, LI_NEXT = 193, LI_CURRENT = 194, LI_KEY = 195,
-            LI_INNER = 196;
+            LI_INNER = 196, LI_POS = 197, LI_SEEK = 198;
     static final int RI_CONSTRUCT = 200, RI_REWIND = 201, RI_VALID = 202, RI_CURRENT = 203, RI_KEY = 204, RI_NEXT = 205,
-            RI_INNER = 206, RI_DEPTH = 207, RI_SUB = 208, RI_MAX = 209, RI_SET_MAX = 210;
+            RI_INNER = 206, RI_DEPTH = 207, RI_SUB = 208, RI_MAX = 209, RI_SET_MAX = 210,
+            RI_BEGIN_ITER = 211, RI_END_ITER = 212, RI_BEGIN_CHILDREN = 213, RI_END_CHILDREN = 214,
+            RI_NEXT_ELEMENT = 215, RI_CALL_HAS = 216, RI_CALL_GET = 217;
 
     private B1SplIters() {
     }
@@ -28,38 +30,42 @@ final class B1SplIters {
             case EM_VALID: return Boolean.FALSE;
             case II_CONSTRUCT: return iiConstruct(ctx, self, a);
             case II_INNER, LI_INNER: return retainInner(iter(ctx, self));
-            case II_REWIND: B1Spl.call0(ctx, iter(ctx, self).inner, "rewind"); return null;
+            case II_REWIND: B1Object.release(ctx, B1Spl.call0(ctx, iter(ctx, self).inner, "rewind")); return null;
             case II_VALID: return Boolean.valueOf(B1Spl.truth(ctx, B1Spl.call0(ctx, iter(ctx, self).inner, "valid")));
             case II_CURRENT: return B1Spl.call0(ctx, iter(ctx, self).inner, "current");
             case II_KEY: return B1Spl.call0(ctx, iter(ctx, self).inner, "key");
-            case II_NEXT: B1Spl.call0(ctx, iter(ctx, self).inner, "next"); return null;
+            case II_NEXT: B1Object.release(ctx, B1Spl.call0(ctx, iter(ctx, self).inner, "next")); return null;
             case FI_CONSTRUCT: return fiConstruct(ctx, self, a);
             case FI_ACCEPT: throw ctx.error("BadMethodCallException", "FilterIterator::accept() must be overridden");
             case FI_REWIND: rewindFilter(ctx, self); return null;
             case FI_NEXT: nextFilter(ctx, self); return null;
             case CB_CONSTRUCT: return cbConstruct(ctx, self, a, b);
             case CB_ACCEPT: return Boolean.valueOf(callbackAccept(ctx, self));
-            case AP_CONSTRUCT: ((B1InternalObject) self).setInternal(new B1SplAppendState(ctx)); return null;
+            case AP_CONSTRUCT: B1Spl.setState(self, new B1SplAppendState(ctx)); return null;
             case AP_APPEND: appendIter(ctx, self, a); return null;
             case AP_REWIND: rewindAppend(ctx, self); return null;
             case AP_VALID: return Boolean.valueOf(validAppend(ctx, self));
-            case AP_CURRENT: return B1Spl.call0(ctx, currentAppend(ctx, self), "current");
-            case AP_KEY: return B1Spl.call0(ctx, currentAppend(ctx, self), "key");
-            case AP_NEXT: B1Spl.call0(ctx, currentAppend(ctx, self), "next"); return null;
-            case AP_INNER: return retainInner(currentOrNull(ctx, self));
+            case AP_CURRENT: return appendCurrentOrKey(ctx, self, true);
+            case AP_KEY: return appendCurrentOrKey(ctx, self, false);
+            case AP_NEXT: nextAppend(ctx, self); return null;
+            case AP_INNER: return appendInner(ctx, self);
+            case AP_INDEX: return appendIndex(ctx, self);
+            case AP_ARRAY_ITER: return appendArrayIter(ctx, self);
             case LI_CONSTRUCT: return limitConstruct(ctx, self, n, a, b, c);
             case LI_REWIND: rewindLimit(ctx, self); return null;
             case LI_VALID: return Boolean.valueOf(validLimit(ctx, self));
             case LI_NEXT: nextLimit(ctx, self); return null;
             case LI_CURRENT: return B1Spl.call0(ctx, limit(ctx, self).inner, "current");
             case LI_KEY: return B1Spl.call0(ctx, limit(ctx, self).inner, "key");
-            case RI_CONSTRUCT: return riConstruct(ctx, self, n, a, b);
+            case LI_POS: return Long.valueOf(limit(ctx, self).position);
+            case LI_SEEK: return seekLimit(ctx, self, a);
+            case RI_CONSTRUCT: return riConstruct(ctx, self, n, a, b, c);
             case RI_REWIND: rewindRec(ctx, self); return null;
             case RI_VALID: return Boolean.valueOf(rec(ctx, self).positioned);
             case RI_CURRENT: return recCurrent(ctx, self, "current");
             case RI_KEY: return recCurrent(ctx, self, "key");
             case RI_NEXT: nextRec(ctx, self); return null;
-            case RI_INNER: return B1Object.retain(rec(ctx, self).root);
+            case RI_INNER: return B1Object.retain(rec(ctx, self).currentSub());
             case RI_DEPTH: return Long.valueOf(depth(rec(ctx, self)));
             case RI_SUB: return sub(ctx, self, n, a);
             case RI_MAX: {
@@ -67,13 +73,20 @@ final class B1SplIters {
                 return max < 0 ? Boolean.FALSE : Long.valueOf(max);
             }
             case RI_SET_MAX: return setMax(ctx, self, a);
+            case RI_BEGIN_ITER, RI_END_ITER, RI_BEGIN_CHILDREN, RI_END_CHILDREN, RI_NEXT_ELEMENT:
+                rec(ctx, self);
+                return null;
+            case RI_CALL_HAS:
+                return Boolean.valueOf(B1Spl.truth(ctx, B1Spl.call0(ctx, rec(ctx, self).currentSub(), "haschildren")));
+            case RI_CALL_GET:
+                return B1Spl.call0(ctx, rec(ctx, self).currentSub(), "getchildren");
             default: throw new IllegalStateException("spl iter " + id);
         }
     }
 
     private static B1SplIterState iter(B1RequestContext ctx, Object self) {
         if (self instanceof B1InternalObject in && in.internal() instanceof B1SplIterState st && st.inner != null) return st;
-        throw ctx.error("Error", "The " + B1Spl.who(self) + " object has not been initialized");
+        throw ctx.error("Error", "The object is in an invalid state as the parent constructor was not called");
     }
 
     private static Object retainInner(B1SplIterState st) {
@@ -82,27 +95,27 @@ final class B1SplIters {
 
     private static Object iiConstruct(B1RequestContext ctx, Object self, Object arg) {
         B1SplIterState st = new B1SplIterState(ctx);
-        st.inner = B1Spl.unwrap(ctx, B1Spl.who(self), arg);
-        ((B1InternalObject) self).setInternal(st);
+        st.inner = B1Spl.unwrap(ctx, "IteratorIterator::__construct", arg);
+        B1Spl.setState(self, st);
         return null;
     }
 
     private static Object fiConstruct(B1RequestContext ctx, Object self, Object arg) {
         B1SplIterState st = new B1SplIterState(ctx);
-        st.inner = B1Spl.iteratorArg(ctx, B1Spl.who(self) + "::__construct", "iterator", arg);
-        ((B1InternalObject) self).setInternal(st);
+        st.inner = B1Spl.iteratorArg(ctx, "FilterIterator::__construct", "iterator", arg);
+        B1Spl.setState(self, st);
         return null;
     }
 
     private static void rewindFilter(B1RequestContext ctx, Object self) {
         B1Object inner = iter(ctx, self).inner;
-        B1Spl.call0(ctx, inner, "rewind");
+        B1Object.release(ctx, B1Spl.call0(ctx, inner, "rewind"));
         skip(ctx, self, inner);
     }
 
     private static void nextFilter(B1RequestContext ctx, Object self) {
         B1Object inner = iter(ctx, self).inner;
-        B1Spl.call0(ctx, inner, "next");
+        B1Object.release(ctx, B1Spl.call0(ctx, inner, "next"));
         skip(ctx, self, inner);
     }
 
@@ -110,8 +123,8 @@ final class B1SplIters {
     private static void skip(B1RequestContext ctx, Object self, B1Object inner) {
         B1Object obj = (B1Object) self;
         while (B1Spl.truth(ctx, B1Spl.call0(ctx, inner, "valid"))) {
-            if (B1Spl.truth(ctx, obj.method(ctx, "accept").invoke0(ctx, obj))) return;
-            B1Spl.call0(ctx, inner, "next");
+            if (B1Spl.truth(ctx, B1Spl.call0(ctx, obj, "accept"))) return;
+            B1Object.release(ctx, B1Spl.call0(ctx, inner, "next"));
         }
     }
 
@@ -119,16 +132,17 @@ final class B1SplIters {
         B1SplCallbackState st = new B1SplCallbackState(ctx);
         st.inner = B1Spl.iteratorArg(ctx, "CallbackFilterIterator::__construct", "iterator", it);
         st.callback = B1Object.retain(callback);
-        ((B1InternalObject) self).setInternal(st);
+        B1Spl.setState(self, st);
         return null;
     }
 
     private static boolean callbackAccept(B1RequestContext ctx, Object self) {
         B1SplCallbackState st = (B1SplCallbackState) iter(ctx, self);
         Object cur = B1Spl.call0(ctx, st.inner, "current");
-        Object key = B1Spl.call0(ctx, st.inner, "key");
-        Object result;
+        Object key = null;
+        Object result = null;
         try {
+            key = B1Spl.call0(ctx, st.inner, "key");
             result = ctx.callInternal(st.callback, new Object[] {cur, key, st.inner});
         } finally {
             B1Object.release(ctx, cur);
@@ -139,48 +153,96 @@ final class B1SplIters {
 
     private static B1SplAppendState append(B1RequestContext ctx, Object self) {
         if (self instanceof B1InternalObject in && in.internal() instanceof B1SplAppendState st) return st;
-        throw ctx.error("Error", "The AppendIterator object has not been initialized");
+        throw ctx.error("Error", "The object is in an invalid state as the parent constructor was not called");
     }
 
     private static void appendIter(B1RequestContext ctx, Object self, Object arg) {
-        append(ctx, self).iterators.add(B1Spl.iteratorArg(ctx, "AppendIterator::append", "iterator", arg));
+        B1SplAppendState st = append(ctx, self);
+        B1Object it = B1Spl.iteratorArg(ctx, "AppendIterator::append", "iterator", arg);
+        st.iterators.add(it);
+        if (st.arrayIter != null && st.arrayIter.internal() instanceof B1SplArrayState arrSt) {
+            arrSt.writableStorage(ctx).append(ctx, it);
+        }
+        if (!st.valid && st.index == st.iterators.size() - 1) {
+            B1Object.release(ctx, B1Spl.call0(ctx, it, "rewind"));
+            st.valid = validAppend(ctx, self);
+        }
     }
 
     private static void rewindAppend(B1RequestContext ctx, Object self) {
         B1SplAppendState st = append(ctx, self);
         st.index = 0;
-        if (!st.iterators.isEmpty()) B1Spl.call0(ctx, st.iterators.get(0), "rewind");
+        if (st.iterators.isEmpty()) {
+            st.valid = false;
+            return;
+        }
+        B1Object.release(ctx, B1Spl.call0(ctx, st.iterators.get(0), "rewind"));
+        st.valid = validAppend(ctx, self);
     }
 
     private static boolean validAppend(B1RequestContext ctx, Object self) {
         B1SplAppendState st = append(ctx, self);
         while (st.index < st.iterators.size()) {
-            if (B1Spl.truth(ctx, B1Spl.call0(ctx, st.iterators.get(st.index), "valid"))) return true;
+            if (B1Spl.truth(ctx, B1Spl.call0(ctx, st.iterators.get(st.index), "valid"))) {
+                st.valid = true;
+                return true;
+            }
             st.index++;
-            if (st.index < st.iterators.size()) B1Spl.call0(ctx, st.iterators.get(st.index), "rewind");
+            if (st.index < st.iterators.size()) {
+                B1Object.release(ctx, B1Spl.call0(ctx, st.iterators.get(st.index), "rewind"));
+            }
         }
+        st.valid = false;
         return false;
     }
 
-    private static B1Object currentAppend(B1RequestContext ctx, Object self) {
+    private static void nextAppend(B1RequestContext ctx, Object self) {
         B1SplAppendState st = append(ctx, self);
-        if (st.index < 0 || st.index >= st.iterators.size()) {
-            throw ctx.error("RuntimeException", "AppendIterator is not valid");
+        if (st.index >= 0 && st.index < st.iterators.size()) {
+            B1Object.release(ctx, B1Spl.call0(ctx, st.iterators.get(st.index), "next"));
+            validAppend(ctx, self);
         }
-        return st.iterators.get(st.index);
     }
 
-    private static B1SplIterState currentOrNull(B1RequestContext ctx, Object self) {
+    private static Object appendCurrentOrKey(B1RequestContext ctx, Object self, boolean current) {
         B1SplAppendState st = append(ctx, self);
-        if (st.index < 0 || st.index >= st.iterators.size()) return null;
-        B1SplIterState view = new B1SplIterState(ctx);
-        view.inner = st.iterators.get(st.index);
-        return view;
+        if (!st.valid || st.index < 0 || st.index >= st.iterators.size()) {
+            return null;
+        }
+        return B1Spl.call0(ctx, st.iterators.get(st.index), current ? "current" : "key");
+    }
+
+    private static Object appendInner(B1RequestContext ctx, Object self) {
+        B1SplAppendState st = append(ctx, self);
+        if (!st.valid || st.index < 0 || st.index >= st.iterators.size()) return null;
+        return B1Object.retain(st.iterators.get(st.index));
+    }
+
+    private static Object appendIndex(B1RequestContext ctx, Object self) {
+        B1SplAppendState st = append(ctx, self);
+        if (!st.valid || st.index < 0 || st.index >= st.iterators.size()) return null;
+        return Long.valueOf(st.index);
+    }
+
+    private static Object appendArrayIter(B1RequestContext ctx, Object self) {
+        B1SplAppendState st = append(ctx, self);
+        if (st.arrayIter == null) {
+            B1InternalObject ai = (B1InternalObject) ctx.allocate("arrayiterator", "ArrayIterator");
+            ai.constructing = false;
+            B1SplArrayState arr = new B1SplArrayState(ctx);
+            arr.storage = new B1Array(st.iterators.size());
+            for (int i = 0; i < st.iterators.size(); i++) {
+                arr.storage.append(ctx, st.iterators.get(i));
+            }
+            B1Spl.setState(ai, arr);
+            st.arrayIter = ai;
+        }
+        return B1Object.retain(st.arrayIter);
     }
 
     private static B1SplLimitState limit(B1RequestContext ctx, Object self) {
         if (self instanceof B1InternalObject in && in.internal() instanceof B1SplLimitState st && st.inner != null) return st;
-        throw ctx.error("Error", "The LimitIterator object has not been initialized");
+        throw ctx.error("Error", "The object is in an invalid state as the parent constructor was not called");
     }
 
     private static Object limitConstruct(B1RequestContext ctx, Object self, int n, Object it, Object offset, Object lim) {
@@ -192,55 +254,104 @@ final class B1SplIters {
         st.inner = B1Spl.iteratorArg(ctx, "LimitIterator::__construct", "iterator", it);
         st.offset = (int) off;
         st.limit = (int) count;
-        ((B1InternalObject) self).setInternal(st);
+        B1Spl.setState(self, st);
         return null;
     }
 
     private static void rewindLimit(B1RequestContext ctx, Object self) {
         B1SplLimitState st = limit(ctx, self);
-        if (ctx.instanceOf(st.inner, "seekableiterator") && st.offset > 0) {
-            B1Object.release(ctx, st.inner.method(ctx, "seek").invoke1(ctx, st.inner, Long.valueOf(st.offset)));
-        } else {
-            B1Spl.call0(ctx, st.inner, "rewind");
-            for (int i = 0; i < st.offset; i++) {
-                if (!B1Spl.truth(ctx, B1Spl.call0(ctx, st.inner, "valid"))) break;
-                B1Spl.call0(ctx, st.inner, "next");
+        B1Object.release(ctx, B1Spl.call0(ctx, st.inner, "rewind"));
+        st.position = 0;
+        if (st.offset > 0) {
+            if (ctx.instanceOf(st.inner, "seekableiterator")) {
+                try {
+                    B1Object.release(ctx, B1Spl.call1(ctx, st.inner, "seek", Long.valueOf(st.offset)));
+                    st.position = st.offset;
+                } catch (B1Thrown ex) {
+                    if (ctx.instanceOf(ex.exception, "outofboundsexception")) {
+                        B1Object.release(ctx, ex.exception);
+                        st.position = st.offset;
+                    } else {
+                        throw ex;
+                    }
+                }
+            } else {
+                while (st.position < st.offset && B1Spl.truth(ctx, B1Spl.call0(ctx, st.inner, "valid"))) {
+                    B1Object.release(ctx, B1Spl.call0(ctx, st.inner, "next"));
+                    st.position++;
+                }
             }
         }
-        st.position = st.offset;
     }
 
     private static boolean validLimit(B1RequestContext ctx, Object self) {
         B1SplLimitState st = limit(ctx, self);
-        if (st.limit >= 0 && st.position >= st.offset + st.limit) return false;
+        if (st.position < st.offset) return false;
+        if (st.limit >= 0 && st.position >= (long) st.offset + st.limit) return false;
         return B1Spl.truth(ctx, B1Spl.call0(ctx, st.inner, "valid"));
     }
 
     private static void nextLimit(B1RequestContext ctx, Object self) {
         B1SplLimitState st = limit(ctx, self);
-        B1Spl.call0(ctx, st.inner, "next");
+        B1Object.release(ctx, B1Spl.call0(ctx, st.inner, "next"));
         st.position++;
+    }
+
+    private static Object seekLimit(B1RequestContext ctx, Object self, Object posArg) {
+        B1SplLimitState st = limit(ctx, self);
+        long pos = B1Spl.lng(ctx, posArg, 0);
+        if (pos < st.offset) {
+            throw ctx.error("OutOfBoundsException", "Cannot seek to " + pos + " which is below the offset " + st.offset);
+        }
+        if (st.limit >= 0 && pos >= (long) st.offset + st.limit) {
+            throw ctx.error("OutOfBoundsException", "Cannot seek to " + pos + " which is behind offset "
+                    + st.offset + " plus count " + st.limit);
+        }
+        if (ctx.instanceOf(st.inner, "seekableiterator")) {
+            B1Object.release(ctx, B1Spl.call1(ctx, st.inner, "seek", Long.valueOf(pos)));
+            st.position = (int) pos;
+        } else {
+            if (pos < st.position) {
+                B1Object.release(ctx, B1Spl.call0(ctx, st.inner, "rewind"));
+                st.position = 0;
+            }
+            while (st.position < pos && B1Spl.truth(ctx, B1Spl.call0(ctx, st.inner, "valid"))) {
+                B1Object.release(ctx, B1Spl.call0(ctx, st.inner, "next"));
+                st.position++;
+            }
+        }
+        return Long.valueOf(st.position);
     }
 
     private static B1SplRecState rec(B1RequestContext ctx, Object self) {
         if (self instanceof B1InternalObject in && in.internal() instanceof B1SplRecState st && st.root != null) return st;
-        throw ctx.error("Error", "The RecursiveIteratorIterator object has not been initialized");
+        throw ctx.error("Error", "The " + B1Spl.who(self) + " instance wasn't initialized properly");
     }
 
-    private static Object riConstruct(B1RequestContext ctx, Object self, int n, Object it, Object mode) {
-        if (!(it instanceof B1Object obj) || !ctx.instanceOf(obj, "recursiveiterator")) {
+    private static Object riConstruct(B1RequestContext ctx, Object self, int n, Object it, Object modeArg, Object flagsArg) {
+        B1Object root;
+        if (it instanceof B1Object obj && ctx.instanceOf(obj, "iteratoraggregate") && !ctx.instanceOf(obj, "recursiveiterator")) {
+            Object unwrapped = B1Spl.unwrap(ctx, "RecursiveIteratorIterator::__construct", obj);
+            if (!(unwrapped instanceof B1Object rObj) || !ctx.instanceOf(rObj, "recursiveiterator")) {
+                String given = ctx.typeName(unwrapped);
+                B1Object.release(ctx, unwrapped);
+                throw ctx.error("TypeError", "RecursiveIteratorIterator::__construct(): Argument #1 ($iterator) must be of type Traversable, "
+                        + given + " given");
+            }
+            root = rObj;
+        } else if (it instanceof B1Object obj && ctx.instanceOf(obj, "recursiveiterator")) {
+            root = (B1Object) B1Object.retain(obj);
+        } else {
             throw ctx.error("TypeError", "RecursiveIteratorIterator::__construct(): Argument #1 ($iterator) must be of type RecursiveIterator, "
                     + ctx.typeName(it) + " given");
         }
-        int flags = n >= 2 ? (int) B1Spl.lng(ctx, mode, 0) : B1SplRecState.LEAVES_ONLY;
-        int base = flags & ~B1SplRecState.CATCH_GET_CHILD;
-        if (base < 0 || base > 2) {
-            throw ctx.error("OutOfRangeException", "RecursiveIteratorIterator::__construct(): Argument #2 ($mode) must be a RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::SELF_FIRST or RecursiveIteratorIterator::CHILD_FIRST mode");
-        }
+        int mode = n >= 2 ? (int) B1Spl.lng(ctx, modeArg, B1SplRecState.LEAVES_ONLY) : B1SplRecState.LEAVES_ONLY;
+        int flags = n >= 3 ? (int) B1Spl.lng(ctx, flagsArg, 0) : 0;
         B1SplRecState st = new B1SplRecState(ctx);
-        st.root = (B1Object) B1Object.retain(obj);
-        st.mode = flags;
-        ((B1InternalObject) self).setInternal(st);
+        st.root = root;
+        st.mode = mode;
+        st.flags = flags;
+        B1Spl.setState(self, st);
         return null;
     }
 
@@ -248,134 +359,124 @@ final class B1SplIters {
         return st.stack.isEmpty() ? 0 : st.stack.size() - 1;
     }
 
-    private static boolean canDescend(B1RequestContext ctx, B1SplRecState st, B1Object it) {
-        if (st.maxDepth >= 0 && depth(st) >= st.maxDepth) return false;
-        return B1Spl.truth(ctx, B1Spl.call0(ctx, it, "haschildren"));
-    }
-
-    private static boolean descend(B1RequestContext ctx, B1SplRecState st, B1Object it) {
-        Object child;
-        try {
-            child = B1Spl.call0(ctx, it, "getchildren");
-        } catch (RuntimeException ex) {
-            if ((st.mode & B1SplRecState.CATCH_GET_CHILD) == 0) throw ex;
-            return false;
-        }
-        if (!(child instanceof B1Object obj) || !ctx.instanceOf(obj, "recursiveiterator")) {
-            B1Object.release(ctx, child);
-            return false;
-        }
-        try {
-            B1Spl.call0(ctx, obj, "rewind");
-        } catch (Throwable ex) {
-            B1Thrown.propagate(B1Thrown.released(ctx, obj, ex));
-        }
-        st.stack.add(new B1SplRecState.Level(obj, B1SplRecState.FRESH));
-        return true;
-    }
-
-    private static void pop(B1RequestContext ctx, B1SplRecState st) {
-        B1SplRecState.Level gone = st.stack.remove(st.stack.size() - 1);
-        B1Object.release(ctx, gone.it);
-        if (st.stack.isEmpty()) return;
-        B1SplRecState.Level parent = st.stack.get(st.stack.size() - 1);
-        if (st.baseMode() == B1SplRecState.LEAVES_ONLY) {
-            B1Spl.call0(ctx, parent.it, "next");
-            parent.phase = B1SplRecState.FRESH;
-        } else {
-            parent.phase = B1SplRecState.DONE;
-        }
-    }
-
-    private static void settle(B1RequestContext ctx, B1SplRecState st) {
+    /** Exact php-src {@code spl_recursive_it_move_forward_ex} state machine with hook invocations. */
+    private static void stepRec(B1RequestContext ctx, B1Object self, B1SplRecState st) {
         int guard = 0;
         while (!st.stack.isEmpty() && guard++ < 100000) {
-            B1SplRecState.Level lv = st.stack.get(st.stack.size() - 1);
-            if (!B1Spl.truth(ctx, B1Spl.call0(ctx, lv.it, "valid"))) {
-                pop(ctx, st);
-                continue;
-            }
-            int base = st.baseMode();
-            if (base == B1SplRecState.LEAVES_ONLY) {
-                if (lv.phase == B1SplRecState.FRESH) {
-                    boolean kids = B1Spl.truth(ctx, B1Spl.call0(ctx, lv.it, "haschildren"));
-                    boolean blocked = st.maxDepth >= 0 && depth(st) >= st.maxDepth;
-                    if (kids && !blocked) {
-                        lv.phase = B1SplRecState.KIDS;
-                        if (descend(ctx, st, lv.it)) continue;
+            int levelIdx = st.stack.size() - 1;
+            B1SplRecState.Level lv = st.stack.get(levelIdx);
+            switch (lv.state) {
+                case B1SplRecState.RS_NEXT:
+                    B1Object.release(ctx, B1Spl.call0(ctx, lv.it, "next"));
+                    lv.state = B1SplRecState.RS_TEST;
+                    // fall through
+                case B1SplRecState.RS_TEST: {
+                    if (!B1Spl.truth(ctx, B1Spl.call0(ctx, lv.it, "valid"))) {
+                        if (levelIdx > 0) {
+                            B1Object.release(ctx, B1Spl.call0(ctx, self, "endchildren"));
+                            B1SplRecState.Level gone = st.stack.remove(levelIdx);
+                            B1Object.release(ctx, gone.it);
+                            continue;
+                        }
+                        if (st.inIteration) {
+                            st.inIteration = false;
+                            B1Object.release(ctx, B1Spl.call0(ctx, self, "enditeration"));
+                        }
+                        B1SplRecState.Level rootLv = st.stack.remove(0);
+                        B1Object.release(ctx, rootLv.it);
+                        st.positioned = false;
+                        return;
                     }
-                    // A container that cannot be entered (max depth, or getChildren failed) is not a leaf.
-                    if (kids) {
-                        B1Spl.call0(ctx, lv.it, "next");
-                        lv.phase = B1SplRecState.FRESH;
-                        continue;
+                    boolean hasChildren = B1Spl.truth(ctx, B1Spl.call0(ctx, self, "callhaschildren"));
+                    if (hasChildren) {
+                        boolean allowed = st.maxDepth < 0 || st.maxDepth > levelIdx;
+                        switch (st.mode) {
+                            case B1SplRecState.LEAVES_ONLY:
+                                lv.state = allowed ? B1SplRecState.RS_CHILD : B1SplRecState.RS_NEXT;
+                                continue;
+                            case B1SplRecState.SELF_FIRST:
+                                lv.state = allowed ? B1SplRecState.RS_CHILD : B1SplRecState.RS_NEXT;
+                                B1Object.release(ctx, B1Spl.call0(ctx, self, "nextelement"));
+                                st.positioned = true;
+                                return;
+                            case B1SplRecState.CHILD_FIRST:
+                                if (allowed) {
+                                    lv.state = B1SplRecState.RS_CHILD;
+                                    continue;
+                                }
+                                lv.state = B1SplRecState.RS_NEXT;
+                                B1Object.release(ctx, B1Spl.call0(ctx, self, "nextelement"));
+                                st.positioned = true;
+                                return;
+                            default:
+                                lv.state = B1SplRecState.RS_NEXT;
+                                B1Object.release(ctx, B1Spl.call0(ctx, self, "nextelement"));
+                                st.positioned = true;
+                                return;
+                        }
                     }
-                    lv.phase = B1SplRecState.YIELDED;
-                }
-                st.positioned = true;
-                return;
-            }
-            if (base == B1SplRecState.SELF_FIRST) {
-                if (lv.phase == B1SplRecState.FRESH) {
-                    lv.phase = B1SplRecState.YIELDED;
+                    lv.state = B1SplRecState.RS_NEXT;
+                    B1Object.release(ctx, B1Spl.call0(ctx, self, "nextelement"));
                     st.positioned = true;
                     return;
                 }
-                lv.phase = B1SplRecState.FRESH;
-                B1Spl.call0(ctx, lv.it, "next");
-                continue;
-            }
-            if (lv.phase == B1SplRecState.FRESH) {
-                if (canDescend(ctx, st, lv.it)) {
-                    lv.phase = B1SplRecState.KIDS;
-                    if (descend(ctx, st, lv.it)) continue;
+                case B1SplRecState.RS_SELF:
+                    lv.state = B1SplRecState.RS_NEXT;
+                    B1Object.release(ctx, B1Spl.call0(ctx, self, "nextelement"));
+                    st.positioned = true;
+                    return;
+                case B1SplRecState.RS_CHILD: {
+                    Object child;
+                    try {
+                        child = B1Spl.call0(ctx, self, "callgetchildren");
+                    } catch (B1Thrown phpEx) {
+                        if ((st.flags & B1SplRecState.CATCH_GET_CHILD) == 0) throw phpEx;
+                        B1Object.release(ctx, phpEx.exception);
+                        lv.state = B1SplRecState.RS_NEXT;
+                        continue;
+                    }
+                    if (!(child instanceof B1Object childObj) || !ctx.instanceOf(childObj, "recursiveiterator")) {
+                        B1Object.release(ctx, child);
+                        throw ctx.error("UnexpectedValueException",
+                                "Objects returned by RecursiveIterator::getChildren() must implement RecursiveIterator");
+                    }
+                    lv.state = st.mode == B1SplRecState.CHILD_FIRST ? B1SplRecState.RS_SELF : B1SplRecState.RS_NEXT;
+                    st.stack.add(new B1SplRecState.Level(childObj, B1SplRecState.RS_START));
+                    continue;
                 }
-                lv.phase = B1SplRecState.YIELDED;
-                st.positioned = true;
-                return;
+                case B1SplRecState.RS_START:
+                    B1Object.release(ctx, B1Spl.call0(ctx, lv.it, "rewind"));
+                    lv.state = B1SplRecState.RS_TEST;
+                    B1Object.release(ctx, B1Spl.call0(ctx, self, "beginchildren"));
+                    continue;
+                default:
+                    throw new IllegalStateException("spl rec state " + lv.state);
             }
-            if (lv.phase == B1SplRecState.DONE) {
-                lv.phase = B1SplRecState.YIELDED;
-                st.positioned = true;
-                return;
-            }
-            lv.phase = B1SplRecState.FRESH;
-            B1Spl.call0(ctx, lv.it, "next");
         }
         st.positioned = false;
     }
 
     private static void rewindRec(B1RequestContext ctx, Object self) {
+        B1Object selfObj = (B1Object) self;
         B1SplRecState st = rec(ctx, self);
         st.clear();
-        B1Spl.call0(ctx, st.root, "rewind");
-        st.stack.add(new B1SplRecState.Level((B1Object) B1Object.retain(st.root), B1SplRecState.FRESH));
-        settle(ctx, st);
+        st.stack.add(new B1SplRecState.Level((B1Object) B1Object.retain(st.root), B1SplRecState.RS_TEST));
+        B1Object.release(ctx, B1Spl.call0(ctx, st.root, "rewind"));
+        if (!st.inIteration) {
+            st.inIteration = true;
+            B1Object.release(ctx, B1Spl.call0(ctx, selfObj, "beginiteration"));
+        }
+        stepRec(ctx, selfObj, st);
     }
 
     private static void nextRec(B1RequestContext ctx, Object self) {
+        B1Object selfObj = (B1Object) self;
         B1SplRecState st = rec(ctx, self);
         if (st.stack.isEmpty()) {
             st.positioned = false;
             return;
         }
-        B1SplRecState.Level lv = st.stack.get(st.stack.size() - 1);
-        int base = st.baseMode();
-        if (base == B1SplRecState.LEAVES_ONLY) {
-            B1Spl.call0(ctx, lv.it, "next");
-            lv.phase = B1SplRecState.FRESH;
-        } else if (base == B1SplRecState.SELF_FIRST && lv.phase == B1SplRecState.YIELDED) {
-            if (canDescend(ctx, st, lv.it) && descend(ctx, st, lv.it)) {
-                settle(ctx, st);
-                return;
-            }
-            B1Spl.call0(ctx, lv.it, "next");
-            lv.phase = B1SplRecState.FRESH;
-        } else {
-            B1Spl.call0(ctx, lv.it, "next");
-            lv.phase = B1SplRecState.FRESH;
-        }
-        settle(ctx, st);
+        stepRec(ctx, selfObj, st);
     }
 
     private static Object recCurrent(B1RequestContext ctx, Object self, String name) {
@@ -386,17 +487,186 @@ final class B1SplIters {
 
     private static Object sub(B1RequestContext ctx, Object self, int n, Object level) {
         B1SplRecState st = rec(ctx, self);
-        int at = n >= 1 && level != B1Callable.OMITTED ? (int) B1Spl.lng(ctx, level, 0) : st.stack.size() - 1;
+        int cur = depth(st);
+        int at = n >= 1 && level != B1Callable.OMITTED && level != null ? (int) B1Spl.lng(ctx, level, cur) : cur;
+        if (at == 0 && st.stack.isEmpty()) {
+            return B1Object.retain(st.root);
+        }
         if (at < 0 || at >= st.stack.size()) return null;
         return B1Object.retain(st.stack.get(at).it);
     }
 
-    private static Object setMax(B1RequestContext ctx, Object self, Object depth) {
-        long value = B1Spl.lng(ctx, depth, -1);
+    private static Object setMax(B1RequestContext ctx, Object self, Object depthArg) {
+        long value = B1Spl.lng(ctx, depthArg, -1);
         if (value < -1) {
-            throw ctx.error("OutOfRangeException", "RecursiveIteratorIterator::setMaxDepth(): Argument #1 ($maxDepth) must be greater than or equal to -1");
+            throw ctx.error("ValueError", "RecursiveIteratorIterator::setMaxDepth(): Argument #1 ($maxDepth) must be greater than or equal to -1");
         }
         rec(ctx, self).maxDepth = (int) value;
         return null;
+    }
+
+    /**
+     * Method forwarding on {@code RecursiveIteratorIterator} and {@code IteratorIterator} (php-src's
+     * {@code spl_recursive_it_get_method} / {@code spl_dual_it_get_method}). Returns null if not handled.
+     */
+    static B1Callable forwardedMethod(B1RequestContext ctx, B1InternalObject recv, String lowerName, String name) {
+        B1Object inner = null;
+        if (recv.definition().isA("recursiveiteratoriterator")) {
+            B1SplRecState st = rec(ctx, recv);
+            inner = st.currentSub();
+        } else if (recv.definition().isA("iteratoriterator")) {
+            if (recv.definition().isA("appenditerator")) {
+                B1SplAppendState ap = append(ctx, recv);
+                inner = ap.valid && ap.index >= 0 && ap.index < ap.iterators.size() ? ap.iterators.get(ap.index) : null;
+            } else {
+                inner = iter(ctx, recv).inner;
+            }
+        }
+        if (inner == null) return null;
+        B1Callable target = inner.method(ctx, lowerName);
+        if (target != null && ctx.callableFromScopeOf(target)) {
+            return new SplForward(target, inner);
+        }
+        B1Callable magic = inner.method(ctx, "__call");
+        if (magic != null) {
+            return new SplForward(new B1MagicCall(magic, name, false), inner);
+        }
+        return null;
+    }
+
+    /** Forwards a resolved method call to an inner sub-iterator without array allocation on fixed arities. */
+    private static final class SplForward extends B1Callable {
+        private final B1Callable target;
+        private final B1Object inner;
+
+        SplForward(B1Callable target, B1Object inner) {
+            super(copyByRef(target), target.locals);
+            this.target = target;
+            this.inner = inner;
+            this.display = target.display;
+            this.requiredParams = target.requiredParams;
+            this.variadic = target.variadic;
+            this.refTail = target.refTail;
+            this.hasByRef = target.hasByRef;
+            this.consumes = target.consumes;
+            this.takesOwned = target.takesOwned;
+        }
+
+        private static boolean[] copyByRef(B1Callable target) {
+            boolean[] refs = new boolean[target.arity()];
+            for (int i = 0; i < refs.length; i++) refs[i] = target.byRef(i);
+            return refs;
+        }
+
+        @Override
+        boolean isMagicCall() {
+            return target.isMagicCall();
+        }
+
+        private void handOff(B1RequestContext ctx) {
+            if (ctx.moved == this) ctx.moved = target;
+            B1Frame caller = ctx.frame();
+            if (caller != null) caller.transferDiscarded(this, target);
+        }
+
+        @Override
+        public Object invoke0(B1RequestContext ctx, B1Object self) {
+            handOff(ctx);
+            B1Object.retain(inner);
+            Throwable pending = null;
+            Object res = null;
+            try {
+                res = target.invoke0(ctx, inner);
+            } catch (Throwable ex) {
+                pending = ex;
+            }
+            try {
+                B1Object.release(ctx, inner);
+            } catch (Throwable ex) {
+                pending = B1Thrown.chain(ctx, ex, pending);
+            }
+            if (pending != null) B1Thrown.propagate(B1Thrown.released(ctx, res, pending));
+            return res;
+        }
+
+        @Override
+        public Object invoke1(B1RequestContext ctx, B1Object self, Object a) {
+            handOff(ctx);
+            B1Object.retain(inner);
+            Throwable pending = null;
+            Object res = null;
+            try {
+                res = target.invoke1(ctx, inner, a);
+            } catch (Throwable ex) {
+                pending = ex;
+            }
+            try {
+                B1Object.release(ctx, inner);
+            } catch (Throwable ex) {
+                pending = B1Thrown.chain(ctx, ex, pending);
+            }
+            if (pending != null) B1Thrown.propagate(B1Thrown.released(ctx, res, pending));
+            return res;
+        }
+
+        @Override
+        public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) {
+            handOff(ctx);
+            B1Object.retain(inner);
+            Throwable pending = null;
+            Object res = null;
+            try {
+                res = target.invoke2(ctx, inner, a, b);
+            } catch (Throwable ex) {
+                pending = ex;
+            }
+            try {
+                B1Object.release(ctx, inner);
+            } catch (Throwable ex) {
+                pending = B1Thrown.chain(ctx, ex, pending);
+            }
+            if (pending != null) B1Thrown.propagate(B1Thrown.released(ctx, res, pending));
+            return res;
+        }
+
+        @Override
+        public Object invoke3(B1RequestContext ctx, B1Object self, Object a, Object b, Object c) {
+            handOff(ctx);
+            B1Object.retain(inner);
+            Throwable pending = null;
+            Object res = null;
+            try {
+                res = target.invoke3(ctx, inner, a, b, c);
+            } catch (Throwable ex) {
+                pending = ex;
+            }
+            try {
+                B1Object.release(ctx, inner);
+            } catch (Throwable ex) {
+                pending = B1Thrown.chain(ctx, ex, pending);
+            }
+            if (pending != null) B1Thrown.propagate(B1Thrown.released(ctx, res, pending));
+            return res;
+        }
+
+        @Override
+        public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
+            handOff(ctx);
+            B1Object.retain(inner);
+            Throwable pending = null;
+            Object res = null;
+            try {
+                res = target.invoke(ctx, inner, args);
+            } catch (Throwable ex) {
+                pending = ex;
+            }
+            try {
+                B1Object.release(ctx, inner);
+            } catch (Throwable ex) {
+                pending = B1Thrown.chain(ctx, ex, pending);
+            }
+            if (pending != null) B1Thrown.propagate(B1Thrown.released(ctx, res, pending));
+            return res;
+        }
     }
 }

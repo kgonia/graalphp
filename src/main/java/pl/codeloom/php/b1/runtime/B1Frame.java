@@ -693,6 +693,9 @@ public final class B1Frame {
         }
         if (subject instanceof B1Generator) throw ctx.unsupported("foreach by reference over a generator");
         if (subject instanceof B1Object obj) {
+            if (obj instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState) {
+                return B1SplArrays.startEachRef(ctx, in);
+            }
             if (ctx.instanceOf(obj, "traversable")) throw ctx.error("Error", "An iterator cannot be used with foreach by reference");
             return new B1PropertyRefCursor(ctx, obj);
         }
@@ -714,12 +717,14 @@ public final class B1Frame {
             it.lastSlot = slot;
             return slot;
         }
+        if (iterator instanceof B1SplArrayRefCursor it) return it.next(ctx);
         if (iterator instanceof B1PropertyRefCursor it) return it.next(ctx);
         return null;
     }
     /** Current key of a by-reference foreach iterator (after nextEachRefFast returned non-null). */
     public static Object currentRefKey(Object iterator) {
         if (iterator instanceof B1Array.RefCursor it) return it.lastKey;
+        if (iterator instanceof B1SplArrayRefCursor it) return it.key();
         return ((B1PropertyRefCursor) iterator).name();
     }
     /** FE_RESET_R in a read-only pure leaf: borrows a B1Array without retaining; wraps objects in an owned Cursor. */
@@ -945,7 +950,8 @@ public final class B1Frame {
             else if (temp instanceof B1Generator.Cursor cursor) visit.accept(cursor.generator);
             else if (temp instanceof B1IteratorCursor cursor) {
                 visit.accept(cursor.iterator); visit.accept(cursor.current); visit.accept(cursor.key);
-            } else if (temp instanceof B1PropertyRefCursor cursor) visit.accept(cursor.object);
+            } else if (temp instanceof B1SplArrayRefCursor cursor) cursor.visit(visit);
+            else if (temp instanceof B1PropertyRefCursor cursor) visit.accept(cursor.object);
             else visit.accept(temp);
         }
         if (extras != null) for (var extra : extras) visit.accept(extra);
@@ -1027,6 +1033,10 @@ public final class B1Frame {
             temps[iterator] = new B1Array.RefCursor(source);
         } else if (subject instanceof B1Generator) throw ctx.unsupported("foreach by reference over a generator");
         else if (subject instanceof B1Object obj) {
+            if (obj instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState) {
+                temps[iterator] = B1SplArrays.startEachRef(ctx, in);
+                return;
+            }
             if (ctx.instanceOf(obj,"traversable")) throw ctx.error("Error","An iterator cannot be used with foreach by reference");
             temps[iterator] = new B1PropertyRefCursor(ctx,obj);
         }
@@ -1054,6 +1064,13 @@ public final class B1Frame {
             Object k = key >= 0 ? it.key(ctx) : null;
             write(ctx,value,it.value());
             if (key >= 0) write(ctx,key,k);
+            return true;
+        }
+        if (temps[iterator] instanceof B1SplArrayRefCursor it) {
+            B1Ref slot = it.next(ctx);
+            if (slot == null) return false;
+            bind(ctx, value, slot);
+            if (key >= 0) write(ctx, key, it.key());
             return true;
         }
         if (temps[iterator] instanceof B1PropertyRefCursor it) {
@@ -1259,6 +1276,10 @@ public final class B1Frame {
             caller.outgoing[index] = 0;
             caller.releaseTemp(ctx, slot);
         }
+    }
+
+    void transferDiscarded(B1Callable from, B1Callable to) {
+        if (discardedCall == from) discardedCall = to;
     }
 
     /** Transfer every passed zval before RECV can raise (3-fixed-arg fast-function fiber entry). */

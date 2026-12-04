@@ -9,6 +9,32 @@ final class B1SplClasses {
     private B1SplClasses() {
     }
 
+    /** php-src's {@code create_object} handler: allocates default native state before {@code __construct} runs. */
+    static Object createState(B1RequestContext ctx, B1RequestContext.ClassDef cls) {
+        if (cls.isA("arrayobject") || cls.isA("arrayiterator")) {
+            B1SplArrayState st = new B1SplArrayState(ctx);
+            st.storage = new B1Array(0);
+            return st;
+        }
+        if (cls.isA("splobjectstorage")) {
+            return new B1SplObjectState(ctx);
+        }
+        if (cls.isA("spldoublylinkedlist")) {
+            int mode = cls.isA("splstack") ? B1SplListState.IT_MODE_STACK
+                    : cls.isA("splqueue") ? B1SplListState.IT_MODE_QUEUE : 0;
+            return new B1SplListState(ctx, mode);
+        }
+        if (cls.isA("directoryiterator")) {
+            int flags = cls.isA("recursivedirectoryiterator") ? 0
+                    : cls.isA("filesystemiterator") ? B1SplFiles.SKIP_DOTS : 0;
+            return new B1SplDirState(ctx, "", flags);
+        }
+        if (cls.isA("splfileinfo")) {
+            return new B1SplFileState(ctx, "");
+        }
+        return null;
+    }
+
     static void installClasses(Map<String, B1RequestContext.ClassDef> into) {
         B1RequestContext.ClassDef iterator = into.get("iterator");
         if (into.get("seekableiterator") == null) {
@@ -36,6 +62,9 @@ final class B1SplClasses {
         Map<String, B1Callable> ai = new LinkedHashMap<String, B1Callable>();
         Map<String, String> ain = new LinkedHashMap<String, String>();
         add(ai, ain, "ArrayIterator", "__construct", B1SplArrays.AO_CONSTRUCT, 0, "array", "flags");
+        add(ai, ain, "ArrayIterator", "__debugInfo", B1SplArrays.AO_DEBUG, 0);
+        add(ai, ain, "ArrayIterator", "__serialize", B1SplArrays.AO_SERIALIZE, 0);
+        add(ai, ain, "ArrayIterator", "__unserialize", B1SplArrays.AO_UNSERIALIZE, 1, "data");
         add(ai, ain, "ArrayIterator", "append", B1SplArrays.AO_APPEND, 1, "value");
         add(ai, ain, "ArrayIterator", "asort", B1SplArrays.AO_ASORT, 0, "flags");
         add(ai, ain, "ArrayIterator", "count", B1SplArrays.AO_COUNT, 0);
@@ -64,6 +93,9 @@ final class B1SplClasses {
         Map<String, B1Callable> ao = new LinkedHashMap<String, B1Callable>();
         Map<String, String> aon = new LinkedHashMap<String, String>();
         add(ao, aon, "ArrayObject", "__construct", B1SplArrays.AO_CONSTRUCT, 0, "array", "flags", "iteratorClass");
+        add(ao, aon, "ArrayObject", "__debugInfo", B1SplArrays.AO_DEBUG, 0);
+        add(ao, aon, "ArrayObject", "__serialize", B1SplArrays.AO_SERIALIZE, 0);
+        add(ao, aon, "ArrayObject", "__unserialize", B1SplArrays.AO_UNSERIALIZE, 1, "data");
         add(ao, aon, "ArrayObject", "append", B1SplArrays.AO_APPEND, 1, "value");
         add(ao, aon, "ArrayObject", "asort", B1SplArrays.AO_ASORT, 0, "flags");
         add(ao, aon, "ArrayObject", "count", B1SplArrays.AO_COUNT, 0);
@@ -106,6 +138,9 @@ final class B1SplClasses {
         Map<String, B1Callable> dl = new LinkedHashMap<String, B1Callable>();
         Map<String, String> dn = new LinkedHashMap<String, String>();
         add(dl, dn, "SplDoublyLinkedList", "__construct", B1SplLists.DL_CONSTRUCT, 0);
+        add(dl, dn, "SplDoublyLinkedList", "__debugInfo", B1SplLists.DL_DEBUG, 0);
+        add(dl, dn, "SplDoublyLinkedList", "__serialize", B1SplLists.DL_SERIALIZE, 0);
+        add(dl, dn, "SplDoublyLinkedList", "__unserialize", B1SplLists.DL_UNSERIALIZE, 1, "data");
         add(dl, dn, "SplDoublyLinkedList", "add", B1SplLists.DL_ADD, 2, "index", "value");
         add(dl, dn, "SplDoublyLinkedList", "pop", B1SplLists.DL_POP, 0);
         add(dl, dn, "SplDoublyLinkedList", "shift", B1SplLists.DL_SHIFT, 0);
@@ -147,6 +182,9 @@ final class B1SplClasses {
         Map<String, B1Callable> os = new LinkedHashMap<String, B1Callable>();
         Map<String, String> on = new LinkedHashMap<String, String>();
         add(os, on, "SplObjectStorage", "__construct", B1SplLists.OS_CONSTRUCT, 0);
+        add(os, on, "SplObjectStorage", "__debugInfo", B1SplLists.OS_DEBUG, 0);
+        add(os, on, "SplObjectStorage", "__serialize", B1SplLists.OS_SERIALIZE, 0);
+        add(os, on, "SplObjectStorage", "__unserialize", B1SplLists.OS_UNSERIALIZE, 1, "data");
         add(os, on, "SplObjectStorage", "attach", B1SplLists.OS_ATTACH, 1, "object", "info");
         add(os, on, "SplObjectStorage", "detach", B1SplLists.OS_DETACH, 1, "object");
         add(os, on, "SplObjectStorage", "contains", B1SplLists.OS_CONTAINS, 1, "object");
@@ -221,6 +259,8 @@ final class B1SplClasses {
         add(ap, apn, "AppendIterator", "key", B1SplIters.AP_KEY, 0);
         add(ap, apn, "AppendIterator", "next", B1SplIters.AP_NEXT, 0);
         add(ap, apn, "AppendIterator", "getInnerIterator", B1SplIters.AP_INNER, 0);
+        add(ap, apn, "AppendIterator", "getIteratorIndex", B1SplIters.AP_INDEX, 0);
+        add(ap, apn, "AppendIterator", "getArrayIterator", B1SplIters.AP_ARRAY_ITER, 0);
         into.put("appenditerator", B1Linkage.builtinSubClass("AppendIterator", into.get("iteratoriterator"),
                 List.of(), ap, apn, Map.of(), List.of(), 0));
 
@@ -232,8 +272,10 @@ final class B1SplClasses {
         add(li, lin, "LimitIterator", "next", B1SplIters.LI_NEXT, 0);
         add(li, lin, "LimitIterator", "current", B1SplIters.LI_CURRENT, 0);
         add(li, lin, "LimitIterator", "key", B1SplIters.LI_KEY, 0);
+        add(li, lin, "LimitIterator", "getPosition", B1SplIters.LI_POS, 0);
+        add(li, lin, "LimitIterator", "seek", B1SplIters.LI_SEEK, 1, "offset");
         into.put("limititerator", B1Linkage.builtinSubClass("LimitIterator", into.get("iteratoriterator"),
-                List.of(), li, lin, Map.of(), List.of(), 0));
+                List.of(into.get("seekableiterator")), li, lin, Map.of(), List.of(), 0));
 
         Map<String, Object> rconst = new LinkedHashMap<String, Object>();
         rconst.put("LEAVES_ONLY", 0L);
@@ -253,6 +295,13 @@ final class B1SplClasses {
         add(ri, rin, "RecursiveIteratorIterator", "getSubIterator", B1SplIters.RI_SUB, 0, "level");
         add(ri, rin, "RecursiveIteratorIterator", "getMaxDepth", B1SplIters.RI_MAX, 0);
         add(ri, rin, "RecursiveIteratorIterator", "setMaxDepth", B1SplIters.RI_SET_MAX, 1, "maxDepth");
+        add(ri, rin, "RecursiveIteratorIterator", "beginIteration", B1SplIters.RI_BEGIN_ITER, 0);
+        add(ri, rin, "RecursiveIteratorIterator", "endIteration", B1SplIters.RI_END_ITER, 0);
+        add(ri, rin, "RecursiveIteratorIterator", "beginChildren", B1SplIters.RI_BEGIN_CHILDREN, 0);
+        add(ri, rin, "RecursiveIteratorIterator", "endChildren", B1SplIters.RI_END_CHILDREN, 0);
+        add(ri, rin, "RecursiveIteratorIterator", "nextElement", B1SplIters.RI_NEXT_ELEMENT, 0);
+        add(ri, rin, "RecursiveIteratorIterator", "callHasChildren", B1SplIters.RI_CALL_HAS, 0);
+        add(ri, rin, "RecursiveIteratorIterator", "callGetChildren", B1SplIters.RI_CALL_GET, 0);
         into.put("recursiveiteratoriterator", B1Linkage.builtinSubClass("RecursiveIteratorIterator", null,
                 List.of(into.get("outeriterator")), ri, rin, rconst, List.of(), 0));
     }
@@ -295,6 +344,7 @@ final class B1SplClasses {
         add(di, din, "DirectoryIterator", "current", B1SplFiles.DI_CURRENT, 0);
         add(di, din, "DirectoryIterator", "seek", B1SplFiles.DI_SEEK, 1, "offset");
         add(di, din, "DirectoryIterator", "isDot", B1SplFiles.DI_DOT, 0);
+        add(di, din, "DirectoryIterator", "__toString", B1SplFiles.DI_STRING, 0);
         into.put("directoryiterator", B1Linkage.builtinSubClass("DirectoryIterator", into.get("splfileinfo"),
                 List.of(into.get("seekableiterator")), di, din, Map.of(), List.of(), 0));
 
@@ -312,6 +362,8 @@ final class B1SplClasses {
         add(fs, fsn, "FilesystemIterator", "__construct", B1SplFiles.FS_CONSTRUCT, 1, "directory", "flags");
         add(fs, fsn, "FilesystemIterator", "current", B1SplFiles.FS_CURRENT, 0);
         add(fs, fsn, "FilesystemIterator", "key", B1SplFiles.FS_KEY, 0);
+        add(fs, fsn, "FilesystemIterator", "getFlags", B1SplFiles.FS_GET_FLAGS, 0);
+        add(fs, fsn, "FilesystemIterator", "setFlags", B1SplFiles.FS_SET_FLAGS, 1, "flags");
         into.put("filesystemiterator", B1Linkage.builtinSubClass("FilesystemIterator", into.get("directoryiterator"),
                 List.of(), fs, fsn, fconst, List.of(), 0));
 
@@ -320,6 +372,8 @@ final class B1SplClasses {
         add(rd, rdn, "RecursiveDirectoryIterator", "__construct", B1SplFiles.RD_CONSTRUCT, 1, "directory", "flags");
         add(rd, rdn, "RecursiveDirectoryIterator", "hasChildren", B1SplFiles.RD_HAS, 0);
         add(rd, rdn, "RecursiveDirectoryIterator", "getChildren", B1SplFiles.RD_CHILDREN, 0);
+        add(rd, rdn, "RecursiveDirectoryIterator", "getSubPath", B1SplFiles.RD_SUB_PATH, 0);
+        add(rd, rdn, "RecursiveDirectoryIterator", "getSubPathname", B1SplFiles.RD_SUB_PATHNAME, 0);
         into.put("recursivedirectoryiterator", B1Linkage.builtinSubClass("RecursiveDirectoryIterator",
                 into.get("filesystemiterator"), List.of(into.get("recursiveiterator")), rd, rdn, Map.of(), List.of(), 0));
     }
@@ -332,7 +386,7 @@ final class B1SplClasses {
     }
 
     /** Fixed-arity SPL method. The body lives on the per-family classes so this one stays allocation-free. */
-    private static final class SplMethod extends B1Callable {
+    static final class SplMethod extends B1Callable {
         private final int id;
         private final int min;
 

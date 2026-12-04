@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * End-to-end B1 runtime tests for W4-SPL: PHP 8.5.13 oracle fixtures at budgets 7500 and 220, plus three
- * snapshot-restored requests that tear SPL graphs down to 0 live destructibles and 0 GC roots.
+ * snapshot-restored requests per JVM asserting byte-for-byte parity, 0 live destructibles and 0 GC roots.
  */
 class W4SplB1Test {
     private static final Path SPL_FIXTURES = Path.of("src/test/resources/b1/spl");
@@ -52,20 +52,67 @@ class W4SplB1Test {
         assertFalse(ctx.builtinState().core().holdsHandles(), label + ": holdsHandles");
     }
 
-    /** Every w4_spl_*.php oracle fixture matches PHP 8.5.13 byte-for-byte at BOTH budgets 7500 and 220. */
-    @TestFactory
-    Stream<DynamicTest> oracleFixturesMatchPhpAt7500And220() throws IOException {
+    private static List<Path> fixtureScripts() throws IOException {
         List<Path> scripts;
         try (Stream<Path> files = Files.list(SPL_FIXTURES)) {
             scripts = files.filter(p -> p.getFileName().toString().matches("w4_spl_.*\\.php")).sorted().toList();
         }
         assertFalse(scripts.isEmpty(), "expected w4_spl_*.php fixtures");
-        return scripts.stream().flatMap(script -> {
+        return scripts;
+    }
+
+    /** Every w4_spl_*.php oracle fixture matches PHP 8.5.13 byte-for-byte at BOTH budgets 7500 and 220. */
+    @TestFactory
+    Stream<DynamicTest> oracleFixturesMatchPhpAt7500And220() throws IOException {
+        return fixtureScripts().stream().flatMap(script -> {
             String name = script.getFileName().toString().replaceFirst("\\.php$", "");
             return Stream.of(7500, 220).map(budget -> DynamicTest.dynamicTest(name + " [budget=" + budget + "]", () -> {
                 String source = Files.readString(script, StandardCharsets.UTF_8);
                 String expected = Files.readString(SPL_FIXTURES.resolve(name + ".stdout"), StandardCharsets.UTF_8);
                 assertEquals(expected, run("/fixtures/" + name + ".php", source, budget), name);
+            }));
+        });
+    }
+
+    /**
+     * Every w4_spl_*.php oracle fixture matches PHP 8.5.13 byte-for-byte across 3 snapshot-restored requests on ONE
+     * context at BOTH budgets 7500 and 220, tearing down to 0 live destructibles and 0 GC roots after every restore.
+     */
+    @TestFactory
+    Stream<DynamicTest> oracleFixturesMatchPhpAcrossThreeSnapshotRestoresAt7500And220() throws IOException {
+        return fixtureScripts().stream().flatMap(script -> {
+            String name = script.getFileName().toString().replaceFirst("\\.php$", "");
+            return Stream.of(7500, 220).map(budget -> DynamicTest.dynamicTest(name + " [3x-snap budget=" + budget + "]", () -> {
+                String source = Files.readString(script, StandardCharsets.UTF_8);
+                String expected = Files.readString(SPL_FIXTURES.resolve(name + ".stdout"), StandardCharsets.UTF_8);
+
+                var seedOut = new ByteArrayOutputStream();
+                var seed = new B1RequestContext(seedOut);
+                var cache = new B1CodeCache();
+                seed.shareCode(cache);
+                runEntry(seed, compile(seed, "seed.php", "<?php $seedReady = true;", budget));
+                var snapshot = seed.freezePureData();
+                seed.shutdown();
+                assertClean(seed, name + " seed (budget=" + budget + ")");
+
+                var reqOut = new ByteArrayOutputStream();
+                var ctx = new B1RequestContext(reqOut);
+                ctx.shareCode(cache);
+                var entry = compile(ctx, "/fixtures/" + name + ".php", source, budget);
+
+                for (int i = 0; i < 3; i++) {
+                    ctx.restoreFrom(snapshot);
+                    assertClean(ctx, name + " pre-req#" + i + " (budget=" + budget + ")");
+                    reqOut.reset();
+                    runEntry(ctx, entry);
+                    // Next restoreFrom triggers endRequest() teardown & request-end destructors for request i.
+                    ctx.restoreFrom(snapshot);
+                    assertClean(ctx, name + " post-req#" + i + " (budget=" + budget + ")");
+                    assertEquals(expected, reqOut.toString(StandardCharsets.UTF_8),
+                            name + " req#" + i + " (budget=" + budget + ")");
+                }
+                ctx.shutdown();
+                assertClean(ctx, name + " shutdown (budget=" + budget + ")");
             }));
         });
     }

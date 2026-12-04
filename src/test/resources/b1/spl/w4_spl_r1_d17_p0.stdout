@@ -1,0 +1,10 @@
+P0-1a:~miss 2|~hs1 1|0|~hs1 ~hs2 
+P0-1b:~second ~probe |1,2|~first 
+023|02
+P0-2-fifo:[0:q1]~q1 [0:q2]~q2 [0:q3]~q3 c=0|
+P0-2-lifo:[1:s2]~s2 [0:s1]~s1 c=0|
+P0-2-manual:mode=1 m1~m1 |m2|~m2 
+order:~f3 ~f2 ~f1 |
+z2a1|Iterators' LIFO/FIFO modes for SplStack/SplQueue objects are frozen
+11 12 21 22 
+P0-3:2,9,0,2

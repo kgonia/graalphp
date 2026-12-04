@@ -78,6 +78,9 @@ public final class B1CoreHost implements PhpHost {
         return object instanceof B1Object obj ? obj.publicProperties(ctx) : new B1Array(0);
     }
     @Override public Object[] propertyTable(Object object) {
+        if (object instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState spl) {
+            return B1SplProps.jsonTable(in, spl);
+        }
         if (object instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyTable(ctx, sxe);
         }
@@ -219,10 +222,11 @@ public final class B1CoreHost implements PhpHost {
         if (lower.equals("generator") || lower.equals("fiber") || lower.equals("sensitiveparametervalue"))
             return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         boolean incomplete = lower.equals("__php_incomplete_class");
-        if (def.declaration() == null && !incomplete && !lower.equals("stdclass"))
+        if (def.declaration() == null && !incomplete && !lower.equals("stdclass")
+                && !def.methods().containsKey("__serialize"))
             throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");
         int flags = incomplete ? pl.codeloom.php.core.SerializeCore.CLASS_INCOMPLETE : 0;
-        if (def.declaration() == null || def.allowDynamicProperties()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
+        if (incomplete || lower.equals("stdclass") || def.allowDynamicProperties()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
         if (def.isReadonly()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_FORBIDS_DYNAMIC;
         if (def.methods().containsKey("__serialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE;
         if (def.methods().containsKey("__unserialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;

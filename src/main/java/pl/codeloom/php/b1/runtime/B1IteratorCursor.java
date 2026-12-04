@@ -7,6 +7,9 @@ package pl.codeloom.php.b1.runtime;
  */
 final class B1IteratorCursor extends B1Counted {
     final B1Object iterator;
+    private final B1SplListState listState;
+    private final int listMode;
+    private int listIndex;
     /** The object handle php-src's zend_iterator_init takes for the iterator (freed after the iterated object). */
     private final long handle;
     private boolean started;
@@ -16,6 +19,14 @@ final class B1IteratorCursor extends B1Counted {
     private B1IteratorCursor(B1RequestContext ctx, B1Object iterator) {
         this.iterator = iterator;
         handle = ctx.acquireObjectId();
+        if (iterator instanceof B1InternalObject in && B1SplLists.hasNativeListIter(ctx, in)) {
+            this.listState = (B1SplListState) in.internal();
+            this.listMode = listState.mode;
+            this.listIndex = (listMode & B1SplListState.IT_MODE_LIFO) != 0 ? listState.values.size() - 1 : 0;
+            return;
+        }
+        this.listState = null;
+        this.listMode = 0;
         try { method(ctx, "rewind"); }
         catch (Throwable ex) { B1Thrown.propagate(after(ctx, ex, release(ctx))); }
     }
@@ -65,6 +76,25 @@ final class B1IteratorCursor extends B1Counted {
     /** Moves to the next element, fetching current() only when asked (spl_iterator_apply does not). */
     private boolean advance(B1RequestContext ctx, boolean fetch) {
         drop(ctx);
+        if (listState != null) {
+            boolean lifo = (listMode & B1SplListState.IT_MODE_LIFO) != 0;
+            boolean del = (listMode & B1SplListState.IT_MODE_DELETE) != 0;
+            if (started) {
+                if (del) {
+                    if (listIndex >= 0 && listIndex < listState.values.size()) {
+                        Object removed = listState.values.remove(listIndex);
+                        if (lifo) listIndex = listState.values.size() - 1;
+                        B1Object.release(ctx, removed);
+                    }
+                } else {
+                    listIndex += lifo ? -1 : 1;
+                }
+            }
+            started = true;
+            if (listIndex < 0 || listIndex >= listState.values.size()) return false;
+            if (fetch) current = B1Object.retain(listState.values.get(listIndex));
+            return true;
+        }
         if (started) method(ctx, "next");
         started = true;
         Object valid = method(ctx, "valid");
@@ -82,6 +112,7 @@ final class B1IteratorCursor extends B1Counted {
     Object value() { return plain(current); }
     /** The current key, borrowed (null when key() returns nothing). */
     Object key(B1RequestContext ctx) {
+        if (listState != null) return Long.valueOf(listIndex);
         Object old = key;
         key = null;
         B1Object.release(ctx, old);
