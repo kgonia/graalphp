@@ -43,6 +43,19 @@ public final class SimpleXmlCore {
     }
 
     /**
+     * simplexml_load_file(string $filename, ?string $class_name = SimpleXMLElement::class, int $options = 0, ...) over
+     * already-read bytes + URI (I/O through {@code PhpStreams} / {@link LibxmlState#streamsContext} lands in XML-4).
+     */
+    public static XmlNode loadFile(XmlBackend backend, LibxmlState state, byte[] data, String uri, long options) {
+        if (uri == null || uri.isEmpty()) {
+            throw new IllegalArgumentException("Argument #1 ($filename) must not be empty");
+        }
+        byte[] bytes = data == null ? new byte[0] : data;
+        XmlDoc doc = backend.parseXml(bytes, (int) options, state, uri);
+        return doc == null ? null : doc.documentElement();
+    }
+
+    /**
      * simplexml_import_dom(SimpleXMLElement|DOMNode $node): the node a SimpleXMLElement wraps, the same instance
      * (the document's root element for a DOMDocument). Null when there is none: for a non-element node php-src
      * throws TypeError "...must be of type SimpleXMLElement|DOMNode, ... given" / warns "Invalid Nodetype to
@@ -163,12 +176,15 @@ public final class SimpleXmlCore {
 
     /**
      * $sxe->addChild(string $qualifiedName, ?string $value = null, ?string $namespace = null): the new element
-     * (appended last). A prefixed name with a namespace declares it on the new element; an unprefixed name with a
-     * namespace declares the default namespace there unless the parent's is the same. TODO(XML-3): php-src passes
-     * {@code value} through xmlNewChild, which parses entity references in it (so "a&b" warns "unterminated entity
-     * reference" and loses text); and the exact reuse rules of an in-scope declaration (xmlSearchNsByHref).
+     * (appended last). Entity references in {@code value} are decoded via {@link XmlEntities} (xmlStringGetNodeList).
+     * TODO(XML-3): exact reuse rules of an in-scope declaration (xmlSearchNsByHref).
      */
     public static XmlNode addChild(XmlNode parent, byte[] qname, byte[] value, byte[] namespace) {
+        return addChild(parent, null, qname, value, namespace);
+    }
+
+    /** As {@link #addChild(XmlNode, byte[], byte[], byte[])}, reporting unterminated-entity diagnostics to {@code state}. */
+    public static XmlNode addChild(XmlNode parent, LibxmlState state, byte[] qname, byte[] value, byte[] namespace) {
         String name = XmlStrings.str(qname);
         XmlNode e = parent.doc.createElement(name);
         if (namespace != null) {
@@ -181,7 +197,7 @@ public final class SimpleXmlCore {
             e.ns = parent.ns != null && parent.ns.prefix == null ? parent.ns : null;
         }
         if (value != null && value.length > 0) {
-            e.appendChild(parent.doc.createText(XmlStrings.str(value)));
+            XmlEntities.appendDecodedValue(parent.doc, state, e, XmlStrings.str(value));
         }
         parent.appendChild(e);
         return e;

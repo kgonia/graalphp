@@ -52,7 +52,7 @@ public final class LibxmlCore {
         return state.externalEntityLoader;
     }
 
-    /** libxml_set_streams_context(resource $context): void. TODO(XML-2): used by DOMDocument::load / simplexml_load_file. */
+    /** libxml_set_streams_context(resource $context): void (stored on state for the XML-4 stream layer). */
     public static void setStreamsContext(LibxmlState state, Object context) {
         state.streamsContext = context;
     }

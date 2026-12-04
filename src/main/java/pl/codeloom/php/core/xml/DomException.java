@@ -21,7 +21,11 @@ public final class DomException extends RuntimeException {
     public final int code;
 
     public DomException(int code) {
-        super(message(code), null, false, false);
+        this(code, message(code));
+    }
+
+    public DomException(int code, String message) {
+        super(message, null, false, false);
         this.code = code;
     }
 

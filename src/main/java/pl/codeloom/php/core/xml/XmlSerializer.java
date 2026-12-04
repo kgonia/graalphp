@@ -1,12 +1,9 @@
 package pl.codeloom.php.core.xml;
 
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * Writes the shared graph back as libxml2 2.9.14 does for PHP (byte-exact against PHP 8.5.13):
@@ -19,8 +16,9 @@ import java.nio.charset.StandardCharsets;
  * Escaping: text {@code < > &} and CR as {@code &#xD;}; attribute values additionally {@code "}, TAB, LF, CR as
  * {@code &#9; &#10; &#13;}; CDATA containing {@code ]]>} is split. Without a declared encoding, non-ASCII characters
  * become {@code &#xHH;} in attribute values, and in text too for a document dump (libxml2's node dump writes text as
- * raw UTF-8). Namespace declarations precede attributes. {@code formatOutput} indents by two spaces any element whose
- * children include no text, CDATA or entity reference.
+ * raw UTF-8). With a non-UTF-8 encoding, unmappable characters become {@code &#N;} decimal references. Namespace
+ * declarations precede attributes. {@code formatOutput} indents by two spaces any element whose children include no
+ * text, CDATA or entity reference.
  *
  * <p>HTML mode ({@link #serializeHtml}, {@code DOMDocument::saveHTML}) follows libxml2's {@code HTMLtree.c}: void
  * elements without {@code /}, boolean attributes minimized, raw {@code script}/{@code style} text, URI escaping of
@@ -28,18 +26,23 @@ import java.nio.charset.StandardCharsets;
  * output is ASCII with HTML entities / decimal references unless a {@code <meta http-equiv=Content-Type>} announces
  * an encoding.
  *
- * <p>TODO(XML-2c): C14N, and non-UTF-8 XML output encodings writing unmappable characters as character references.
+ * <p>TODO(XML-5+): C14N canonicalization.
  */
 public final class XmlSerializer {
     private XmlSerializer() {
     }
 
-    /** See {@link XmlBackend#serialize}. */
+    /** See {@link XmlBackend#serialize(XmlDoc, XmlNode, int, boolean)}. */
     public static byte[] serialize(XmlDoc doc, XmlNode node, int saveOptions, boolean format) {
+        return serialize(doc, node, saveOptions, format, null);
+    }
+
+    /** See {@link XmlBackend#serialize(XmlDoc, XmlNode, int, boolean, LibxmlState)}. */
+    public static byte[] serialize(XmlDoc doc, XmlNode node, int saveOptions, boolean format, LibxmlState state) {
         StringBuilder out = new StringBuilder(256);
         boolean asciiOnly = doc.encoding == null;
         if (node == null || node == doc) {
-            Writer w = new Writer(out, saveOptions, asciiOnly, asciiOnly);
+            Writer w = new Writer(out, saveOptions, asciiOnly, asciiOnly, state);
             if (!XmlOptions.has(saveOptions, XmlOptions.LIBXML_NOXMLDECL)) {
                 out.append("<?xml version=\"").append(doc.version).append('"');
                 if (doc.encoding != null) {
@@ -55,19 +58,16 @@ public final class XmlSerializer {
                 out.append('\n');
             }
         } else {
-            new Writer(out, saveOptions, false, asciiOnly).node(node, 0, format);
+            new Writer(out, saveOptions, false, asciiOnly, state).node(node, 0, format);
         }
-        return encode(out, doc.encoding);
+        return encode(out, doc.encoding, state);
     }
 
     // ---------------------------------------------------------------- HTML mode (HTMLtree.c)
 
     /**
      * {@code DOMDocument::saveHTML()} ({@code node} null: htmlDocDumpMemoryFormat) and {@code saveHTML($node)}
-     * (htmlNodeDumpFormatOutput): libxml2's HTML serializer over the graph. The whole-document dump is written in
-     * the encoding a Content-Type meta announces (UTF-8 raw, or converted with unmappable characters as {@code
-     * &#N;}); without one it is ASCII with the HTML 4 entity names ({@code &eacute;}) and decimal references. A node
-     * dump (even of the document node itself) has no output encoder: raw UTF-8.
+     * (htmlNodeDumpFormatOutput): libxml2's HTML serializer over the graph.
      */
     public static byte[] serializeHtml(XmlDoc doc, XmlNode node, boolean format) {
         StringBuilder out = new StringBuilder(256);
@@ -80,7 +80,7 @@ public final class XmlSerializer {
             } else {
                 w.dump(node);
             }
-            return out.toString().getBytes(StandardCharsets.UTF_8);
+            return XmlStrings.bytes(out.toString());
         }
         new HtmlWriter(out, doc, format).dump(doc);
         return encodeHtml(out, metaEncoding(doc));
@@ -172,18 +172,20 @@ public final class XmlSerializer {
     private static byte[] encodeHtml(StringBuilder out, String encoding) {
         if (encoding != null) {
             if (XmlInput.isUtf8(encoding)) {
-                return out.toString().getBytes(StandardCharsets.UTF_8);
+                return XmlStrings.bytes(out.toString());
             }
-            Charset cs;
-            try {
-                cs = Charset.forName(encoding);
-            } catch (IllegalArgumentException e) {
-                return out.toString().getBytes(StandardCharsets.UTF_8);
+            Charset cs = XmlInput.charset(encoding);
+            if (cs == null) {
+                return XmlStrings.bytes(out.toString());
             }
             CharsetEncoder enc = cs.newEncoder();
             StringBuilder ascii = new StringBuilder(out.length() + 16);
-            for (int i = 0; i < out.length(); i++) {
-                int cp = out.codePointAt(i);
+            String s = out.toString();
+            for (int i = 0; i < s.length(); i++) {
+                if (XmlStrings.isRawByte(s, i)) {
+                    continue;
+                }
+                int cp = s.codePointAt(i);
                 if (Character.charCount(cp) == 2) {
                     i++;
                 }
@@ -196,8 +198,12 @@ public final class XmlSerializer {
             return ascii.toString().getBytes(cs);
         }
         StringBuilder ascii = new StringBuilder(out.length() + 16);
-        for (int i = 0; i < out.length(); i++) {
-            int cp = out.codePointAt(i);
+        String s = out.toString();
+        for (int i = 0; i < s.length(); i++) {
+            if (XmlStrings.isRawByte(s, i)) {
+                continue;
+            }
+            int cp = s.codePointAt(i);
             if (Character.charCount(cp) == 2) {
                 i++;
             }
@@ -260,7 +266,8 @@ public final class XmlSerializer {
                         HtmlElements.Info info = cur.ns == null ? HtmlElements.tag(cur.name) : null;
                         out.append('<');
                         prefix(cur);
-                        out.append(cur.name);
+                        out.append(cur.localName != null && cur.ns != null && cur.ns.prefix != null
+                                ? cur.localName : cur.name);
                         for (XmlNamespace d = cur.nsDefs; d != null; d = d.next) {
                             out.append(' ').append(d.attributeName()).append('=');
                             quoted(d.uri);
@@ -268,6 +275,8 @@ public final class XmlSerializer {
                         for (XmlNode a = cur.firstAttr; a != null; a = a.next) {
                             attribute(a);
                         }
+                        String closeTagName = cur.localName != null && cur.ns != null && cur.ns.prefix != null
+                                ? cur.localName : cur.name;
                         if (info != null && info.empty()) {
                             out.append('>');
                         } else if (cur.firstChild == null) {
@@ -277,7 +286,7 @@ public final class XmlSerializer {
                             } else {
                                 out.append("></");
                                 prefix(cur);
-                                out.append(cur.name).append('>');
+                                out.append(closeTagName).append('>');
                             }
                         } else {
                             out.append('>');
@@ -347,7 +356,8 @@ public final class XmlSerializer {
                         }
                         out.append("</");
                         prefix(cur);
-                        out.append(cur.name).append('>');
+                        out.append(cur.localName != null && cur.ns != null && cur.ns.prefix != null
+                                ? cur.localName : cur.name).append('>');
                         if (format && blockElement(info) && cur.next != null) {
                             if (!textual(cur.next) && parent != null && notPre(parent)) {
                                 out.append('\n');
@@ -398,7 +408,7 @@ public final class XmlSerializer {
         private void attribute(XmlNode a) {
             out.append(' ');
             prefix(a);
-            out.append(a.name);
+            out.append(a.localName != null && a.ns != null && a.ns.prefix != null ? a.localName : a.name);
             if (a.value == null || HtmlElements.isBooleanAttr(a.name)) {
                 return;
             }
@@ -422,7 +432,7 @@ public final class XmlSerializer {
         /** xmlURIEscapeStr(str, "@/:=?;#%&,+<>"). */
         private static String uriEscape(String s) {
             StringBuilder sb = new StringBuilder(s.length() + 8);
-            for (byte b : s.getBytes(StandardCharsets.UTF_8)) {
+            for (byte b : XmlStrings.bytes(s)) {
                 int c = b & 0xFF;
                 boolean keep = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
                         || "-_.!~*'()@/:=?;#%&,+<>".indexOf(c) >= 0 && c < 0x80;
@@ -443,6 +453,11 @@ public final class XmlSerializer {
             StringBuilder sb = new StringBuilder(s.length() + 16);
             int i = 0;
             while (i < s.length()) {
+                if (XmlStrings.isRawByte(s, i)) {
+                    sb.append(s.charAt(i));
+                    i++;
+                    continue;
+                }
                 int cp = s.codePointAt(i);
                 int n = Character.charCount(cp);
                 if (cp == '<') {
@@ -469,7 +484,7 @@ public final class XmlSerializer {
                     if (hasEncoding || html) {
                         sb.appendCodePoint(cp);
                     } else {
-                        sb.append("&#x").append(Integer.toHexString(cp).toUpperCase(java.util.Locale.ROOT)).append(';');
+                        sb.append("&#x").append(Integer.toHexString(cp).toUpperCase(Locale.ROOT)).append(';');
                     }
                 } else if (cp == '\r') {
                     sb.append("&#13;");
@@ -480,21 +495,41 @@ public final class XmlSerializer {
         }
     }
 
-    private static byte[] encode(StringBuilder out, String encoding) {
+    private static byte[] encode(StringBuilder out, String encoding, LibxmlState state) {
+        String s = out.toString();
         if (encoding == null || XmlInput.isUtf8(encoding)) {
-            return out.toString().getBytes(StandardCharsets.UTF_8);
+            return XmlStrings.bytes(s);
         }
-        try {
-            CharsetEncoder enc = Charset.forName(encoding).newEncoder()
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).onMalformedInput(CodingErrorAction.REPORT);
-            ByteBuffer bb = enc.encode(CharBuffer.wrap(out));
-            byte[] b = new byte[bb.remaining()];
-            bb.get(b);
-            return b;
-        } catch (IllegalArgumentException | CharacterCodingException e) {
-            // TODO(XML-2): libxml2 writes unmappable characters as &#N; and reports unknown encodings
-            return out.toString().getBytes(StandardCharsets.UTF_8);
+        Charset cs = XmlInput.charset(encoding);
+        if (cs == null) {
+            if (state != null) {
+                state.report(new LibxmlError(XmlOptions.LIBXML_ERR_ERROR, 32, 0,
+                        "Unsupported encoding " + encoding + "\n", "", 0));
+            }
+            return XmlStrings.bytes(s);
         }
+        CharsetEncoder enc = cs.newEncoder();
+        StringBuilder mapped = new StringBuilder(s.length() + 16);
+        int i = 0;
+        while (i < s.length()) {
+            if (XmlStrings.isRawByte(s, i)) {
+                if (state != null) {
+                    state.report(new LibxmlError(XmlOptions.LIBXML_ERR_ERROR, 1401, 0,
+                            "invalid character value\n", "", 0));
+                }
+                i++;
+                continue;
+            }
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            String ch = new String(Character.toChars(cp));
+            if (enc.canEncode(ch)) {
+                mapped.append(ch);
+            } else {
+                mapped.append("&#").append(cp).append(';');
+            }
+        }
+        return mapped.toString().getBytes(cs);
     }
 
     /** One dump's settings and buffer. */
@@ -503,12 +538,14 @@ public final class XmlSerializer {
         private final boolean noEmpty;
         private final boolean asciiText;
         private final boolean asciiAttr;
+        private final LibxmlState state;
 
-        Writer(StringBuilder out, int saveOptions, boolean asciiText, boolean asciiAttr) {
+        Writer(StringBuilder out, int saveOptions, boolean asciiText, boolean asciiAttr, LibxmlState state) {
             this.out = out;
             this.noEmpty = XmlOptions.has(saveOptions, XmlOptions.LIBXML_NOEMPTYTAG);
             this.asciiText = asciiText;
             this.asciiAttr = asciiAttr;
+            this.state = state;
         }
 
         void node(XmlNode n, int level, boolean format) {
@@ -586,6 +623,11 @@ public final class XmlSerializer {
         private void attribute(String name, String value) {
             out.append(' ').append(name).append("=\"");
             String v = value == null ? "" : value;
+            if (asciiAttr && XmlStrings.hasInvalidUtf8(v)) {
+                reportInvalidChar();
+                out.append('"');
+                return;
+            }
             for (int i = 0; i < v.length(); i++) {
                 char c = v.charAt(i);
                 switch (c) {
@@ -603,6 +645,13 @@ public final class XmlSerializer {
         }
 
         private void text(String v) {
+            if (v == null) {
+                return;
+            }
+            if (asciiText && XmlStrings.hasInvalidUtf8(v)) {
+                reportInvalidChar();
+                return;
+            }
             for (int i = 0; i < v.length(); i++) {
                 char c = v.charAt(i);
                 switch (c) {
@@ -615,15 +664,22 @@ public final class XmlSerializer {
             }
         }
 
+        private void reportInvalidChar() {
+            if (state != null) {
+                state.report(new LibxmlError(XmlOptions.LIBXML_ERR_ERROR, 1401, 0,
+                        "invalid character value\n", "", 0));
+            }
+        }
+
         /** Appends the character at i (a char reference when escaping non-ASCII); returns the last index used. */
         private int nonAscii(String v, int i, boolean escape) {
             char c = v.charAt(i);
-            if (c < 0x80 || !escape) {
+            if (c < 0x80 || !escape || XmlStrings.isRawByte(v, i)) {
                 out.append(c);
                 return i;
             }
             int cp = v.codePointAt(i);
-            out.append("&#x").append(Integer.toHexString(cp).toUpperCase(java.util.Locale.ROOT)).append(';');
+            out.append("&#x").append(Integer.toHexString(cp).toUpperCase(Locale.ROOT)).append(';');
             return i + Character.charCount(cp) - 1;
         }
 
@@ -641,17 +697,29 @@ public final class XmlSerializer {
         private void doctype(XmlDoctype d) {
             out.append("<!DOCTYPE ").append(d.name == null ? "" : d.name);
             if (d.publicId != null) {
-                out.append(" PUBLIC \"").append(d.publicId).append('"');
+                out.append(" PUBLIC ").append(XmlDoctype.quoteLiteral(d.publicId));
                 if (d.systemId != null) {
-                    out.append(" \"").append(d.systemId).append('"');
+                    out.append(' ').append(XmlDoctype.quoteLiteral(d.systemId));
                 }
             } else if (d.systemId != null) {
-                out.append(" SYSTEM \"").append(d.systemId).append('"');
+                out.append(" SYSTEM ").append(XmlDoctype.quoteLiteral(d.systemId));
             }
-            if (!d.declarations.isEmpty()) {
+            boolean hasDecl = !d.notations.isEmpty();
+            for (int i = 0; !hasDecl && i < d.declarations.size(); i++) {
+                if (!d.declarations.get(i).startsWith("<!--")) {
+                    hasDecl = true;
+                }
+            }
+            if (hasDecl) {
                 out.append(" [\n");
+                for (XmlDoctype.NotationDecl nd : d.notations.values()) {
+                    out.append(XmlDoctype.formatNotation(nd)).append('\n');
+                }
                 for (String decl : d.declarations) {
-                    out.append(decl).append('\n');
+                    out.append(decl);
+                    if (!decl.startsWith("<!--") && !decl.startsWith("<?")) {
+                        out.append('\n');
+                    }
                 }
                 out.append(']');
             }

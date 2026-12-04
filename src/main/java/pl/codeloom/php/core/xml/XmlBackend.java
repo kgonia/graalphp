@@ -73,13 +73,27 @@ public interface XmlBackend {
     }
 
     /**
+     * Parses a well-balanced XML chunk into {@code targetFragment} ({@code DOMDocumentFragment::appendXML}), returning
+     * true iff well-balanced.
+     */
+    default boolean parseBalancedChunk(XmlDoc ownerDoc, XmlNode targetFragment, byte[] source, int options,
+            LibxmlState state) {
+        return JavaXmlParser.parseBalancedChunk(ownerDoc, targetFragment, source, options, state);
+    }
+
+    /**
      * Serializes {@code node} (the whole document when {@code node} is the document or null) exactly as libxml2's
      * {@code xmlDocDumpFormatMemoryEnc} / {@code xmlNodeDump} do for DOMDocument::saveXML and
      * SimpleXMLElement::asXML. {@code saveOptions} is a {@code LIBXML_NOXMLDECL | LIBXML_NOEMPTYTAG} mask; {@code
      * format} is DOMDocument::$formatOutput. Returns bytes in the document's declared encoding (UTF-8 when none).
      */
     default byte[] serialize(XmlDoc doc, XmlNode node, int saveOptions, boolean format) {
-        return XmlSerializer.serialize(doc, node, saveOptions, format);
+        return XmlSerializer.serialize(doc, node, saveOptions, format, null);
+    }
+
+    /** As {@link #serialize(XmlDoc, XmlNode, int, boolean)}, routing encoding diagnostics to {@code state}. */
+    default byte[] serialize(XmlDoc doc, XmlNode node, int saveOptions, boolean format, LibxmlState state) {
+        return XmlSerializer.serialize(doc, node, saveOptions, format, state);
     }
 
     /** A discoverable backend factory (ServiceLoader SPI). */

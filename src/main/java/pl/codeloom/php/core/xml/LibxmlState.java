@@ -16,6 +16,23 @@ import java.util.List;
  * {@code E_WARNING "DOMDocument::loadXML(): <message> in Entity, line: N"} after the builtin returns.
  */
 public final class LibxmlState {
+    /** The context map PHP passes as the 3rd argument to {@code libxml_set_external_entity_loader}'s resolver. */
+    public record ExternalEntityContext(String directory, String intSubName, String extSubUri, String extSubSystem) {
+    }
+
+    /** Resolved external entity bytes and its effective URI (for relative resolution and error locations). */
+    public record ExternalEntity(byte[] content, String uri) {
+    }
+
+    /**
+     * Core callback interface for {@code libxml_set_external_entity_loader}. Adapters implement {@link #resolve}
+     * (never named {@code invoke*}/{@code call}/{@code dispatch} per B1Lint). Returning {@code null} signals failure
+     * to load the entity.
+     */
+    public interface ExternalEntityLoader {
+        ExternalEntity resolve(String publicId, String systemId, ExternalEntityContext context);
+    }
+
     private boolean useInternalErrors;
     /** LIBXML(error_list): only collected while internal errors are on. */
     private final List<LibxmlError> errors = new ArrayList<>();
@@ -24,11 +41,11 @@ public final class LibxmlState {
     /** Diagnostics raised with internal errors off, waiting to be emitted as PHP warnings by the adapter. */
     private final List<LibxmlError> pendingWarnings = new ArrayList<>();
     /**
-     * libxml_set_external_entity_loader()'s callable (an adapter value, opaque here), null for the default loader.
-     * TODO(XML-2): consulted by the parser when LIBXML_DTDLOAD / LIBXML_NOENT pull an external entity.
+     * libxml_set_external_entity_loader()'s callable (an adapter value or an {@link ExternalEntityLoader}), null for
+     * the default loader (which never fetches external entities in the pure-Java backend, preventing XXE).
      */
     public Object externalEntityLoader;
-    /** libxml_set_streams_context()'s context (an adapter value, opaque here), null for none. */
+    /** libxml_set_streams_context()'s context (an adapter value, opaque here; used by the XML-4 stream layer). */
     public Object streamsContext;
 
     /** libxml_use_internal_errors(?bool): returns the previous setting; null only reads. Turning it off drops the queue. */
@@ -81,6 +98,11 @@ public final class LibxmlState {
         List<LibxmlError> out = List.copyOf(pendingWarnings);
         pendingWarnings.clear();
         return out;
+    }
+
+    /** The active {@link ExternalEntityLoader} if {@link #externalEntityLoader} implements it, else null. */
+    public ExternalEntityLoader entityLoader() {
+        return externalEntityLoader instanceof ExternalEntityLoader l ? l : null;
     }
 
     /** A new request's state (CoreState.restore): internal errors off, no errors, default loader, no context. */

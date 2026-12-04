@@ -1,8 +1,10 @@
 package pl.codeloom.php.core.xml;
 
 import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 
@@ -36,7 +38,8 @@ final class XmlInput {
             if (declared != null && !isUtf8(declared)) {
                 cs = charset(declared);
                 if (cs == null) {
-                    return new Decoded(null, new LibxmlError(XmlOptions.LIBXML_ERR_FATAL, 32, 1,
+                    int col = encodingCloseColumn(b);
+                    return new Decoded(null, new LibxmlError(XmlOptions.LIBXML_ERR_FATAL, 32, col,
                             "Unsupported encoding " + declared + "\n", file, 1));
                 }
             }
@@ -44,23 +47,36 @@ final class XmlInput {
         if (cs == null) {
             return utf8(b, start, file);
         }
-        try {
-            String s = cs.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(b, start, b.length - start)).toString();
-            return new Decoded(normalizeNewlines(s), null);
-        } catch (CharacterCodingException e) {
-            // TODO(XML-2): libxml2's exact position / bytes for non-UTF-8 decoding errors
+        CharsetDecoder dec = cs.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        ByteBuffer in = ByteBuffer.wrap(b, start, b.length - start);
+        CharBuffer out = CharBuffer.allocate(Math.max(16, (int) ((b.length - start) * (double) dec.maxCharsPerByte()) + 4));
+        CoderResult cr = dec.decode(in, out, true);
+        if (!cr.isError()) {
+            cr = dec.flush(out);
+        }
+        out.flip();
+        String partial = normalizeNewlines(out.toString());
+        if (cr.isError() && partial.isEmpty()) {
             return new Decoded(null, new LibxmlError(XmlOptions.LIBXML_ERR_FATAL, LibxmlError.INVALID_CHAR, 1,
                     "Input is not proper " + cs.name() + ", indicate encoding !\n", file, 1));
         }
+        return new Decoded(partial, null);
+    }
+
+    private static int encodingCloseColumn(byte[] b) {
+        int end = Math.min(b.length, 512);
+        String head = new String(b, 0, end, StandardCharsets.ISO_8859_1);
+        int close = head.indexOf("?>");
+        return close > 0 ? close + 1 : 1;
     }
 
     static boolean isUtf8(String enc) {
         return enc.equalsIgnoreCase("UTF-8") || enc.equalsIgnoreCase("UTF8");
     }
 
-    private static Charset charset(String name) {
+    static Charset charset(String name) {
         try {
             return Charset.forName(name);
         } catch (IllegalArgumentException e) {

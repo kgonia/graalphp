@@ -228,18 +228,9 @@ public final class XmlXPath {
         return map;
     }
 
-    /** Whether attribute {@code a} is an ID attribute for id() (xml:id, HTML id / a@name; DTD IDs in XML-2c). */
+    /** Whether attribute {@code a} is an ID attribute for XPath id() (xml:id, HTML id / a@name, DTD IDs). */
     static boolean isIdAttribute(XmlNode a) {
-        if (a.value == null || a.value.isEmpty()) {
-            return false;
-        }
-        if ("xml:id".equals(a.name)) {
-            return true;
-        }
-        return a.doc != null && a.doc.isHtml() && a.ns == null
-                && ("id".equalsIgnoreCase(a.name)
-                || "name".equalsIgnoreCase(a.name) && a.parent != null && a.parent.ns == null
-                && "a".equalsIgnoreCase(a.parent.name));
+        return a.value != null && !a.value.isEmpty() && a.isSchemaIdAttribute();
     }
 
     // ---------------------------------------------------------------- numbers (libxml2's xpath.c)

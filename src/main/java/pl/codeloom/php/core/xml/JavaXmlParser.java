@@ -1,6 +1,8 @@
 package pl.codeloom.php.core.xml;
 
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * The pure-Java XML 1.0 parser behind {@link JavaXmlBackend}: one instance per parse (all state is local to it), a
@@ -9,24 +11,22 @@ import java.util.Arrays;
  * stack; libxml2's 256-level limit, 2048 with LIBXML_PARSEHUGE, is enforced like libxml2 does).
  *
  * <p>Diagnostics follow libxml2 2.9.14 as PHP 8.5.13 shows them: code, message, line and column (the 1-based
- * position of libxml2's cursor when it raises the error), including the common follow-up errors (e.g. a bad
- * attribute gives 39/38, then 65 "attributes construct error", then 73 "Couldn't find end of Start Tag", then 5
- * "Extra content at the end of the document" at document level). A fatal error makes the document not well-formed
- * (null result unless LIBXML_RECOVER) but parsing continues as libxml2's does; some errors halt it.
- *
- * <p>TODO(XML-2): xml:space, attribute-value normalization for DTD-declared non-CDATA types, entity replacement texts
- * containing markup, parameter entities, external subsets / entities through {@link LibxmlState#externalEntityLoader},
- * LIBXML_NSCLEAN, LIBXML_XINCLUDE, the remaining follow-up error cascades.
+ * position of libxml2's cursor when it raises the error), including follow-up error cascades, namespace validation
+ * (codes 200, 201, 203), {@code xml:space="preserve"} with {@code LIBXML_NOBLANKS}, {@code LIBXML_NSCLEAN},
+ * {@code LIBXML_DTDATTR}, parameter entities, entity replacement markup, external subsets / entities through
+ * {@link LibxmlState#entityLoader()}, and balanced-chunk parsing for {@code DOMDocumentFragment::appendXML}.
  */
 final class JavaXmlParser {
     private static final int MAX_DEPTH = 256;
     private static final int MAX_DEPTH_HUGE = 2048;
+    private static final int MAX_ENTITY_DEPTH = 20;
 
     private final String src;
     private final int len;
     private final int options;
     private final LibxmlState state;
     private final String file;
+    private final Set<String> activeEntities;
     private int pos;
     private XmlDoc doc;
     private XmlDoctype doctype;
@@ -50,12 +50,13 @@ final class JavaXmlParser {
     /** The last start tag: whether it ended with "/>". */
     private boolean selfClosed;
 
-    private JavaXmlParser(String src, int options, LibxmlState state, String file) {
+    private JavaXmlParser(String src, int options, LibxmlState state, String file, Set<String> activeEntities) {
         this.src = src;
         this.len = src.length();
         this.options = options;
         this.state = state;
         this.file = file;
+        this.activeEntities = activeEntities;
     }
 
     /** Parses {@code source}; see {@link XmlBackend#parseXml}. */
@@ -66,7 +67,83 @@ final class JavaXmlParser {
             report(state, options, in.error());
             return null;
         }
-        return new JavaXmlParser(in.text(), options, state, file).run(uri);
+        return new JavaXmlParser(in.text(), options, state, file, new HashSet<>()).run(uri);
+    }
+
+    /**
+     * Parses a well-balanced XML chunk ({@code DOMDocumentFragment::appendXML}) into {@code targetFragment}, returning
+     * true iff well-balanced (recoverable namespace warnings/errors keep the result; fatal errors discard it).
+     */
+    static boolean parseBalancedChunk(XmlDoc ownerDoc, XmlNode targetFragment, byte[] source, int options,
+            LibxmlState state) {
+        if (source == null || source.length == 0) {
+            return false;
+        }
+        XmlInput.Decoded in = XmlInput.decode(source, "");
+        if (in.text() == null) {
+            report(state, options, in.error());
+            return false;
+        }
+        XmlNode staging = ownerDoc.createFragment();
+        JavaXmlParser p = new JavaXmlParser(in.text(), options, state, "", new HashSet<>());
+        p.doc = ownerDoc;
+        p.doctype = ownerDoc.doctype();
+        boolean ok = p.runChunk(staging, true);
+        if (!ok) {
+            return false;
+        }
+        targetFragment.appendChild(staging);
+        return true;
+    }
+
+    /** Parses markup inside an entity replacement text onto {@code entityContainer} (with loop protection). */
+    static boolean parseEntityMarkup(XmlDoc ownerDoc, XmlNode entityContainer, String markup, LibxmlState state) {
+        return parseEntityMarkup(ownerDoc, entityContainer, markup, ownerDoc.parseOptions, state, new HashSet<>());
+    }
+
+    private static boolean parseEntityMarkup(XmlDoc ownerDoc, XmlNode entityContainer, String markup, int options,
+            LibxmlState state, Set<String> activeEntities) {
+        if (activeEntities.size() >= MAX_ENTITY_DEPTH) {
+            return false;
+        }
+        JavaXmlParser p = new JavaXmlParser(XmlInput.normalizeNewlines(markup), options, state, "", activeEntities);
+        p.doc = ownerDoc;
+        p.doctype = ownerDoc.doctype();
+        return p.runChunk(entityContainer, false);
+    }
+
+    private boolean runChunk(XmlNode container, boolean reportUnbalanced) {
+        push(container, 1);
+        int maxDepth = XmlOptions.has(options, XmlOptions.LIBXML_PARSEHUGE) ? MAX_DEPTH_HUGE : MAX_DEPTH;
+        while (pos < len && !halted && depth > 0) {
+            char c = src.charAt(pos);
+            if (c == '<') {
+                if (depth == 1 && at("</")) {
+                    flushText();
+                    fatal(LibxmlError.LTSLASH_REQUIRED, "Extra content at the end of the document", pos);
+                    halted = true;
+                    break;
+                }
+                markup(maxDepth);
+            } else if (c == '&') {
+                reference();
+            } else {
+                charData();
+            }
+        }
+        flushText();
+        if (depth > 1 && !halted) {
+            XmlNode top = stack[depth - 1];
+            fatal(LibxmlError.TAG_NOT_FINISHED,
+                    "Premature end of data in tag " + top.name + " line " + stackLines[depth - 1], pos);
+        }
+        if (!wellFormed) {
+            if (reportUnbalanced) {
+                fatal(85, "chunk is not well balanced", pos);
+            }
+            return false;
+        }
+        return true;
     }
 
     private XmlDoc run(String uri) {
@@ -103,6 +180,9 @@ final class JavaXmlParser {
     // ---------------------------------------------------------------- diagnostics
 
     private static void report(LibxmlState state, int options, LibxmlError e) {
+        if (state == null) {
+            return;
+        }
         if (e.level() == XmlOptions.LIBXML_ERR_WARNING ? XmlOptions.has(options, XmlOptions.LIBXML_NOWARNING)
                 : XmlOptions.has(options, XmlOptions.LIBXML_NOERROR)) {
             return;
@@ -165,6 +245,19 @@ final class JavaXmlParser {
                 || c >= 0x300 && c <= 0x36F || c == 0x203F || c == 0x2040 || c >= 0xDC00 && c <= 0xDFFF;
     }
 
+    static boolean isNameStartCp(int cp) {
+        return cp >= 'a' && cp <= 'z' || cp >= 'A' && cp <= 'Z' || cp == '_' || cp == ':'
+                || cp >= 0xC0 && cp <= 0xD6 || cp >= 0xD8 && cp <= 0xF6 || cp >= 0xF8 && cp <= 0x2FF
+                || cp >= 0x370 && cp <= 0x37D || cp >= 0x37F && cp <= 0x1FFF || cp == 0x200C || cp == 0x200D
+                || cp >= 0x2070 && cp <= 0x218F || cp >= 0x2C00 && cp <= 0x2FEF || cp >= 0x3001 && cp <= 0xD7FF
+                || cp >= 0xF900 && cp <= 0xFDCF || cp >= 0xFDF0 && cp <= 0xFFFD || cp >= 0x10000 && cp <= 0xEFFFF;
+    }
+
+    static boolean isNameCharCp(int cp) {
+        return isNameStartCp(cp) || cp >= '0' && cp <= '9' || cp == '-' || cp == '.' || cp == 0xB7
+                || cp >= 0x300 && cp <= 0x36F || cp == 0x203F || cp == 0x2040;
+    }
+
     /** An XML Name at pos (advancing past it), or null (pos unchanged). */
     private String parseName() {
         if (pos >= len || !isNameStart(src.charAt(pos))) {
@@ -187,7 +280,7 @@ final class JavaXmlParser {
     private void parseXmlDeclaration() {
         pos = 5;
         skipBlanks();
-        String version = null;
+        String version;
         if (at("version")) {
             version = pseudoAttribute("version");
             if (version == null) {
@@ -210,6 +303,7 @@ final class JavaXmlParser {
                 return;
             }
             doc.encoding = enc;
+            doc.xmlEncoding = enc;
             skipBlanks();
         }
         if (at("standalone")) {
@@ -280,7 +374,9 @@ final class JavaXmlParser {
         String name = parseName();
         if (name == null) {
             fatal(68, "xmlParseDocTypeDecl : no DOCTYPE name !", pos);
-            halted = true;
+            if (pos < len && src.charAt(pos) == '>') {
+                pos++;
+            }
             return;
         }
         skipBlanks();
@@ -292,25 +388,38 @@ final class JavaXmlParser {
             publicId = quoted();
             skipBlanks();
             systemId = quoted();
+            if (publicId == null || systemId == null) {
+                fatal(61, "DOCTYPE improperly terminated", pos);
+                halted = true;
+                return;
+            }
         } else if (at("SYSTEM")) {
             pos += 6;
             skipBlanks();
             systemId = quoted();
+            if (systemId == null) {
+                fatal(61, "DOCTYPE improperly terminated", pos);
+                halted = true;
+                return;
+            }
         }
         doctype = doc.createDoctype(name, publicId, systemId);
         doctype.line = line;
+        XmlDtdParser dtdParser = new XmlDtdParser(doctype, options, state, doc.uri);
         skipBlanks();
         if (pos < len && src.charAt(pos) == '[') {
             pos++;
-            parseInternalSubset();
+            if (!parseInternalSubset(dtdParser)) {
+                return;
+            }
             skipBlanks();
         }
         if (pos < len && src.charAt(pos) == '>') {
             pos++;
             doc.appendChild(doctype);
+            dtdParser.loadExternalSubsetIfRequested();
         } else {
             fatal(61, "DOCTYPE improperly terminated", pos);
-            halted = true;
         }
     }
 
@@ -327,8 +436,8 @@ final class JavaXmlParser {
         return v;
     }
 
-    /** Markup declarations up to ']': kept normalized for the serializer; internal general entities recorded. */
-    private void parseInternalSubset() {
+    /** Markup declarations up to ']': kept canonical for the serializer; entities, IDs and defaults recorded. */
+    private boolean parseInternalSubset(XmlDtdParser dtdParser) {
         while (pos < len && !halted) {
             skipBlanks();
             if (pos >= len) {
@@ -337,115 +446,67 @@ final class JavaXmlParser {
             char c = src.charAt(pos);
             if (c == ']') {
                 pos++;
-                return;
+                return true;
             }
             if (at("<!--")) {
                 int end = src.indexOf("-->", pos + 4);
-                int stop = end < 0 ? len : end + 3;
-                doctype.declarations.add(src.substring(pos, stop));
-                pos = stop;
-            } else if (c == '<' || c == '%') {
-                int end = c == '%' ? src.indexOf(';', pos) + 1 : declarationEnd(pos);
-                if (end <= pos) {
+                if (end < 0) {
+                    pos = len;
                     break;
                 }
-                String decl = normalizeDeclaration(src.substring(pos, end));
-                if (c == '<') {
-                    doctype.declarations.add(decl);
-                    recordEntity(decl);
+                dtdParser.processDeclaration(src.substring(pos, end + 3), true);
+                pos = end + 3;
+            } else if (at("<?")) {
+                int end = src.indexOf("?>", pos + 2);
+                if (end < 0) {
+                    pos = len;
+                    break;
+                }
+                dtdParser.processDeclaration(src.substring(pos, end + 2), true);
+                pos = end + 2;
+            } else if (c == '%') {
+                int end = src.indexOf(';', pos + 1);
+                if (end < 0) {
+                    break;
+                }
+                dtdParser.processDeclaration(src.substring(pos, end + 1), true);
+                pos = end + 1;
+            } else if (c == '<') {
+                if (at("<!ENTITY") && pos + 8 < len && !XmlInput.isBlank(src.charAt(pos + 8))) {
+                    pos += 8;
+                    fatal(65, "Space required after '<!ENTITY'", pos);
+                    fatal(68, "xmlParseEntityDecl: no name", pos);
+                    fatal(1, "internal error: xmlParseInternalSubset: error detected in Markup declaration", pos);
+                    skipBrokenDoctypeTail();
+                    return false;
+                }
+                int end = XmlDtdParser.declarationEnd(src, pos);
+                if (end <= pos) {
+                    pos = len;
+                    break;
+                }
+                String rawDecl = src.substring(pos, end);
+                if (!dtdParser.processDeclaration(rawDecl, true)) {
+                    break;
                 }
                 pos = end;
             } else {
                 break;
             }
         }
-        fatal(83, "xmlParseInternalSubset: error detected in Markup declaration", pos);
-        halted = true;
+        fatal(1, "internal error: xmlParseInternalSubset: error detected in Markup declaration", pos);
+        fatal(61, "DOCTYPE improperly terminated", pos);
+        pos = len;
+        return false;
     }
 
-    /** One past the '>' closing the declaration at from (quotes respected), or -1. */
-    private int declarationEnd(int from) {
-        char quote = 0;
-        for (int i = from + 1; i < len; i++) {
-            char c = src.charAt(i);
-            if (quote != 0) {
-                if (c == quote) {
-                    quote = 0;
-                }
-            } else if (c == '"' || c == '\'') {
-                quote = c;
-            } else if (c == '>') {
-                return i + 1;
-            }
+    private void skipBrokenDoctypeTail() {
+        int closeBracket = src.indexOf("]>", pos);
+        if (closeBracket >= 0) {
+            pos = closeBracket;
+        } else {
+            pos = len;
         }
-        return -1;
-    }
-
-    /** Whitespace runs outside quotes collapse to one space; none before the closing '>'. */
-    private static String normalizeDeclaration(String d) {
-        StringBuilder sb = new StringBuilder(d.length());
-        char quote = 0;
-        boolean blank = false;
-        for (int i = 0; i < d.length(); i++) {
-            char c = d.charAt(i);
-            if (quote == 0 && XmlInput.isBlank(c)) {
-                blank = true;
-                continue;
-            }
-            if (blank && !(quote == 0 && c == '>')) {
-                sb.append(' ');
-            }
-            blank = false;
-            if (quote != 0 && c == quote) {
-                quote = 0;
-            } else if (quote == 0 && (c == '"' || c == '\'')) {
-                quote = c;
-            }
-            sb.append(c);
-        }
-        return sb.toString();
-    }
-
-    private void recordEntity(String decl) {
-        if (!decl.startsWith("<!ENTITY ") || decl.startsWith("<!ENTITY % ")) {
-            return;
-        }
-        int nameEnd = decl.indexOf(' ', 9);
-        if (nameEnd < 0) {
-            return;
-        }
-        String name = decl.substring(9, nameEnd);
-        int q = nameEnd + 1;
-        if (q < decl.length() && (decl.charAt(q) == '"' || decl.charAt(q) == '\'')) {
-            int close = decl.indexOf(decl.charAt(q), q + 1);
-            if (close > q && !doctype.entities.containsKey(name)) {
-                doctype.entities.put(name, resolveCharRefs(decl.substring(q + 1, close)));
-            }
-        } else if (!doctype.externalEntities.contains(name)) {
-            doctype.externalEntities.add(name);
-        }
-    }
-
-    private static String resolveCharRefs(String v) {
-        if (v.indexOf("&#") < 0) {
-            return v;
-        }
-        StringBuilder sb = new StringBuilder(v.length());
-        for (int i = 0; i < v.length(); i++) {
-            int semi = v.startsWith("&#", i) ? v.indexOf(';', i) : -1;
-            if (semi > i + 2) {
-                boolean hex = v.charAt(i + 2) == 'x';
-                try {
-                    sb.appendCodePoint(Integer.parseInt(v.substring(i + (hex ? 3 : 2), semi), hex ? 16 : 10));
-                    i = semi;
-                    continue;
-                } catch (IllegalArgumentException e) {
-                    // not a character reference: keep it literally
-                }
-            }
-            sb.append(v.charAt(i));
-        }
-        return sb.toString();
     }
 
     // ---------------------------------------------------------------- comments, PIs, CDATA
@@ -585,7 +646,7 @@ final class JavaXmlParser {
                 return;
             }
             int line = lineOf(pos);
-            XmlNode e = parseStartTag(top);
+            XmlNode e = parseStartTag(top.type == XmlNode.ELEMENT ? top : null);
             if (e != null) {
                 top.appendChild(e);
                 if (!selfClosed) {
@@ -633,9 +694,8 @@ final class JavaXmlParser {
         XmlNode e = doc.createElement(qname);
         e.line = line;
         skipBlanks();
-        // xmlParseStartTag2: attribute, then either the end of the tag or a required blank before the next one
         while (pos < len && !atTagEnd()) {
-            attribute(e);
+            attribute(e, parent);
             if (pos >= len || atTagEnd()) {
                 break;
             }
@@ -648,11 +708,34 @@ final class JavaXmlParser {
             fatal(LibxmlError.GT_REQUIRED, "Couldn't find end of Start Tag " + qname + " line " + line, pos);
             return null;
         }
-        // libxml2 resolves prefixes before consuming '>' or "/>" (the reported column is theirs)
+        if (XmlOptions.has(options, XmlOptions.LIBXML_DTDATTR) && doctype != null) {
+            applyDtdDefaultAttributes(e);
+        }
         bindNamespaces(e, parent);
         selfClosed = src.charAt(pos) == '/';
         pos += selfClosed ? 2 : 1;
         return e;
+    }
+
+    private void applyDtdDefaultAttributes(XmlNode e) {
+        for (XmlDoctype.AttrDecl ad : doctype.attributeDeclsFor(e.name)) {
+            if (ad.defaultValue() == null) {
+                continue;
+            }
+            String attrName = ad.name();
+            if (attrName.equals("xmlns")) {
+                if (e.localNamespace(null) == null) {
+                    e.declareNamespace(null, ad.defaultValue());
+                }
+            } else if (attrName.startsWith("xmlns:")) {
+                String pfx = attrName.substring(6);
+                if (e.localNamespace(pfx) == null) {
+                    e.declareNamespace(pfx, ad.defaultValue());
+                }
+            } else if (e.attribute(attrName) == null) {
+                e.addAttribute(doc.createAttribute(attrName, ad.defaultValue()));
+            }
+        }
     }
 
     private boolean atTagEnd() {
@@ -661,7 +744,7 @@ final class JavaXmlParser {
     }
 
     /** One attribute (or xmlns declaration) onto e; false after an error. */
-    private boolean attribute(XmlNode e) {
+    private boolean attribute(XmlNode e, XmlNode parent) {
         String name = parseName();
         if (name == null) {
             fatal(LibxmlError.NAME_REQUIRED, "error parsing attribute name", pos);
@@ -679,15 +762,78 @@ final class JavaXmlParser {
             return false;
         }
         if (name.equals("xmlns")) {
-            e.declareNamespace(null, value);
+            declareDefaultNs(e, parent, value);
         } else if (name.startsWith("xmlns:")) {
-            e.declareNamespace(name.substring(6), value);
+            declarePrefixedNs(e, parent, name.substring(6), value);
         } else if (e.attribute(name) != null) {
             fatal(LibxmlError.ATTRIBUTE_REDEFINED, "Attribute " + name + " redefined", pos);
         } else {
             e.addAttribute(doc.createAttribute(name, value));
         }
         return true;
+    }
+
+    private void declareDefaultNs(XmlNode e, XmlNode parent, String value) {
+        if (XmlNamespace.XML_URI.equals(value)) {
+            diagnose(XmlOptions.LIBXML_ERR_ERROR, 200, "xml namespace URI cannot be the default namespace", pos);
+            return;
+        }
+        if (XmlNamespace.XMLNS_URI.equals(value)) {
+            diagnose(XmlOptions.LIBXML_ERR_ERROR, 200, "reuse of the xmlns namespace name is forbidden", pos);
+            return;
+        }
+        if (e.localNamespace(null) != null) {
+            fatal(LibxmlError.ATTRIBUTE_REDEFINED, "Attribute xmlns redefined", pos);
+            return;
+        }
+        if (XmlOptions.has(options, XmlOptions.LIBXML_NSCLEAN) && parent != null) {
+            XmlNamespace inScope = parent.lookupNamespace(null);
+            String curUri = inScope == null ? "" : inScope.uri;
+            if (curUri.equals(value)) {
+                return;
+            }
+        }
+        e.declareNamespace(null, value);
+    }
+
+    private void declarePrefixedNs(XmlNode e, XmlNode parent, String prefix, String value) {
+        if (prefix.isEmpty()) {
+            fatal(LibxmlError.NAME_REQUIRED, "error parsing attribute name", pos);
+            return;
+        }
+        if ("xmlns".equals(prefix)) {
+            diagnose(XmlOptions.LIBXML_ERR_ERROR, 200, "redefinition of the xmlns prefix is forbidden", pos);
+            return;
+        }
+        if ("xml".equals(prefix)) {
+            if (!XmlNamespace.XML_URI.equals(value)) {
+                diagnose(XmlOptions.LIBXML_ERR_ERROR, 200, "xml namespace prefix mapped to wrong URI", pos);
+            }
+            return;
+        }
+        if (XmlNamespace.XMLNS_URI.equals(value)) {
+            diagnose(XmlOptions.LIBXML_ERR_ERROR, 200, "reuse of the xmlns namespace name is forbidden", pos);
+            return;
+        }
+        if (XmlNamespace.XML_URI.equals(value)) {
+            diagnose(XmlOptions.LIBXML_ERR_ERROR, 200, "xml namespace URI cannot be bound to another prefix", pos);
+            return;
+        }
+        if (value.isEmpty()) {
+            diagnose(XmlOptions.LIBXML_ERR_ERROR, 200, "xmlns:" + prefix + ": Empty XML namespace is not allowed", pos);
+            return;
+        }
+        if (e.localNamespace(prefix) != null) {
+            fatal(LibxmlError.ATTRIBUTE_REDEFINED, "Attribute xmlns:" + prefix + " redefined", pos);
+            return;
+        }
+        if (XmlOptions.has(options, XmlOptions.LIBXML_NSCLEAN) && parent != null) {
+            XmlNamespace inScope = parent.lookupNamespace(prefix);
+            if (inScope != null && inScope.uri.equals(value)) {
+                return;
+            }
+        }
+        e.declareNamespace(prefix, value);
     }
 
     /** A quoted attribute value, normalized (blanks to spaces, references expanded); null after an error. */
@@ -746,6 +892,13 @@ final class JavaXmlParser {
             XmlNamespace ans = lookup(e, parent, ap);
             if (ans != null) {
                 a.ns = ans;
+                for (XmlNode prev = e.firstAttr; prev != a; prev = prev.next) {
+                    if (prev.ns != null && prev.ns.uri.equals(ans.uri) && prev.localName.equals(a.localName)) {
+                        diagnose(XmlOptions.LIBXML_ERR_ERROR, 203,
+                                "Namespaced Attribute " + a.localName + " in '" + ans.uri + "' redefined", pos);
+                        break;
+                    }
+                }
             } else {
                 diagnose(XmlOptions.LIBXML_ERR_ERROR, LibxmlError.NS_UNDEFINED_NAMESPACE,
                         "Namespace prefix " + ap + " for " + a.localName + " on " + local + " is not defined",
@@ -791,7 +944,7 @@ final class JavaXmlParser {
         }
     }
 
-    /** At '&' in content: a character / predefined reference joins the text; a declared entity may become a node. */
+    /** At '&' in content: character / predefined refs join text; general / external entities expand or keep nodes. */
     private void reference() {
         if (text.isEmpty()) {
             textLine = lineOf(pos);
@@ -801,18 +954,96 @@ final class JavaXmlParser {
             pos++;
             String name = parseName();
             pos = save;
-            if (name != null && doctype != null && doctype.entities.containsKey(name)
-                    && !XmlOptions.has(options, XmlOptions.LIBXML_NOENT) && src.startsWith(";", save + 1 + name.length())) {
-                flushText();
-                XmlNode ref = doc.createEntityReference(name);
-                ref.value = doctype.entities.get(name);
-                ref.line = lineOf(pos);
-                stack[depth - 1].appendChild(ref);
-                pos = save + name.length() + 2;
-                return;
+            if (name != null && doctype != null && src.startsWith(";", save + 1 + name.length())) {
+                if (doctype.entities.containsKey(name)) {
+                    handleDeclaredInternalEntity(name, save);
+                    return;
+                }
+                if (doctype.externalEntityIds.containsKey(name)) {
+                    handleDeclaredExternalEntity(name, save);
+                    return;
+                }
             }
         }
         expandReference(text, false);
+    }
+
+    private void handleDeclaredInternalEntity(String name, int save) {
+        String repl = doctype.entities.get(name);
+        boolean noent = XmlOptions.has(options, XmlOptions.LIBXML_NOENT);
+        boolean hasMarkup = repl != null && (repl.indexOf('<') >= 0 || repl.indexOf('&') >= 0);
+        int afterSemi = save + name.length() + 2;
+        if (noent && !hasMarkup) {
+            text.append(repl == null ? "" : repl);
+            pos = afterSemi;
+            return;
+        }
+        flushText();
+        pos = afterSemi;
+        XmlNode top = stack[depth - 1];
+        if (noent) {
+            if (!activeEntities.add(name)) {
+                fatal(89, "Detected an entity reference loop", pos);
+                halted = true;
+                return;
+            }
+            try {
+                if (!parseEntityMarkup(doc, top, repl, options, state, activeEntities)) {
+                    wellFormed = false;
+                }
+            } finally {
+                activeEntities.remove(name);
+            }
+            return;
+        }
+        XmlNode ref = doc.createEntityReference(name);
+        ref.value = repl;
+        ref.line = lineOf(save);
+        if (hasMarkup) {
+            if (!activeEntities.add(name)) {
+                fatal(89, "Detected an entity reference loop", pos);
+                halted = true;
+                return;
+            }
+            try {
+                if (!parseEntityMarkup(doc, ref, repl, options, state, activeEntities)) {
+                    wellFormed = false;
+                }
+            } finally {
+                activeEntities.remove(name);
+            }
+        }
+        top.appendChild(ref);
+    }
+
+    private void handleDeclaredExternalEntity(String name, int save) {
+        int afterSemi = save + name.length() + 2;
+        boolean noent = XmlOptions.has(options, XmlOptions.LIBXML_NOENT);
+        String repl = XmlDtdParser.resolveExternalGeneralEntity(doctype, name, options, state, doc.uri);
+        flushText();
+        pos = afterSemi;
+        XmlNode top = stack[depth - 1];
+        if (noent && repl != null) {
+            if (activeEntities.add(name)) {
+                try {
+                    parseEntityMarkup(doc, top, repl, options, state, activeEntities);
+                } finally {
+                    activeEntities.remove(name);
+                }
+            }
+            return;
+        }
+        XmlNode ref = doc.createEntityReference(name);
+        ref.value = repl;
+        ref.line = lineOf(save);
+        if (repl != null && activeEntities.add(name)) {
+            try {
+                parseEntityMarkup(doc, ref, repl, options, state, activeEntities);
+            } finally {
+                activeEntities.remove(name);
+            }
+        }
+        top.appendChild(ref);
     }
 
     /**
@@ -927,8 +1158,11 @@ final class JavaXmlParser {
         top.appendChild(t);
     }
 
-    /** libxml2's areBlanks() without a DTD: blank text before markup, not alone in an element, not next to text. */
+    /** libxml2's areBlanks(): blank text before markup, not under xml:space="preserve", not alone, not next to text. */
     private boolean ignorable(XmlNode top, String s) {
+        if (preservesSpace(top)) {
+            return false;
+        }
         for (int i = 0; i < s.length(); i++) {
             if (!XmlInput.isBlank(s.charAt(i))) {
                 return false;
@@ -945,5 +1179,30 @@ final class JavaXmlParser {
             return false;
         }
         return top.firstChild == null || top.firstChild.type != XmlNode.TEXT;
+    }
+
+    private boolean preservesSpace(XmlNode top) {
+        for (int i = depth - 1; i >= 0; i--) {
+            XmlNode el = stack[i];
+            if (el.type != XmlNode.ELEMENT) {
+                continue;
+            }
+            String sp = el.attributeValue("xml:space");
+            if (sp == null && doctype != null) {
+                sp = doctype.defaultAttributeValue(el.name, "xml:space");
+            }
+            if (sp != null) {
+                return "preserve".equals(sp);
+            }
+        }
+        for (XmlNode p = top != null ? top.parent : null; p != null; p = p.parent) {
+            if (p.type == XmlNode.ELEMENT) {
+                String sp = p.attributeValue("xml:space");
+                if (sp != null) {
+                    return "preserve".equals(sp);
+                }
+            }
+        }
+        return false;
     }
 }
