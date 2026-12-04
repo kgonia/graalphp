@@ -1232,7 +1232,10 @@ public final class PhpIrLowerer {
         // folded when it runs; undefined is an Error (no engine constant is namespaced)
         if (constant.indexOf('\\') >= 0) return new Constant(constant);
         Object engine = pl.codeloom.php.core.CoreConstants.value(constant);
-        if (engine != null) return new Literal(engine);
+        if (engine != null) {
+            if (extended && pl.codeloom.php.core.CoreConstants.deprecation(constant) != null) return new Constant(constant);
+            return new Literal(engine);
+        }
         if (builtinConstant(constant)) throw unsupported(n, "engine constant", constant);
         return new Constant(constant);
     }
