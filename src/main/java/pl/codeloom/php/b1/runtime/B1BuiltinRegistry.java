@@ -162,6 +162,7 @@ public final class B1BuiltinRegistry {
     static void installClasses(Map<String, B1RequestContext.ClassDef> into) {
         CLASSES.forEach((lower, factory) -> into.put(lower, factory.get()));
         B1XmlBuiltins.installClasses(into);
+        B1SplClasses.installClasses(into);
     }
 
     /**

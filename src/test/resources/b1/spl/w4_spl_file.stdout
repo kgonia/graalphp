@@ -1,0 +1,17 @@
+missFile=0 real=false
+missPath= name=no-such-spl-file-xyz ext= str=no-such-spl-file-xyz
+SplFileInfo::getSize(): stat failed for no-such-spl-file-xyz
+SplFileInfo::getType(): Lstat failed for no-such-spl-file-xyz
+base=a path=dir
+git=gitignore
+ext=txt size=5 type=file
+file=1 dir=0 link=0
+rwx=110
+times=111 perms=1
+rel=a.txt realbase=a.txt
+pinfo=1 finfo=SplFileInfo
+sub=F:a.txt
+di=..:1:0,.:1:0,a.txt:0:1,sub:0:0
+fs=a.txt=a.txt,sub=sub
+rd=a.txt:5,sub/b.txt:3,sub/c.txt:2
+flags=4096,32,256,8192,16384

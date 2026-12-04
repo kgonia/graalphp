@@ -1,0 +1,23 @@
+c=2 f=0 ic=ArrayIterator
+app=a=1,b=2,0=3
+share=a=1,b=9,0=3
+cowA=x=1,y=2 cowO=x=1,z=3
+foo=1 isbar=0 isfoo=1
+props=foo=1,bar=,baz=9
+pub=7 x=2 copy=pub=1,x=2
+obj=a=1,b=2
+ex=a=1,b=9,0=3 now=q=4
+asort=c=1,b=2,a=10
+ksort=a=10,b=2,c=1
+nat=2=a1,1=a2,0=a10
+ua=b=1,a=2,c=2
+cl=a=1/a=9
+cit=p1
+OutOfBoundsException Seek position 5 is out of range
+ArrayObject::setIteratorClass(): Argument #1 ($iteratorClass) must be a class name derived from ArrayIterator, stdClass given
+myit=a:x1
+cast0=foo=1
+cast1=
+d1.
+fei=0:1,1:2 cnt=2
+std=1 arr=2 child=4

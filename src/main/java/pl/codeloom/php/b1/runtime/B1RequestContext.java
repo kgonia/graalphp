@@ -3673,6 +3673,7 @@ public final class B1RequestContext {
             }
             if (state instanceof B1XmlState.DomNodeHandle) return B1DomProps.cloneDomNode(this, in);
             if (state instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.cloneSxe(this, in);
+            if (state instanceof B1SplState || B1Linkage.isSplClass(cls)) return cloneSpl(in, cls, state);
         }
         if (obj.getClass() != B1Object.class || cls.link().throwable)
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
@@ -3699,6 +3700,26 @@ public final class B1RequestContext {
         }
         return copy;
     }
+
+    /** clone of an SPL internal object: a separate native state, then the property table and __clone. */
+    private Object cloneSpl(B1InternalObject obj, ClassDef cls, Object state) {
+        Object copied = state instanceof B1SplState spl ? spl.copy() : null;
+        B1InternalObject copy = new B1InternalObject(this, acquireObjectId(), obj.type, cls, copied);
+        copy.constructing = false;
+        if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+        obj.copyMembers(this, copy);
+        B1Callable clone = obj.method(this, "__clone");
+        if (clone != null && !callableFromScope(clone)) {
+            throw error("Error", "Call to " + (clone.visibility == 2 ? "protected" : "private") + " method " + cls.name()
+                    + "::__clone() from " + scopeName());
+        }
+        if (clone != null) {
+            try { B1Object.release(this, clone.invoke0(this, copy)); }
+            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, copy, ex)); }
+        }
+        return copy;
+    }
+
     /** (object) $value: an object itself, an array's elements as an stdClass's properties, a scalar as its
      * "scalar" property, null as an empty stdClass. Owned. */
     private Object toObject(Object value) {
@@ -3724,6 +3745,10 @@ public final class B1RequestContext {
     private B1Array objectToArray(B1Object obj) {
         if (obj instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyArray(this, sxe);
+        }
+        if (obj instanceof B1InternalObject spl && spl.internal() instanceof B1SplArrayState arrayState) {
+            B1Array cast = B1SplProps.cast(this, arrayState);
+            if (cast != null) return cast;
         }
         Object[] table = obj.propertyTable();
         B1Array result = new B1Array(table.length / 2);

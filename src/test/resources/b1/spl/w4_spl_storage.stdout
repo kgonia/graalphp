@@ -1,0 +1,24 @@
+mode=0 empty=1
+add=abc top=c bot=a c=3
+prev=aba
+fifo=0:a,1:b,2:c
+lifo=2:c,1:b,0:a
+del=0:a,0:b,0:c left=0
+Can't pop from an empty datastructure
+SplDoublyLinkedList::offsetGet(): Argument #1 ($index) is out of range
+Can't shift from an empty datastructure
+Can't peek at an empty datastructure
+smode=6 o0=3 o2=1 top=3
+siter=2:3,1:2,0:1 left=3
+pop=3
+qmode=4 deq=a top=b
+cnt=2 has=1 off=A2
+iter=0:A2,1:B
+seek=B key=1
+Seek position 5 is out of range
+Object not found
+addall=2
+rem=0
+except=1 a=1
+d4.
+L=2 D=1
