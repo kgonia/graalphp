@@ -75,7 +75,7 @@ public final class B1Linkage {
     final Map<String, ConstDef> constants;
     final int magic;
     final boolean throwable;
-    /** Whether this class (or an ancestor) is an XML internal object class needing B1InternalObject allocation. */
+    /** Whether this class (or an ancestor) is an internal object (XML or SPL) needing B1InternalObject allocation. */
     final boolean internalXml;
     /** Plain concrete class: no abstract/interface/trait, no __destruct, not Throwable/Fiber/Generator/XML. */
     final boolean fastNew;
@@ -272,11 +272,30 @@ public final class B1Linkage {
                 .map(AsciiCase::lower).toList()), false, null, link);
     }
 
+    private static final String[] SPL_INTERNAL = {
+            "arrayobject", "arrayiterator", "recursivearrayiterator", "splobjectstorage", "spldoublylinkedlist",
+            "splstack", "splqueue", "emptyiterator", "iteratoriterator", "filteriterator", "callbackfilteriterator",
+            "recursiveiteratoriterator", "appenditerator", "limititerator", "splfileinfo", "directoryiterator",
+            "filesystemiterator", "recursivedirectoryiterator"
+    };
+
+    static boolean isSplClass(B1RequestContext.ClassDef cls) {
+        if (cls == null || cls.link() == null) return false;
+        for (String name : SPL_INTERNAL) if (cls.link().ancestors.contains(name)) return true;
+        return false;
+    }
+
+    private static boolean isSplAncestors(Set<String> ancestors) {
+        for (String name : SPL_INTERNAL) if (ancestors.contains(name)) return true;
+        return false;
+    }
+
     private static boolean isInternalXml(Set<String> ancestors) {
-        return ancestors.contains("domnode") || ancestors.contains("domimplementation")
+        if (ancestors.contains("domnode") || ancestors.contains("domimplementation")
                 || ancestors.contains("domnodelist") || ancestors.contains("domnamednodemap")
                 || ancestors.contains("domxpath") || ancestors.contains("simplexmlelement")
-                || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator");
+                || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator")) return true;
+        return isSplAncestors(ancestors);
     }
 
     /** Links a builtin class with inheritance, interfaces, constants and methods (for DOM / SimpleXML hierarchies). */
@@ -324,7 +343,7 @@ public final class B1Linkage {
                 ifaceNames, List.of(), allConsts, magicOf(allMethods.keySet(), ancestors), false,
                 allMethodNames, Map.of(), List.of(), false);
         return new B1RequestContext.ClassDef(name, props, allMethods, Map.of(), Map.of(), null,
-                ifaceLowers, true, null, link);
+                ifaceLowers, !isSplAncestors(ancestors), null, link);
     }
 
     /** A builtin interface extending optional parent interfaces. */

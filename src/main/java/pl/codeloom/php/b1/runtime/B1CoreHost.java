@@ -78,6 +78,9 @@ public final class B1CoreHost implements PhpHost {
         return object instanceof B1Object obj ? obj.publicProperties(ctx) : new B1Array(0);
     }
     @Override public Object[] propertyTable(Object object) {
+        if (object instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState spl) {
+            return B1SplProps.jsonTable(in, spl);
+        }
         if (object instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyTable(ctx, sxe);
         }
@@ -225,10 +228,11 @@ public final class B1CoreHost implements PhpHost {
         if (def.isEnum()) return pl.codeloom.php.core.SerializeCore.CLASS_ENUM;
         boolean incomplete = lower.equals("__php_incomplete_class");
         boolean dateBuiltin = B1DateClasses.isSerializableDateBuiltin(lower);
-        if (def.declaration() == null && !incomplete && !lower.equals("stdclass") && !dateBuiltin)
+        if (def.declaration() == null && !incomplete && !lower.equals("stdclass") && !dateBuiltin
+                && !def.methods().containsKey("__serialize"))
             throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");
         int flags = incomplete ? pl.codeloom.php.core.SerializeCore.CLASS_INCOMPLETE : 0;
-        if ((def.declaration() == null && !dateBuiltin) || def.allowDynamicProperties())
+        if (incomplete || lower.equals("stdclass") || def.allowDynamicProperties())
             flags |= pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
         if (def.isReadonly()) flags |= pl.codeloom.php.core.SerializeCore.CLASS_FORBIDS_DYNAMIC;
         if (def.methods().containsKey("__serialize")) flags |= pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE;

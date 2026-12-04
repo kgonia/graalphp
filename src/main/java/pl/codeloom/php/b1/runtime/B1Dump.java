@@ -51,7 +51,15 @@ final class B1Dump {
 
     void object(String type,long id,B1Array properties,int depth) {
         ctx.echo("object(" + type + ")#" + id + " (" + properties.size() + ") {\n");
-        entries(properties,depth+1);
+        String indent = "  ".repeat(depth + 1);
+        for (int i = 0; i < properties.size(); i++) {
+            Object key = properties.keyAt(i);
+            ctx.echo(indent + "[");
+            if (key instanceof Long n) ctx.echo(n);
+            else B1Object.dumpName(ctx, B1Bytes.bytes(key));
+            ctx.echo("]=>\n");
+            value(properties.rawAt(i), depth + 1);
+        }
         ctx.echo("  ".repeat(depth) + "}\n");
     }
     private void entries(B1Array array,int depth) {

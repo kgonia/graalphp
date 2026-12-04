@@ -1032,6 +1032,7 @@ public final class B1RequestContext {
         if (base instanceof B1Object || base instanceof B1Closure) {
             if (base instanceof B1InternalObject in) {
                 Object state = in.internal();
+                if (state instanceof B1SplArrayState) return B1SplArrays.issetDim(this, in, key);
                 if (state instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.issetDim(this, in, key);
                 if (state instanceof B1XmlState.DomListHandle || state instanceof B1XmlState.DomMapHandle)
                     return B1DomProps.issetDim(this, in, key);
@@ -1090,8 +1091,12 @@ public final class B1RequestContext {
     /** FETCH_DIM_W/RW/UNSET of an ArrayAccess element: offsetGet's result in a temporary place, so a write
      * through it changes nothing unless offsetGet returned a reference or an object. */
     B1Ref offsetPlace(Object base, Object key) {
-        if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
-            return B1SimpleXmlClasses.dimPlace(this, in, key);
+        return offsetPlace(base, key, false);
+    }
+    B1Ref offsetPlace(Object base, Object key, boolean rw) {
+        if (base instanceof B1InternalObject in) {
+            if (B1SplArrays.hasNativeOffsetGet(this, in)) return B1SplArrays.dimPlace(this, in, key, rw);
+            if (in.internal() instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.dimPlace(this, in, key);
         }
         B1Object obj = arrayAccess(base);
         B1Callable fn = obj.method(this, "offsetget");
@@ -2640,6 +2645,10 @@ public final class B1RequestContext {
         if (target != null && callableFromScope(target)) return target;
         B1Callable call = recv.method(this, "__call");
         if (call != null) return new B1MagicCall(call, name, false);
+        if (target == null && recv instanceof B1InternalObject in) {
+            B1Callable forwarded = B1SplIters.forwardedMethod(this, in, lowerName, name);
+            if (forwarded != null) return forwarded;
+        }
         if (target == null) throw recv.undefinedMethod(this, name);
         visible(target);
         return target;
@@ -2694,7 +2703,8 @@ public final class B1RequestContext {
             return obj;
         }
         if (cls.link().internalXml) {
-            B1InternalObject xmlObj = new B1InternalObject(this, acquireObjectId(), lower, cls, null);
+            Object state = B1Linkage.isSplClass(cls) ? B1SplClasses.createState(this, cls) : null;
+            B1InternalObject xmlObj = new B1InternalObject(this, acquireObjectId(), lower, cls, state);
             if (cls.methods.containsKey("__destruct")) destructibles.add(xmlObj);
             return xmlObj;
         }
@@ -4049,6 +4059,7 @@ public final class B1RequestContext {
             }
             if (state instanceof B1XmlState.DomNodeHandle) return B1DomProps.cloneDomNode(this, in);
             if (state instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.cloneSxe(this, in);
+            if (state instanceof B1SplState || B1Linkage.isSplClass(cls)) return cloneSpl(in, cls, state);
         }
         if (obj instanceof B1InternalObject internal && internal.internal() instanceof pl.codeloom.php.core.HashCore.Context state) {
             if (state.finalized()) throw error("ValueError", "Cannot clone a finalized HashContext");
@@ -4103,6 +4114,26 @@ public final class B1RequestContext {
         }
         return copy;
     }
+
+    /** clone of an SPL internal object: a separate native state, then the property table and __clone. */
+    private Object cloneSpl(B1InternalObject obj, ClassDef cls, Object state) {
+        Object copied = state instanceof B1SplState spl ? spl.copyFor(obj, cls) : null;
+        B1InternalObject copy = new B1InternalObject(this, acquireObjectId(), obj.type, cls, copied);
+        copy.constructing = false;
+        if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+        obj.copyMembers(this, copy);
+        B1Callable clone = obj.method(this, "__clone");
+        if (clone != null && !callableFromScope(clone)) {
+            throw error("Error", "Call to " + (clone.visibility == 2 ? "protected" : "private") + " method " + cls.name()
+                    + "::__clone() from " + scopeName());
+        }
+        if (clone != null) {
+            try { B1Object.release(this, clone.invoke0(this, copy)); }
+            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, copy, ex)); }
+        }
+        return copy;
+    }
+
     /** (object) $value: an object itself, an array's elements as an stdClass's properties, a scalar as its
      * "scalar" property, null as an empty stdClass. Owned. */
     private Object toObject(Object value) {
@@ -4128,6 +4159,10 @@ public final class B1RequestContext {
     private B1Array objectToArray(B1Object obj) {
         if (obj instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyArray(this, sxe);
+        }
+        if (obj instanceof B1InternalObject spl && spl.internal() instanceof B1SplArrayState arrayState) {
+            B1Array cast = B1SplProps.cast(this, arrayState);
+            if (cast != null) return cast;
         }
         Object[] table = obj.propertyTable(this);
         B1Array result = new B1Array(table.length / 2);

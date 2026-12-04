@@ -1,0 +1,17 @@
+empty=0
+Accessing the value of an EmptyIterator
+Accessing the key of an EmptyIterator
+ii=a:1,b:2 inner=ArrayIterator
+filt=1:2,3:4
+cb=b:2,c:3
+app=0:1,1:2,a:x
+lim=1:b,2:c
+m0=1:b:1|2:d:2|0:e:3
+m1=0:a:A|1:b:1|1:c:A|2:d:2|0:e:3
+m2=1:b:1|2:d:2|1:c:A|0:a:A|0:e:3
+max0=false
+max1= depth=1
+has0=1
+ch=0:1,1:2
+has1=0
+modes=0,1,2,16

@@ -1,0 +1,11 @@
+F|T
+
+Warning: Undefined array key "missing" in /fixtures/w4_spl_r1_array_rmw_ref.php on line 13
+
+Notice: Indirect modification of overloaded element of ArrayObject has no effect in /fixtures/w4_spl_r1_array_rmw_ref.php on line 17
+mutated|10,20|0|1|7
+99|a
+10,20,30
+a,b:3,5
+An iterator cannot be used with foreach by reference
+pq|uv|22|2,1,z

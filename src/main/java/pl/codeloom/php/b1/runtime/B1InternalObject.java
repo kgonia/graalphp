@@ -54,6 +54,10 @@ public final class B1InternalObject extends B1Object {
     }
 
     @Override Object readSlow(B1RequestContext ctx, String name, boolean quiet) {
+        if (internal instanceof B1SplArrayState) {
+            Object value = B1SplProps.read(ctx, this, name, quiet);
+            if (value != B1SplProps.SKIP) return value;
+        }
         if (internal instanceof B1XmlState.SxeHandle) {
             return B1SimpleXmlClasses.readProperty(ctx, this, name, quiet);
         }
@@ -65,6 +69,10 @@ public final class B1InternalObject extends B1Object {
     }
 
     @Override boolean hasProperty(B1RequestContext ctx, String name, boolean empty) {
+        if (internal instanceof B1SplArrayState) {
+            int spl = B1SplProps.has(ctx, this, name, empty);
+            if (spl >= 0) return spl == 1;
+        }
         if (internal instanceof B1XmlState.SxeHandle) {
             return B1SimpleXmlClasses.hasProperty(ctx, this, name, empty);
         }
@@ -76,6 +84,7 @@ public final class B1InternalObject extends B1Object {
     }
 
     @Override public void writeAt(B1RequestContext ctx, String name, int symbol, Object value) {
+        if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return;
         if (internal instanceof B1XmlState.SxeHandle) {
             B1SimpleXmlClasses.writeProperty(ctx, this, name, value);
             return;
@@ -87,6 +96,7 @@ public final class B1InternalObject extends B1Object {
     }
 
     @Override public void write(B1RequestContext ctx, String name, Object value) {
+        if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return;
         if (internal instanceof B1XmlState.SxeHandle) {
             B1SimpleXmlClasses.writeProperty(ctx, this, name, value);
             return;
@@ -106,7 +116,18 @@ public final class B1InternalObject extends B1Object {
         super.writeNamed(ctx, nameValue, value);
     }
 
+    @Override Object writeSlowValue(B1RequestContext ctx, String name, B1Bytes key, Object value) {
+        if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return value;
+        return super.writeSlowValue(ctx, name, key, value);
+    }
+
+    @Override public Object writeAtValue(B1RequestContext ctx, String name, int symbol, Object value) {
+        if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return value;
+        return super.writeAtValue(ctx, name, symbol, value);
+    }
+
     @Override void writeSlow(B1RequestContext ctx, String name, B1Bytes key, Object value) {
+        if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return;
         if (internal instanceof B1XmlState.SxeHandle) {
             B1SimpleXmlClasses.writeProperty(ctx, this, name, value);
             return;
@@ -118,6 +139,7 @@ public final class B1InternalObject extends B1Object {
     }
 
     @Override public void unsetProperty(B1RequestContext ctx, String name) {
+        if (internal instanceof B1SplArrayState && B1SplProps.unset(ctx, this, name)) return;
         if (internal instanceof B1XmlState.SxeHandle) {
             B1SimpleXmlClasses.unsetProperty(ctx, this, name);
             return;

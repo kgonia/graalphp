@@ -934,9 +934,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private void createDynamic(B1RequestContext ctx, String name, B1Bytes key, Object value, boolean count, boolean finish) {
         if (!allowDynamicProperties())
             throw ctx.error("Error","Cannot create dynamic property " + printed(definition.name()) + "::$" + name);
-        // PHP 8.2: user classes without #[AllowDynamicProperties] deprecate creation (stdClass allows it).
-        if (definition.declaration() != null && !definition.allowDynamicProperties()
-                || definition.declaration() == null && B1DateClasses.deprecatesDynamicProperties(definition.lower()))
+        // PHP 8.2: user classes and internal classes without #[AllowDynamicProperties] deprecate creation (stdClass allows it).
+        if ((definition.declaration() != null || B1Linkage.isSplClass(definition)
+                || B1DateClasses.deprecatesDynamicProperties(definition.lower())) && !definition.allowDynamicProperties())
             ctx.deferredDiagnostic("Deprecated","Creation of dynamic property " + printed(definition.name()) + "::$" + name + " is deprecated");
         addDynamic(name, key, count ? retain(value) : value);
         if (finish) ctx.finishDiagnostic();
@@ -1313,7 +1313,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
      * php_object_property_dump's name of a dynamic property: a mangled one (unserialize() makes them) unmangled,
      * as "name":protected or "name":"Class":private; zend_unmangle_property_name's notice for a broken one.
      */
-    private static void dumpName(B1RequestContext ctx, byte[] key) {
+    static void dumpName(B1RequestContext ctx, byte[] key) {
         if (key.length == 0 || key[0] != 0) { ctx.echo("\""); ctx.echo(B1Bytes.of(key)); ctx.echo("\""); return; }
         int end = 1;
         while (end < key.length && key[end] != 0) end++;
@@ -1482,6 +1482,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             try { release(ctx, it.generator); } finally { ctx.releaseObjectId(it.handle); }
         }
         else if (value instanceof B1IteratorCursor it) B1Thrown.propagate(it.release(ctx));
+        else if (value instanceof B1SplArrayRefCursor it) it.release(ctx);
         else if (value instanceof B1PropertyRefCursor it) release(ctx, it.object);
         else if (value instanceof B1ArgCollector col) col.release(ctx);
     }

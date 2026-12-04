@@ -1,0 +1,75 @@
+{"a":1,"b":[2]}
+{"0":10,"1":20}
+{"x":5}
+{}
+{"pub":7}
+object(RichAO)#2 (4) {
+  ["pub"]=>
+  int(3)
+  ["sec":"RichAO":private]=>
+  string(1) "s"
+  ["dyn"]=>
+  string(1) "d"
+  ["storage":"ArrayObject":private]=>
+  array(1) {
+    ["k"]=>
+    int(9)
+  }
+}
+RichAO Object
+(
+    [pub] => 3
+    [sec:RichAO:private] => s
+    [dyn] => d
+    [storage:ArrayObject:private] => Array
+        (
+            [k] => 9
+        )
+
+)
+\ArrayObject::__set_state(array(
+   0 => 1,
+   'a' => 2,
+))
+SplDoublyLinkedList Object
+(
+    [flags:SplDoublyLinkedList:private] => 0
+    [dllist:SplDoublyLinkedList:private] => Array
+        (
+            [0] => p
+            [1] => q
+        )
+
+)
+object(SplDoublyLinkedList)#3 (2) {
+  ["flags":"SplDoublyLinkedList":private]=>
+  int(0)
+  ["dllist":"SplDoublyLinkedList":private]=>
+  array(2) {
+    [0]=>
+    string(1) "p"
+    [1]=>
+    string(1) "q"
+  }
+}
+SplObjectStorage Object
+(
+    [storage:SplObjectStorage:private] => Array
+        (
+            [0] => Array
+                (
+                    [obj] => stdClass Object
+                        (
+                        )
+
+                    [inf] => meta
+                )
+
+        )
+
+)
+O:11:"ArrayObject":4:{i:0;i:0;i:1;a:2:{i:0;i:1;s:1:"a";i:2;}i:2;a:0:{}i:3;N;}
+2
+O:19:"SplDoublyLinkedList":3:{i:0;i:0;i:1;a:2:{i:0;s:1:"p";i:1;s:1:"q";}i:2;a:0:{}}
+q
+1:meta

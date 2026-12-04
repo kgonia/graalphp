@@ -195,7 +195,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
     }
     /** FETCH_DIM_RW of a compound assignment: an undefined key warns, then holds null. */
     public B1Ref childRW(B1RequestContext ctx,Object key) {
-        if (get() instanceof B1Object || get() instanceof B1Closure) return ctx.offsetPlace(get(),key);
+        if (get() instanceof B1Object || get() instanceof B1Closure) return ctx.offsetPlace(get(),key,true);
         if (get() instanceof B1Bytes || get() instanceof String) throw ctx.error("Error","Cannot use assign-op operators with string offsets");
         B1Array array = writable(ctx);
         Object canonical = ctx.arrayKey(key);
@@ -222,6 +222,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
             return array.contains(canonical) ? ref.writable(ctx).reference(ctx,canonical) : null;
         }
         if (base instanceof B1Bytes || base instanceof String) throw ctx.error("Error","Cannot unset string offsets");
+        if (base instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState) return B1SplArrays.unsetChildPlace(ctx,in,key);
         if (base instanceof B1Object || base instanceof B1Closure) return ctx.offsetPlace(base,key);
         return null;
     }
@@ -256,6 +257,9 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         if (value instanceof B1Array a && a.unique()) {
             Object r = a.incrementInPlace(ctx, key, up, prefix);
             if (r != B1Array.MISSING) return r;
+        }
+        if (value instanceof B1InternalObject in && B1SplArrays.hasNativeOffsetGet(ctx, in)) {
+            return B1SplArrays.dimPlace(ctx, in, key, true).increment(ctx, up, prefix);
         }
         return child(ctx, key, false).increment(ctx, up, prefix);
     }

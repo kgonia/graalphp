@@ -515,17 +515,40 @@ final class B1OutputBuiltins extends B1Module {
             boolean standard = name.equalsIgnoreCase("stdClass");
             if (standard) ascii(out, "(object) array(\n");
             else { out.write('\\'); out.writeBytes(name.getBytes(StandardCharsets.UTF_8)); ascii(out, "::__set_state(array(\n"); }
-            Object[] table = obj.propertyTable(ctx);
-            for (int i = 0; i < table.length; i += 2) {
-                String key = (String) table[i];
-                // zend_unmangle_property_name: "\0*\0name" and "\0Class\0name" print as name
-                int unmangled = key.startsWith("\0") ? key.indexOf('\0', 1) + 1 : 0;
-                spaces(out, level + 2);
-                out.write('\'');
-                out.writeBytes(quoted(key.substring(unmangled).getBytes(StandardCharsets.ISO_8859_1), false));
-                ascii(out, "' => ");
-                export(ctx, out, table[i + 1], level + 2, active);
-                ascii(out, ",\n");
+            B1Array splExport = obj instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState spl
+                    ? B1SplProps.cast(ctx, spl) : null;
+            if (splExport != null) {
+                try {
+                    for (int i = 0; i < splExport.size(); i++) {
+                        Object key = splExport.keyAt(i);
+                        spaces(out, level + 2);
+                        if (key instanceof Long n) {
+                            ascii(out, Long.toString(n.longValue()));
+                            ascii(out, " => ");
+                        } else {
+                            out.write('\'');
+                            out.writeBytes(quoted(B1Bytes.bytes(key), false));
+                            ascii(out, "' => ");
+                        }
+                        export(ctx, out, splExport.rawAt(i), level + 2, active);
+                        ascii(out, ",\n");
+                    }
+                } finally {
+                    splExport.release(ctx);
+                }
+            } else {
+                Object[] table = obj.propertyTable(ctx);
+                for (int i = 0; i < table.length; i += 2) {
+                    String key = (String) table[i];
+                    // zend_unmangle_property_name: "\0*\0name" and "\0Class\0name" print as name
+                    int unmangled = key.startsWith("\0") ? key.indexOf('\0', 1) + 1 : 0;
+                    spaces(out, level + 2);
+                    out.write('\'');
+                    out.writeBytes(quoted(key.substring(unmangled).getBytes(StandardCharsets.ISO_8859_1), false));
+                    ascii(out, "' => ");
+                    export(ctx, out, table[i + 1], level + 2, active);
+                    ascii(out, ",\n");
+                }
             }
             if (level > 1) spaces(out, level - 1);
             ascii(out, standard ? ")" : "))");
