@@ -175,6 +175,7 @@ final class B1ClassBuiltins extends B1Module {
                     case CLASS_EXISTS -> !cls.isInterface() && !cls.isTrait();
                     case INTERFACE_EXISTS -> cls.isInterface();
                     case TRAIT_EXISTS -> cls.isTrait();
+                    case ENUM_EXISTS -> cls.isEnum();
                     default -> false;
                 };
             }

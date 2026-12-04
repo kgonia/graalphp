@@ -19,7 +19,7 @@ import java.util.Set;
  * linked {@link B1RequestContext.ClassDef} is shared by the requests that link the same declarations.
  */
 public final class B1Linkage {
-    public static final int ABSTRACT = 1, FINAL = 2, INTERFACE = 4, TRAIT = 8, READONLY = 16;
+    public static final int ABSTRACT = 1, FINAL = 2, INTERFACE = 4, TRAIT = 8, READONLY = 16, ENUM = 32;
     /** The magic hooks and the interfaces the engine calls (php-src's ce->__get, ce->get_iterator, ...): one test of
      * {@link #magic} guards each, so classes without them pay nothing on the paths they hook. */
     public static final int MAGIC_GET = 1, MAGIC_SET = 2, MAGIC_ISSET = 4, MAGIC_UNSET = 8, MAGIC_CALL = 16,
@@ -34,12 +34,24 @@ public final class B1Linkage {
      * declaring class's scope. */
     public record ConstDef(String name, String owner, String ownerName, int visibility, boolean isFinal, Object value,
                            IrUnit.Expr expr) {
-        public boolean evaluated() { return value != UNEVALUATED; }
+        public boolean evaluated() { return value != UNEVALUATED && value != ENUM_CASE; }
+        public boolean isEnumCase() { return value == ENUM_CASE; }
     }
     /** A constant whose expression a request evaluates on first use. */
     public static final Object UNEVALUATED = new Object() {
         @Override public String toString() { return "UNEVALUATED"; }
     };
+    /** Sentinel ConstDef.value marking an enum case constant (resolved via B1ClassRuntime.enumCase). */
+    public static final Object ENUM_CASE = new Object() {
+        @Override public String toString() { return "ENUM_CASE"; }
+    };
+    /** An enum case definition carried on B1ClassDecl / B1Linkage. */
+    public record EnumCaseDef(String name, Object value, IrUnit.Expr expr, List<IrUnit.Attribute> attributes) {
+        public EnumCaseDef {
+            attributes = List.copyOf(attributes);
+        }
+        public boolean evaluated() { return value != UNEVALUATED; }
+    }
 
     /** A property default that is a constant expression, evaluated per request in the scope of {@code owner}. */
     public record Deferred(IrUnit.Expr expr, String owner) {}
@@ -79,6 +91,10 @@ public final class B1Linkage {
     Map<String, List<IrUnit.Attribute>> propertyAttributes = Map.of();
     /** The declaration linked into this class (null: a builtin class). */
     B1ClassDecl decl;
+    /** For an enum: "int", "string", or null (unit enum). */
+    String backingType;
+    /** For an enum: its declared cases in declaration order. */
+    List<EnumCaseDef> enumCases = List.of();
 
     B1Linkage(B1RequestContext.ClassDef parent, String parentLower, int flags, String lower, Set<String> ancestors,
               List<String> interfaceNames, List<String> traitNames, Map<String, ConstDef> constants, int magic,
@@ -95,7 +111,7 @@ public final class B1Linkage {
         this.magic = magic;
         this.throwable = throwable;
         this.internalXml = isInternalXml(ancestors);
-        this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT)) == 0 && (magic & MAGIC_DESTRUCT) == 0
+        this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT | ENUM)) == 0 && (magic & MAGIC_DESTRUCT) == 0
                 && !throwable && !internalXml && !this.lower.equals("fiber") && !this.lower.equals("generator")
                 && !this.lower.equals("sensitiveparametervalue");
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
@@ -343,7 +359,31 @@ public final class B1Linkage {
                         {"getLine", null}, {"getTrace", null}, {"getPrevious", null}, {"getTraceAsString", null}}),
                 builtinInterface("JsonSerializable", new String[][]{{"jsonSerialize", "mixed"}}),
                 builtinInterface("Serializable", new String[][]{{"serialize", null}, {"unserialize", null, "data"}}),
-                builtinInterface("UnitEnum", new String[0][]),
-                builtinInterface("BackedEnum", new String[0][]));
+                builtinEnumInterface("UnitEnum", new String[][]{{"cases", "array"}}),
+                builtinEnumInterface("BackedEnum", new String[][]{{"from", "static", "value", "int|string"},
+                        {"tryFrom", "?static", "value", "int|string"}}));
+    }
+
+    /** Builtin enum interfaces (UnitEnum / BackedEnum) with public static methods and typed params. */
+    private static B1RequestContext.ClassDef builtinEnumInterface(String name, String[][] methods) {
+        String lower = AsciiCase.lower(name);
+        Set<String> ancestors = new LinkedHashSet<>();
+        List<String> names = new ArrayList<>();
+        ancestors.add(lower);
+        for (String parent : BUILTIN_INTERFACE_PARENTS.getOrDefault(lower, List.of())) addInterface(parent, ancestors, names);
+        Map<String, Abstract> abstracts = new LinkedHashMap<>();
+        Map<String, String> methodNames = new LinkedHashMap<>();
+        for (String[] m : methods) {
+            List<IrUnit.Param> params = new ArrayList<>();
+            for (int i = 2; i + 1 < m.length; i += 2) {
+                params.add(new IrUnit.Param(m[i], false, m[i + 1], false, null, null));
+            }
+            abstracts.put(AsciiCase.lower(m[0]), new Abstract(name, m[0], 1 | 16, params, m[1]));
+            methodNames.put(AsciiCase.lower(m[0]), m[0]);
+        }
+        B1Linkage link = new B1Linkage(null, null, INTERFACE, lower, ancestors, names, List.of(), Map.of(), 0,
+                false, methodNames, abstracts, List.of(), false);
+        return new B1RequestContext.ClassDef(name, List.of(), Map.of(), Map.of(), Map.of(), null,
+                Set.copyOf(names.stream().map(AsciiCase::lower).toList()), false, null, link);
     }
 }

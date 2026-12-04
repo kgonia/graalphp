@@ -121,8 +121,8 @@ class W4AttributesTest {
         assertEquals(5, unknown.args().size());
         assertInstanceOf(IrUnit.Constant.class, unknown.args().get(1).value());
         assertInstanceOf(IrUnit.ClassConstant.class, unknown.args().get(2).value());
-        assertNull(unknown.args().get(3).value());
-        assertEquals("AST_NEW(constant expression)", unknown.args().get(3).declined());
+        assertInstanceOf(IrUnit.ConstNew.class, unknown.args().get(3).value());
+        assertNull(unknown.args().get(3).declined());
         assertEquals(List.of("App\\Attributes\\Constant"), names(user.constantAttributes.get("LIMIT")));
         assertEquals(List.of("App\\Attributes\\Constant"), names(user.constantAttributes.get("OTHER")));
         assertEquals(List.of("App\\Attributes\\Column", "App\\Attributes\\Hidden"), names(user.properties().get(0).attributes()));
@@ -174,8 +174,8 @@ class W4AttributesTest {
         assertNull(args.get(1).value());
         assertEquals("AST_CONST(engine constant)", args.get(1).declined());
         assertInstanceOf(IrUnit.ArrayValue.class, args.get(2).value());
-        assertNull(args.get(3).value());
-        assertEquals("AST_NEW(constant expression)", args.get(3).declined());
+        assertInstanceOf(IrUnit.ConstNew.class, args.get(3).value());
+        assertNull(args.get(3).declined());
         assertEquals(List.of("a", "b", "c", "d"), args.subList(2, 6).stream().map(IrUnit.AttributeArg::name).toList());
     }
 

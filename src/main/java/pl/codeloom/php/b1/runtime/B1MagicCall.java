@@ -18,6 +18,7 @@ final class B1MagicCall extends B1Callable {
         this.variadic = true;
         this.usesCalled = handler.usesCalled;
         this.strictTypes = handler.strictTypes;
+        this.returnsByRef = handler.returnsByRef;
     }
 
     @Override boolean isMagicCall() { return true; }

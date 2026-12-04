@@ -232,6 +232,18 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         if (get() instanceof B1Bytes || get() instanceof String) throw ctx.error("Error","Cannot create references to/from string offsets");
         return child(ctx,key,false);
     }
+    /** Binds an array element to an existing reference (ZEND_ASSIGN_REF to AST_DIM). */
+    public void bindElement(B1RequestContext ctx, Object key, boolean append, B1Ref ref) {
+        if (!append && (get() instanceof B1Bytes || get() instanceof String))
+            throw ctx.error("Error", "Cannot create references to/from string offsets");
+        if (get() instanceof B1Object || get() instanceof B1Closure) {
+            ctx.diagnostic("Notice", "Indirect modification of overloaded element of " + ctx.typeName(get()) + " has no effect");
+            return;
+        }
+        B1Array array = writable(ctx);
+        Object canonical = append ? array.appendKey(ctx) : ctx.arrayKey(key);
+        array.putInit(ctx, canonical, ref);
+    }
     public B1Ref child(B1RequestContext ctx,Object key,boolean append) {
         if (get() instanceof B1Object || get() instanceof B1Closure) return ctx.offsetPlace(get(),append ? null : key);
         if (!append && (get() instanceof B1Bytes || get() instanceof String)) throw ctx.error("Error","Cannot use string offset as an array");

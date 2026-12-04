@@ -466,6 +466,53 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (!get) return ctx.keep(new B1Ref());
         return null;
     }
+    /** ZEND_ASSIGN_REF to an object property ($o->p = &$x): replaces the slot with ref (checking readonly/visibility/type). */
+    void bindProperty(B1RequestContext ctx, String name, B1Ref ref) {
+        int i = offset(ctx, name, false);
+        if (i >= 0) {
+            Object old = slots[i];
+            B1RequestContext.Property decl = layout.declarations[i];
+            if (decl != null && decl.isReadonly()) {
+                throw ctx.error("Error", "Cannot indirectly modify readonly property " + printed(ownerName(i)) + "::$" + name);
+            }
+            if (decl != null && decl.type() != null) {
+                if (ref.defined()) {
+                    Object coerced = B1Types.accept(ctx, ref.get(), decl.type(), ctx.strict(), owner(i));
+                    if (coerced == B1Types.REJECT) {
+                        throw ctx.error("TypeError", "Cannot assign " + ctx.typeName(ref.get())
+                                + " to property " + printed(ownerName(i)) + "::$" + name
+                                + " of type " + B1Types.display(ctx, decl.type(), owner(i)));
+                    }
+                    if (coerced != ref.get()) ref.set(ctx, coerced);
+                }
+                ref.declareType(ownerName(i), name, root(i), decl);
+            }
+            ref.markReference(ctx);
+            ref.bind();
+            slots[i] = ref;
+            hasCounted = true;
+            cachedVars = null;
+            if (old instanceof B1Ref prev) prev.unbind(ctx);
+            else release(ctx, old);
+            return;
+        }
+        if (i == DYNAMIC) {
+            ref.markReference(ctx);
+            int d = dynamic(name);
+            if (d >= 0) {
+                Object old = dynValues[d];
+                ref.bind();
+                dynValues[d] = ref;
+                hasCounted = true;
+                cachedVars = null;
+                if (old instanceof B1Ref prev) prev.unbind(ctx);
+                else release(ctx, old);
+            } else {
+                createDynamic(ctx, name, null, ref, true, true);
+            }
+        }
+    }
+
     /** FE_RESET_RW / FE_FETCH_RW over object properties: acquiring a reference to a readonly property always throws. */
     B1Ref foreachRefPlace(B1RequestContext ctx, String name) {
         int i = offset(ctx, name, true);
@@ -559,7 +606,17 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = slot(name);
         return i < 0 || visible(ctx,i);
     }
-    boolean allowDynamicProperties() { return !definition.isReadonly(); }
+    boolean allowDynamicProperties() { return !definition.isReadonly() && !definition.isEnum(); }
+
+    /** Initializes synthetic readonly properties ($name, and $value for backed enums) on a fresh enum case object. */
+    void initEnumCase(B1RequestContext ctx, B1Bytes caseName, Object backingValue) {
+        constructing = false;
+        ((B1Ref) slots[0]).setSerializedProperty(ctx, caseName);
+        if (slots.length > 1) {
+            Object stored = backingValue instanceof String s ? B1Bytes.ofUtf8(s) : backingValue;
+            ((B1Ref) slots[1]).setSerializedProperty(ctx, stored);
+        }
+    }
     /** A defined, declared, visible property's value at a call site, or MISSING (the slow path decides). */
     Object readAt(B1RequestContext ctx, String name, int symbol) {
         int i = layout.slotAt(name, symbol);
@@ -1122,6 +1179,10 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         return result;
     }
     void dump(B1RequestContext ctx,B1Dump dump,int depth) {
+        if (definition.isEnum()) {
+            ctx.echo("enum(" + definition.name() + "::" + read("name") + ")\n");
+            return;
+        }
         var debug = method(ctx,"__debuginfo");
         if (debug != null) {
             Object result = debug.invoke0(ctx,this);

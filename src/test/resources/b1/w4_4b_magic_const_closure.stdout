@@ -1,0 +1,117 @@
+array(2) {
+  [0]=>
+  array(4) {
+    [0]=>
+    string(0) ""
+    [1]=>
+    string(21) "{closure:topFunc():4}"
+    [2]=>
+    string(21) "{closure:topFunc():4}"
+    [3]=>
+    string(0) ""
+  }
+  [1]=>
+  array(4) {
+    [0]=>
+    string(0) ""
+    [1]=>
+    string(21) "{closure:topFunc():7}"
+    [2]=>
+    string(21) "{closure:topFunc():7}"
+    [3]=>
+    string(0) ""
+  }
+}
+array(2) {
+  [0]=>
+  array(4) {
+    [0]=>
+    string(5) "Alpha"
+    [1]=>
+    string(36) "{closure:Alpha::methodClosures():25}"
+    [2]=>
+    string(36) "{closure:Alpha::methodClosures():25}"
+    [3]=>
+    array(3) {
+      [0]=>
+      string(5) "Alpha"
+      [1]=>
+      string(49) "{closure:{closure:Alpha::methodClosures():25}:26}"
+      [2]=>
+      string(49) "{closure:{closure:Alpha::methodClosures():25}:26}"
+    }
+  }
+  [1]=>
+  array(3) {
+    [0]=>
+    string(5) "Alpha"
+    [1]=>
+    string(36) "{closure:Alpha::methodClosures():31}"
+    [2]=>
+    string(36) "{closure:Alpha::methodClosures():31}"
+  }
+}
+array(3) {
+  [0]=>
+  string(5) "Alpha"
+  [1]=>
+  string(35) "{closure:Alpha::staticClosure():36}"
+  [2]=>
+  string(35) "{closure:Alpha::staticClosure():36}"
+}
+array(2) {
+  [0]=>
+  array(4) {
+    [0]=>
+    string(5) "Alpha"
+    [1]=>
+    string(38) "{closure:LogTrait::traitClosures():13}"
+    [2]=>
+    string(38) "{closure:LogTrait::traitClosures():13}"
+    [3]=>
+    string(8) "LogTrait"
+  }
+  [1]=>
+  array(4) {
+    [0]=>
+    string(5) "Alpha"
+    [1]=>
+    string(38) "{closure:LogTrait::traitClosures():16}"
+    [2]=>
+    string(38) "{closure:LogTrait::traitClosures():16}"
+    [3]=>
+    string(8) "LogTrait"
+  }
+}
+array(2) {
+  [0]=>
+  array(4) {
+    [0]=>
+    string(4) "Beta"
+    [1]=>
+    string(38) "{closure:LogTrait::traitClosures():13}"
+    [2]=>
+    string(38) "{closure:LogTrait::traitClosures():13}"
+    [3]=>
+    string(8) "LogTrait"
+  }
+  [1]=>
+  array(4) {
+    [0]=>
+    string(4) "Beta"
+    [1]=>
+    string(38) "{closure:LogTrait::traitClosures():16}"
+    [2]=>
+    string(38) "{closure:LogTrait::traitClosures():16}"
+    [3]=>
+    string(8) "LogTrait"
+  }
+}
+array(3) {
+  [0]=>
+  string(5) "Alpha"
+  [1]=>
+  string(36) "{closure:Alpha::makeRebindable():43}"
+  [2]=>
+  string(8) "SubAlpha"
+}

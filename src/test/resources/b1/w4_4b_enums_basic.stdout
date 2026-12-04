@@ -1,0 +1,68 @@
+bool(true)
+bool(false)
+string(6) "Hearts"
+bool(true)
+string(6) "Hearts"
+string(3) "red"
+string(5) "black"
+string(12) "Suit::Hearts"
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+string(4) "Suit"
+array(2) {
+  ["Colorful"]=>
+  string(8) "Colorful"
+  ["UnitEnum"]=>
+  string(8) "UnitEnum"
+}
+array(2) {
+  ["UnitEnum"]=>
+  string(8) "UnitEnum"
+  ["BackedEnum"]=>
+  string(10) "BackedEnum"
+}
+array(4) {
+  [0]=>
+  string(5) "color"
+  [1]=>
+  string(5) "first"
+  [2]=>
+  string(5) "cases"
+  [3]=>
+  string(8) "describe"
+}
+array(3) {
+  [0]=>
+  string(5) "cases"
+  [1]=>
+  string(4) "from"
+  [2]=>
+  string(7) "tryFrom"
+}
+suits:4
+Hearts:red
+Diamonds:red
+Clubs:black
+Spades:black
+string(6) "Active"
+string(6) "active"
+bool(true)
+bool(true)
+NULL
+bool(true)
+NULL
+bool(true)
+NULL
+done

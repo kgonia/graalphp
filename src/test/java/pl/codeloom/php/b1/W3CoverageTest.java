@@ -40,14 +40,14 @@ class W3CoverageTest {
             {"<?php class A extends B {}", "lowered", "AST_CLASS(extends)"},
             {"<?php interface I {}", "lowered", "AST_CLASS(interface)"},
             {"<?php trait T {}", "lowered", "AST_CLASS(trait)"},
-            {"<?php enum E {}", "AST_CLASS(enum)", "AST_CLASS(enum)"},
+            {"<?php enum E {}", "lowered", "AST_CLASS(enum)"},
             {"<?php abstract class A {}", "lowered", "AST_CLASS(abstract)"},
             {"<?php $x = new class {};", "lowered", "AST_CLASS(anonymous)"},
             {"<?php class A implements Countable {}", "lowered", "AST_CLASS(implements)"},
             {"<?php namespace Foo; echo 1;", "lowered", "AST_NAMESPACE"},
             {"<?php use Foo\\Bar;", "lowered", "AST_USE"},
             {"<?php echo $_SERVER['x'];", "lowered", "special variable $_SERVER"},
-            {"<?php $a = 2 ** 3;", "AST_BINARY_OP(**)", "AST_BINARY_OP(**)"},
+            {"<?php $a = 2 ** 3;", "lowered", "AST_BINARY_OP(**)"},
             {"<?php $a = 5 - 3;", "lowered", "AST_BINARY_OP(-)"},
             {"<?php $a = $b <=> $c;", "lowered", "AST_BINARY_OP(<=>)"},
             {"<?php echo @$x;", "lowered", "AST_UNARY_OP(@)"},
@@ -60,7 +60,7 @@ class W3CoverageTest {
             {"<?php echo \\Foo\\BAR;", "lowered", "AST_CONST"},
             {"<?php [$a, $b] = [1, 2];", "lowered", "AST_ASSIGN(destructuring)"},
             {"<?php if (true) { function f() {} }", "lowered", "AST_FUNC_DECL(nested)"},
-            {"<?php function &f() { static $a; return $a; }", "AST_FUNC_DECL(return by reference)", "AST_FUNC_DECL(return by reference)"},
+            {"<?php function &f() { static $a; return $a; }", "lowered", "AST_FUNC_DECL(return by reference)"},
             {"<?php try {} catch (A | B $e) {}", "lowered", "AST_CATCH(several types)"},
             {"<?php try {} catch (InvalidArgumentException $e) {}", "lowered", "AST_CATCH(class)"},
             {"<?php echo match(1) { 1 => 2 };", "lowered", "AST_MATCH"},
@@ -80,11 +80,11 @@ class W3CoverageTest {
             {"<?php function f() { return $this; }", "AST_VAR($this outside class)", "AST_VAR($this outside class)"},
             {"<?php $y = function() { static $z; };", "lowered", "AST_STATIC"},
             {"<?php echo __NAMESPACE__;", "lowered", "AST_MAGIC_CONST(__NAMESPACE__)"},
-            // Only the constants B1 lowers outside closures are declined "in closure"; the Truffle level declines __TRAIT__.
-            {"<?php $f = function() { return __CLASS__; };", "AST_MAGIC_CONST(__CLASS__ in closure)", "AST_MAGIC_CONST(__CLASS__)"},
+            // W4-4b: __CLASS__ and __METHOD__ lower inside closures at B1 level; Truffle declines them.
+            {"<?php $f = function() { return __CLASS__; };", "lowered", "AST_MAGIC_CONST(__CLASS__)"},
             {"<?php $f = function() { return __TRAIT__; };", "lowered", "AST_MAGIC_CONST(__TRAIT__)"},
             {"<?php $x = isset(A::$b);", "lowered", "AST_STATIC_PROP(isset)"},
-            {"<?php $b->c **= 2;", "AST_ASSIGN_OP(**=)", "AST_ASSIGN_OP(**= on AST_PROP)"},
+            {"<?php $b->c **= 2;", "lowered", "AST_ASSIGN_OP(**= on AST_PROP)"},
             {"<?php $a = ['x' => 1, ...$b];", "lowered", "AST_UNPACK"},
             {"<?php declare(ticks=1);", "AST_DECLARE(ticks)", "AST_DECLARE(ticks)"},
             {"<?php echo `ls`;", "compile diagnostics(E_DEPRECATED)", "compile diagnostics(E_DEPRECATED)"},
@@ -176,8 +176,8 @@ class W3CoverageTest {
         write(wp, "index.php", "<?php echo wp_helper(); echo strlen('x'); echo soundex('a');");
         write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return metaphone('a', 3); } function wp_other() { return acosh(1); }");
         write(wp, "wp-includes/ns.php", "<?php namespace Foo; function bar() { return metaphone('b', 2); } echo bar(); echo \\soundex('c'); echo Baz\\qux();");
-        write(wp, "wp-includes/class-a.php", "<?php enum A { case X; function f() { return compact('x'); } }");
-        write(wp, "wp-includes/class-c.php", "<?php enum C {}");
+        write(wp, "wp-includes/class-a.php", "<?php class A { public int $x { get => 1; } function f() { return compact('x'); } }");
+        write(wp, "wp-includes/class-c.php", "<?php class C { public int $x { get => 1; } }");
         write(wp, "wp-admin/broken.php", "<?php function (");
         write(wp, "wp-admin/fatal.php", "<?php function f() {} function F() {}");
         write(wp, "wp-content/plain.php", "<?php echo count([1]);");
@@ -195,7 +195,7 @@ class W3CoverageTest {
                 "| lowered, compiled, no missing builtin call | 1 | 12.5% |",
                 // W3-4b: ns.php's namespace lowers
                 "| `wp-includes/` | 4 | 2 | 2 | 0 | 0 | 0 |",
-                "| 1 | `AST_CLASS(enum)` | 2 | 100.0% | AST_CLASS@1 (enum) | `wp-includes/class-a.php` |",
+                "| 1 | `AST_PROP_ELEM(hooks)` | 2 | 100.0% | AST_PROP_ELEM@1 (hooks) | `wp-includes/class-a.php` |",
                 // Sorted by files, then call sites, then name. wp_helper and bar are declared by the corpus.
                 "| 1 | `metaphone()` | 2 | 2 | 2 |",
                 "| 2 | `soundex()` | 2 | 2 | 2 |",
@@ -268,14 +268,14 @@ class W3CoverageTest {
         write(root, "cases/Zend/tests/a.php", "<?php require __DIR__ . '/a.inc'; echo helper(); echo soundex('x');");
         write(root, "cases/Zend/tests/a.inc", "<?php function helper() { return str_word_count('A'); }");
         write(root, "cases/Zend/tests/b.php", "<?php echo skipped_function();");
-        write(root, "cases/Zend/tests/c.php", "<?php enum X {}");
+        write(root, "cases/Zend/tests/c.php", "<?php class X { public int $x { get => 1; } }");
         write(root, "cases/ext/standard/tests/d.php", "<?php echo metaphone('a', 2); echo helper();");
         String report = scan(dir.resolve("phpt.md"), "--phpt=" + root);
         for (String row : List.of(
                 "| manifest cases | 4 | |", "| skipped (SKIPIF) | 1 | |", "| ran on PHP | 3 | |", "| scanned (runnable) | 3 | |",
                 "| `lowerB1File` lowered | 2 | 66.7% |", "| `lowerB1File` unsupported | 1 | 33.3% |",
                 "| `Zend/tests` | 2 | 1 | 1 | 0 | 0 | 0 |", "| `ext/standard/tests` | 1 | 1 | 0 | 0 | 0 | 0 |",
-                "| 1 | `AST_CLASS(enum)` | 1 | 100.0% | AST_CLASS@1 (enum) | `Zend/tests/c.php` |",
+                "| 1 | `AST_PROP_ELEM(hooks)` | 1 | 100.0% | AST_PROP_ELEM@1 (hooks) | `Zend/tests/c.php` |",
                 // helper() is declared for a.php by its include, not for d.php; a.inc's own calls are not a case's.
                 "| 1 | `helper()` | 1 | 1 | 1 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);

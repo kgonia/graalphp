@@ -390,7 +390,11 @@ public final class PhpIrLowerer {
         return nul >= 0 ? name.substring(0, nul) : name;
     }
 
-    /** B1 level: a class, interface or trait with inheritance, constants, traits and abstract methods. */
+    private static final Set<String> FORBIDDEN_ENUM_MAGIC = Set.of(
+            "__construct", "__destruct", "__clone", "__get", "__set", "__isset", "__unset",
+            "__sleep", "__wakeup", "__serialize", "__unserialize", "__tostring", "__set_state", "__debuginfo");
+
+    /** B1 level: a class, interface, trait or enum with inheritance, constants, traits and abstract methods. */
     private void classDeclB1(Ast decl) { classDeclB1(decl, null); }
     /** anonymous: the generated name of an anonymous class (new class {...}), else null. */
     private void classDeclB1(Ast decl, String anonymous) {
@@ -398,6 +402,7 @@ public final class PhpIrLowerer {
         String name = anonymous != null ? anonymous : names.declared(name(decl));
         String display = displayClassName(name);
         boolean isInterface = (kind & ZEND_ACC_INTERFACE) != 0, isTrait = (kind & ZEND_ACC_TRAIT) != 0;
+        boolean isEnum = (kind & ZEND_ACC_ENUM) != 0;
         boolean isReadonlyClass = (kind & ZEND_ACC_READONLY_CLASS) != 0;
         String parent = decl.get("extends") instanceof Ast ext && ext.is("AST_NAME") ? className(ext) : null;
         boolean outerTrait = traitBody;
@@ -408,38 +413,76 @@ public final class PhpIrLowerer {
         List<Integer> methods = new ArrayList<>();
         List<MethodSignature> signatures = new ArrayList<>();
         List<ClassConst> constants = new ArrayList<>();
+        List<EnumCase> enumCases = new ArrayList<>();
         List<TraitUse> traits = new ArrayList<>();
         List<String> interfaces = new ArrayList<>();
         List<Attribute> classAttributes;
+        String backingType = null;
         int flags;
         traitBody = isTrait;
         readonlyClassBody = isReadonlyClass;
         parentOfBody = parent;
         try {
             classAttributes = attributesB1(decl, TARGET_CLASS, 0, name, at(decl), kind, display);
-            if ((kind & (ZEND_ACC_ENUM | ZEND_ACC_ANON_CLASS)) != 0)
-                throw unsupported(decl, (kind & ZEND_ACC_ENUM) != 0 ? "enum" : "anonymous");
-            check((kind & ~(ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_FINAL
+            if ((kind & ZEND_ACC_ANON_CLASS) != 0)
+                throw unsupported(decl, "anonymous");
+            check((kind & ~(ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT | ZEND_ACC_ENUM | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_FINAL
                     | ZEND_ACC_READONLY_CLASS)) == 0, decl, "modifiers");
             flags = ((kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0 ? IrClass.CLASS_ABSTRACT : 0)
-                    | ((kind & ZEND_ACC_FINAL) != 0 ? IrClass.CLASS_FINAL : 0)
+                    | ((kind & ZEND_ACC_FINAL) != 0 || isEnum ? IrClass.CLASS_FINAL : 0)
                     | (isInterface ? IrClass.CLASS_INTERFACE : 0) | (isTrait ? IrClass.CLASS_TRAIT : 0)
-                    | (isReadonlyClass ? IrClass.CLASS_READONLY : 0);
+                    | (isReadonlyClass ? IrClass.CLASS_READONLY : 0)
+                    | (isEnum ? IrClass.CLASS_ENUM : 0);
             check(!Names.reservedClassName(AsciiCase.lower(name)), decl, "reserved name");
+            if (isEnum && decl.node("type") != null) {
+                backingType = typeNameB1(decl.node("type"), false);
+                if (!"int".equals(backingType) && !"string".equals(backingType)) {
+                    throw new PhpCompileFatal("Enum backing type must be int or string, " + backingType + " given",
+                            at(decl), "#0 {main}");
+                }
+            }
             if (decl.get("extends") != null && parent == null) parent = className(decl.node("extends"));
             parentOfBody = parent;
-            if (decl.get("implements") != null) for (Object item : decl.node("implements").children())
-                interfaces.add(className(node(item)));
+            if (decl.get("implements") != null) for (Object item : decl.node("implements").children()) {
+                String ifaceName = className(node(item));
+                if (isEnum) {
+                    String lo = AsciiCase.lower(ifaceName.startsWith("\\") ? ifaceName.substring(1) : ifaceName);
+                    if (lo.equals("unitenum")) {
+                        throw new PhpCompileFatal("Enum " + display + " cannot implement previously implemented interface UnitEnum",
+                                at(decl), "#0 {main}");
+                    }
+                    if (lo.equals("backedenum")) {
+                        if (backingType == null) {
+                            throw new PhpCompileFatal("Non-backed enum " + display + " cannot implement interface BackedEnum",
+                                    at(decl), "#0 {main}");
+                        }
+                        throw new PhpCompileFatal("Enum " + display + " cannot implement previously implemented interface BackedEnum",
+                                at(decl), "#0 {main}");
+                    }
+                }
+                interfaces.add(ifaceName);
+            }
             Set<String> seen = new HashSet<>();
+            Set<String> seenConsts = new HashSet<>();
             promotedProps = props;
             for (Object item : decl.node("stmts").children()) {
                 Ast member = node(item);
                 switch (member.kind) {
                     case "AST_METHOD" -> {
                         String method = AsciiCase.lower(name(member));
+                        if (isEnum && (member.flags & ZEND_ACC_ABSTRACT) != 0)
+                            throw new PhpCompileFatal("Enum method " + display + "::" + name(member) + "() must not be abstract",
+                                    at(member), "#0 {main}");
+                        if (isEnum && FORBIDDEN_ENUM_MAGIC.contains(method))
+                            throw new PhpCompileFatal("Enum " + display + " cannot include magic method " + name(member),
+                                    at(decl), "#0 {main}");
+                        if (isEnum && (method.equals("cases") || backingType != null && (method.equals("from") || method.equals("tryfrom"))))
+                            throw new PhpCompileFatal("Cannot redeclare " + display + "::" + name(member) + "()",
+                                    at(member), "#0 {main}");
                         if (!seen.add(method)) throw new PhpCompileFatal("Cannot redeclare " + name + "::" + name(member) + "()",
                                 at(member), "#0 {main}");
-                        int mflags = member.flags & ~ZEND_ACC_GENERATOR;
+                        boolean returnsByRef = (member.flags & ZEND_ACC_RETURN_REFERENCE) != 0;
+                        int mflags = member.flags & ~(ZEND_ACC_GENERATOR | ZEND_ACC_RETURN_REFERENCE);
                         check((mflags & ~(7 | 16 | 32 | 64)) == 0 && Integer.bitCount(mflags & 7) == 1, member, modifiers(mflags));
                         List<Attribute> methodAttributes = attributesB1(member, TARGET_METHOD, 0, name, at(member), 0, null);
                         boolean bodiless = member.get("stmts") == null;
@@ -447,7 +490,8 @@ public final class PhpIrLowerer {
                         check(bodiless == ((mflags & 64) != 0 || isInterface), member, "abstract body");
                         if (isInterface) mflags |= 64;
                         int sigFlags = mflags | (Attribute.any(methodAttributes, "returntypewillchange") ? MethodSignature.TENTATIVE_OK : 0)
-                                | (Attribute.any(methodAttributes, "override") ? MethodSignature.OVERRIDE : 0);
+                                | (Attribute.any(methodAttributes, "override") ? MethodSignature.OVERRIDE : 0)
+                                | (returnsByRef ? MethodSignature.RETURNS_BY_REF : 0);
                         if (bodiless) {
                             signatures.add(signature(member, name, sigFlags, methodAttributes));
                         } else {
@@ -459,6 +503,7 @@ public final class PhpIrLowerer {
                         }
                     }
                     case "AST_PROP_GROUP" -> {
+                        if (isEnum) throw new PhpCompileFatal("Enum " + display + " cannot include properties", at(member), "#0 {main}");
                         check(!isInterface, member, "interface property");
                         int pflags = member.flags;
                         if ((pflags & ~(7 | 16 | ZEND_ACC_READONLY)) != 0 || Integer.bitCount(pflags & 7) > 1
@@ -509,12 +554,30 @@ public final class PhpIrLowerer {
                             String constName = name(c);
                             if (constName.equalsIgnoreCase("class")) throw new PhpCompileFatal(
                                     "A class constant must not be called 'class'; it is reserved for class name fetching", at(c), "#0 {main}");
-                            if (constants.stream().anyMatch(k -> k.name().equals(constName)))
+                            if (!seenConsts.add(constName))
                                 throw new PhpCompileFatal("Cannot redefine class constant " + name + "::" + constName, at(c), "#0 {main}");
                             Expr constValue = constExpr(c.get("value"), name);
                             List<Attribute> constAttributes = attributesB1(member, TARGET_CLASS_CONST, 0, name, at(c), 0, null);
                             constants.add(new ClassConst(constName, visibility, (cflags & 32) != 0, constValue, at(c), constAttributes));
                         }
+                    }
+                    case "AST_ENUM_CASE" -> {
+                        if (!isEnum) throw new PhpCompileFatal("Case can only be used in enums", at(member), "#0 {main}");
+                        String caseName = name(member);
+                        if (caseName.equalsIgnoreCase("class")) throw new PhpCompileFatal(
+                                "A class constant must not be called 'class'; it is reserved for class name fetching", at(member), "#0 {main}");
+                        if (!seenConsts.add(caseName))
+                            throw new PhpCompileFatal("Cannot redefine class constant " + display + "::" + caseName, at(member), "#0 {main}");
+                        Object exprVal = member.get("expr");
+                        if (backingType == null && exprVal != null)
+                            throw new PhpCompileFatal("Case " + caseName + " of non-backed enum " + display + " must not have a value",
+                                    at(member), "#0 {main}");
+                        if (backingType != null && exprVal == null)
+                            throw new PhpCompileFatal("Case " + caseName + " of backed enum " + display + " must have a value",
+                                    at(member), "#0 {main}");
+                        Expr caseValue = exprVal == null ? null : constExpr(exprVal, name, false);
+                        List<Attribute> caseAttributes = attributesB1(member, TARGET_CLASS_CONST, 0, name, at(member), 0, null);
+                        enumCases.add(new EnumCase(caseName, caseValue, at(member), caseAttributes));
                     }
                     case "AST_USE_TRAIT" -> {
                         check(!isInterface, member, "interface trait use");
@@ -550,7 +613,7 @@ public final class PhpIrLowerer {
         }
         // zend_compile_class_decl links a class with no parent, interfaces (__toString adds Stringable) or traits as
         // it compiles it, nested or not: zend_inheritance_check_override's error is then a compile error
-        if (parent == null && interfaces.isEmpty() && traits.isEmpty() && !isTrait
+        if (parent == null && interfaces.isEmpty() && traits.isEmpty() && !isTrait && !isEnum
                 && signatures.stream().noneMatch(s -> s.name().equalsIgnoreCase("__tostring"))) {
             for (MethodSignature s : signatures) if ((s.flags() & MethodSignature.OVERRIDE) != 0) throw new PhpCompileFatal(
                     display + "::" + s.name() + "() has #[\\Override] attribute, but no matching parent method exists", s.at(), "#0 {main}");
@@ -559,7 +622,8 @@ public final class PhpIrLowerer {
         }
         classes.add(new IrClass(classes.size(), name, at(decl), decl.endLine, List.copyOf(props), List.copyOf(methods),
                 List.copyOf(interfaces), Attribute.any(classAttributes, "allowdynamicproperties"), parent, flags,
-                List.copyOf(constants), List.copyOf(traits), List.copyOf(signatures), classAttributes));
+                List.copyOf(constants), List.copyOf(traits), List.copyOf(signatures), classAttributes,
+                backingType, List.copyOf(enumCases)));
     }
 
     // ---------------------------------------------------------------- attributes (B1 level)
@@ -677,7 +741,7 @@ public final class PhpIrLowerer {
                 throw new PhpCompileFatal("Cannot use positional argument after named argument", at, "#0 {main}");
             Object checked = checkConstantArgument(value, at);
             try {
-                out.add(new AttributeArg(argName, constExpr(checked, owner), null));
+                out.add(new AttributeArg(argName, constExpr(checked, owner, true), null));
             } catch (UnsupportedIr declined) {
                 // evaluated lazily (ReflectionAttribute): a form B1 does not lower yet declines only that evaluation
                 out.add(new AttributeArg(argName, null, declined.category()));
@@ -1023,7 +1087,7 @@ public final class PhpIrLowerer {
             String ptype = param.node("type") == null ? null : typeNameB1(param.node("type"), false);
             ptype = implicitNullable(ptype, def, fnDisplay, pname, param);
             params.add(new Param(pname, (param.flags & 8) != 0, ptype,
-                    (param.flags & 16) != 0, def == null ? null : constExpr(def, owner), at(param), paramAttributes));
+                    (param.flags & 16) != 0, def == null ? null : constExpr(def, owner, true), at(param), paramAttributes));
         }
         return new MethodSignature(declared, flags, List.copyOf(params),
                 declaredType(decl.node("returnType")), at(decl), attributes);
@@ -1122,7 +1186,8 @@ public final class PhpIrLowerer {
     }
 
     /** A constant expression (class constant values, property and parameter defaults, static initializers). */
-    private Expr constExpr(Object value, String owner) {
+    private Expr constExpr(Object value, String owner) { return constExpr(value, owner, false); }
+    private Expr constExpr(Object value, String owner, boolean allowNew) {
         if (!(value instanceof Ast n)) return value instanceof Boolean ? new Literal(value) : scalar(value);
         return switch (n.kind) {
             case "AST_CONST" -> {
@@ -1136,16 +1201,62 @@ public final class PhpIrLowerer {
                 String cls = classRef(n.node("class"), owner, false);
                 yield Set.of("self", "parent", "static").contains(cls) ? new ClassConstant(new Literal(cls), "class") : new Literal(cls);
             }
+            case "AST_NEW" -> {
+                check(extended, n, "constant expression");
+                if (!allowNew) throw new PhpCompileFatal("New expressions are not supported in this context", at(n), "#0 {main}");
+                Ast cls = n.node("class");
+                if (cls != null && cls.is("AST_CLASS"))
+                    throw new PhpCompileFatal("Cannot use anonymous class in constant expression", at(n), "#0 {main}");
+                if (isUnqualifiedStatic(cls))
+                    throw new PhpCompileFatal("\"static\" is not allowed in compile-time constants", at(n), "#0 {main}");
+                if (cls == null || !cls.is("AST_NAME"))
+                    throw new PhpCompileFatal("Cannot use dynamic class name in constant expression", at(n), "#0 {main}");
+                String clsName = classRef(cls, owner, false);
+                Ast argList = n.node("args");
+                List<ConstArg> constArgs = new ArrayList<>();
+                if (argList != null) {
+                    check(argList.is("AST_ARG_LIST"), argList, "constant expression");
+                    boolean seenNamed = false;
+                    boolean seenUnpack = false;
+                    Set<String> namedSeen = new HashSet<>();
+                    for (Object arg : argList.children()) {
+                        if (arg instanceof Ast a && a.is("AST_UNPACK")) {
+                            if (seenNamed) throw new PhpCompileFatal("Cannot use argument unpacking after named arguments", at(a), "#0 {main}");
+                            seenUnpack = true;
+                            constArgs.add(new ConstArg(null, constExpr(a.get("expr"), owner, true), true));
+                        } else if (arg instanceof Ast a && a.is("AST_NAMED_ARG")) {
+                            seenNamed = true;
+                            String argName = name(a);
+                            if (!namedSeen.add(argName)) throw new PhpCompileFatal("Duplicate named parameter $" + argName, at(a), "#0 {main}");
+                            constArgs.add(new ConstArg(argName, constExpr(a.get("expr"), owner, true), false));
+                        } else {
+                            if (seenNamed) throw new PhpCompileFatal("Cannot use positional argument after named argument",
+                                    at(arg instanceof Ast a ? a : n), "#0 {main}");
+                            if (seenUnpack) throw new PhpCompileFatal("Cannot use positional argument after argument unpacking",
+                                    at(arg instanceof Ast a ? a : n), "#0 {main}");
+                            constArgs.add(new ConstArg(null, constExpr(arg, owner, true), false));
+                        }
+                    }
+                }
+                yield new ConstNew(clsName, List.copyOf(constArgs), at(n));
+            }
+            case "AST_PROP", "AST_NULLSAFE_PROP" -> {
+                check(extended && n.get("prop") instanceof String, n, "constant expression");
+                Expr recv = constExpr(n.get("expr"), owner, allowNew);
+                yield n.is("AST_NULLSAFE_PROP") ? new QuietProperty(recv, (String) n.get("prop"))
+                        : new Property(recv, (String) n.get("prop"));
+            }
             case "AST_ARRAY" -> {
                 List<Item> items = new ArrayList<>();
                 for (Object element : n.children()) {
                     Ast e = node(element);
                     if (extended && e.is("AST_UNPACK")) {
-                        items.add(new Item(null, constExpr(e.get("expr"), owner), true));
+                        items.add(new Item(null, constExpr(e.get("expr"), owner, allowNew), true));
                         continue;
                     }
                     check(e.is("AST_ARRAY_ELEM") && e.flags == 0, e, "constant array element");
-                    items.add(new Item(e.get("key") == null ? null : constExpr(e.get("key"), owner), constExpr(e.get("value"), owner)));
+                    items.add(new Item(e.get("key") == null ? null : constExpr(e.get("key"), owner, allowNew),
+                            constExpr(e.get("value"), owner, allowNew)));
                 }
                 yield new ArrayValue(List.copyOf(items));
             }
@@ -1155,52 +1266,55 @@ public final class PhpIrLowerer {
                     if (folded != NOT_FOLDED) {
                         if (n.flags == 258 && phpTruth(folded)) yield new Literal(Boolean.TRUE);
                         if (n.flags == 259 && !phpTruth(folded)) yield new Literal(Boolean.FALSE);
-                        if (n.flags == 260) yield folded != FOLDED_NULL ? constExpr(n.get("left"), owner) : constExpr(n.get("right"), owner);
+                        if (n.flags == 260) yield folded != FOLDED_NULL ? constExpr(n.get("left"), owner, allowNew) : constExpr(n.get("right"), owner, allowNew);
                     }
                 }
-                yield new Binary(operator(n), constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+                yield new Binary(operator(n), constExpr(n.get("left"), owner, allowNew), constExpr(n.get("right"), owner, allowNew));
             }
             case "AST_OR" -> {
                 if (!extended) throw unsupported(n, "constant expression");
                 Object folded = foldLiteral(n.get("left"));
                 if (folded != NOT_FOLDED && phpTruth(folded)) yield new Literal(Boolean.TRUE);
-                yield new Binary(Operator.OR, constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+                yield new Binary(Operator.OR, constExpr(n.get("left"), owner, allowNew), constExpr(n.get("right"), owner, allowNew));
             }
             case "AST_AND" -> {
                 if (!extended) throw unsupported(n, "constant expression");
                 Object folded = foldLiteral(n.get("left"));
                 if (folded != NOT_FOLDED && !phpTruth(folded)) yield new Literal(Boolean.FALSE);
-                yield new Binary(Operator.AND, constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+                yield new Binary(Operator.AND, constExpr(n.get("left"), owner, allowNew), constExpr(n.get("right"), owner, allowNew));
             }
             case "AST_COALESCE" -> {
                 if (!extended) throw unsupported(n, "constant expression");
                 Object folded = foldLiteral(n.get("left"));
-                if (folded != NOT_FOLDED) yield folded != FOLDED_NULL ? constExpr(n.get("left"), owner) : constExpr(n.get("right"), owner);
-                yield new Binary(Operator.COALESCE, constExpr(n.get("left"), owner), constExpr(n.get("right"), owner));
+                if (folded != NOT_FOLDED) yield folded != FOLDED_NULL ? constExpr(n.get("left"), owner, allowNew) : constExpr(n.get("right"), owner, allowNew);
+                yield new Binary(Operator.COALESCE, constExpr(n.get("left"), owner, allowNew), constExpr(n.get("right"), owner, allowNew));
             }
             case "AST_UNARY_OP" -> {
-                if (n.flags == 14) yield new Not(constExpr(n.get("expr"), owner));
-                if (extended && n.flags == 13 && constExpr(n.get("expr"), owner) instanceof Literal(Long bits)) yield new Literal(~bits);
+                if (n.flags == 14) yield new Not(constExpr(n.get("expr"), owner, allowNew));
+                if (extended && n.flags == 13) {
+                    Expr operand = constExpr(n.get("expr"), owner, allowNew);
+                    yield operand instanceof Literal(Long bits) ? new Literal(~bits) : new BitNot(operand);
+                }
                 try { yield scalar(n); } catch (UnsupportedIr notLiteral) {
                     check(n.flags == 261 || n.flags == 262, n, "constant operator");
-                    yield new Binary(Operator.MUL, constExpr(n.get("expr"), owner), new Literal(n.flags == 262 ? -1L : 1L));
+                    yield new Binary(Operator.MUL, constExpr(n.get("expr"), owner, allowNew), new Literal(n.flags == 262 ? -1L : 1L));
                 }
             }
             case "AST_CONDITIONAL" -> {
                 if (extended) {
                     Object folded = foldLiteral(n.get("cond"));
                     if (folded != NOT_FOLDED) {
-                        if (phpTruth(folded)) yield n.get("true") != null ? constExpr(n.get("true"), owner) : constExpr(n.get("cond"), owner);
-                        yield constExpr(n.get("false"), owner);
+                        if (phpTruth(folded)) yield n.get("true") != null ? constExpr(n.get("true"), owner, allowNew) : constExpr(n.get("cond"), owner, allowNew);
+                        yield constExpr(n.get("false"), owner, allowNew);
                     }
                 }
                 yield n.get("true") == null
-                        ? new Binary(Operator.ELVIS, constExpr(n.get("cond"), owner), constExpr(n.get("false"), owner))
-                        : new Choose(constExpr(n.get("cond"), owner), constExpr(n.get("true"), owner), constExpr(n.get("false"), owner));
+                        ? new Binary(Operator.ELVIS, constExpr(n.get("cond"), owner, allowNew), constExpr(n.get("false"), owner, allowNew))
+                        : new Choose(constExpr(n.get("cond"), owner, allowNew), constExpr(n.get("true"), owner, allowNew), constExpr(n.get("false"), owner, allowNew));
             }
             case "AST_DIM" -> {
                 check(n.get("dim") != null, n, "append");
-                yield new Dim(constExpr(n.get("expr"), owner), constExpr(n.get("dim"), owner), false);
+                yield new Dim(constExpr(n.get("expr"), owner, allowNew), constExpr(n.get("dim"), owner, allowNew), false);
             }
             case "AST_MAGIC_CONST" -> new Literal(switch (n.flags) {
                 case 346 -> (Object) (long) n.line;
@@ -1210,6 +1324,10 @@ public final class PhpIrLowerer {
                 case 349 -> {
                     check(!traitBody, n, "__CLASS__ in trait");
                     yield owner == null ? "" : owner;
+                }
+                case 350 -> {
+                    check(extended, n);
+                    yield traitBody && owner != null ? owner : "";
                 }
                 default -> throw unsupported(n);
             });
@@ -1299,7 +1417,8 @@ public final class PhpIrLowerer {
     /** ownAttributes: the declaration's attributes when the caller compiled them already (B1 level), else null. */
     private int function(Ast decl, String owner, Body outer, List<Attribute> ownAttributes) {
         boolean closure = outer != null;
-        int flags = decl.flags & ~ZEND_ACC_GENERATOR;
+        boolean returnsByRef = extended && (decl.flags & ZEND_ACC_RETURN_REFERENCE) != 0;
+        int flags = decl.flags & ~(ZEND_ACC_GENERATOR | (extended ? ZEND_ACC_RETURN_REFERENCE : 0));
         // Methods: one visibility bit (public 1, protected 2, private 4), optionally static (16) or final (32).
         boolean method = owner != null && !closure && (extended ? (flags & ~(7 | 16 | 32)) == 0
                 && Integer.bitCount(flags & 7) == 1 : flags == 1 || flags == 17);
@@ -1314,6 +1433,7 @@ public final class PhpIrLowerer {
         check(decl.get("stmts") != null, decl, "abstract");
         var body = new Body(owner);
         body.closure = closure;
+        body.returnsByRef = returnsByRef;
         if (!closure) body.functionName = owner == null ? names.declared(name(decl)) : name(decl);
         Ast syntax = decl.body();
         Ast declared = decl.node("returnType");
@@ -1378,7 +1498,7 @@ public final class PhpIrLowerer {
                     ? (type == null ? null : implicitNullable(typeNameB1(type, false), param.get("default"), fnDisplay, name, param))
                     : typeName(type, false);
             params.add(new Param(name, (param.flags & 8) != 0, ptype,
-                    (param.flags & 16) != 0, extended && param.get("default") != null ? constExpr(param.get("default"), owner)
+                    (param.flags & 16) != 0, extended && param.get("default") != null ? constExpr(param.get("default"), owner, true)
                     : defaultValue(param.get("default")), at(param), paramAttributes));
         }
         int id = functions.size();
@@ -1423,14 +1543,19 @@ public final class PhpIrLowerer {
             code = List.copyOf(withPromotions);
         }
         if (body.checkedReturn()) {
-            var withEnd = new ArrayList<>(code);
-            var empty = new ReleaseTemps(List.of());
+            List<Statement> withEnd = new ArrayList<>(code);
+            ReleaseTemps empty = new ReleaseTemps(List.of());
             withEnd.add(new Region(new IrSourceSpan(file,decl.endLine),new Return(new CheckedReturn(null,true)),empty,empty));
+            code = List.copyOf(withEnd);
+        } else if (returnsByRef && !body.generator) {
+            List<Statement> withEnd = new ArrayList<>(code);
+            ReleaseTemps empty = new ReleaseTemps(List.of());
+            withEnd.add(new Region(new IrSourceSpan(file,decl.endLine),new Return(null),empty,empty));
             code = List.copyOf(withEnd);
         }
         functions.set(id, new IrFunction(id, owner, name, at(decl), decl.endLine, body.returnType,List.copyOf(params), body.generator, closure,
                 (decl.flags & 16) != 0, List.copyOf(captures), List.copyOf(body.locals), List.copyOf(body.temps), code,
-                method ? flags & 7 : 1, fnAttributes));
+                method ? flags & 7 : 1, fnAttributes, returnsByRef));
         return id;
     }
 
@@ -1539,6 +1664,7 @@ public final class PhpIrLowerer {
             case 9: return Operator.BW_OR;
             case 10: return Operator.BW_AND;
             case 11: return Operator.BW_XOR;
+            case 12: return Operator.POW;
             case 170: return Operator.SPACESHIP;
             default: break;
         }
@@ -1572,6 +1698,7 @@ public final class PhpIrLowerer {
         String closureName;
         String returnType;
         boolean generator;
+        boolean returnsByRef;
         boolean checkedReturn() { return returnType != null && !returnType.equals("void"); }
         final List<String> locals = new ArrayList<>();
         final List<TempKind> temps = new ArrayList<>();
@@ -1825,13 +1952,32 @@ public final class PhpIrLowerer {
             return List.of(new TryCatch(labels++, at(n), protectedBody, "Throwable", hidden, dispatch));
         }
 
-        StaticProperty staticProperty(Ast n) {
+        StaticProperty staticProperty(Ast n) { return staticProperty(n, false); }
+        StaticProperty staticProperty(Ast n, boolean quiet) {
             Ast cls = n.node("class");
-            check(cls != null && cls.is("AST_NAME") && n.get("prop") instanceof String,n,"dynamic");
-            if (extended) return new StaticProperty(classRef(cls, owner, scopeKnown()),(String)n.get("prop"));
-            String name = "self".equalsIgnoreCase(name(cls)) ? owner : className(cls);
-            check(name != null,n,"self outside class");
-            return new StaticProperty(name,(String)n.get("prop"));
+            if (!extended) {
+                check(cls != null && cls.is("AST_NAME") && n.get("prop") instanceof String, n, "dynamic");
+                String name = "self".equalsIgnoreCase(name(cls)) ? owner : className(cls);
+                check(name != null, n, "self outside class");
+                return new StaticProperty(name, (String) n.get("prop"));
+            }
+            String ownerName = null;
+            Expr dynOwner = null;
+            if (cls != null && cls.is("AST_NAME")) {
+                ownerName = classRef(cls, owner, scopeKnown());
+            } else if (cls != null) {
+                dynOwner = operand(expr(cls, false));
+            } else {
+                dynOwner = operand(literalClass(n));
+            }
+            String propName = null;
+            Expr dynProp = null;
+            if (n.get("prop") instanceof String s) {
+                propName = s;
+            } else {
+                dynProp = operand(expr(n.get("prop"), false));
+            }
+            return new StaticProperty(ownerName, dynOwner, propName, dynProp, quiet);
         }
 
         Statement statement(Ast n) {
@@ -1952,21 +2098,7 @@ public final class PhpIrLowerer {
             }
             beginOperands();
             Action action = switch (n.kind) {
-                case "AST_ASSIGN_REF" -> {
-                    Ast dest = n.node("var");
-                    if (extended) {
-                        if (dest != null && dest.is("AST_NULLSAFE_METHOD_CALL"))
-                            throw new PhpCompileFatal("Can't use method return value in write context", at(n), "#0 {main}");
-                        if (deepestNullsafe(dest) != null)
-                            throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(n), "#0 {main}");
-                        if (deepestNullsafe(n.get("expr")) != null)
-                            throw new PhpCompileFatal("Cannot take reference of a nullsafe chain", at(n), "#0 {main}");
-                    }
-                    Expr source = expr(n.get("expr"),false);
-                    if (!dest.is("AST_VAR")) throw unsupported(n, "to " + dest.kind);
-                    check(addressable(source),n,"from a value");
-                    yield new Bind(local(name(dest)),source);
-                }
+                case "AST_ASSIGN_REF" -> assignRefAction(n);
                 case "AST_GLOBAL" -> new Global(local(name(n.node("var"))));
                 case "AST_STATIC" -> {
                     // Function, method and closure statics (a closure's are per closure object); a file's are declined.
@@ -2024,7 +2156,7 @@ public final class PhpIrLowerer {
                     }
                     if (extended && !place.is("AST_VAR")) yield new Evaluate(updatePlace(n));
                     if (!place.is("AST_VAR")) throw unsupported(n, form(n) + " on " + placeKind(place));
-                    check(n.flags == 1 || n.flags == 8 || extended && n.flags >= 1 && n.flags <= 11, n);
+                    check(n.flags == 1 || n.flags == 8 || extended && n.flags >= 1 && n.flags <= 12, n);
                     int id = local(name(place));
                     if (extended) yield new Evaluate(new Update(id,
                             new Binary(operator(n), new Read(id), expr(n.get("expr"), false))));
@@ -2034,6 +2166,56 @@ public final class PhpIrLowerer {
             };
             var cleanup = new ReleaseTemps(List.copyOf(releases));
             return new Region(at(n), action, cleanup, cleanup);
+        }
+
+        /** Lowers an AST_ASSIGN_REF statement or expression into Bind (var = &addressable) or BindRef (B1 general). */
+        Action assignRefAction(Ast n) {
+            Ast dest = n.node("var");
+            if (extended) {
+                if (dest != null && dest.is("AST_NULLSAFE_METHOD_CALL"))
+                    throw new PhpCompileFatal("Can't use method return value in write context", at(n), "#0 {main}");
+                if (deepestNullsafe(dest) != null)
+                    throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(n), "#0 {main}");
+                if (deepestNullsafe(n.get("expr")) != null)
+                    throw new PhpCompileFatal("Cannot take reference of a nullsafe chain", at(n), "#0 {main}");
+            }
+            if (!extended) {
+                Expr source = expr(n.get("expr"), false);
+                if (!dest.is("AST_VAR")) throw unsupported(n, "to " + dest.kind);
+                check(addressable(source), n, "from a value");
+                return new Bind(local(name(dest)), source);
+            }
+            if (dest.is("AST_VAR")) {
+                check(!"this".equals(name(dest)), n, "to $this");
+                Expr source = expr(n.get("expr"), false);
+                if (addressable(source)) return new Bind(local(name(dest)), source);
+                return new BindRef(new Read(local(name(dest))), source);
+            }
+            Expr target;
+            if (dest.is("AST_PROP")) {
+                Expr recv = receiver(dest);
+                if (dest.get("prop") instanceof String propName) {
+                    target = new Property(delayable(recv) ? recv : hold(recv), propName);
+                } else {
+                    target = new NamedProperty(delayable(recv) ? recv : hold(recv), operand(expr(dest.get("prop"), false)), false);
+                }
+            } else if (dest.is("AST_STATIC_PROP")) {
+                target = staticProperty(dest);
+            } else if (dest.is("AST_DIM")) {
+                if (globalsVar(dest.get("expr"))) {
+                    target = new GlobalVar(globalName(dest), false);
+                } else if (dest.get("dim") == null) {
+                    Expr base = expr(dest.get("expr"), false);
+                    check(addressable(base), dest, "append");
+                    target = new Dim(base, null, false);
+                } else {
+                    target = dim(dest, false);
+                }
+            } else {
+                throw unsupported(n, "to " + dest.kind);
+            }
+            Expr source = expr(n.get("expr"), false);
+            return new BindRef(target, source);
         }
 
         /** Lowers an AST_ASSIGN target into its write Action (shared by statement and expression forms). */
@@ -2090,9 +2272,25 @@ public final class PhpIrLowerer {
                 return new CoalesceAssign(List.of(), new QuietRead(id), new Write(id, expr(n.get("expr"), false)));
             }
             if (place.is("AST_STATIC_PROP")) {
+                List<StoreTemp> operands = new ArrayList<>();
                 StaticProperty sp = staticProperty(place);
-                return new CoalesceAssign(List.of(), new StaticProperty(sp.owner(), sp.name(), true),
-                        new WriteStatic(sp, expr(n.get("expr"), false)));
+                Expr qOwner = sp.dynamicOwner(), wOwner = sp.dynamicOwner();
+                if (qOwner != null && !(qOwner instanceof Read || qOwner instanceof Literal)) {
+                    StoreTemp tmp = (StoreTemp) hold(qOwner);
+                    operands.add(tmp);
+                    qOwner = new LoadTemp(tmp.id());
+                    wOwner = new LoadTemp(tmp.id());
+                }
+                Expr qName = sp.dynamicName(), wName = sp.dynamicName();
+                if (qName != null && !(qName instanceof Read || qName instanceof Literal)) {
+                    StoreTemp tmp = (StoreTemp) hold(qName);
+                    operands.add(tmp);
+                    qName = new LoadTemp(tmp.id());
+                    wName = new LoadTemp(tmp.id());
+                }
+                return new CoalesceAssign(List.copyOf(operands),
+                        new StaticProperty(sp.owner(), qOwner, sp.name(), qName, true),
+                        new WriteStatic(new StaticProperty(sp.owner(), wOwner, sp.name(), wName, false), expr(n.get("expr"), false)));
             }
             if (place.is("AST_PROP")) {
                 List<StoreTemp> operands = new ArrayList<>();
@@ -2163,8 +2361,22 @@ public final class PhpIrLowerer {
                     writeRoot = new Read(id);
                 } else if (rootAst.is("AST_STATIC_PROP")) {
                     StaticProperty sp = staticProperty(rootAst);
-                    quietRoot = new StaticProperty(sp.owner(), sp.name(), true);
-                    writeRoot = sp;
+                    Expr qOwner = sp.dynamicOwner(), wOwner = sp.dynamicOwner();
+                    if (qOwner != null && !(qOwner instanceof Read || qOwner instanceof Literal)) {
+                        StoreTemp tmp = (StoreTemp) hold(qOwner);
+                        operands.add(tmp);
+                        qOwner = new LoadTemp(tmp.id());
+                        wOwner = new LoadTemp(tmp.id());
+                    }
+                    Expr qName = sp.dynamicName(), wName = sp.dynamicName();
+                    if (qName != null && !(qName instanceof Read || qName instanceof Literal)) {
+                        StoreTemp tmp = (StoreTemp) hold(qName);
+                        operands.add(tmp);
+                        qName = new LoadTemp(tmp.id());
+                        wName = new LoadTemp(tmp.id());
+                    }
+                    quietRoot = new StaticProperty(sp.owner(), qOwner, sp.name(), qName, true);
+                    writeRoot = new StaticProperty(sp.owner(), wOwner, sp.name(), wName, false);
                 } else {
                     Ast recvAst = rootAst.node("expr");
                     Expr qRecv, wRecv;
@@ -2215,7 +2427,7 @@ public final class PhpIrLowerer {
         /** ZEND_ASSIGN_DIM_OP / ZEND_ASSIGN_OBJ_OP / ZEND_ASSIGN_STATIC_PROP_OP. */
         Expr updatePlace(Ast n) {
             Ast place = n.node("var");
-            check(n.flags >= 1 && n.flags <= 11, n);
+            check(n.flags >= 1 && n.flags <= 12, n);
             Operator op = operator(n);
             if (place.is("AST_PROP") || place.is("AST_STATIC_PROP")) {
                 check(extended || place.is("AST_STATIC_PROP") || place.get("prop") instanceof String, n, "dynamic property");
@@ -2291,13 +2503,18 @@ public final class PhpIrLowerer {
                     }
                     throw unsupported(n, "result used, to " + place.kind);
                 }
+                case "AST_ASSIGN_REF" -> {
+                    check(extended, n, "result used");
+                    yield owned(new AssignAction(assignRefAction(n)));
+                }
                 case "AST_MAGIC_CONST" -> {
-                    // T_LINE, T_FILE, T_DIR; T_CLASS_C, T_METHOD_C and T_FUNC_C outside closures; T_TRAIT_C.
+                    // T_LINE, T_FILE, T_DIR; T_CLASS_C, T_METHOD_C, T_FUNC_C; T_TRAIT_C.
                     if (extended && n.flags == 354) yield new Literal(names.namespace());
                     if (extended && n.flags == 350) yield new Literal(traitBody && owner != null ? owner : "");
-                    // a trait's __CLASS__ is the using class's name (ZEND_FETCH_CLASS_NAME at run time)
-                    if (extended && !closure && n.flags == 349 && traitBody) yield new ClassConstant(new Literal("self"), "#scope");
-                    if (extended && closure && n.flags == 352) yield new Literal(closureName);
+                    // a trait's __CLASS__ is the using class's name (ZEND_FETCH_CLASS_NAME at run time), in methods and closures
+                    if (extended && n.flags == 349 && traitBody) yield new ClassConstant(new Literal("self"), "#scope");
+                    if (extended && closure && (n.flags == 352 || n.flags == 351)) yield new Literal(closureName);
+                    if (extended && closure && n.flags == 349) yield new Literal(owner == null ? "" : owner);
                     if (!(extended && (n.flags >= 346 && n.flags <= 348
                             || !closure && (n.flags == 349 || n.flags == 351 || n.flags == 352))))
                         throw unsupported(n, extended && closure && (n.flags == 349 || n.flags == 351)
@@ -2351,10 +2568,17 @@ public final class PhpIrLowerer {
                         check(e.flags == 0 || extended && e.flags == 1, e, "by reference");
                         if (e.flags == 1 && extended && deepestNullsafe(e.get("value")) != null)
                             throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(e), "#0 {main}");
+                        if (e.flags == 1 && extended && e.get("value") instanceof Ast val) {
+                            if (val.is("AST_CALL"))
+                                throw new PhpCompileFatal("Can't use function return value in write context", at(e), "#0 {main}");
+                            if (val.is("AST_METHOD_CALL") || val.is("AST_STATIC_CALL"))
+                                throw new PhpCompileFatal("Can't use method return value in write context", at(e), "#0 {main}");
+                        }
                         Expr key = e.get("key") == null ? null : expr(e.get("key"), false);
                         Expr item = expr(e.get("value"), false);
                         if (e.flags == 1) {
-                            check(addressable(item) && !(item instanceof StoreTemp), e, "by reference to a value");
+                            check(extended ? refArrayElemAllowed(item) : (addressable(item) && !(item instanceof StoreTemp)),
+                                    e, "by reference to a value");
                             item = new ByReference(item);
                         }
                         items.add(new Item(key, item));
@@ -2365,7 +2589,7 @@ public final class PhpIrLowerer {
                 case "AST_STATIC_PROP" -> staticProperty(n);
                 case "AST_ISSET" -> {
                     Ast place = n.node("var");
-                    if (extended && place != null && place.is("AST_STATIC_PROP")) yield new IsSet(staticProperty(place));
+                    if (extended && place != null && place.is("AST_STATIC_PROP")) yield new IsSet(staticProperty(place, true));
                     if (extended && place != null && (place.is("AST_DIM") || place.is("AST_PROP") || place.is("AST_NULLSAFE_PROP"))
                             && deepestNullsafe(place) != null) {
                         yield nullsafeChain(place, deepestNullsafe(place), true, true);
@@ -2392,8 +2616,10 @@ public final class PhpIrLowerer {
                 }
                 case "AST_UNARY_OP" -> {
                     if (n.flags == 14) yield new Not(expr(n.get("expr"), false));
-                    // ~ of an integer literal (E_ALL & ~E_NOTICE) folds as zend_compile_unary_op does; other operands decline
-                    if (extended && n.flags == 13 && expr(n.get("expr"), false) instanceof Literal(Long bits)) yield new Literal(~bits);
+                    if (extended && n.flags == 13) {
+                        Expr operand = expr(n.get("expr"), false);
+                        yield operand instanceof Literal(Long bits) ? new Literal(~bits) : new BitNot(operand);
+                    }
                     if (extended && n.flags == 260) {
                         // @: BEGIN_SILENCE, the operand, END_SILENCE (a suspended generator would leave it active)
                         check(!Ast.containsYield(n.get("expr")), n, "@ around yield");
@@ -2414,7 +2640,7 @@ public final class PhpIrLowerer {
                     if (extended && n.flags == 260) yield owned(coalesceAssign(n));
                     if (extended && !place.is("AST_VAR") && n.flags != 260) yield owned(updatePlace(n));
                     if (!place.is("AST_VAR")) throw unsupported(n, form(n) + " on " + placeKind(place));
-                    check(n.flags == 1 || n.flags == 8 || extended && n.flags >= 1 && n.flags <= 11,n);
+                    check(n.flags == 1 || n.flags == 8 || extended && n.flags >= 1 && n.flags <= 12,n);
                     int id = local(name(place));
                     yield new Update(id,new Binary(operator(n),new Read(id),expr(n.get("expr"),false)));
                 }
@@ -2430,7 +2656,8 @@ public final class PhpIrLowerer {
                     yield new Increment(local(name(v)), n.kind.endsWith("INC"), n.kind.startsWith("AST_PRE"));
                 }
                 case "AST_CLOSURE", "AST_ARROW_FUNC" -> {
-                    if ((n.flags & ~(ZEND_ACC_GENERATOR | 16)) != 0) throw unsupported(n, modifiers(n.flags));
+                    int allowedFlags = ZEND_ACC_GENERATOR | 16 | (extended ? ZEND_ACC_RETURN_REFERENCE : 0);
+                    if ((n.flags & ~allowedFlags) != 0) throw unsupported(n, modifiers(n.flags));
                     int id = function(n, owner, this);
                     yield owned(new Closure(id, functions.get(id).captures()));
                 }
@@ -2526,8 +2753,7 @@ public final class PhpIrLowerer {
             if (value instanceof Ast n && n.is("AST_PROP") && n.get("prop") instanceof String name)
                 return new QuietProperty(quiet(n.get("expr")),name);
             if (extended && value instanceof Ast n && n.is("AST_STATIC_PROP")) {
-                StaticProperty sp = staticProperty(n);
-                return new StaticProperty(sp.owner(), sp.name(), true);
+                return staticProperty(n, true);
             }
             return expr(value, false);
         }
@@ -2596,6 +2822,7 @@ public final class PhpIrLowerer {
             return switch (e) {
                 case Read ignored -> true;
                 case Property ignored -> true;
+                case NamedProperty ignored -> extended;
                 case StaticProperty ignored -> true;
                 case GlobalVar g -> g.name() != null;
                 case Dim d -> addressable(d.base());
@@ -2603,6 +2830,12 @@ public final class PhpIrLowerer {
                 case StoreTemp t -> t.value() instanceof Dim d && addressable(d);
                 default -> false;
             };
+        }
+        boolean refArrayElemAllowed(Expr e) {
+            if (addressable(e) && !(e instanceof StoreTemp)) return true;
+            if (e instanceof Dim || e instanceof Property || e instanceof NamedProperty || e instanceof This) return true;
+            if (e instanceof Prepared p) return refArrayElemAllowed(p.result());
+            return false;
         }
 
         /** A static call's class: self, parent and static stay names the call resolves when it runs (they forward the

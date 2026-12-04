@@ -53,6 +53,7 @@ public final class B1ClassDecl {
         boolean isStatic() { return (flags & 16) != 0; }
         boolean isFinal() { return (flags & 32) != 0; }
         boolean isAbstract() { return (flags & 64) != 0; }
+        boolean returnsByRef() { return (flags & IrUnit.MethodSignature.RETURNS_BY_REF) != 0; }
     }
 
     public final String name, lower;
@@ -74,19 +75,32 @@ public final class B1ClassDecl {
     public final List<IrUnit.Attribute> attributes;
     /** Own constants' attributes by name; a constant without attributes is absent. */
     public final Map<String, List<IrUnit.Attribute>> constantAttributes;
+    /** For an enum: "int", "string", or null (unit enum). */
+    public final String backingType;
+    /** For an enum: its declared cases in declaration order. */
+    public final List<B1Linkage.EnumCaseDef> enumCases;
 
     public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
                        LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,
                        List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
                        UnaryOperator<B1Bytes> intern) {
         this(name, flags, parent, interfaces, traits, methods, signatures, props, constants, at, allowDynamicProperties,
-                intern, List.of(), Map.of());
+                intern, List.of(), Map.of(), null, List.of());
     }
     public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
                        LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,
                        List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
                        UnaryOperator<B1Bytes> intern, List<IrUnit.Attribute> attributes,
                        Map<String, List<IrUnit.Attribute>> constantAttributes) {
+        this(name, flags, parent, interfaces, traits, methods, signatures, props, constants, at, allowDynamicProperties,
+                intern, attributes, constantAttributes, null, List.of());
+    }
+    public B1ClassDecl(String name, int flags, String parent, List<String> interfaces, List<IrUnit.TraitUse> traits,
+                       LinkedHashMap<String, B1Callable> methods, LinkedHashMap<String, Sig> signatures, List<Prop> props,
+                       List<B1Linkage.ConstDef> constants, IrSourceSpan at, boolean allowDynamicProperties,
+                       UnaryOperator<B1Bytes> intern, List<IrUnit.Attribute> attributes,
+                       Map<String, List<IrUnit.Attribute>> constantAttributes, String backingType,
+                       List<B1Linkage.EnumCaseDef> enumCases) {
         this.name = name;
         this.lower = AsciiCase.lower(name).intern();
         this.flags = flags;
@@ -102,6 +116,8 @@ public final class B1ClassDecl {
         this.intern = intern;
         this.attributes = List.copyOf(attributes);
         this.constantAttributes = Map.copyOf(constantAttributes);
+        this.backingType = backingType;
+        this.enumCases = List.copyOf(enumCases);
     }
 
     /** An own method's signature by folded name, its attributes included (Reflection), or null. */
@@ -172,6 +188,7 @@ public final class B1ClassDecl {
         boolean isInterface() { return (flags & B1Linkage.INTERFACE) != 0; }
         boolean isTrait() { return (flags & B1Linkage.TRAIT) != 0; }
         boolean isReadonly() { return (flags & B1Linkage.READONLY) != 0; }
+        boolean isEnum() { return (flags & B1Linkage.ENUM) != 0; }
         String displayName() {
             int nul = name.indexOf('\0');
             return nul >= 0 ? name.substring(0, nul) : name;
@@ -180,6 +197,7 @@ public final class B1ClassDecl {
 
         B1RequestContext.ClassDef link() {
             if (parentDef != null) {
+                if (parentDef.isEnum()) throw fatal("Class " + displayName() + " cannot extend enum " + parentDef.name(), at);
                 if (parentDef.isInterface()) throw fatal("Class " + displayName() + " cannot extend interface " + parentDef.name(), at);
                 if (parentDef.isTrait()) throw fatal("Class " + displayName() + " cannot extend trait " + parentDef.name(), at);
                 if ((parentDef.link().flags & B1Linkage.FINAL) != 0)
@@ -195,6 +213,8 @@ public final class B1ClassDecl {
                 if (!iface.isInterface()) throw fatal(name + " cannot implement " + iface.name() + " - it is not an interface", at);
                 if (iface.lower().equals("throwable") && !isInterface() && (parentDef == null || !parentDef.link().throwable))
                     throw fatal("Class " + name + " cannot implement interface Throwable, extend Exception or Error instead", at);
+                if (!isEnum() && !isInterface() && (iface.lower().equals("unitenum") || iface.lower().equals("backedenum")))
+                    throw fatal("Non-enum class " + displayName() + " cannot implement interface " + iface.name(), at);
             }
             for (B1RequestContext.ClassDef trait : traitDefs)
                 if (!trait.isTrait()) throw fatal(name + " cannot use " + trait.name() + " - it is not a trait", at);
@@ -209,6 +229,8 @@ public final class B1ClassDecl {
                 else ifaceNames.addAll(inheritedNames);
             }
             addInterfaces(ifaces, ancestors, ifaceNames);
+            if (!isEnum() && !isInterface() && ancestors.contains("unitenum"))
+                throw fatal("Non-enum class " + displayName() + " cannot implement interface UnitEnum", at);
 
             // methods: the class's own, then the traits', then the inherited ones (php-src binds traits before inheritance)
             for (Map.Entry<String, Sig> e : signatures.entrySet()) {
@@ -255,9 +277,12 @@ public final class B1ClassDecl {
             for (B1RequestContext.ClassDef t : traitDefs) traitNames.add(t.name());
             boolean allowDynamic = allowDynamicProperties || parentDef != null
                     && (parentDef.allowDynamicProperties() || parentDef.lower().equals("stdclass"));
-            int kindFlags = flags & (B1Linkage.ABSTRACT | B1Linkage.FINAL | B1Linkage.INTERFACE | B1Linkage.TRAIT | B1Linkage.READONLY);
+            int kindFlags = flags & (B1Linkage.ABSTRACT | B1Linkage.FINAL | B1Linkage.INTERFACE | B1Linkage.TRAIT
+                    | B1Linkage.READONLY | B1Linkage.ENUM);
             B1Linkage link = new B1Linkage(parentDef, parentDef == null ? null : parentDef.lower(), kindFlags, lower,
                     ancestors, ifaceNames, traitNames, consts, magic, throwable, names, abstracts, diagnostics, deferred);
+            link.backingType = backingType;
+            link.enumCases = enumCases;
             Set<String> folded = new HashSet<>();
             for (String iface : ancestors) if (!iface.equals(lower)) folded.add(iface);
             B1RequestContext.MethodSites sites = new B1RequestContext.MethodSites(slots, intern == null ? UnaryOperator.identity() : intern);
@@ -381,6 +406,7 @@ public final class B1ClassDecl {
                         + declaration(parentName, parent), child.at());
         }
         boolean compatible(Sig child, Sig parent) {
+            if (parent.returnsByRef() && !child.returnsByRef()) return false;
             List<IrUnit.Param> cp = child.params(), pp = parent.params();
             int childRequired = required(cp), parentRequired = required(pp);
             boolean childVariadic = !cp.isEmpty() && cp.getLast().variadic();
@@ -539,7 +565,7 @@ public final class B1ClassDecl {
         String declaration(String ownerName, Sig sig) {
             String scope = sig.owner();
             String ret = sig.returnType() == null ? "" : ": " + formatSigType(sig.returnType(), scope);
-            return ownerName + "::" + sig.name() + "(" + formatParams(sig.params(), scope) + ")" + ret;
+            return (sig.returnsByRef() ? "& " : "") + ownerName + "::" + sig.name() + "(" + formatParams(sig.params(), scope) + ")" + ret;
         }
         private String formatParams(List<IrUnit.Param> params, String scope) {
             StringBuilder out = new StringBuilder();
@@ -691,9 +717,11 @@ public final class B1ClassDecl {
         List<Prop> traitProps(List<Prop> own) {
             List<Prop> added = new ArrayList<>();
             boolean roClass = isReadonly();
+            boolean enumClass = isEnum();
             for (B1RequestContext.ClassDef trait : traitDefs) {
                 Map<String, List<IrUnit.Attribute>> attrs = trait.link().propertyAttributes;
                 for (B1Linkage.Slot slot : traitSlots(trait)) {
+                    if (enumClass) throw fatal("Enum " + displayName() + " cannot include properties", at);
                     boolean propRo = slot.declaration() != null && slot.declaration().isReadonly();
                     if (roClass && !propRo)
                         throw fatal("Readonly class " + displayName() + " cannot use trait with a non-readonly property "
@@ -706,6 +734,7 @@ public final class B1ClassDecl {
                 for (Map.Entry<String, B1RequestContext.Property> e : trait.properties().entrySet()) {
                     B1RequestContext.Property sp = e.getValue();
                     if (!sp.isStatic()) continue;
+                    if (enumClass) throw fatal("Enum " + displayName() + " cannot include properties", at);
                     if (roClass)
                         throw fatal("Readonly class " + displayName() + " cannot use trait with a non-readonly property "
                                 + trait.name() + "::$" + e.getKey(), at);
@@ -853,6 +882,10 @@ public final class B1ClassDecl {
                 list.append(missing.get(i).ownerName()).append("::").append(missing.get(i).name());
             }
             if (missing.size() > 3) list.append(", ...");
+            if (isEnum()) {
+                throw fatal("Enum " + name + " must implement " + missing.size() + " abstract method" + (missing.size() > 1 ? "s" : "")
+                        + " (" + list + ")", at, false);
+            }
             throw fatal("Class " + name + " contains " + missing.size() + " abstract method" + (missing.size() > 1 ? "s" : "")
                     + " and must therefore be declared abstract or implement the remaining method" + (missing.size() > 1 ? "s" : "") + " (" + list + ")", at, false);
         }

@@ -1,0 +1,36 @@
+enum(Suit::Hearts)
+enum(Code::Ok)
+array(2) {
+  [0]=>
+  &enum(Suit::Hearts)
+  [1]=>
+  enum(Code::Missing)
+}
+E:11:"Suit:Hearts";
+E:7:"Code:Ok";
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+string(3) "200"
+string(8) ""active""
+bool(false)
+case 0: ValueError: 999 is not a valid backing value for enum Code
+case 1: ValueError: "missing" is not a valid backing value for enum Status
+case 2: ValueError: "123" is not a valid backing value for enum Status
+case 3: TypeError: Code::from(): Argument #1 ($value) must be of type int, array given
+case 4: TypeError: Status::from(): Argument #1 ($value) must be of type string|int, array given
+case 5: ArgumentCountError: Code::from() expects exactly 1 argument, 0 given
+case 6: ArgumentCountError: Code::tryFrom() expects exactly 1 argument, 0 given
+forbid 0: Error: Cannot instantiate enum Suit
+forbid 1: Error: Trying to clone an uncloneable object of class Suit
+forbid 2: Error: Cannot create dynamic property Suit::$extra
+forbid 3: Error: Cannot modify readonly property Suit::$name
+forbid 4: Error: Cannot modify readonly property Code::$value
+dup cases: 2
+dup 0: Error: Duplicate value in enum Dup for cases A and B
+dup 1: Error: Duplicate value in enum Dup for cases A and B
+dup 2: Error: Duplicate value in enum Dup for cases A and B
+badval: TypeError: Enum case type string does not match enum backing type int
+late: Error: Class "LateEnum" not found
+string(5) "First"

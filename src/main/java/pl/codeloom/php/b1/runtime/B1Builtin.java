@@ -78,30 +78,37 @@ public final class B1Builtin extends B1Callable {
     }
 
     @Override public Object invoke0(B1RequestContext ctx, B1Object self) {
+        ctx.returnRef = false;
         if (ctx.moved == this || ctx.argFrame != null) return framed(ctx, 0, null, null, null, null);
         return call0(ctx);
     }
     @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) {
+        ctx.returnRef = false;
         if (ctx.moved == this || ctx.argFrame != null) return framed(ctx, 1, a, null, null, null);
         return call1(ctx, a);
     }
     @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) {
+        ctx.returnRef = false;
         if (ctx.moved == this || ctx.argFrame != null) return framed(ctx, 2, a, b, null, null);
         return call2(ctx, a, b);
     }
     @Override public Object invoke3(B1RequestContext ctx, B1Object self, Object a, Object b, Object c) {
+        ctx.returnRef = false;
         if (ctx.moved == this || ctx.argFrame != null) return framed(ctx, 3, a, b, c, null);
         return call3(ctx, a, b, c);
     }
     @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
+        ctx.returnRef = false;
         if (ctx.moved == this || ctx.argFrame != null) return framed(ctx, -1, null, null, null, args);
         return call(ctx, args);
     }
     @Override public Object invokeFrameless1(B1RequestContext ctx, B1Object self, Object a) {
+        ctx.returnRef = false;
         if (ctx.argFrame != null) return framed(ctx, -2, a, null, null, null);
         return module.frameless1(ctx, this, a);
     }
     @Override public Object invokeFrameless2(B1RequestContext ctx, B1Object self, Object a, Object b) {
+        ctx.returnRef = false;
         if (ctx.argFrame != null) return framed(ctx, -3, a, b, null, null);
         return module.frameless2(ctx, this, a, b);
     }

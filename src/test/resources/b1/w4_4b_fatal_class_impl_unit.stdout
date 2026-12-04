@@ -1,0 +1,4 @@
+
+Fatal error: Non-enum class C cannot implement interface UnitEnum in /fixtures/w4_4b_fatal_class_impl_unit.php on line 2
+Stack trace:
+#0 {main}

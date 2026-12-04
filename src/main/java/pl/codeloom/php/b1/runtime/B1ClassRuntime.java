@@ -122,6 +122,166 @@ final class B1ClassRuntime {
     private final Set<B1Linkage.ConstDef> evaluating = new HashSet<>();
     /** Property defaults (and static ones) evaluated by this request. */
     private final IdentityHashMap<B1Linkage.Deferred, Object> defaults = new IdentityHashMap<>();
+    /** Per-request enum case singletons and backed-value lookup tables (released on request end). */
+    private final IdentityHashMap<B1RequestContext.ClassDef, EnumTable> enumTables = new IdentityHashMap<>();
+
+    private static final class EnumTable {
+        final java.util.LinkedHashMap<String, B1Object> cases = new java.util.LinkedHashMap<>();
+        java.util.HashMap<Object, B1Object> byValue;
+        boolean validated;
+    }
+
+    /** Returns the per-request singleton for an enum case (borrowed). */
+    B1Object enumCase(B1RequestContext.ClassDef def, String caseName, boolean validateAll) {
+        EnumTable table = enumTables.computeIfAbsent(def, k -> new EnumTable());
+        if (validateAll && def.isBackedEnum() && !table.validated) {
+            validateBackedEnum(def, table);
+        }
+        B1Object existing = table.cases.get(caseName);
+        if (existing != null) return existing;
+        B1Linkage.EnumCaseDef found = null;
+        for (B1Linkage.EnumCaseDef c : def.link().enumCases) {
+            if (c.name().equals(caseName)) { found = c; break; }
+        }
+        if (found == null) throw ctx.error("Error", "Undefined constant " + def.name() + "::" + caseName);
+        Object backing = evaluateEnumBacking(def, found);
+        try {
+            B1Object instance = ctx.allocateEnumCase(def, found.name(), backing);
+            table.cases.put(found.name(), instance);
+            return instance;
+        } finally {
+            if (!found.evaluated()) B1Object.release(ctx, backing);
+        }
+    }
+
+    private Object evaluateEnumBacking(B1RequestContext.ClassDef def, B1Linkage.EnumCaseDef c) {
+        String backingType = def.backingType();
+        if (backingType == null) return null;
+        Object val = c.evaluated() ? c.value() : evaluate(c.expr(), def.lower());
+        boolean ok = "int".equals(backingType) ? val instanceof Long
+                : (val instanceof B1Bytes || val instanceof String);
+        if (!ok) {
+            String given = ctx.typeName(val);
+            if (!c.evaluated()) B1Object.release(ctx, val);
+            throw ctx.error("TypeError", "Enum case type " + given + " does not match enum backing type " + backingType);
+        }
+        return val;
+    }
+
+    private EnumTable validateBackedEnum(B1RequestContext.ClassDef def, EnumTable table) {
+        if (table.validated) return table;
+        String backingType = def.backingType();
+        java.util.HashMap<Object, B1Object> map = new java.util.HashMap<>();
+        for (B1Linkage.EnumCaseDef c : def.link().enumCases) {
+            B1Object existing = table.cases.get(c.name());
+            Object backing;
+            if (existing != null) {
+                backing = existing.read("value");
+            } else {
+                backing = evaluateEnumBacking(def, c);
+            }
+            Object key = "int".equals(backingType) ? backing
+                    : new String(B1Bytes.bytes(backing), java.nio.charset.StandardCharsets.ISO_8859_1);
+            B1Object duplicate = map.get(key);
+            if (duplicate != null) {
+                if (existing == null && !c.evaluated()) B1Object.release(ctx, backing);
+                throw ctx.error("Error", "Duplicate value in enum " + def.name() + " for cases "
+                        + duplicate.read("name") + " and " + c.name());
+            }
+            if (existing == null) {
+                try {
+                    existing = ctx.allocateEnumCase(def, c.name(), backing);
+                    table.cases.put(c.name(), existing);
+                } finally {
+                    if (!c.evaluated()) B1Object.release(ctx, backing);
+                }
+            }
+            map.put(key, existing);
+        }
+        table.byValue = map;
+        table.validated = true;
+        return table;
+    }
+
+    /** UnitEnum::cases(): returns a new array of all enum case singletons in declaration order (owned). */
+    B1Array enumCases(B1RequestContext.ClassDef def) {
+        List<B1Linkage.EnumCaseDef> list = def.link().enumCases;
+        B1Array result = new B1Array(list.size());
+        try {
+            for (B1Linkage.EnumCaseDef c : list) {
+                result.append(ctx, enumCase(def, c.name(), false));
+            }
+        } catch (Throwable ex) {
+            B1Thrown.propagate(B1Thrown.released(ctx, result, ex));
+            throw ex;
+        }
+        return result;
+    }
+
+    /** BackedEnum::from() and BackedEnum::tryFrom(): returns owned case singleton, or null (tryFrom), or throws. */
+    B1Object enumFrom(B1RequestContext.ClassDef def, Object arg, boolean tryFrom) {
+        String backing = def.backingType();
+        boolean strict = ctx.strict();
+        String fnName = def.name() + "::" + (tryFrom ? "tryFrom" : "from");
+        Object key;
+        B1Bytes strVal = null;
+        if ("int".equals(backing)) {
+            if (arg instanceof Long) {
+                key = arg;
+            } else if (!strict) {
+                if (arg == null) {
+                    ctx.diagnostic("Deprecated", fnName + "(): Passing null to parameter #1 ($value) of type string|int is deprecated");
+                    key = B1Frame.L0;
+                } else {
+                    Object coerced = B1Frame.scalar(ctx, arg, "int", false);
+                    if (coerced == null) {
+                        throw ctx.error("TypeError", fnName + "(): Argument #1 ($value) must be of type int, "
+                                + ctx.argumentType(arg) + " given");
+                    }
+                    key = coerced;
+                }
+            } else {
+                throw ctx.error("TypeError", fnName + "(): Argument #1 ($value) must be of type int, "
+                        + ctx.argumentType(arg) + " given");
+            }
+        } else {
+            if (arg instanceof B1Bytes || arg instanceof String) {
+                strVal = B1Bytes.of(B1Bytes.bytes(arg));
+            } else if (!strict) {
+                if (arg == null) {
+                    ctx.diagnostic("Deprecated", fnName + "(): Passing null to parameter #1 ($value) of type string|int is deprecated");
+                    strVal = B1Bytes.ofUtf8("0");
+                } else {
+                    Object coerced = (arg instanceof Long || arg instanceof Boolean || arg instanceof Double)
+                            ? ctx.integer(arg) : null;
+                    if (coerced != null) {
+                        strVal = B1Bytes.ofLong(((Long) coerced).longValue());
+                    } else {
+                        if (arg instanceof Double d && d.isNaN()) {
+                            ctx.diagnostic("Warning", "unexpected NAN value was coerced to string");
+                        }
+                        Object strCoerced = B1Frame.scalar(ctx, arg, "string", false);
+                        if (strCoerced == null) {
+                            throw ctx.error("TypeError", fnName + "(): Argument #1 ($value) must be of type string|int, "
+                                    + ctx.argumentType(arg) + " given");
+                        }
+                        strVal = B1Bytes.of(B1Bytes.bytes(strCoerced));
+                    }
+                }
+            } else {
+                throw ctx.error("TypeError", fnName + "(): Argument #1 ($value) must be of type string, "
+                        + ctx.argumentType(arg) + " given");
+            }
+            key = new String(strVal.raw(), java.nio.charset.StandardCharsets.ISO_8859_1);
+        }
+        EnumTable table = enumTables.computeIfAbsent(def, k -> new EnumTable());
+        validateBackedEnum(def, table);
+        B1Object found = table.byValue.get(key);
+        if (found != null) return (B1Object) B1Object.retain(found);
+        if (tryFrom) return null;
+        String shown = "int".equals(backing) ? key.toString() : "\"" + strVal + "\"";
+        throw ctx.error("ValueError", shown + " is not a valid backing value for enum " + def.name());
+    }
 
     /** Class::NAME (borrowed), with the constant's visibility checked from the running scope. */
     Object constant(B1RequestContext.ClassDef def, String name) {
@@ -133,6 +293,7 @@ final class B1ClassRuntime {
         return value(c);
     }
     Object value(B1Linkage.ConstDef c) {
+        if (c.isEnumCase()) return enumCase(ctx.classDefinition(c.owner()), c.name(), true);
         if (c.evaluated()) return c.value();
         Object value = constants.get(c);
         if (value != null || constants.containsKey(c)) return value;
@@ -200,6 +361,53 @@ final class B1ClassRuntime {
                 Object value = evaluate(v, owner);
                 try { yield !B1RequestContext.truth(value); } finally { B1Object.release(ctx, value); }
             }
+            case IrUnit.BitNot(IrUnit.Expr v) -> {
+                Object value = evaluate(v, owner);
+                try { yield ctx.bitNot(value); } finally { B1Object.release(ctx, value); }
+            }
+            case IrUnit.ConstNew(String className, List<IrUnit.ConstArg> args, pl.codeloom.php.ir.IrSourceSpan at) -> {
+                int n = args.size();
+                if (n == 0) yield ctx.constNew0(className, owner);
+                B1Object obj = ctx.constNewAlloc(className, owner);
+                Object[] vals = new Object[n];
+                String[] argNames = null;
+                boolean[] unpacks = null;
+                try {
+                    for (int i = 0; i < n; i++) {
+                        IrUnit.ConstArg a = args.get(i);
+                        vals[i] = evaluate(a.value(), owner);
+                        if (a.name() != null) {
+                            if (argNames == null) argNames = new String[n];
+                            argNames[i] = a.name();
+                        }
+                        if (a.unpack()) {
+                            if (unpacks == null) unpacks = new boolean[n];
+                            unpacks[i] = true;
+                        }
+                    }
+                } catch (Throwable ex) {
+                    B1Thrown.propagate(ctx.releaseConstNewArgs(obj, vals, ex));
+                    yield null;
+                }
+                yield ctx.constNewConstruct(obj, vals, argNames, unpacks);
+            }
+            case IrUnit.Property(IrUnit.Expr recv, String propName) -> {
+                Object obj = evaluate(recv, owner);
+                try {
+                    if (obj instanceof B1Object bo && !bo.definition().isEnum())
+                        throw ctx.error("Error", "Fetching properties on non-enums in constant expressions is not allowed");
+                    yield B1Object.retain(B1RequestContext.readProperty(obj, ctx, propName));
+                } finally { B1Object.release(ctx, obj); }
+            }
+            case IrUnit.QuietProperty(IrUnit.Expr recv, String propName) -> {
+                Object obj = evaluate(recv, owner);
+                try {
+                    if (obj == null) yield null;
+                    if (obj instanceof B1Object bo && !bo.definition().isEnum())
+                        throw ctx.error("Error", "Fetching properties on non-enums in constant expressions is not allowed");
+                    yield B1Object.retain(B1RequestContext.readProperty(obj, ctx, propName));
+                } finally { B1Object.release(ctx, obj); }
+            }
             case IrUnit.Choose(IrUnit.Expr test, IrUnit.Expr yes, IrUnit.Expr no) -> {
                 Object t = evaluate(test, owner);
                 boolean truth;
@@ -260,9 +468,11 @@ final class B1ClassRuntime {
     Throwable release(Throwable pending) {
         List<Object> held = new ArrayList<>(constants.values());
         held.addAll(defaults.values());
+        for (EnumTable table : enumTables.values()) held.addAll(table.cases.values());
         held.addAll(autoloaders);
         constants.clear();
         defaults.clear();
+        enumTables.clear();
         autoloaders.clear();
         nextCalled = null;
         for (Object value : held) {
@@ -271,6 +481,6 @@ final class B1ClassRuntime {
         return pending;
     }
     /** Whether the request holds evaluated values (Map.of() style check for the snapshot). */
-    boolean holdsValues() { return !constants.isEmpty() || !defaults.isEmpty(); }
+    boolean holdsValues() { return !constants.isEmpty() || !defaults.isEmpty() || !enumTables.isEmpty(); }
     Map<B1Linkage.ConstDef, Object> evaluatedConstants() { return constants; }
 }

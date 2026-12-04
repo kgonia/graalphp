@@ -20,6 +20,7 @@ final class B1CalledCallable extends B1Callable {
         this.variadic = target.variadic;
         this.usesCalled = true;
         this.strictTypes = target.strictTypes;
+        this.returnsByRef = target.returnsByRef;
         this.refTail = target.refTail;
         this.hasByRef = target.hasByRef;
         this.requiredParams = target.requiredParams;

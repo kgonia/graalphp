@@ -1,0 +1,4 @@
+
+Fatal error: Enum E cannot implement previously implemented interface UnitEnum in /fixtures/w4_4b_fatal_enum_impl_unit.php on line 2
+Stack trace:
+#0 {main}

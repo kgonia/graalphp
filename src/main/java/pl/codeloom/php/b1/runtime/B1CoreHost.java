@@ -83,9 +83,11 @@ public final class B1CoreHost implements PhpHost {
         }
         return object instanceof B1Object obj ? obj.propertyTable() : new Object[0];
     }
-    /** B1 has no enums yet: declaring one is declined at lowering. */
-    @Override public boolean isEnum(Object object) { return false; }
-    @Override public Object enumValue(Object object) { return CoreValues.MISSING; }
+    @Override public boolean isEnum(Object object) { return object instanceof B1Object obj && obj.definition().isEnum(); }
+    @Override public Object enumValue(Object object) {
+        if (object instanceof B1Object obj && obj.definition().isBackedEnum()) return obj.read("value");
+        return CoreValues.MISSING;
+    }
     @Override public void setPropertyOwned(Object object, Object name, Object owned) {
         try { ((B1Object) object).write(ctx, ctx.string(name), owned); }
         finally { B1Object.release(ctx, owned); }
@@ -220,6 +222,7 @@ public final class B1CoreHost implements PhpHost {
             return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         if (lower.equals("hashcontext"))
             return pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE | pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;
+        if (def.isEnum()) return pl.codeloom.php.core.SerializeCore.CLASS_ENUM;
         boolean incomplete = lower.equals("__php_incomplete_class");
         if (def.declaration() == null && !incomplete && !lower.equals("stdclass"))
             throw ctx.unsupported("serialize() and unserialize() of " + def.name() + " objects");
@@ -281,8 +284,13 @@ public final class B1CoreHost implements PhpHost {
     }
     /** B1 has no property hooks. */
     @Override public String virtualProperty(Object cls, String name) { return null; }
-    /** B1 has no enums (an enum is declined where it is declared, a built-in one where it is looked up). */
-    @Override public Object enumCase(Object cls, String name) { throw ctx.unsupported("enum cases"); }
+    @Override public Object enumCase(Object cls, String name) {
+        B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
+        B1Linkage.ConstDef c = def.link().constants.get(name);
+        if (c == null) return null;
+        if (!c.isEnumCase()) return MISSING;
+        return ctx.classRuntime.enumCase(def, name, true);
+    }
     @Override public Object[] serialProperties(Object object) {
         return object instanceof B1Object obj ? obj.propertyTable() : new Object[0];
     }

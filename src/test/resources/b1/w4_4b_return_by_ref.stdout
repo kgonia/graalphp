@@ -1,0 +1,40 @@
+int(20)
+int(20)
+int(20)
+int(999)
+int(30)
+
+Notice: Only variable references should be returned by reference in /fixtures/w4_4b_return_by_ref.php on line 14
+
+Notice: Only variable references should be returned by reference in /fixtures/w4_4b_return_by_ref.php on line 14
+
+Notice: Only variable references should be returned by reference in /fixtures/w4_4b_return_by_ref.php on line 22
+
+Notice: Only variable references should be returned by reference in /fixtures/w4_4b_return_by_ref.php on line 22
+
+Notice: Only variable references should be returned by reference in /fixtures/w4_4b_return_by_ref.php on line 26
+int(123)
+int(123)
+int(456)
+int(456)
+NULL
+int(11)
+int(22)
+int(55)
+int(66)
+array(1) {
+  ["a"]=>
+  &array(2) {
+    ["b"]=>
+    int(42)
+    ["c"]=>
+    int(99)
+  }
+}
+int(8)
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(-3)
+}

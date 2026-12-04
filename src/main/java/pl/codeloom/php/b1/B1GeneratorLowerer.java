@@ -103,7 +103,13 @@ final class B1GeneratorLowerer {
             }
             case WriteNamedProperty w -> new WriteNamedProperty(spill(expression(w.receiver())),
                     spill(expression(w.name())),expression(w.value()));
-            case WriteStatic w -> new WriteStatic(w.place(),expression(w.value()));
+            case WriteStatic w -> {
+                StaticProperty sp = w.place();
+                StaticProperty next = sp.isDynamic()
+                        ? new StaticProperty(sp.owner(), spill(expression(sp.dynamicOwner())), sp.name(), spill(expression(sp.dynamicName())), sp.quiet())
+                        : sp;
+                yield new WriteStatic(next, expression(w.value()));
+            }
             case WriteGlobal w -> {
                 Expr name = spill(expression(w.name()));
                 yield new WriteGlobal(name,expression(w.value()));
@@ -122,6 +128,7 @@ final class B1GeneratorLowerer {
                 yield new WriteDim(earlyRoot ? root : address(w.root()),keys,v);
             }
             case Bind b -> new Bind(b.local(),address(b.place()));
+            case BindRef b -> new BindRef(address(b.target()), address(b.source()));
             case Unset u -> new Unset(address(u.root()),expression(u.key()));
             case CoalesceDim d -> {
                 Expr key = spill(expression(d.key()));
@@ -149,10 +156,17 @@ final class B1GeneratorLowerer {
             case Property p -> new Property(
                     B1Analysis.delayable(p.receiver()) ? p.receiver() : spill(expression(p.receiver())),
                     p.name());
-            // Places without operands (a CV, a static property), and the values that are no place: a by-reference
+            case StaticProperty sp -> sp.isDynamic()
+                    ? new StaticProperty(sp.owner(),
+                        sp.dynamicOwner() == null || B1Analysis.delayable(sp.dynamicOwner()) ? sp.dynamicOwner() : spill(expression(sp.dynamicOwner())),
+                        sp.name(),
+                        sp.dynamicName() == null || B1Analysis.delayable(sp.dynamicName()) ? sp.dynamicName() : spill(expression(sp.dynamicName())),
+                        sp.quiet())
+                    : sp;
+            // Places without operands (a CV), and the values that are no place: a by-reference
             // argument sends those by value.
-            case Read _, QuietRead _, StaticProperty _, This _, Literal _, LoadTemp _, Yield _, ArrayValue _, IsSet _,
-                 Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
+            case Read _, QuietRead _, This _, Literal _, LoadTemp _, Yield _, ArrayValue _, IsSet _,
+                 Not _, BitNot _, ConstNew _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                  Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _,
                  UpdatePlace _, ByReference _, Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _,
                  Clone _ -> e;
@@ -222,6 +236,11 @@ final class B1GeneratorLowerer {
             case CallableConvert cc -> callableConvert(cc,-1);
             case Nullsafe ns -> nullsafeExpr(ns,-1);
             case ThrowExpr te -> new ThrowExpr(expression(te.value()),te.at());
+            case BitNot bn -> new BitNot(expression(bn.value()));
+            case ConstNew cn -> cn;
+            case StaticProperty sp -> sp.isDynamic()
+                    ? new StaticProperty(sp.owner(), spill(expression(sp.dynamicOwner())), sp.name(), expression(sp.dynamicName()), sp.quiet())
+                    : sp;
             case ByReference r -> new ByReference(address(r.place()));
             case UpdatePlace u -> {
                 // The emitter's order: early keys, the value, then the RW fetches of the root and the path.
@@ -234,7 +253,7 @@ final class B1GeneratorLowerer {
             case CheckedReturn _ -> throw new IllegalStateException("Checked return in a generator: " + e);
             // No operand expressions: nothing below them can suspend (hasYield already returned).
             case Literal _, Read _, This _, LoadTemp _, QuietRead _, PassedArguments _, Increment _, Closure _,
-                 Allocate _, Constant _, StaticProperty _ -> e;
+                 Allocate _, Constant _ -> e;
         };
     }
 
@@ -270,7 +289,7 @@ final class B1GeneratorLowerer {
                 case OR -> choose(cond,new Literal(true),new Not(new Not(b.right())),condClean,dest);
                 case COALESCE, ELVIS -> choose(cond,left,b.right(),EMPTY,dest);
                 case ADD, MOD, CONCAT, IDENTICAL, NOT_IDENTICAL, LT, LE, GT, GE, EQ, NE, MUL, SUB, DIV, SL, SR, BW_AND,
-                     BW_OR, BW_XOR, SPACESHIP -> throw new IllegalStateException("not a short-circuit operator: " + b.op());
+                     BW_OR, BW_XOR, SPACESHIP, POW -> throw new IllegalStateException("not a short-circuit operator: " + b.op());
             };
         }
         boolean leftOwned = b.left() instanceof StoreTemp;

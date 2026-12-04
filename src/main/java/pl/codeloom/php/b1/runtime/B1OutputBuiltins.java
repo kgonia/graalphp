@@ -386,7 +386,14 @@ final class B1OutputBuiltins extends B1Module {
     private static void printObject(B1RequestContext ctx, ByteArrayOutputStream out, B1Object obj, int indent,
                                     java.util.IdentityHashMap<Object, Boolean> active) {
         out.writeBytes(ctx.typeName(obj).getBytes(StandardCharsets.UTF_8));
-        ascii(out, " Object\n");
+        if (obj.definition().isEnum()) {
+            ascii(out, " Enum");
+            String backing = obj.definition().backingType();
+            if (backing != null) { out.write(':'); ascii(out, backing); }
+            out.write('\n');
+        } else {
+            ascii(out, " Object\n");
+        }
         if (active.containsKey(obj)) { ascii(out, " *RECURSION*"); return; }
         B1Callable debug = obj.method(ctx, "__debuginfo");
         Object[] table;
@@ -488,6 +495,14 @@ final class B1OutputBuiltins extends B1Module {
      */
     private static void exportObject(B1RequestContext ctx, ByteArrayOutputStream out, B1Object obj, int level,
                                      java.util.IdentityHashMap<Object, Boolean> active) {
+        if (obj.definition().isEnum()) {
+            if (level > 1) { out.write('\n'); spaces(out, level - 1); }
+            out.write('\\');
+            out.writeBytes(obj.definition().name().getBytes(StandardCharsets.UTF_8));
+            ascii(out, "::");
+            out.writeBytes(B1Bytes.bytes(obj.read("name")));
+            return;
+        }
         if (active.containsKey(obj)) {
             ctx.diagnostic("Warning", "var_export does not handle circular references");
             ascii(out, "NULL");

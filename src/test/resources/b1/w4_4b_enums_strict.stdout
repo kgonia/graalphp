@@ -1,0 +1,9 @@
+bool(true)
+bool(true)
+string(11) "Ok:200:done"
+string(13) "call:ping:a,b"
+string(14) "static:hello:x"
+strict 0: TypeError: Code::from(): Argument #1 ($value) must be of type int, string given
+strict 1: TypeError: Code::tryFrom(): Argument #1 ($value) must be of type int, string given
+strict 2: TypeError: Status::from(): Argument #1 ($value) must be of type string, int given
+strict 3: TypeError: Status::tryFrom(): Argument #1 ($value) must be of type string, int given

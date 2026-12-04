@@ -165,6 +165,7 @@ public final class B1Compiler {
             String name = lower(cls.name());
             if (nested.contains(cls.id()) || name.contains("@anonymous")) { statementBound.add(cls.id()); deferredNames.add(name); continue; }
             boolean early = !ctx.hasClass(name) && seenClasses.add(name) && cls.interfaces().isEmpty() && cls.traits().isEmpty()
+                    && (cls.flags() & IrUnit.IrClass.CLASS_ENUM) == 0
                     && cls.methods().stream().noneMatch(id -> unit.functions().get(id).name().equalsIgnoreCase("__toString"))
                     && (cls.parent() == null || ctx.hasClass(lower(cls.parent())) || hoisted.contains(lower(cls.parent())))
                     && (cls.parent() == null || !referencesDeferredType(cls, deferredNames));
@@ -302,6 +303,7 @@ public final class B1Compiler {
                 callable.refTail = callable.variadic && function.params().getLast().byRef();
                 callable.strictTypes = unit.strictTypes();
                 callable.isStatic = function.isStatic();
+                callable.returnsByRef = function.returnsByRef();
                 callable.usesCalled = B1Analysis.usesCalledClass(function);
                 callable.visibility = function.visibility();
                 callable.access = function.visibility();
@@ -377,7 +379,8 @@ public final class B1Compiler {
                         fn.params(), fn.returnType(), fn.at(), false, owner));
             }
         } else for (IrUnit.MethodSignature sig : cls.signatures()) {
-            signatures.put(lower(sig.name()).intern(), new B1ClassDecl.Sig(sig.name(), sig.flags() & 0xffff, sig.params(),
+            signatures.put(lower(sig.name()).intern(), new B1ClassDecl.Sig(sig.name(),
+                    (sig.flags() & 0xffff) | (sig.flags() & IrUnit.MethodSignature.RETURNS_BY_REF), sig.params(),
                     sig.returnType(), sig.at(), (sig.flags() & IrUnit.MethodSignature.TENTATIVE_OK) != 0, owner,
                     (sig.flags() & IrUnit.MethodSignature.OVERRIDE) != 0, sig.attributes()));
         }
@@ -401,7 +404,10 @@ public final class B1Compiler {
                 | ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.FINAL : 0)
                 | ((cls.flags() & IrUnit.IrClass.CLASS_INTERFACE) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.INTERFACE : 0)
                 | ((cls.flags() & IrUnit.IrClass.CLASS_TRAIT) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.TRAIT : 0)
-                | ((cls.flags() & IrUnit.IrClass.CLASS_READONLY) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.READONLY : 0);
+                | ((cls.flags() & IrUnit.IrClass.CLASS_READONLY) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.READONLY : 0)
+                | ((cls.flags() & IrUnit.IrClass.CLASS_ENUM) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.ENUM : 0);
+        boolean isEnum = (flags & pl.codeloom.php.b1.runtime.B1Linkage.ENUM) != 0;
+        List<pl.codeloom.php.b1.runtime.B1Linkage.EnumCaseDef> enumCases = List.of();
         // zend_compile_class_decl: a class or interface declaring __toString implements Stringable
         List<String> interfaces = cls.interfaces();
         if ((flags & pl.codeloom.php.b1.runtime.B1Linkage.TRAIT) == 0 && signatures.containsKey("__tostring")
@@ -409,8 +415,38 @@ public final class B1Compiler {
             interfaces = new ArrayList<>(interfaces);
             interfaces.add("Stringable");
         }
+        if (isEnum) {
+            interfaces = new ArrayList<>(interfaces);
+            interfaces.add("UnitEnum");
+            if (cls.backingType() != null) interfaces.add("BackedEnum");
+            props.add(new B1ClassDecl.Prop("name", 1, false, "string", null, false, List.of(), true));
+            if (cls.backingType() != null) {
+                props.add(new B1ClassDecl.Prop("value", 1, false, cls.backingType(), null, false, List.of(), true));
+            }
+            methods.put("cases", B1RequestContext.enumMethod(cls.name(), owner, "cases"));
+            signatures.put("cases", new B1ClassDecl.Sig("cases", 1 | 16, List.of(), "array", cls.at(), false, owner));
+            if (cls.backingType() != null) {
+                List<IrUnit.Param> valueParam = List.of(new IrUnit.Param("value", false, "int|string", false, null, cls.at()));
+                methods.put("from", B1RequestContext.enumMethod(cls.name(), owner, "from"));
+                signatures.put("from", new B1ClassDecl.Sig("from", 1 | 16, valueParam, "static", cls.at(), false, owner));
+                methods.put("tryfrom", B1RequestContext.enumMethod(cls.name(), owner, "tryFrom"));
+                signatures.put("tryfrom", new B1ClassDecl.Sig("tryFrom", 1 | 16, valueParam, "?static", cls.at(), false, owner));
+            }
+            List<pl.codeloom.php.b1.runtime.B1Linkage.EnumCaseDef> casesList = new ArrayList<>();
+            for (IrUnit.EnumCase ec : cls.enumCases()) {
+                if (!ec.attributes().isEmpty()) constantAttributes.put(ec.name(), ec.attributes());
+                Object val = ec.value() == null ? null
+                        : literalTree(ec.value()) ? B1LiteralBlob.propertyDefault(ec.value())
+                        : pl.codeloom.php.b1.runtime.B1Linkage.UNEVALUATED;
+                casesList.add(new pl.codeloom.php.b1.runtime.B1Linkage.EnumCaseDef(ec.name(), val, ec.value(), ec.attributes()));
+                constants.add(new pl.codeloom.php.b1.runtime.B1Linkage.ConstDef(ec.name(), owner, cls.name(), 1, false,
+                        pl.codeloom.php.b1.runtime.B1Linkage.ENUM_CASE, null));
+            }
+            enumCases = List.copyOf(casesList);
+        }
         return new B1ClassDecl(cls.name(), flags, cls.parent(), interfaces, cls.traits(), methods, signatures, props,
-                constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern, cls.attributes(), constantAttributes);
+                constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern, cls.attributes(), constantAttributes,
+                cls.backingType(), enumCases);
     }
 
     /** A literal value tree (scalars and arrays of them), which needs no request to evaluate. */

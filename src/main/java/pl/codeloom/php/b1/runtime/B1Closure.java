@@ -14,6 +14,8 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     B1Object self;
     /** The called class (static::) of a closure without $this whose body reads it: its creator's (called_scope). */
     final B1RequestContext.ClassDef called;
+    /** The bound class scope of the closure (resolves trait closures to the using class's scope). */
+    final String scope;
     /** True for first-class callables (f(...), $o->m(...), Cls::m(...)): fake closure wrapping an existing callable. */
     final boolean fake;
     private int owners = 1;
@@ -23,6 +25,8 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         this.self = body.isStatic ? null : (B1Object)B1Object.retain(self);
         this.body = body;
         called = body.usesCalled && this.self == null ? ctx.classRuntime.calledOrNull() : null;
+        String curScope = ctx.scope();
+        scope = body.scope != null && curScope != null ? curScope : body.scope;
         id = ctx.acquireObjectId();
         captures = new Object[count];
     }
@@ -32,6 +36,7 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         this.self = body.isStatic ? null : (B1Object) B1Object.retain(self);
         this.body = called != null && this.self == null ? B1CalledCallable.of(body, called) : body;
         this.called = called;
+        this.scope = body.scope;
         this.id = ctx.acquireObjectId();
         this.captures = new Object[0];
     }

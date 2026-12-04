@@ -1,0 +1,303 @@
+=== P1-1: returnRef through internal callables ===
+
+Notice: Only variables should be assigned by reference in /fixtures/w4_4b_r1_fixes.php on line 59
+int(1)
+
+Notice: Only variables should be assigned by reference in /fixtures/w4_4b_r1_fixes.php on line 63
+int(1)
+
+Notice: Only variables should be assigned by reference in /fixtures/w4_4b_r1_fixes.php on line 67
+int(0)
+
+Notice: Only variables should be passed by reference in /fixtures/w4_4b_r1_fixes.php on line 71
+int(1)
+int(5)
+=== P1-2: Enum ordering comparisons ===
+Ci==Ci: bool(true)
+Ci===Ci: bool(true)
+Ci!=Sq: bool(true)
+Ci!==Sq: bool(true)
+Ci<=>Sq: int(1)
+Sq<=>Ci: int(1)
+Ci<=>Ci: int(0)
+H<S: bool(false)
+H>S: bool(false)
+H<=S: bool(false)
+H>=S: bool(false)
+H<=H: bool(true)
+H>=H: bool(true)
+1<2: bool(false)
+1<=>2: int(1)
+Ci==1: bool(false)
+Ci<=>1: int(1)
+1<=>Ci: int(1)
+Ci=="Ci": bool(false)
+Ci<=>"Ci": int(1)
+Ci==true: bool(true)
+Ci==false: bool(false)
+false<Ci: bool(true)
+null<Ci: bool(true)
+Ci<=>Num: int(1)
+Ci<=>std: int(1)
+Ci<=>arr: int(1)
+=== P1-3: var_export and print_r of enums ===
+\Suit::S
+\Shape::Ci
+array (
+  0 => 
+  \Shape::Sq,
+  'k' => 
+  \Suit::H,
+  'n' => 
+  array (
+    0 => 
+    \Num::One,
+  ),
+)
+(object) array(
+   'shape' => 
+  \Shape::Sq,
+   'suit' => 
+  \Suit::S,
+)
+Suit Enum:string
+(
+    [name] => H
+    [value] => h
+)
+Num Enum:int
+(
+    [name] => One
+    [value] => 1
+)
+Shape Enum
+(
+    [name] => Ci
+)
+Array
+(
+    [0] => Shape Enum
+        (
+            [name] => Ci
+        )
+
+    [1] => Suit Enum:string
+        (
+            [name] => H
+            [value] => h
+        )
+
+)
+=== P1-4 & P2-5: pow overflow digits and edge cases ===
+p0: float(1.7179250691067043E+47)
+p1: float(1.1641532182693482E+23)
+p2: float(1.7425149823369083E+53)
+p3: float(6.7274999493256E+20)
+p4: float(4.114477778925086E+40)
+p5: float(1.0888643725001181E+77)
+p6: float(-1.7179250691067043E+47)
+p7: float(-1.1641532182693482E+23)
+p8: float(6.7274999493256E+20)
+p9: int(-9223372036854775808)
+p10: int(4611686018427387904)
+p11: int(4611686018427387904)
+p12: float(9.223372036854776E+18)
+p13: int(-9223372036854775808)
+p14: float(8.507059173023462E+37)
+p15: int(9223372036854775807)
+p16: float(8.507059173023462E+37)
+p17: 
+Deprecated: Power of base 0 and negative exponent is deprecated in /fixtures/w4_4b_r1_fixes.php on line 145
+float(-INF)
+p18: 
+Deprecated: Power of base 0 and negative exponent is deprecated in /fixtures/w4_4b_r1_fixes.php on line 145
+float(INF)
+p19: 
+Deprecated: Power of base 0 and negative exponent is deprecated in /fixtures/w4_4b_r1_fixes.php on line 145
+float(INF)
+p20: 
+Deprecated: Power of base 0 and negative exponent is deprecated in /fixtures/w4_4b_r1_fixes.php on line 145
+float(INF)
+p21: 
+Deprecated: Power of base 0 and negative exponent is deprecated in /fixtures/w4_4b_r1_fixes.php on line 145
+float(INF)
+p22: float(1)
+p23: float(1)
+p24: float(NAN)
+p25: float(NAN)
+p26: float(1)
+p27: float(1)
+p28: float(1)
+p29: float(1)
+p30: float(1)
+p31: float(1)
+p32: float(1)
+p33: float(1)
+p34: float(1)
+p35: float(1)
+p36: int(1)
+p37: float(1)
+p38: float(1)
+=== P1-5: from/tryFrom weak-mode coercion ===
+
+Deprecated: WeakI::from(): Passing null to parameter #1 ($value) of type string|int is deprecated in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakI::from(null) => Zero
+WeakI::from(false) => Zero
+WeakI::from(true) => One
+WeakI::from(flt1.0) => One
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakI::from(flt1.5) => One
+WeakI::from(flt0.0) => Zero
+WeakI::from(strEmpty) => TypeError: WeakI::from(): Argument #1 ($value) must be of type int, string given
+WeakI::from(str0) => Zero
+WeakI::from(str1) => One
+
+Deprecated: Implicit conversion from float-string "1.5" to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakI::from(str1.5) => One
+WeakI::from(nan) => TypeError: WeakI::from(): Argument #1 ($value) must be of type int, float given
+WeakI::from(inf) => TypeError: WeakI::from(): Argument #1 ($value) must be of type int, float given
+WeakI::from(big) => TypeError: WeakI::from(): Argument #1 ($value) must be of type int, float given
+WeakI::from(stringy) => TypeError: WeakI::from(): Argument #1 ($value) must be of type int, Stringy given
+WeakI::from(arr) => TypeError: WeakI::from(): Argument #1 ($value) must be of type int, array given
+
+Deprecated: WeakI::tryFrom(): Passing null to parameter #1 ($value) of type string|int is deprecated in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakI::tryFrom(null) => Zero
+WeakI::tryFrom(false) => Zero
+WeakI::tryFrom(true) => One
+WeakI::tryFrom(flt1.0) => One
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakI::tryFrom(flt1.5) => One
+WeakI::tryFrom(flt0.0) => Zero
+WeakI::tryFrom(strEmpty) => TypeError: WeakI::tryFrom(): Argument #1 ($value) must be of type int, string given
+WeakI::tryFrom(str0) => Zero
+WeakI::tryFrom(str1) => One
+
+Deprecated: Implicit conversion from float-string "1.5" to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakI::tryFrom(str1.5) => One
+WeakI::tryFrom(nan) => TypeError: WeakI::tryFrom(): Argument #1 ($value) must be of type int, float given
+WeakI::tryFrom(inf) => TypeError: WeakI::tryFrom(): Argument #1 ($value) must be of type int, float given
+WeakI::tryFrom(big) => TypeError: WeakI::tryFrom(): Argument #1 ($value) must be of type int, float given
+WeakI::tryFrom(stringy) => TypeError: WeakI::tryFrom(): Argument #1 ($value) must be of type int, Stringy given
+WeakI::tryFrom(arr) => TypeError: WeakI::tryFrom(): Argument #1 ($value) must be of type int, array given
+
+Deprecated: WeakS::from(): Passing null to parameter #1 ($value) of type string|int is deprecated in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS::from(null) => ValueError: "0" is not a valid backing value for enum WeakS
+WeakS::from(false) => ValueError: "0" is not a valid backing value for enum WeakS
+WeakS::from(true) => A
+WeakS::from(flt1.0) => A
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS::from(flt1.5) => A
+WeakS::from(flt0.0) => ValueError: "0" is not a valid backing value for enum WeakS
+WeakS::from(strEmpty) => Empty
+WeakS::from(str0) => ValueError: "0" is not a valid backing value for enum WeakS
+WeakS::from(str1) => A
+WeakS::from(str1.5) => ValueError: "1.5" is not a valid backing value for enum WeakS
+
+Warning: unexpected NAN value was coerced to string in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS::from(nan) => ValueError: "NAN" is not a valid backing value for enum WeakS
+WeakS::from(inf) => ValueError: "INF" is not a valid backing value for enum WeakS
+WeakS::from(big) => ValueError: "1.0E+30" is not a valid backing value for enum WeakS
+WeakS::from(stringy) => A
+WeakS::from(arr) => TypeError: WeakS::from(): Argument #1 ($value) must be of type string|int, array given
+
+Deprecated: WeakS::tryFrom(): Passing null to parameter #1 ($value) of type string|int is deprecated in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS::tryFrom(null) => null
+WeakS::tryFrom(false) => null
+WeakS::tryFrom(true) => A
+WeakS::tryFrom(flt1.0) => A
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS::tryFrom(flt1.5) => A
+WeakS::tryFrom(flt0.0) => null
+WeakS::tryFrom(strEmpty) => Empty
+WeakS::tryFrom(str0) => null
+WeakS::tryFrom(str1) => A
+WeakS::tryFrom(str1.5) => null
+
+Warning: unexpected NAN value was coerced to string in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS::tryFrom(nan) => null
+WeakS::tryFrom(inf) => null
+WeakS::tryFrom(big) => null
+WeakS::tryFrom(stringy) => A
+WeakS::tryFrom(arr) => TypeError: WeakS::tryFrom(): Argument #1 ($value) must be of type string|int, array given
+
+Deprecated: WeakS0::from(): Passing null to parameter #1 ($value) of type string|int is deprecated in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS0::from(null) => Zero
+WeakS0::from(false) => Zero
+WeakS0::from(true) => A
+WeakS0::from(flt1.0) => A
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS0::from(flt1.5) => A
+WeakS0::from(flt0.0) => Zero
+WeakS0::from(strEmpty) => ValueError: "" is not a valid backing value for enum WeakS0
+WeakS0::from(str0) => Zero
+WeakS0::from(str1) => A
+WeakS0::from(str1.5) => ValueError: "1.5" is not a valid backing value for enum WeakS0
+
+Warning: unexpected NAN value was coerced to string in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS0::from(nan) => ValueError: "NAN" is not a valid backing value for enum WeakS0
+WeakS0::from(inf) => ValueError: "INF" is not a valid backing value for enum WeakS0
+WeakS0::from(big) => ValueError: "1.0E+30" is not a valid backing value for enum WeakS0
+WeakS0::from(stringy) => A
+WeakS0::from(arr) => TypeError: WeakS0::from(): Argument #1 ($value) must be of type string|int, array given
+
+Deprecated: WeakS0::tryFrom(): Passing null to parameter #1 ($value) of type string|int is deprecated in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS0::tryFrom(null) => Zero
+WeakS0::tryFrom(false) => Zero
+WeakS0::tryFrom(true) => A
+WeakS0::tryFrom(flt1.0) => A
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS0::tryFrom(flt1.5) => A
+WeakS0::tryFrom(flt0.0) => Zero
+WeakS0::tryFrom(strEmpty) => null
+WeakS0::tryFrom(str0) => Zero
+WeakS0::tryFrom(str1) => A
+WeakS0::tryFrom(str1.5) => null
+
+Warning: unexpected NAN value was coerced to string in /fixtures/w4_4b_r1_fixes.php on line 162
+WeakS0::tryFrom(nan) => null
+WeakS0::tryFrom(inf) => null
+WeakS0::tryFrom(big) => null
+WeakS0::tryFrom(stringy) => A
+WeakS0::tryFrom(arr) => TypeError: WeakS0::tryFrom(): Argument #1 ($value) must be of type string|int, array given
+=== P2-2: Match error for enums ===
+UnhandledMatchError: Unhandled match case Shape::Ci
+=== P2-3: Constant-expression new order ===
+cnMissing: Class "MissingClass" not found
+outer<inner: false
+object(Node)#17 (1) {
+  ["v"]=>
+  object(Node)#13 (1) {
+    ["v"]=>
+    int(2)
+  }
+}
+Node dtor
+Node dtor
+Box ctor 2
+Box dtor 2
+cnPriv: Call to private PrivCtor::__construct() from global scope
+Box ctor 3
+Box dtor 3
+Node dtor
+cnArgThrow: Class "MissingClass" not found
+const outer<inner: true
+=== P2-4: Property fetch in parameter defaults ===
+PropA ctor 7
+PropA dtor 7
+pDefProp: Error: Fetching properties on non-enums in constant expressions is not allowed
+PropA ctor 8
+PropA dtor 8
+pDefNullsafe: Error: Fetching properties on non-enums in constant expressions is not allowed
+PropA ctor 9
+PropA dtor 9
+pDefNested: Error: Fetching properties on non-enums in constant expressions is not allowed
+pDefEnum: Ci
+NULL
+Node dtor
+Node dtor

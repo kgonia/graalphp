@@ -1,0 +1,29 @@
+int(10)
+int(10)
+int(10)
+int(20)
+int(10)
+int(5)
+int(400)
+int(401)
+string(7) "default"
+array(2) {
+  ["a"]=>
+  int(6)
+  ["b"]=>
+  int(2)
+}
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+step:cls
+step:prop
+step:rhs
+string(7) "ordered"
+int(401)
+NULL
+err 0: Error: Attempt to unset static property BaseStat::$x
+err 1: Error: Access to undeclared static property BaseStat::$missing
+err 2: Error: Access to undeclared static property BaseStat::$missing

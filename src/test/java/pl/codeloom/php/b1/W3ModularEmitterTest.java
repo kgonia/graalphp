@@ -403,7 +403,7 @@ class W3ModularEmitterTest {
                 main.resolve("bytecode/TruffleIrAdapter.java"));
         String ir = Files.readString(main.resolve("ir/IrUnit.java"));
         for (String kind : List.of("Expr", "Action", "Statement", "Operator")) {
-            String probed = kind.equals("Operator") ? ir.replace("BW_AND, BW_OR, BW_XOR, SPACESHIP }", "BW_AND, BW_OR, BW_XOR, SPACESHIP, PROBE }")
+            String probed = kind.equals("Operator") ? ir.replace("BW_AND, BW_OR, BW_XOR, SPACESHIP, POW }", "BW_AND, BW_OR, BW_XOR, SPACESHIP, POW, PROBE }")
                     : ir.replaceFirst("\n    public record ReleaseTemps", "\n" + probes.get(kind).replace("$", "\\$") + "    public record ReleaseTemps");
             assertNotEquals(ir, probed, kind);
             Path dir = Files.createDirectories(tmp.resolve(kind));

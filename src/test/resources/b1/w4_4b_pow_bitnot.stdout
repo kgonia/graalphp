@@ -1,0 +1,60 @@
+int(512)
+int(64)
+int(-4)
+int(4)
+int(1)
+int(1)
+int(1)
+int(-1)
+int(1)
+float(0.25)
+int(4611686018427387904)
+float(9.223372036854776E+18)
+int(-9223372036854775808)
+float(1.8446744073709552E+19)
+
+Deprecated: Power of base 0 and negative exponent is deprecated in /fixtures/w4_4b_pow_bitnot.php on line 10
+float(INF)
+float(6.25)
+int(9)
+int(1)
+int(1)
+int(0)
+int(32)
+int(64)
+int(27)
+int(16)
+int(1024)
+int(-6)
+string(2) "be"
+int(-1)
+int(0)
+int(-43)
+int(9223372036854775807)
+int(-9223372036854775808)
+
+Deprecated: Implicit conversion from float 3.7 to int loses precision in /fixtures/w4_4b_pow_bitnot.php on line 35
+
+Deprecated: Implicit conversion from float -3.7 to int loses precision in /fixtures/w4_4b_pow_bitnot.php on line 35
+
+Warning: The float 1.0E+20 is not representable as an int, cast occurred in /fixtures/w4_4b_pow_bitnot.php on line 35
+
+Warning: The float NAN is not representable as an int, cast occurred in /fixtures/w4_4b_pow_bitnot.php on line 35
+
+Deprecated: Implicit conversion from float NAN to int loses precision in /fixtures/w4_4b_pow_bitnot.php on line 35
+
+Warning: The float INF is not representable as an int, cast occurred in /fixtures/w4_4b_pow_bitnot.php on line 35
+int(-4)
+int(-4)
+int(2)
+int(-7766279631452241921)
+int(-1)
+int(-1)
+string(6) "9e9d9c"
+string(0) ""
+string(11) "Hello, PHP!"
+bitnot 0: TypeError: Cannot perform bitwise not on true
+bitnot 1: TypeError: Cannot perform bitwise not on false
+bitnot 2: TypeError: Cannot perform bitwise not on null
+bitnot 3: TypeError: Cannot perform bitwise not on array
+bitnot 4: TypeError: Cannot perform bitwise not on stdClass

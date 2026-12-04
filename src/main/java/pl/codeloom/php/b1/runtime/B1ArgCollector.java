@@ -330,6 +330,7 @@ public final class B1ArgCollector extends B1Counted {
         }
         if (namedExtras != null) {
             if (callee instanceof B1Builtin b && !b.acceptsNamedExtras) {
+                ctx.returnRef = false;
                 Throwable err = values.size() < b.required || values.size() > b.max
                         ? b.arityError(ctx, values.size())
                         : ctx.error("ArgumentCountError", b.name + "() does not accept unknown named parameters");
@@ -360,6 +361,7 @@ public final class B1ArgCollector extends B1Counted {
                 };
             }
         } catch (Throwable ex) {
+            ctx.returnRef = false;
             pending = ex;
         }
         if (ctx.nextNamedExtras != null) {

@@ -1,0 +1,4 @@
+
+Fatal error: Enum backing type must be int or string, float given in /fixtures/w4_4b_fatal_enum_bad_backing.php on line 2
+Stack trace:
+#0 {main}

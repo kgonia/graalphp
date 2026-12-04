@@ -17,7 +17,7 @@ public final class B1Frame {
     private static final int[] NO_SENDS = {};
     private int[] outgoing = NO_SENDS;
     private final boolean top, eval;
-    boolean strictTypes, internalCall;
+    boolean strictTypes, internalCall, returnRef;
     private long globalVersion = -1;
     private java.util.LinkedHashMap<String, B1Ref> dynamic;
     private static final Object[] NO_EXTRAS = {};
@@ -1092,6 +1092,15 @@ public final class B1Frame {
         B1Ref old = replaceBinding(ctx,names[id],next);
         if (old != null) old.unbind(ctx);
     }
+    /** Binds CV to a returned B1Ref, or writes a non-ref value (with optional notice) when assigning by ref from a call/value. */
+    public void bindOrWrite(B1RequestContext ctx, int id, Object src, boolean emitNotice) {
+        if (src instanceof B1Ref ref) {
+            bind(ctx, id, ref);
+        } else {
+            if (emitNotice) ctx.assignRefNotice();
+            write(ctx, id, src);
+        }
+    }
 
     private B1Ref replaceBinding(B1RequestContext ctx,String name,B1Ref next) {
         if (eval) return caller.replaceBinding(ctx,name,next);
@@ -1220,6 +1229,7 @@ public final class B1Frame {
         return value;
     }
     public Object sendValue(B1RequestContext ctx, B1Callable target, int index, Object value, boolean callResult) {
+        if (value instanceof B1Ref) return value;
         if (target != null && target.byRef(index) && !(target instanceof B1Builtin builtin && builtin.preferRef)) {
             if (!callResult) throw ctx.error("Error", target.display + "(): Argument #" + (index + 1)
                     + target.paramLabel(index) + " could not be passed by reference");
@@ -1418,7 +1428,7 @@ public final class B1Frame {
     }
 
     public Object storeTemp(B1RequestContext ctx, int id, Object value, boolean owned) {
-        if (value instanceof B1Ref ref) ref.bind();
+        if (value instanceof B1Ref ref) { if (!owned) ref.bind(); }
         else if (!owned) B1Object.retain(value);
         temps[id] = value;
         return value;
@@ -1467,12 +1477,70 @@ public final class B1Frame {
         finally { B1Object.release(ctx, thrown.exception); }
     }
 
+    /** ZEND_RETURN_BY_REF: returns an owned B1Ref from a function declared with &. */
+    public Object returnByRefPlace(B1RequestContext ctx, B1Ref ref, String returnType) {
+        ref.markReference(ctx);
+        if (returnType != null) {
+            Object current = ref.get();
+            Object checked = checkReturn(ctx, returnType, current, false);
+            if (checked != current) ref.set(ctx, checked);
+        }
+        ref.bind();
+        return ref;
+    }
+    /** ZEND_RETURN_BY_REF from a call result: forwards an owned B1Ref, or warns and wraps a non-ref value. */
+    public Object returnByRefCall(B1RequestContext ctx, Object value, String returnType) {
+        if (value instanceof B1Ref ref) {
+            if (returnType != null) {
+                try {
+                    Object current = ref.get();
+                    Object checked = checkReturn(ctx, returnType, current, false);
+                    if (checked != current) ref.set(ctx, checked);
+                } catch (Throwable ex) {
+                    B1Thrown.propagate(B1Thrown.released(ctx, ref, ex));
+                    throw ex;
+                }
+            }
+            return ref;
+        }
+        return returnByRefValue(ctx, value, returnType, true);
+    }
+    /** ZEND_RETURN_BY_REF from a non-variable expression (or bare return): emits Notice and returns a fresh B1Ref. */
+    public Object returnByRefValue(B1RequestContext ctx, Object value, String returnType, boolean owned) {
+        Object result = value;
+        if (returnType != null) {
+            Object checked;
+            try {
+                checked = checkReturn(ctx, returnType, value, false);
+            } catch (Throwable ex) {
+                if (owned) B1Thrown.propagate(B1Thrown.released(ctx, value, ex));
+                throw ex;
+            }
+            if (checked != value) {
+                if (owned) B1Object.release(ctx, value);
+                result = B1Object.retain(checked);
+                owned = true;
+            }
+        }
+        ctx.diagnostic("Notice", "Only variable references should be returned by reference");
+        B1Ref ref = new B1Ref();
+        if (owned) ref.adopt(result);
+        else ref.set(ctx, result);
+        ref.markReference(ctx);
+        return ref;
+    }
+
     public Object leave(B1RequestContext ctx, Throwable pending, Object returned) {
         pending = ctx.leavingDiagnostic(pending);
         if (discardReturn && pending == null) {
             Object unused = returned;
             returned = null;
             try { B1Object.release(ctx, unused); } catch (Throwable ex) { pending = ex; }
+        }
+        if (!returnRef && pending == null && returned instanceof B1Ref ref) {
+            Object unwrapped = B1Object.retain(ref.get());
+            returned = unwrapped;
+            try { ref.unbind(ctx); } catch (Throwable ex) { pending = ex; }
         }
         ctx.pop(this); // PHP unlinks the callee before destructing its CVs and extras.
         for (int i = 0; i < locals.length; i++) {

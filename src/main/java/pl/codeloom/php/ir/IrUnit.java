@@ -54,16 +54,24 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties,
                           List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties,
                           String parent, int flags, List<ClassConst> constants, List<TraitUse> traits,
-                          List<MethodSignature> signatures, List<Attribute> attributes) {
+                          List<MethodSignature> signatures, List<Attribute> attributes,
+                          String backingType, List<EnumCase> enumCases) {
         public static final int CLASS_ABSTRACT = 1, CLASS_FINAL = 2, CLASS_INTERFACE = 4, CLASS_TRAIT = 8,
-                CLASS_READONLY = 16;
+                CLASS_READONLY = 16, CLASS_ENUM = 32;
         public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties, List<Integer> methods) {
             this(id, name, at, endLine, properties, methods, List.of(), false);
         }
         public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties,
                        List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties) {
             this(id, name, at, endLine, properties, methods, interfaces, allowDynamicProperties, null, 0, List.of(),
-                    List.of(), List.of(), List.of());
+                    List.of(), List.of(), List.of(), null, List.of());
+        }
+        public IrClass(int id, String name, IrSourceSpan at, int endLine, List<PropertyDef> properties,
+                       List<Integer> methods, List<String> interfaces, boolean allowDynamicProperties,
+                       String parent, int flags, List<ClassConst> constants, List<TraitUse> traits,
+                       List<MethodSignature> signatures, List<Attribute> attributes) {
+            this(id, name, at, endLine, properties, methods, interfaces, allowDynamicProperties, parent, flags,
+                    constants, traits, signatures, attributes, null, List.of());
         }
         public IrClass {
             properties = List.copyOf(properties);
@@ -72,6 +80,13 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
             constants = List.copyOf(constants);
             traits = List.copyOf(traits);
             signatures = List.copyOf(signatures);
+            attributes = List.copyOf(attributes);
+            enumCases = List.copyOf(enumCases);
+        }
+    }
+    /** An enum case declaration (B1 level): value is null for a unit enum, constant expression for a backed enum. */
+    public record EnumCase(String name, Expr value, IrSourceSpan at, List<Attribute> attributes) {
+        public EnumCase {
             attributes = List.copyOf(attributes);
         }
     }
@@ -94,7 +109,7 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
      * {@link #TENTATIVE_OK} for #[\ReturnTypeWillChange] and {@link #OVERRIDE} for #[\Override]. */
     public record MethodSignature(String name, int flags, List<Param> params, String returnType, IrSourceSpan at,
                                   List<Attribute> attributes) {
-        public static final int TENTATIVE_OK = 1 << 20, OVERRIDE = 1 << 21;
+        public static final int TENTATIVE_OK = 1 << 20, OVERRIDE = 1 << 21, RETURNS_BY_REF = 1 << 22;
         public MethodSignature(String name, int flags, List<Param> params, String returnType, IrSourceSpan at) {
             this(name, flags, params, returnType, at, List.of());
         }
@@ -133,7 +148,7 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     /** attributes: a function's, method's or closure's own (its parameters' are on each {@link Param}). */
     public record IrFunction(int id, String owner, String name, IrSourceSpan at, int endLine, String returnType, List<Param> params,
                              boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals, List<TempKind> temps, List<Statement> body,
-                             int visibility, List<Attribute> attributes) {
+                             int visibility, List<Attribute> attributes, boolean returnsByRef) {
         public IrFunction(int id, String owner, String name, IrSourceSpan at, int endLine, String returnType, List<Param> params,
                           boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals,
                           List<TempKind> temps, List<Statement> body) {
@@ -143,7 +158,13 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
                           boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals,
                           List<TempKind> temps, List<Statement> body, int visibility) {
             this(id, owner, name, at, endLine, returnType, params, generator, closure, isStatic, captures, locals, temps, body,
-                    visibility, List.of());
+                    visibility, List.of(), false);
+        }
+        public IrFunction(int id, String owner, String name, IrSourceSpan at, int endLine, String returnType, List<Param> params,
+                          boolean generator, boolean closure, boolean isStatic, List<Capture> captures, List<String> locals,
+                          List<TempKind> temps, List<Statement> body, int visibility, List<Attribute> attributes) {
+            this(id, owner, name, at, endLine, returnType, params, generator, closure, isStatic, captures, locals, temps, body,
+                    visibility, attributes, false);
         }
         public IrFunction {
             attributes = List.copyOf(attributes);
@@ -190,8 +211,10 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Unset(Expr root, Expr key) implements Action {}
     public record Bind(int local, Expr place) implements Action {}
     public record WriteStatic(StaticProperty place, Expr value) implements Action {}
-    public record StaticProperty(String owner, String name, boolean quiet) implements Expr {
-        public StaticProperty(String owner, String name) { this(owner, name, false); }
+    public record StaticProperty(String owner, Expr dynamicOwner, String name, Expr dynamicName, boolean quiet) implements Expr {
+        public StaticProperty(String owner, String name) { this(owner, null, name, null, false); }
+        public StaticProperty(String owner, String name, boolean quiet) { this(owner, null, name, null, quiet); }
+        public boolean isDynamic() { return dynamicOwner != null || dynamicName != null; }
     }
     public record Global(int local) implements Action {}
     /** B1 level: {@code $GLOBALS[name] = value} (a delayed FETCH_W with the global fetch type): the name, the value,
@@ -216,7 +239,7 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Property(Expr receiver, String name) implements Expr {}
     /** SUB and later are produced only by the B1 extended lowering. */
     public enum Operator { ADD, MOD, CONCAT, IDENTICAL, NOT_IDENTICAL, LT, LE, GT, GE, EQ, NE, AND, OR, COALESCE, ELVIS, MUL,
-        SUB, DIV, SL, SR, BW_AND, BW_OR, BW_XOR, SPACESHIP }
+        SUB, DIV, SL, SR, BW_AND, BW_OR, BW_XOR, SPACESHIP, POW }
     public record Item(Expr key, Expr value, boolean unpack) {
         public Item(Expr key, Expr value) { this(key, value, false); }
     }
@@ -344,4 +367,15 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Nullsafe(StoreTemp object, Expr chain, boolean isset) implements Expr {}
     /** {@code throw $expr} used as an expression (PHP 8). */
     public record ThrowExpr(Expr value, IrSourceSpan at) implements Expr {}
+    /** {@code ~value} bitwise NOT (B1 level). */
+    public record BitNot(Expr value) implements Expr {}
+    /** An argument to a PHP 8.1 constant-expression {@code new Class(...)} initializer (B1 level). */
+    public record ConstArg(String name, Expr value, boolean unpack) {}
+    /** PHP 8.1 {@code new Class(...)} inside a constant expression (parameter default, attribute arg; B1 level). */
+    public record ConstNew(String className, List<ConstArg> args, IrSourceSpan at) implements Expr {
+        public ConstNew { args = List.copyOf(args); }
+    }
+    /** Generalized assign-by-reference ({@code target = &source}): target may be var, prop, dim (key null = append),
+     * static prop, or global; source may be an addressable place or a call/value expression (B1 level). */
+    public record BindRef(Expr target, Expr source) implements Action {}
 }

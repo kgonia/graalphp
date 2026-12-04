@@ -1,0 +1,31 @@
+int(20)
+int(20)
+int(6)
+
+Deprecated: Creation of dynamic property Bag::$extra is deprecated in /fixtures/w4_4b_assign_ref_and_array_ref.php on line 37
+string(5) "world"
+int(43)
+int(43)
+int(78)
+int(89)
+int(78)
+
+Notice: Only variables should be assigned by reference in /fixtures/w4_4b_assign_ref_and_array_ref.php on line 66
+int(99)
+int(99)
+int(14)
+int(8)
+int(8)
+int(8)
+int(9)
+int(101)
+int(201)
+int(201)
+int(301)
+int(10)
+int(1)
+bool(true)
+bool(true)
+string(8) "replaced"
+string(7) "changed"
+int(1)

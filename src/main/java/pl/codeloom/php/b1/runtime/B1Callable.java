@@ -4,7 +4,7 @@ package pl.codeloom.php.b1.runtime;
 public abstract class B1Callable implements Cloneable {
     public static final Object OMITTED = new Object();
     private final boolean[] byRef;
-    public boolean strictTypes, isStatic, evalBody, variadic;
+    public boolean strictTypes, isStatic, evalBody, variadic, returnsByRef;
     /** True when any parameter (declared or variadic tail) is taken by reference. */
     public boolean hasByRef;
     public int methodBudget, requiredParams;

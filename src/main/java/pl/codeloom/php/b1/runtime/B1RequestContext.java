@@ -249,6 +249,9 @@ public final class B1RequestContext {
         public boolean isTrait() { return (link.flags & B1Linkage.TRAIT) != 0; }
         public boolean isAbstract() { return (link.flags & B1Linkage.ABSTRACT) != 0; }
         public boolean isReadonly() { return (link.flags & B1Linkage.READONLY) != 0; }
+        public boolean isEnum() { return (link.flags & B1Linkage.ENUM) != 0; }
+        public boolean isBackedEnum() { return isEnum() && link.backingType != null; }
+        public String backingType() { return link.backingType; }
         /** Whether the class has one of the B1Linkage.MAGIC_* hooks. */
         boolean magic(int bits) { return (link.magic & bits) != 0; }
         /** A method by its folded name and process-wide symbol id. Only found methods are cached. */
@@ -555,6 +558,7 @@ public final class B1RequestContext {
     }
 
     public Object forward(Object value, Object source, Object offsetValue, Object lengthValue,boolean sliced) {
+        returnRef = false;
         // call_user_func_array($f, $args) and call_user_func_array($f, array_slice($args, int, ?int)) over a packed
         // array: the callee reads its arguments from the array's range; no slice is built and the callable is
         // resolved once. Everything else (hashed or named arguments, coercions, errors) takes forwardSlow.
@@ -598,6 +602,7 @@ public final class B1RequestContext {
      * borrows them from the array, which goes when the call returns.
      */
     public Object forwardOwned(Object value, Object source) {
+        returnRef = false;
         B1Builtin builtin = value instanceof B1Bytes name && source instanceof B1Array
                 && functions.get(name.symbolKey()) instanceof B1Builtin b ? b : null;
         Object result = null;
@@ -1089,7 +1094,14 @@ public final class B1RequestContext {
             return B1SimpleXmlClasses.dimPlace(this, in, key);
         }
         B1Object obj = arrayAccess(base);
-        Object got = offsetCall(obj, "offsetget", key, null, false);
+        B1Callable fn = obj.method(this, "offsetget");
+        returnRef = fn != null && fn.returnsByRef;
+        Object got;
+        try {
+            got = offsetCall(obj, "offsetget", key, null, false);
+        } finally {
+            returnRef = false;
+        }
         if (got instanceof B1Ref ref) return keep(ref);
         if (!(got instanceof B1Object)) diagnostic("Notice", "Indirect modification of overloaded element of "
                 + obj.definition().name() + " has no effect");
@@ -1250,6 +1262,11 @@ public final class B1RequestContext {
         boolean lhs = a instanceof B1Object || a instanceof B1Closure;
         Object object = lhs ? a : b, value = lhs ? b : a;
         if (!(value instanceof B1Object || value instanceof B1Closure)) {
+            if (object instanceof B1Object enumObj && enumObj.definition().isEnum()) {
+                if (value instanceof Boolean) return lhs ? order(Boolean.TRUE, value) : order(value, Boolean.TRUE);
+                if (value == null) return lhs ? 1 : -1;
+                return 1;
+            }
             Object casted;
             if (value instanceof Boolean) casted = Boolean.TRUE;
             else if (value instanceof B1Bytes || value instanceof String) {
@@ -1265,6 +1282,7 @@ public final class B1RequestContext {
         if (a == b) return 0;
         if (a instanceof B1Closure ca && b instanceof B1Closure cb) return ca.fakeEquals(cb) ? 0 : 1;
         if (!(a instanceof B1Object x) || !(b instanceof B1Object y) || x.definition() != y.definition()) return 1;
+        if (x.definition().isEnum()) return 1;
         return x.compareMembers(this, y);
     }
 
@@ -1494,6 +1512,8 @@ public final class B1RequestContext {
             formatted = Double.isFinite(d) && text.indexOf('.') < 0 && text.indexOf('E') < 0 ? text + ".0" : text;
         } else if (value instanceof B1Bytes || value instanceof String) {
             formatted = B1Exception.quoted(value);
+        } else if (value instanceof B1Object obj && obj.definition().isEnum()) {
+            formatted = obj.definition().name() + "::" + obj.read("name");
         } else {
             formatted = "of type " + ctx.typeName(value);
         }
@@ -1705,6 +1725,69 @@ public final class B1RequestContext {
     public Object bitAnd(Object left, Object right) { return bitwise(left,right,'&'); }
     public Object bitOr(Object left, Object right) { return bitwise(left,right,'|'); }
     public Object bitXor(Object left, Object right) { return bitwise(left,right,'^'); }
+    public Object bitNot(Object value) {
+        if (value instanceof Long l) return B1Frame.boxLong(~l.longValue());
+        if (value instanceof Double d) {
+            double dv = d.doubleValue();
+            long integer = floatToLong(dv);
+            if (Double.isNaN(dv) || (dv >= -0x1p63 && dv < 0x1p63 && (double) integer != dv)) {
+                diagnostic("Deprecated", "Implicit conversion from float " + string(d) + " to int loses precision");
+            }
+            return B1Frame.boxLong(~integer);
+        }
+        if (value instanceof B1Bytes || value instanceof String) {
+            byte[] src = B1Bytes.bytes(value);
+            byte[] out = new byte[src.length];
+            for (int i = 0; i < src.length; i++) out[i] = (byte) ~src[i];
+            return B1Bytes.wrap(out);
+        }
+        throw error("TypeError", "Cannot perform bitwise not on " + argumentType(value));
+    }
+    public Object pow(Object left, Object right) {
+        Number a = number(left, true);
+        Number b = number(right, true);
+        if (a == null || b == null) {
+            throw error("TypeError", "Unsupported operand types: " + typeName(left) + " ** " + typeName(right));
+        }
+        if (a instanceof Long la && b instanceof Long lb && lb.longValue() >= 0L) {
+            long l1 = 1L;
+            long l2 = la.longValue();
+            long i = lb.longValue();
+            if (i == 0L) return B1Frame.L1;
+            if (l2 == 0L) return B1Frame.L0;
+            while (i >= 1L) {
+                if ((i & 1L) != 0L) {
+                    --i;
+                    long prod = l1 * l2;
+                    if (Math.multiplyHigh(l1, l2) != (prod >> 63)) {
+                        double dval = (double) l1 * (double) l2;
+                        return Double.valueOf(dval * cPow((double) l2, (double) i));
+                    }
+                    l1 = prod;
+                } else {
+                    i >>>= 1;
+                    long prod = l2 * l2;
+                    if (Math.multiplyHigh(l2, l2) != (prod >> 63)) {
+                        double dval = (double) l2 * (double) l2;
+                        return Double.valueOf((double) l1 * cPow(dval, (double) i));
+                    }
+                    l2 = prod;
+                }
+            }
+            return B1Frame.boxLong(l1);
+        }
+        double da = a.doubleValue();
+        double db = b.doubleValue();
+        if (da == 0.0 && db < 0.0) {
+            diagnostic("Deprecated", "Power of base 0 and negative exponent is deprecated");
+        }
+        return Double.valueOf(cPow(da, db));
+    }
+    private static double cPow(double x, double y) {
+        if (y == 0.0 || x == 1.0) return 1.0;
+        if (x == -1.0 && Double.isInfinite(y)) return 1.0;
+        return Math.pow(x, y);
+    }
     private Object bitwise(Object left, Object right, char op) {
         if ((left instanceof B1Bytes || left instanceof String) && (right instanceof B1Bytes || right instanceof String)) {
             byte[] x = B1Bytes.bytes(left), y = B1Bytes.bytes(right);
@@ -1732,6 +1815,7 @@ public final class B1RequestContext {
             case BW_AND -> bitAnd(left,right);
             case BW_OR -> bitOr(left,right);
             case BW_XOR -> bitXor(left,right);
+            case POW -> pow(left,right);
             default -> throw new IllegalArgumentException(OPERATORS[opcode].name());
         };
     }
@@ -1795,7 +1879,6 @@ public final class B1RequestContext {
     Object define(String name, Object value, boolean caseInsensitive) {
         if (name.contains("::")) throw error("ValueError","define(): Argument #1 ($constant_name) cannot be a class constant");
         if (caseInsensitive) diagnostic("Warning","define(): Argument #3 ($case_insensitive) is ignored since declaration of case-insensitive constants is no longer supported");
-        if (value instanceof B1Object || value instanceof B1Closure) throw unsupported("object constants");
         // zend_register_constant: the namespace part of the name is case-insensitive
         name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
         if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
@@ -2002,6 +2085,7 @@ public final class B1RequestContext {
     public Object execute(B1Callable entry) { return entry.invoke0(this, null); }
     /** Calls a PHP callable from Java as an internal caller (like call_user_func). Returns the owned result. */
     public Object callHost(Object value, Object... args) {
+        returnRef = false;
         B1Callable target = callable(value);
         B1Object self = receiver(value);
         B1Frame host = new B1Frame(frame(), "[host]", "{host}", new String[0], 0, false, false);
@@ -2237,8 +2321,10 @@ public final class B1RequestContext {
     }
     private RuntimeException redeclaredClass(B1ClassDecl decl, ClassDef previous) {
         // zend_class_redeclaration_error: the class already declared names the kind; a user one also its location
-        return redeclared((previous.isInterface() ? "interface " : previous.isTrait() ? "trait " : "class ") + previous.name(),
-                previous.declaration(), decl.at);
+        String kind = previous.isInterface() ? "interface "
+                : previous.isTrait() ? "trait "
+                : previous.isEnum() && (decl.flags & B1Linkage.ENUM) != 0 ? "enum " : "class ";
+        return redeclared(kind + previous.name(), previous.declaration(), decl.at);
     }
     /** A diagnostic at a declaration's location (a linking deprecation). */
     void diagnosticAt(String level, String message, pl.codeloom.php.ir.IrSourceSpan at) {
@@ -2589,9 +2675,10 @@ public final class B1RequestContext {
         if (cls == null) throw error("Error", "Class \"" + name + "\" not found");
         lower = cls.lower();
         int flags = cls.link().flags;
-        if ((flags & (B1Linkage.ABSTRACT | B1Linkage.INTERFACE | B1Linkage.TRAIT)) != 0)
+        if ((flags & (B1Linkage.ABSTRACT | B1Linkage.INTERFACE | B1Linkage.TRAIT | B1Linkage.ENUM)) != 0)
             throw error("Error", "Cannot instantiate " + ((flags & B1Linkage.INTERFACE) != 0 ? "interface "
-                    : (flags & B1Linkage.TRAIT) != 0 ? "trait " : "abstract class ") + cls.name());
+                    : (flags & B1Linkage.TRAIT) != 0 ? "trait "
+                    : (flags & B1Linkage.ENUM) != 0 ? "enum " : "abstract class ") + cls.name());
         updateStatics(cls);
         if (lower.equals("fiber")) return track(new B1Fiber(this,cls));
         if (lower.equals("generator")) throw error("Error","The \"Generator\" class is reserved for internal use and cannot be manually instantiated");
@@ -2631,6 +2718,149 @@ public final class B1RequestContext {
     void forget(B1Object obj) { destructibles.remove(obj); }
     public int liveDestructibleCount() { return destructibles.size(); }
 
+    /** Allocates a per-request enum case singleton with readonly $name (and $value for backed enums). */
+    B1Object allocateEnumCase(ClassDef cls, String caseName, Object backingValue) {
+        B1Object obj = new B1Object(this, acquireObjectId(), cls.lower(), cls);
+        obj.initEnumCase(this, B1Bytes.ofUtf8(caseName), backingValue);
+        return obj;
+    }
+
+    /** Synthesized UnitEnum::cases(), BackedEnum::from(), BackedEnum::tryFrom() static method callable. */
+    public static B1Callable enumMethod(String enumName, String lowerEnum, String methodName) {
+        int kind = methodName.equals("cases") ? 0 : methodName.equals("from") ? 1 : 2;
+        String[] params = kind == 0 ? new String[0] : new String[]{"value"};
+        B1Callable fn = new B1Callable(new boolean[params.length], params) {
+            private Object dispatch(B1RequestContext ctx, int argc, Object a0) {
+                if (kind == 0) {
+                    if (argc != 0) throw ctx.error("ArgumentCountError",
+                            enumName + "::cases() expects exactly 0 arguments, " + argc + " given");
+                    return ctx.classRuntime.enumCases(ctx.classDefinition(lowerEnum));
+                }
+                if (argc != 1) throw ctx.error("ArgumentCountError",
+                        enumName + "::" + methodName + "() expects exactly 1 argument, " + argc + " given");
+                return ctx.classRuntime.enumFrom(ctx.classDefinition(lowerEnum), a0, kind == 2);
+            }
+            @Override public Object invoke0(B1RequestContext ctx, B1Object self) { return dispatch(ctx, 0, null); }
+            @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) {
+                if (a == OMITTED) return dispatch(ctx, 0, null);
+                if (a instanceof ShortNamed sn) return dispatch(ctx, sn.count(), sn.at(0));
+                return dispatch(ctx, 1, a);
+            }
+            @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) { return dispatch(ctx, 2, a); }
+            @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
+                return dispatch(ctx, args.length, args.length > 0 ? args[0] : null);
+            }
+        };
+        fn.isStatic = true;
+        fn.visibility = 1;
+        fn.access = 1;
+        fn.requiredParams = params.length;
+        fn.scope = lowerEnum;
+        fn.root = kind == 0 ? "unitenum" : "backedenum";
+        fn.display = enumName + "::" + methodName;
+        return fn;
+    }
+
+    /** PHP 8.1 constant-expression new Class(...): resolves class and allocates object before evaluating arguments. */
+    public B1Object constNewAlloc(String className, String scopeOwner) {
+        return allocateConst(className, scopeOwner);
+    }
+    /** PHP 8.1 constant-expression new Class() with 0 arguments. Returns owned B1Object. */
+    public B1Object constNew0(String className, String scopeOwner) {
+        B1Object obj = allocateConst(className, scopeOwner);
+        B1Callable ctor;
+        try {
+            ctor = constructor(obj);
+        } catch (Throwable ex) {
+            B1Thrown.propagate(B1Thrown.released(this, obj, ex));
+            throw ex;
+        }
+        if (ctor != null) {
+            try {
+                B1Object.release(this, ctor.invoke0(this, obj));
+            } catch (Throwable ex) {
+                B1Thrown.propagate(B1Thrown.released(this, obj, ex));
+                throw ex;
+            }
+        }
+        obj.constructing = false;
+        return obj;
+    }
+    /** PHP 8.1 constant-expression new Class(...args) on a pre-allocated obj. Takes ownership of obj and args[] elements. */
+    public B1Object constNewConstruct(B1Object obj, Object[] args, String[] names, boolean[] unpacks) {
+        Throwable pending = null;
+        try {
+            B1Callable ctor = constructor(obj);
+            if (ctor != null) {
+                if (names == null && unpacks == null) {
+                    Object res = switch (args.length) {
+                        case 0 -> ctor.invoke0(this, obj);
+                        case 1 -> ctor.invoke1(this, obj, args[0]);
+                        case 2 -> ctor.invoke2(this, obj, args[0], args[1]);
+                        case 3 -> ctor.invoke3(this, obj, args[0], args[1], args[2]);
+                        default -> ctor.invoke(this, obj, args.clone());
+                    };
+                    B1Object.release(this, res);
+                } else {
+                    B1ArgCollector col = new B1ArgCollector(ctor, false);
+                    try {
+                        for (int i = 0; i < args.length; i++) {
+                            if (unpacks != null && unpacks[i]) col.unpackValue(this, args[i]);
+                            else if (names != null && names[i] != null) col.addNamedValue(this, names[i], args[i], false);
+                            else col.addValueChecked(this, args[i], false);
+                        }
+                        Object res = col.invoke(this, obj, null, frame(), false, false, null, null);
+                        B1Object.release(this, res);
+                    } catch (Throwable ex) {
+                        col.unwind(this, ex);
+                        throw ex;
+                    }
+                }
+            }
+            obj.constructing = false;
+        } catch (Throwable ex) {
+            pending = ex;
+        }
+        for (Object v : args) pending = B1Thrown.released(this, v, pending);
+        if (pending != null) {
+            pending = B1Thrown.released(this, obj, pending);
+            B1Thrown.propagate(pending);
+        }
+        return obj;
+    }
+    private B1Object allocateConst(String className, String scopeOwner) {
+        if ("self".equals(className) && scopeOwner != null) {
+            ClassDef def = findClass(this, scopeOwner);
+            if (def != null) return allocate(def.lower(), def.name());
+        }
+        if ("parent".equals(className) && scopeOwner != null) {
+            ClassDef def = findClass(this, scopeOwner);
+            ClassDef parent = def == null ? null : def.parent();
+            if (parent == null) throw error("Error", "Cannot access \"parent\" when current class scope has no parent");
+            return allocate(parent.lower(), parent.name());
+        }
+        return allocate(folded(className), className);
+    }
+    /** Releases evaluated argument array elements and pre-allocated object on exception during ConstNew arg evaluation. */
+    public Throwable releaseConstNewArgs(B1Object obj, Object[] values, Throwable pending) {
+        for (Object v : values) {
+            if (v != null) pending = B1Thrown.released(this, v, pending);
+        }
+        obj.constructing = false;
+        pending = B1Thrown.released(this, obj, pending);
+        return pending;
+    }
+
+    /** Whether the next called returnsByRef function should return its B1Ref directly instead of unwrapping. */
+    boolean returnRef;
+    public void wantReturnRef(boolean on) { returnRef = on; }
+    public void wantReturnRef(B1Callable callee) { returnRef = callee != null && callee.returnsByRef; }
+    boolean takeReturnRef() {
+        boolean v = returnRef;
+        returnRef = false;
+        return v;
+    }
+
     /** Fast frames outside fibers are strictly nested: the request reuses one frame per depth (grown on demand,
      * bounded by the deepest fast call stack of this request). */
     private B1Frame[] fastFrames = new B1Frame[32];
@@ -2645,9 +2875,11 @@ public final class B1RequestContext {
         if (depth < pool.length && (f = pool[depth]) != null) fastDepth = depth + 1;
         else f = allocFastFrame(depth);
         f.reenter(caller, file, name, fn);
+        returnRef = false;
         if (caller != null) {
             if (caller.nextClosure != null) { f.closure = caller.nextClosure; caller.nextClosure = null; }
         } else enterFastOrphan(f);
+        if (f.closure != null && f.closure.scope != null) f.scope = f.closure.scope;
         current = f;
         return f;
     }
@@ -2675,6 +2907,7 @@ public final class B1RequestContext {
         frame.frameCallee = fn;
         frame.strictTypes = fn.strictTypes;
         frame.staticCall = fn.isStatic;
+        frame.returnRef = takeReturnRef() && fn.returnsByRef;
         frame.scope = eval && frame.caller != null ? frame.caller.scope : fn.scope;
         if (frame.caller != null) {
             frame.closure = frame.caller.nextClosure;
@@ -2683,6 +2916,7 @@ public final class B1RequestContext {
         }
         if (frame.caller == null && currentFiber != null) frame.closure = currentFiber.entryClosure();
         else if (frame.caller == null && orphanClosure != null) { frame.closure = orphanClosure; orphanClosure = null; }
+        if (frame.closure != null && frame.closure.scope != null) frame.scope = frame.closure.scope;
         return frame;
     }
     void pop(B1Frame f) {
@@ -3221,7 +3455,15 @@ public final class B1RequestContext {
     }
     /** Class::$name (owner a class name, or self, parent, static): the declaring class's slot. */
     public B1Ref staticProperty(String owner,String name) {
-        ClassDef cls = classRuntime.reference(owner, true);
+        return staticPropertyOf(classRuntime.reference(owner, true), name);
+    }
+    /** Dynamic static property ($cls::$$name, $cls::$prop, Foo::$$name). */
+    public B1Ref staticPropertyDyn(Object clsVal, Object nameVal) {
+        ClassDef cls = clsVal instanceof String s ? classRuntime.reference(s, true) : dynamicClass(clsVal);
+        String name = nameVal instanceof String s ? s : propertyName(nameVal);
+        return staticPropertyOf(cls, name);
+    }
+    private B1Ref staticPropertyOf(ClassDef cls, String name) {
         Property declaration = cls.properties().get(name);
         if (declaration == null || !declaration.isStatic())
             throw error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
@@ -3237,7 +3479,14 @@ public final class B1RequestContext {
     }
     /** Quiet read of Class::$name (for ?? and ??=): returns null if undeclared, inaccessible, or uninitialized. */
     public Object quietStaticProperty(String owner, String name) {
-        ClassDef cls = classRuntime.reference(owner, true);
+        return quietStaticPropertyOf(classRuntime.reference(owner, true), name);
+    }
+    public Object quietStaticPropertyDyn(Object clsVal, Object nameVal) {
+        ClassDef cls = clsVal instanceof String s ? classRuntime.reference(s, true) : dynamicClass(clsVal);
+        String name = nameVal instanceof String s ? s : propertyName(nameVal);
+        return quietStaticPropertyOf(cls, name);
+    }
+    private Object quietStaticPropertyOf(ClassDef cls, String name) {
         Property declaration = cls.properties().get(name);
         if (declaration == null || !declaration.isStatic()) return null;
         String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
@@ -3250,7 +3499,14 @@ public final class B1RequestContext {
     }
     /** isset(Class::$name): a declared, accessible static property holding a non-null value. */
     public boolean issetStaticProperty(String owner, String name) {
-        ClassDef cls = classRuntime.reference(owner, true);
+        return issetStaticPropertyOf(classRuntime.reference(owner, true), name);
+    }
+    public boolean issetStaticPropertyDyn(Object clsVal, Object nameVal) {
+        ClassDef cls = clsVal instanceof String s ? classRuntime.reference(s, true) : dynamicClass(clsVal);
+        String name = nameVal instanceof String s ? s : propertyName(nameVal);
+        return issetStaticPropertyOf(cls, name);
+    }
+    private boolean issetStaticPropertyOf(ClassDef cls, String name) {
         Property declaration = cls.properties().get(name);
         if (declaration == null || !declaration.isStatic()) return false;
         String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
@@ -3265,6 +3521,89 @@ public final class B1RequestContext {
     public void unsetStaticProperty(String owner, String name) {
         ClassDef cls = classRuntime.reference(owner, true);
         throw error("Error", "Attempt to unset static property " + cls.name() + "::$" + name);
+    }
+    public void unsetStaticPropertyDyn(Object clsVal, Object nameVal) {
+        ClassDef cls = clsVal instanceof String s ? classRuntime.reference(s, true) : dynamicClass(clsVal);
+        String name = nameVal instanceof String s ? s : propertyName(nameVal);
+        throw error("Error", "Attempt to unset static property " + cls.name() + "::$" + name);
+    }
+
+    /** Emits Notice for assigning a non-variable by reference ($a = &fn()). */
+    public void assignRefNotice() {
+        diagnostic("Notice", "Only variables should be assigned by reference");
+    }
+    /** Binds an object property to an existing B1Ref (or assigns value on non-ref with optional notice). Returns borrowed value. */
+    public Object bindPropertyRef(Object recv, String name, Object source, boolean emitNotice) {
+        if (!(recv instanceof B1Object obj)) {
+            throw error("Error", "Attempt to assign property \"" + name + "\" on " + typeName(recv));
+        }
+        if (source instanceof B1Ref ref) {
+            obj.bindProperty(this, name, ref);
+            return ref.get();
+        }
+        if (emitNotice) assignRefNotice();
+        return obj.writeSlowValue(this, name, null, source);
+    }
+    public Object bindNamedPropertyRef(Object recv, Object nameVal, Object source, boolean emitNotice) {
+        return bindPropertyRef(recv, propertyName(nameVal), source, emitNotice);
+    }
+    public Object bindStaticPropertyRef(Object clsVal, Object nameVal, Object source, boolean emitNotice) {
+        ClassDef cls = clsVal instanceof String s ? classRuntime.reference(s, true) : dynamicClass(clsVal);
+        String name = nameVal instanceof String s ? s : propertyName(nameVal);
+        Property declaration = cls.properties().get(name);
+        if (declaration == null || !declaration.isStatic())
+            throw error("Error", "Access to undeclared static property " + cls.name() + "::$" + name);
+        String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
+        if (declaration.visibility() != 1 && !(declaring.equals(scope())
+                || declaration.visibility() == 2 && classRuntime.visibleFrom(2, declaring, scope())))
+            throw error("Error", "Cannot access " + (declaration.visibility() == 2 ? "protected" : "private")
+                    + " property " + cls.name() + "::$" + name);
+        String key = declaring + "::$" + name;
+        B1Ref old = staticProperties.get(key);
+        if (old == null) throw error("Error", "Access to undeclared static property " + cls.name() + "::$" + name);
+        updateStatics(cls);
+        if (source instanceof B1Ref ref) {
+            if (declaration.type() != null) {
+                if (ref.defined()) {
+                    Object coerced = B1Types.accept(this, ref.get(), declaration.type(), strict(), declaring);
+                    if (coerced == B1Types.REJECT) {
+                        throw error("TypeError", "Cannot assign " + typeName(ref.get())
+                                + " to property " + cls.name() + "::$" + name
+                                + " of type " + B1Types.display(this, declaration.type(), declaring));
+                    }
+                    if (coerced != ref.get()) ref.set(this, coerced);
+                }
+                ref.declareType(cls.name(), name, declaring, declaration);
+            }
+            ref.markReference(this);
+            ref.bind();
+            staticProperties.put(key, ref);
+            old.unbind(this);
+            return ref.get();
+        }
+        if (emitNotice) assignRefNotice();
+        return old.setPropertyValue(this, source);
+    }
+    public Object bindGlobalRef(Object nameVal, Object source, boolean emitNotice) {
+        String key = string(nameVal);
+        if (source instanceof B1Ref ref) {
+            ref.markReference(this);
+            ref.bind();
+            B1Ref old = bindGlobal(key, ref);
+            if (old != null) old.unbind(this);
+            return ref.get();
+        }
+        if (emitNotice) assignRefNotice();
+        return global(key).setValue(this, source);
+    }
+    public Object bindDimRef(B1Ref base, Object key, boolean append, Object source, boolean emitNotice) {
+        if (source instanceof B1Ref ref) {
+            ref.markReference(this);
+            base.bindElement(this, key, append, ref);
+            return ref.get();
+        }
+        if (emitNotice) assignRefNotice();
+        return base.writeElementValue(this, key, append, source);
     }
 
     /**
@@ -3574,6 +3913,26 @@ public final class B1RequestContext {
         }
         return readPropertySlow(receiver, ctx, name);
     }
+    /** Property fetch inside a constant expression (e.g. parameter default): only enums are allowed. */
+    public static Object readConstProperty(Object receiver, B1RequestContext ctx, String name, boolean quiet, boolean owned) {
+        Object result = null;
+        Throwable pending = null;
+        try {
+            if (quiet && receiver == null) {
+                result = null;
+            } else {
+                if (receiver instanceof B1Object bo && !bo.definition().isEnum()) {
+                    throw ctx.error("Error", "Fetching properties on non-enums in constant expressions is not allowed");
+                }
+                result = readProperty(receiver, ctx, name);
+            }
+        } catch (Throwable ex) {
+            pending = ex;
+        }
+        if (owned) pending = B1Thrown.released(ctx, receiver, pending);
+        B1Thrown.propagate(pending);
+        return result;
+    }
     private static Object readPropertySlow(Object receiver, B1RequestContext ctx, String name) {
         if (receiver instanceof B1Object obj) return obj.readSlow(ctx, name, false);
         ctx.diagnostic("Warning", "Attempt to read property \"" + name + "\" on " + ctx.typeName(receiver));
@@ -3678,7 +4037,7 @@ public final class B1RequestContext {
             if (state.finalized()) throw error("ValueError", "Cannot clone a finalized HashContext");
             return allocateInternal("HashContext", state.copy());
         }
-        if (obj.getClass() != B1Object.class || cls.link().throwable)
+        if (obj.getClass() != B1Object.class || cls.link().throwable || cls.isEnum())
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
         B1Callable clone = obj.method(this, "__clone");
         if (clone != null && !callableFromScope(clone)) {
@@ -4042,6 +4401,7 @@ public final class B1RequestContext {
         Throwable pending = null;
         try { callShutdownFunctions(); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         resetSilence();
+        returnRef = false;
         lastArray = null;
         lastKey = null;
         Arrays.fill(smallArrayPool, null);
