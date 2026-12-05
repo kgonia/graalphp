@@ -1,0 +1,25 @@
+<?php
+$db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+var_dump(extension_loaded('PDO'), extension_loaded('pdo_sqlite'), in_array('sqlite', PDO::getAvailableDrivers(), true));
+var_dump($db->getAttribute(PDO::ATTR_DRIVER_NAME), $db->getAttribute(PDO::ATTR_ERRMODE), $db->errorCode(), $db->errorInfo());
+$db->exec('CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT UNIQUE, score INTEGER)');
+$put = $db->prepare('INSERT INTO people(name, score) VALUES (?, ?)');
+$name = 'one';
+$score = 7;
+$put->bindParam(1, $name);
+$put->bindValue(2, $score, PDO::PARAM_INT);
+$score = 99;
+var_dump($put->execute(), $put->rowCount(), $db->lastInsertId());
+$name = 'twø';
+$put->execute();
+$put->execute(['three', 9]);
+var_dump($db->lastInsertId());
+$read = $db->prepare("SELECT id, name, ':skip ?' AS literal FROM people WHERE id >= :min AND id >= :min /* :skip ? */ ORDER BY id");
+$read->bindValue(':min', 2, PDO::PARAM_INT);
+var_dump($read->queryString, $read->columnCount(), $read->execute(), $read->columnCount(), $read->rowCount(), $read->fetch(), $read->fetch(PDO::FETCH_NUM), $read->fetch());
+$read->execute(['min' => 3]);
+var_dump($read->fetchColumn(1), $read->closeCursor(), $read->fetchColumn());
+$read->execute([':min' => 1]);
+var_dump($read->getColumnMeta(0), $read->getColumnMeta(2));
+var_dump($db->exec("UPDATE people SET score = 10 WHERE score = 7"), $db->exec('DELETE FROM people WHERE id = 2'));
+var_dump($db->quote("O'Reilly"), $db->quote('żółć'), $db->errorInfo());

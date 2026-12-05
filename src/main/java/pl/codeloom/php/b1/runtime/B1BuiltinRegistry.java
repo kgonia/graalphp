@@ -165,6 +165,7 @@ public final class B1BuiltinRegistry {
         CLASSES.forEach((lower, factory) -> into.put(lower, factory.get()));
         B1XmlBuiltins.installClasses(into);
         B1SplClasses.installClasses(into);
+        B1PdoClasses.install(into);
     }
 
     /**

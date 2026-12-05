@@ -299,6 +299,12 @@ final class B1DomXPath {
             };
             return B1DatePeriod.dispatchPeriodIter(ctx, periodIter, op);
         }
+        if (raw instanceof B1PdoIterator pdo) {
+            return pdo.operation(switch (id) {
+                case ITER_REWIND -> "rewind"; case ITER_VALID -> "valid"; case ITER_CURRENT -> "current";
+                case ITER_KEY -> "key"; case ITER_NEXT -> "next"; default -> throw new IllegalStateException();
+            });
+        }
         B1XmlState.DomIterHandle h = (B1XmlState.DomIterHandle) raw;
         switch (id) {
             case ITER_REWIND:

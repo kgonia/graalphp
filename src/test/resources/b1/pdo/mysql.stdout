@@ -1,0 +1,113 @@
+bool(true)
+bool(true)
+string(20) "127.0.0.1 via TCP/IP"
+bool(false)
+bool(true)
+string(1) "1"
+int(1)
+string(5) "mysql"
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+array(7) {
+  ["native_type"]=>
+  string(4) "LONG"
+  ["pdo_type"]=>
+  int(1)
+  ["flags"]=>
+  array(2) {
+    [0]=>
+    string(8) "not_null"
+    [1]=>
+    string(11) "primary_key"
+  }
+  ["table"]=>
+  string(2) "w4"
+  ["name"]=>
+  string(2) "id"
+  ["len"]=>
+  int(11)
+  ["precision"]=>
+  int(0)
+}
+array(7) {
+  ["native_type"]=>
+  string(10) "VAR_STRING"
+  ["pdo_type"]=>
+  int(2)
+  ["flags"]=>
+  array(1) {
+    [0]=>
+    string(10) "unique_key"
+  }
+  ["table"]=>
+  string(2) "w4"
+  ["name"]=>
+  string(5) "label"
+  ["len"]=>
+  int(400)
+  ["precision"]=>
+  int(0)
+}
+bin_hex=00fffe80616263c328 same=1
+int(1)
+array(5) {
+  ["id"]=>
+  int(1)
+  ["label"]=>
+  string(6) "naïve"
+  ["f"]=>
+  float(0.1)
+  ["y"]=>
+  string(4) "2026"
+  ["b"]=>
+  int(5)
+}
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+emu_bin_hex=00fffe80616263c328
+array(4) {
+  ["label"]=>
+  string(3) "emu"
+  ["f"]=>
+  float(0.1)
+  ["y"]=>
+  string(4) "2026"
+  ["b"]=>
+  int(5)
+}
+string(6) "'a\'b'"
+string(6) "'a''b'"
+int(1045)
+string(81) "SQLSTATE[HY000] [1045] Access denied for user 'root'@'host' (using password: YES)"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(1045)
+  [2]=>
+  string(58) "Access denied for user 'root'@'host' (using password: YES)"
+}
+int(1049)
+string(60) "SQLSTATE[HY000] [1049] Unknown database 'nonexistent_pdo_db'"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(1049)
+  [2]=>
+  string(37) "Unknown database 'nonexistent_pdo_db'"
+}
+int(2002)
+string(41) "SQLSTATE[HY000] [2002] Connection refused"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(2002)
+  [2]=>
+  string(18) "Connection refused"
+}

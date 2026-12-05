@@ -309,6 +309,13 @@ public final class B1RequestContext {
             String parentLower = B1Linkage.BUILTIN_PARENTS.get(lower);
             ClassDef parent = parentLower == null ? null : shared.get(parentLower);
             B1Linkage link = B1Linkage.plain(name, Set.of(), methods, parent);
+            if (lower.equals("pdoexception")) {
+                shared.put(lower, new ClassDef(name, List.of("message", "file", "line", "code", "trace", "previous", "errorInfo"),
+                        methods, Map.of("message", 2, "file", 2, "line", 2, "code", 2, "trace", 4, "previous", 4),
+                        Map.of("errorInfo", new Property("?array", false, true, null)),
+                        null, Set.of(), false, null, link));
+                continue;
+            }
             shared.put(lower, new ClassDef(name, List.of("message", "file", "line", "code", "trace", "previous"),
                     methods, Map.of(), Map.of(), null, Set.of(), false, null, link));
         }
@@ -1029,6 +1036,7 @@ public final class B1RequestContext {
                 if (state instanceof B1XmlState.DomListHandle || state instanceof B1XmlState.DomMapHandle)
                     return B1DomProps.readDim(this, in, key);
             }
+            if (base instanceof B1PdoRow row) return row.column(string(key));
             // zend_std_read_dimension: BP_VAR_IS asks offsetExists first
             B1Object obj = arrayAccess(base);
             return !quiet || offsetExists(obj, key) ? offsetGet(obj, key) : null;
@@ -1090,6 +1098,7 @@ public final class B1RequestContext {
                 if (state instanceof B1XmlState.DomListHandle || state instanceof B1XmlState.DomMapHandle)
                     return B1DomProps.issetDim(this, in, key);
             }
+            if (base instanceof B1PdoRow row) return row.column(string(key)) != null;
             return offsetExists(arrayAccess(base), key);
         }
         return dimSlow(base, key, true) != null;
@@ -1128,6 +1137,7 @@ public final class B1RequestContext {
     }
     void offsetSet(Object base, Object key, Object value) {
         finishDiagnostic();
+        if (base instanceof B1PdoRow) throw error("Error", key == null ? "Cannot append to PDORow offset" : "Cannot write to PDORow offset");
         if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
             B1SimpleXmlClasses.writeDim(this, in, key, value);
             return;
@@ -1141,6 +1151,7 @@ public final class B1RequestContext {
         return keep(place);
     }
     public void offsetUnset(Object base, Object key) {
+        if (base instanceof B1PdoRow) throw error("Error", "Cannot unset PDORow offset");
         if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
             B1SimpleXmlClasses.unsetDim(this, in, key);
             return;
@@ -2226,15 +2237,15 @@ public final class B1RequestContext {
             return execute(ctx,self,args.count(),args.at(0),args.at(1),args.at(2));
         }
         private Object execute(B1RequestContext ctx,B1Object self,int count,Object message,Object code,Object previous) {
-            String owner = self.type.equals("exception") ? "Exception" : "Error";
+            String owner = self.definition().isA("exception") ? "Exception" : "Error";
             if (name.equals("__construct")) {
                 if (count > 3) throw ctx.error("ArgumentCountError",owner + "::__construct() expects at most 3 arguments, " + count + " given");
                 if (previous != null && !(previous instanceof B1Object obj && B1Thrown.throwable(obj)))
                     throw ctx.error("TypeError",owner + "::__construct(): Argument #3 ($previous) must be of type ?Throwable, "
                             + ctx.typeName(previous) + " given");
-                self.write(ctx,"message",message == null || message == OMITTED ? "" : ctx.string(message));
-                if (count > 1 && code != OMITTED) self.write(ctx,"code",code);
-                if (count > 2) self.write(ctx,"previous",previous);
+                self.writeInternal(ctx,"message",message == null || message == OMITTED ? "" : ctx.string(message));
+                if (count > 1 && code != OMITTED) self.writeInternal(ctx,"code",code);
+                if (count > 2) self.writeInternal(ctx,"previous",previous);
                 return null;
             }
             if (count != 0) throw ctx.error("ArgumentCountError",owner + "::" + name
@@ -3974,7 +3985,7 @@ public final class B1RequestContext {
     B1Thrown error(String type, String message) {
         var obj = allocate(pl.codeloom.php.ir.AsciiCase.lower(type), type);
         obj.constructing = false;
-        obj.write(this, "message", message);
+        obj.writeInternal(this, "message", message);
         var thrown = new B1Thrown(obj);
         B1Object.release(this, obj);
         return thrown;

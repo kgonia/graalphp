@@ -1,0 +1,45 @@
+bool(true)
+int(1)
+array(8) {
+  ["native_type"]=>
+  string(6) "string"
+  ["pdo_type"]=>
+  int(2)
+  ["sqlite:decl_type"]=>
+  string(4) "BLOB"
+  ["table"]=>
+  string(4) "test"
+  ["flags"]=>
+  array(1) {
+    [0]=>
+    string(4) "blob"
+  }
+  ["name"]=>
+  string(7) "content"
+  ["len"]=>
+  int(-1)
+  ["precision"]=>
+  int(0)
+}
+string(1) "1"
+string(8) "O'Reilly"
+array(2) {
+  ["literal"]=>
+  string(4) ":not"
+  ["v"]=>
+  string(1) "x"
+}
+bool(false)
+string(5) "HY000"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(25)
+  [2]=>
+  string(25) "column index out of range"
+}
+string(5) "00000"
+string(2) "ok"
+NULL
+string(0) ""

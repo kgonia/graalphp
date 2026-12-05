@@ -78,7 +78,7 @@ public final class B1Linkage {
     final Map<String, ConstDef> constants;
     final int magic;
     final boolean throwable;
-    /** Whether this class (or an ancestor) uses the internal object layout (XML, SPL, or Reflection). */
+    /** Whether this class (or an ancestor) uses the internal object layout (XML, SPL, PDO, or Reflection). */
     final boolean internalObject;
     /** Plain concrete class: no abstract/interface/trait/enum, no __destruct, ordinary object layout. */
     final boolean fastNew;
@@ -158,7 +158,7 @@ public final class B1Linkage {
                 {"OutOfBoundsException", "RuntimeException"}, {"OverflowException", "RuntimeException"},
                 {"RangeException", "RuntimeException"}, {"UnderflowException", "RuntimeException"},
                 {"UnexpectedValueException", "RuntimeException"}, {"mysqli_sql_exception", "RuntimeException"},
-                {"DOMException", "Exception"},
+                {"PDOException", "RuntimeException"}, {"DOMException", "Exception"},
                 {"DateError", "Error"}, {"DateObjectError", "DateError"}, {"DateRangeError", "DateError"},
                 {"DateException", "Exception"}, {"DateInvalidTimeZoneException", "DateException"},
                 {"DateInvalidOperationException", "DateException"},
@@ -306,6 +306,7 @@ public final class B1Linkage {
         if (ancestors.contains("domnode") || ancestors.contains("domimplementation")
                 || ancestors.contains("domnodelist") || ancestors.contains("domnamednodemap")
                 || ancestors.contains("domxpath") || ancestors.contains("simplexmlelement")
+                || ancestors.contains("pdo") || ancestors.contains("pdostatement")
                 || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator")) return true;
         return isSplAncestors(ancestors);
     }

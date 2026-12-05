@@ -1,0 +1,110 @@
+array(4) {
+  ["id"]=>
+  int(1)
+  [0]=>
+  int(1)
+  ["name"]=>
+  string(3) "Ada"
+  [1]=>
+  string(3) "Ada"
+}
+array(2) {
+  [0]=>
+  string(3) "Ada"
+  [1]=>
+  string(3) "Lin"
+}
+array(2) {
+  [1]=>
+  string(3) "Ada"
+  [2]=>
+  string(3) "Lin"
+}
+array(2) {
+  [0]=>
+  string(3) "Ada"
+  [1]=>
+  string(3) "Lin"
+}
+int(1)
+string(3) "Ada"
+string(4) "!Ada"
+string(4) "#Lin"
+string(3) "Lin"
+string(1) "#"
+string(3) "Ada"
+bool(true)
+int(1)
+string(3) "Ada"
+bool(true)
+string(3) "Lin"
+array(2) {
+  ["a"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    [1]=>
+    int(2)
+  }
+  ["b"]=>
+  array(1) {
+    [0]=>
+    int(3)
+  }
+}
+array(2) {
+  ["a"]=>
+  array(1) {
+    ["n"]=>
+    int(2)
+  }
+  ["b"]=>
+  array(1) {
+    ["n"]=>
+    int(3)
+  }
+}
+array(2) {
+  ["a"]=>
+  array(2) {
+    [0]=>
+    array(1) {
+      [0]=>
+      int(1)
+    }
+    [1]=>
+    array(1) {
+      [0]=>
+      int(2)
+    }
+  }
+  ["b"]=>
+  array(1) {
+    [0]=>
+    array(1) {
+      [0]=>
+      int(3)
+    }
+  }
+}
+array(2) {
+  [0]=>
+  string(4) "Ada1"
+  [1]=>
+  string(4) "Lin2"
+}
+array(1) {
+  ["a"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    [1]=>
+    int(2)
+  }
+}
+array(2) {
+  ["ID"]=>
+  string(1) "1"
+  ["NAME"]=>
+  string(3) "Ada"
+}

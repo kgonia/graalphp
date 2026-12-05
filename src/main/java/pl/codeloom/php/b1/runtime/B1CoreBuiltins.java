@@ -15,11 +15,12 @@ final class B1CoreBuiltins extends B1Module {
             INI_GET = 25, INI_SET = 26, SET_TIME_LIMIT = 27, HEADER = 28, HEADERS_SENT = 29, HTTP_RESPONSE_CODE = 30,
             GC_ENABLED = 31, IGNORE_USER_ABORT = 32, HEADERS_LIST = 33, HEADER_REMOVE = 34,
             EXIT = 35, SET_ERROR_HANDLER = 36, RESTORE_ERROR_HANDLER = 37, TRIGGER_ERROR = 38, REGISTER_SHUTDOWN_FUNCTION = 39,
-            CALL_USER_FUNC = 40, GET_CFG_VAR = 41;
+            CALL_USER_FUNC = 40, GET_CFG_VAR = 41, PDO_DRIVERS = 42;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1CoreBuiltins m = new B1CoreBuiltins();
         b.add("gc_collect_cycles", m, GC_COLLECT_CYCLES);
+        b.add("pdo_drivers", m, PDO_DRIVERS);
         b.add("var_dump", m, VAR_DUMP);
         b.add("set_exception_handler", m, SET_EXCEPTION_HANDLER);
         b.add("get_object_vars", m, GET_OBJECT_VARS, B1BuiltinRegistry.INTRINSIC);
@@ -67,7 +68,7 @@ final class B1CoreBuiltins extends B1Module {
             // W3-3b date
             // W3-3b files
             // W3-3b mysqli
-            , "mysqli"
+            , "mysqli", "pdo", "pdo_mysql", "pdo_sqlite"
             // W3-3b curl
             , "curl"
             // W3-3b misc
@@ -85,7 +86,7 @@ final class B1CoreBuiltins extends B1Module {
     private static final java.util.Set<String> UNMODELED = java.util.Set.of(
             "fileinfo", "iconv", "lexbor",
             "mysqlnd",
-            "openssl", "pdo", "pdo_sqlite", "phar", "posix",
+            "openssl", "phar", "posix",
             "readline", "session", "sodium", "sqlite3", "tokenizer", "uri", "xml",
             "xmlreader", "xmlwriter", "zend opcache", "zlib");
 
@@ -99,6 +100,7 @@ final class B1CoreBuiltins extends B1Module {
     @Override protected Object run0(B1RequestContext ctx, B1Builtin fn) {
         return switch (fn.id) {
             case GC_COLLECT_CYCLES -> ctx.collectCycles();
+            case PDO_DRIVERS -> B1Pdo.drivers(ctx);
             default -> run(ctx, fn, new Object[0]);
         };
     }
@@ -139,6 +141,7 @@ final class B1CoreBuiltins extends B1Module {
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         return switch (fn.id) {
             case GC_COLLECT_CYCLES -> ctx.collectCycles();
+            case PDO_DRIVERS -> B1Pdo.drivers(ctx);
             case VAR_DUMP -> {
                 B1Dump dump = new B1Dump(ctx);
                 for (Object value : args) dump.value(value, 0);

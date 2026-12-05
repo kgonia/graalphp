@@ -15,9 +15,10 @@ $work = Join-Path $root ('target/b1-standalone/' + [guid]::NewGuid().ToString('N
 $classes = (New-Item -ItemType Directory -Force -Path (Join-Path $work 'classes')).FullName
 $javac = Join-Path $Jdk 'bin/javac.exe'
 $java = Join-Path $Jdk 'bin/java.exe'
-# MySQL's wire protocol (core/MysqlDriver) runs on MariaDB Connector/J; B1 loads it only when a mysqli function runs.
+# MySQL's wire protocol (core/MysqlDriver, core/PdoConnection) and SQLite (core/PdoConnection) load only when used.
 $mariadb = Join-Path $env:USERPROFILE '.m2/repository/org/mariadb/jdbc/mariadb-java-client/3.5.1/mariadb-java-client-3.5.1.jar'
-$classPath = "$classes;$mariadb"
+$sqlite = Join-Path $env:USERPROFILE '.m2/repository/org/xerial/sqlite-jdbc/3.53.4.0/sqlite-jdbc-3.53.4.0.jar'
+$classPath = "$classes;$mariadb;$sqlite"
 
 # Use OS byte streams. Windows PowerShell's native-output redirection decodes, then re-encodes text.
 function Capture([string] $exe, [string] $arguments, [string] $file, [string] $diagnostics, [int] $expectedExit = 0) {
