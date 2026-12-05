@@ -33,7 +33,7 @@ public final class BuiltinMetadata {
     }
 
     /** The functions whose by-reference parameters accept values too (ZEND_SEND_PREFER_REF). */
-    private static final java.util.Set<String> PREFER_REF = java.util.Set.of("array_multisort");
+    private static final java.util.Set<String> PREFER_REF = java.util.Set.of("array_multisort", "extract");
 
     private static final Map<String, int[]> ARITY;
     private static final Map<String, String> DECLARED;

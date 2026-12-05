@@ -523,11 +523,11 @@ final class B1BytecodeEmit {
             }
             case Bind(int id, Expr source) -> slots.bindCv(id, () -> place(source));
             case BindRef(Expr target, Expr source) -> emitBindRef(target, source, false);
-            case WriteGlobal(Expr name, Expr value) -> {
+            case WriteGlobal(Expr name, Expr value, boolean local) -> {
                 int n = ref(), v = ref();
                 expr(name); c.astore(n);
                 expr(value); c.astore(v);
-                c.aload(0).aload(n).invokevirtual(CTX,"globalPlace",sig(REF,CD_Object)).aload(0).aload(v)
+                c.aload(0).aload(n).invokevirtual(CTX,local ? "localPlace" : "globalPlace",sig(REF,CD_Object)).aload(0).aload(v)
                         .invokevirtual(REF,"set",sig(CD_void,CTX,CD_Object));
             }
             case WriteStatic(StaticProperty p, Expr value) -> {
@@ -573,7 +573,7 @@ final class B1BytecodeEmit {
                             c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX,"unsetStaticProperty",sig(CD_void,CD_String,CD_String));
                         }
                     }
-                    case GlobalVar(Expr name, boolean quiet) -> { c.aload(0); expr(name); c.invokevirtual(CTX,"unsetGlobal",sig(CD_void,CD_Object)); }
+                    case GlobalVar(Expr name, boolean quiet, boolean local) -> { c.aload(0); expr(name); c.invokevirtual(CTX,local ? "unsetLocal" : "unsetGlobal",sig(CD_void,CD_Object)); }
                     default -> slots.unsetCv(((Read) root).local());
                 }
                 else if (nestedUnset(root)) {
@@ -604,6 +604,9 @@ final class B1BytecodeEmit {
                         expr(key);
                         c.invokevirtual(OBJ, "unsetPropertyDim", sig(CD_void, CTX, CD_String, CD_int, CD_Object));
                     }
+                }
+                else if (root instanceof This) {
+                    c.aload(0); expr(root); expr(key); c.invokevirtual(CTX,"offsetUnset",sig(CD_void,CD_Object,CD_Object));
                 }
                 else { place(root); c.aload(0); expr(key); c.invokevirtual(REF,"unsetElement",sig(CD_void,CTX,CD_Object)); }
             }
@@ -1579,8 +1582,8 @@ final class B1BytecodeEmit {
                 c.loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
                         .invokevirtual(REF,"incrementElement",sig(CD_Object,CTX,CD_Object,CD_boolean,CD_boolean));
             }
-            case IncrementPlace(GlobalVar(Expr name, boolean quiet), boolean up, boolean prefix) -> {
-                c.aload(0); expr(name); c.invokevirtual(CTX,"globalPlaceRW",sig(REF,CD_Object));
+            case IncrementPlace(GlobalVar(Expr name, boolean quiet, boolean local), boolean up, boolean prefix) -> {
+                c.aload(0); expr(name); c.invokevirtual(CTX,local ? "localPlaceRW" : "globalPlaceRW",sig(REF,CD_Object));
                 c.aload(0).loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
                         .invokevirtual(REF,"increment",sig(CD_Object,CTX,CD_boolean,CD_boolean));
             }
@@ -1660,10 +1663,10 @@ final class B1BytecodeEmit {
                         .aload(2).getfield(CALLABLE,"extendedLanguage",CD_boolean)
                         .invokevirtual(CTX,"eval",sig(CD_Object,CD_Object,OBJ,CD_int,CD_boolean));
             }
-            case GlobalVar(Expr name, boolean quiet) -> {
+            case GlobalVar(Expr name, boolean quiet, boolean local) -> {
                 c.aload(0);
                 if (name == null) c.invokevirtual(CTX,"globalsArray",sig(ARRAY));
-                else { expr(name); c.invokevirtual(CTX,quiet ? "globalQuiet" : "globalRead",sig(CD_Object,CD_Object)); }
+                else { expr(name); c.invokevirtual(CTX,local ? (quiet ? "localQuiet" : "localRead") : (quiet ? "globalQuiet" : "globalRead"),sig(CD_Object,CD_Object)); }
             }
             case Silence(Expr value) -> silence(value, false);
             case ListDim(Expr base, Expr key) -> {
@@ -1876,7 +1879,7 @@ final class B1BytecodeEmit {
             if (binary.deferredLeft()) { expr(binary.right()); expr(binary.left()); c.swap(); }
             else { expr(binary.left()); expr(binary.right()); }
             switch (op) {
-                case ADD -> runtimeOperator("add");
+                case ADD -> runtimeOperator("addBorrowed");
                 case MOD -> runtimeOperator("mod");
                 case MUL -> runtimeOperator("multiply");
                 case SUB -> runtimeOperator("subtract");
@@ -1903,7 +1906,7 @@ final class B1BytecodeEmit {
         }
         switch (op) {
             case null -> throw new IllegalStateException("Binary without an operator"); // javac then checks every operator
-            case ADD -> runtimeOperator("add");
+            case ADD -> runtimeOperator("addBorrowed");
             case CONCAT -> runtimeOperator("concat");
             case MOD -> runtimeOperator("mod");
             case MUL -> runtimeOperator("multiply");
@@ -1951,7 +1954,9 @@ final class B1BytecodeEmit {
             }
             case Read local -> slots.placeCv(local.local());
             case Dim dim -> {
-                place(dim.base()); c.aload(0); expr(dim.key()); c.iconst_0()
+                place(dim.base()); c.aload(0);
+                if (dim.key() == null) c.aconst_null().iconst_1(); else { expr(dim.key()); c.iconst_0(); }
+                c
                         .invokevirtual(REF,"child",sig(REF,CTX,CD_Object,CD_boolean));
             }
             case Property prop -> {
@@ -1962,9 +1967,9 @@ final class B1BytecodeEmit {
                  Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
                  DynamicAllocate _, Binary _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _,
                  Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _, Clone _ -> throw new IllegalStateException("not a place: " + root);
-            case GlobalVar(Expr name, boolean quiet) -> {
+            case GlobalVar(Expr name, boolean quiet, boolean local) -> {
                 if (name == null) throw new IllegalStateException("$GLOBALS is no place");
-                c.aload(0); expr(name); c.invokevirtual(CTX,"globalPlace",sig(REF,CD_Object));
+                c.aload(0); expr(name); c.invokevirtual(CTX,local ? "localPlace" : "globalPlace",sig(REF,CD_Object));
             }
             case NamedProperty(Expr recv, Expr name, boolean quiet) -> {
                 c.aload(0); writeReceiver(recv); expr(name); c.invokevirtual(CTX,"namedPropertyPlace",sig(REF,CD_Object,CD_Object));
@@ -2019,7 +2024,25 @@ final class B1BytecodeEmit {
                 for (StoreTemp t : p.operands()) { expr(t); c.pop(); }
                 refPlace(p.result(),foreachSource);
             }
-            case StoreTemp t -> refPlace(t.value(),foreachSource);
+            case StoreTemp t when foreachSource -> {
+                Call innerCall = unwrapDirectCall(t);
+                if (innerCall != null) {
+                    Call prevCall = refWantCall;
+                    int prevCallee = refWantCallee;
+                    int prevIdx = refWantArgIndex;
+                    refWantCall = innerCall;
+                    refWantCallee = -1;
+                    refWantArgIndex = -1;
+                    c.aload(0); expr(t);
+                    refWantCall = prevCall;
+                    refWantCallee = prevCallee;
+                    refWantArgIndex = prevIdx;
+                } else {
+                    c.aload(0); expr(t);
+                }
+                c.invokevirtual(CTX, "temporaryPlace", sig(REF, CD_Object));
+            }
+            case StoreTemp t -> refPlace(t.value(),false);
             case Read local when foreachSource -> slots.placeRW(local.local());
             case Dim dim -> {
                 place(dim.base()); c.aload(0); expr(dim.key());
@@ -2053,7 +2076,7 @@ final class B1BytecodeEmit {
         }
         switch (u.root()) {
             case Read local -> slots.placeRW(local.local());
-            case GlobalVar(Expr name, boolean quiet) -> { c.aload(0); expr(name); c.invokevirtual(CTX,"globalPlaceRW",sig(REF,CD_Object)); }
+            case GlobalVar(Expr name, boolean quiet, boolean local) -> { c.aload(0); expr(name); c.invokevirtual(CTX,local ? "localPlaceRW" : "globalPlaceRW",sig(REF,CD_Object)); }
             case Property prop -> {
                 expr(prop.receiver()); c.checkcast(OBJ).aload(0).ldc(prop.name()).invokevirtual(OBJ,"propertyRW",sig(REF,CTX,CD_String));
             }
@@ -2177,11 +2200,11 @@ final class B1BytecodeEmit {
                 slots.quietCv(id);
             }
             case BindRef(Expr target, Expr source) -> emitBindRef(target, source, true);
-            case WriteGlobal(Expr name, Expr value) -> {
+            case WriteGlobal(Expr name, Expr value, boolean local) -> {
                 int n = ref(), v = ref();
                 expr(name); c.astore(n);
                 expr(value); c.astore(v);
-                c.aload(0).aload(n).invokevirtual(CTX, "globalPlace", sig(REF, CD_Object)).aload(0).aload(v)
+                c.aload(0).aload(n).invokevirtual(CTX, local ? "localPlace" : "globalPlace", sig(REF, CD_Object)).aload(0).aload(v)
                         .invokevirtual(REF, "setValue", sig(CD_Object, CTX, CD_Object));
             }
             case WriteDim dim -> emitWriteDim(dim, true);
@@ -2193,6 +2216,12 @@ final class B1BytecodeEmit {
         Expr root = dim.root();
         while (root instanceof StoreTemp st) root = st.value();
         if (root instanceof Prepared p) root = held(p);
+        int resultPlace = -1;
+        if (root instanceof Call || root instanceof This) {
+            resultPlace = ref();
+            c.aload(0); expr(dim.root());
+            c.invokevirtual(CTX, "temporaryPlace", sig(REF, CD_Object)).astore(resultPlace);
+        }
         int earlyRecv = -1, earlyName = -1;
         switch (root) {
             case Property prop when !B1Analysis.delayable(prop.receiver()) -> {
@@ -2217,7 +2246,9 @@ final class B1BytecodeEmit {
             if (dim.early(i)) { expr(keys.get(i)); indices[i] = ref(); c.astore(indices[i]); }
         }
         expr(dim.value()); int v = ref(); c.astore(v);
-        if (root instanceof Property prop && earlyRecv >= 0) {
+        if (resultPlace >= 0) {
+            c.aload(resultPlace);
+        } else if (root instanceof Property prop && earlyRecv >= 0) {
             c.aload(0).aload(earlyRecv).ldc(prop.name()).loadConstant(sym("->" + prop.name()))
                     .invokevirtual(CTX, "propertyPlace", sig(REF, CD_Object, CD_String, CD_int));
         } else if (root instanceof NamedProperty np && (earlyRecv >= 0 || earlyName >= 0)) {
@@ -2226,7 +2257,7 @@ final class B1BytecodeEmit {
             if (earlyName >= 0) c.aload(earlyName); else expr(np.name());
             c.invokevirtual(CTX, "namedPropertyPlace", sig(REF, CD_Object, CD_Object));
         } else if (root instanceof GlobalVar gv && earlyName >= 0) {
-            c.aload(0).aload(earlyName).invokevirtual(CTX, "globalPlace", sig(REF, CD_Object));
+            c.aload(0).aload(earlyName).invokevirtual(CTX, gv.local() ? "localPlace" : "globalPlace", sig(REF, CD_Object));
         } else {
             place(root);
         }
@@ -2418,7 +2449,7 @@ final class B1BytecodeEmit {
                     expr(t.receiver());
                     c.astore(dynamic).aload(0).aload(dynamic).ldc(lower(t.name())).ldc(t.name()).loadConstant(sym(lower(t.name())))
                             .invokevirtual(CTX,"resolveMethod",sig(CALLABLE,CD_Object,CD_String,CD_String,CD_int));
-                    if (t.name().equalsIgnoreCase("__invoke")) {
+                    if (t.name().equalsIgnoreCase("__invoke") || t.name().equalsIgnoreCase("bindTo") || t.name().equalsIgnoreCase("call")) {
                         c.aload(0).aload(dynamic).invokevirtual(CTX,"dynamicMethodReceiver",sig(OBJ,CD_Object)).astore(receiver);
                     } else {
                         c.aload(dynamic).checkcast(OBJ).astore(receiver);
@@ -2874,6 +2905,7 @@ final class B1BytecodeEmit {
         String staticCls = isStatic && t.receiver() instanceof Literal(Object cls) ? (String) cls : null;
         boolean wantRef = call == refWantCall;
         if (wantRef) emitSetWantReturnRef(callee);
+        directFrameCall(t, callee);
         c.aload(collector).aload(0).aload(receiver).aload(dynamic).aload(frame)
                 .loadConstant(call.discardReturn() ? 1 : 0)
                 .loadConstant(isStatic ? 1 : 0);
@@ -2884,6 +2916,28 @@ final class B1BytecodeEmit {
         if (isCtor) {
             slots.constructed(ctorRecvSlot);
         }
+    }
+
+    /** A directly called function's #[\Deprecated] / #[\NoDiscard] diagnostics, raised in the caller's frame before
+     * the callee's exists (ZEND_DO_FCALL's zend_deprecated_function / zend_nodiscard_function). */
+    private void attributedEntry() {
+        if (!B1Analysis.callAttributed(f)) return;
+        String deprecated = Attribute.suffix(f.attributes(), "deprecated");
+        String noDiscard = Attribute.suffix(f.attributes(), "nodiscard");
+        c.aload(0).aload(2);
+        if (deprecated == null) c.aconst_null(); else c.ldc(deprecated);
+        if (noDiscard == null) c.aconst_null(); else c.ldc(noDiscard);
+        c.invokevirtual(CTX, "attributedCall", sig(CD_void, CALLABLE, CD_String, CD_String));
+    }
+
+    /** A direct call of a builtin that refuses dynamic calls (compact, extract, ...) or global call_user_func. */
+    private void directFrameCall(Target t, int callee) {
+        if (t.kind() != Dispatch.FUNCTION || t.name() == null) return;
+        String name = lower(t.name());
+        boolean rootOnly = t.receiver() == null && name.equals("call_user_func");
+        if (t.receiver() instanceof Literal(Object fallback) && fallback instanceof String global) name = lower(global);
+        if (!rootOnly && !pl.codeloom.php.ir.PhpIrLowerer.forbidsDynamicCall(name)) return;
+        c.aload(0).aload(callee).invokevirtual(CTX, "directCall", sig(CD_void, CALLABLE));
     }
 
     void invoke(Call call, int callee, int receiver, int dynamic) {
@@ -2907,13 +2961,14 @@ final class B1BytecodeEmit {
                     .invokevirtual(CTX,"prepareDynamicStatic",sig(CD_void,CALLABLE,CD_Object,OBJ));
         }
         if (t.kind() == Dispatch.DYNAMIC
-                || (t.kind() == Dispatch.METHOD && (t.name() == null || t.name().equalsIgnoreCase("__invoke")))) {
+                || (t.kind() == Dispatch.METHOD && (t.name() == null || t.name().equalsIgnoreCase("__invoke") || t.name().equalsIgnoreCase("bindTo")))) {
             Label other = c.newLabel();
             c.aload(dynamic).instanceOf(CLOSURE).ifeq(other).aload(frame).aload(dynamic).checkcast(CLOSURE)
                     .putfield(FRAME,"nextClosure",CLOSURE).labelBinding(other);
         }
         boolean wantRef = call == refWantCall;
         if (wantRef) emitSetWantReturnRef(callee);
+        directFrameCall(t, callee);
         c.aload(callee).aload(0).aload(receiver);
         if (sent.length <= 3) for (int slot : sent) slots.loadTemp(slot);
         else slots.arguments(sent);
@@ -3117,12 +3172,12 @@ final class B1BytecodeEmit {
                 c.aload(0).aload(cls).aload(prop).aload(src).loadConstant(emitNotice ? 1 : 0)
                         .invokevirtual(CTX, "bindStaticPropertyRef", sig(CD_Object, CD_Object, CD_Object, CD_Object, CD_boolean));
             }
-            case GlobalVar(Expr name, _) -> {
+            case GlobalVar(Expr name, _, boolean local) -> {
                 int n = ref(), src = ref();
                 expr(name); c.astore(n);
                 emitBindRefSource(source, src);
                 c.aload(0).aload(n).aload(src).loadConstant(emitNotice ? 1 : 0)
-                        .invokevirtual(CTX, "bindGlobalRef", sig(CD_Object, CD_Object, CD_Object, CD_boolean));
+                        .invokevirtual(CTX, local ? "bindLocalRef" : "bindGlobalRef", sig(CD_Object, CD_Object, CD_Object, CD_boolean));
             }
             case Dim(Expr base, Expr key, _) -> {
                 int b = ref(), k = ref(), src = ref();
@@ -3293,10 +3348,12 @@ final class B1BytecodeEmit {
                 }
                 return true;
             }
+            attributedEntry();
             c.aload(0).aload(2).ldc(f.at().file()).ldc(display()).loadConstant(cfg.tempCount())
                     .loadConstant(f.fileBody() ? 1 : 0)
                     .invokevirtual(CTX,"enter",sig(FRAME,CALLABLE,CD_String,CD_String,CD_int,CD_boolean)).astore(frame);
             if (B1Analysis.usesCalledClass(f)) c.aload(0).aload(frame).aload(1).invokevirtual(CTX,"takeCalled",sig(CD_void,FRAME,OBJ));
+            else if (f.owner() != null && !f.isStatic()) c.aload(frame).aload(1).putfield(FRAME,"calledThis",OBJ);
             lines.active = true;
             if (f.generator()) {
                 // The entry block binds arguments and captures synchronously, even for an
@@ -3540,9 +3597,11 @@ final class B1BytecodeEmit {
             for (int i = 0; i < 7; i++) c.aload(i);
             c.invokestatic(cls,"runFiber",RUN3).areturn();
             c.labelBinding(notFiber);
+            attributedEntry();
             c.aload(0).aload(2).ldc(f.at().file()).ldc(display())
                     .invokevirtual(CTX,"enterFast",sig(FRAME,CALLABLE,CD_String,CD_String)).astore(frame);
             if (B1Analysis.usesCalledClass(f)) c.aload(0).aload(frame).aload(1).invokevirtual(CTX,"takeCalled",sig(CD_void,FRAME,OBJ));
+            else if (f.owner() != null && !f.isStatic()) c.aload(frame).aload(1).putfield(FRAME,"calledThis",OBJ);
             lines.active = true;
             initialize();
             return true;

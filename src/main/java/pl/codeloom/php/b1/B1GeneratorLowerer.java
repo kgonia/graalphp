@@ -112,7 +112,7 @@ final class B1GeneratorLowerer {
             }
             case WriteGlobal w -> {
                 Expr name = spill(expression(w.name()));
-                yield new WriteGlobal(name,expression(w.value()));
+                yield new WriteGlobal(name,expression(w.value()),w.local());
             }
             case WriteDim w -> {
                 Expr r = w.root();
@@ -171,7 +171,7 @@ final class B1GeneratorLowerer {
                  UpdatePlace _, ByReference _, Convert _, Constant _, Include _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, QuietProperty _, ClassConstant _,
                  Clone _ -> e;
             case GlobalVar g -> g.name() == null || B1Analysis.delayable(g.name())
-                    ? g : new GlobalVar(spill(expression(g.name())), g.quiet());
+                    ? g : new GlobalVar(spill(expression(g.name())), g.quiet(), g.local());
             case NamedProperty p -> new NamedProperty(
                     B1Analysis.delayable(p.receiver()) ? p.receiver() : spill(expression(p.receiver())),
                     B1Analysis.delayable(p.name()) ? p.name() : spill(expression(p.name())),
@@ -226,7 +226,7 @@ final class B1GeneratorLowerer {
             case NamedProperty p -> new NamedProperty(expression(p.receiver()),expression(p.name()),p.quiet());
             case Convert c -> new Convert(expression(c.value()),c.type());
             case Include i -> new Include(expression(i.path()),i.kind(),i.at());
-            case GlobalVar g -> new GlobalVar(expression(g.name()),g.quiet());
+            case GlobalVar g -> new GlobalVar(expression(g.name()),g.quiet(),g.local());
             case Silence s -> new Silence(expression(s.value()));
             case ListDim d -> new ListDim(spill(expression(d.base())),expression(d.key()));
             case AssignAction(Action w) -> new AssignAction(assignAction(w));

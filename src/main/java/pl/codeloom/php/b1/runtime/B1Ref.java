@@ -31,6 +31,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
 
     private String type, property, scope, rootScope;
     private boolean readonly, reinitable;
+    private int setVisibility;
     private String reflectionIdentity;
     private static String printed(String name) {
         int nul = name.indexOf('\0');
@@ -53,6 +54,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         scope = declaration.owner() != null ? declaration.owner() : pl.codeloom.php.ir.AsciiCase.lower(owner);
         rootScope = root != null ? root : scope;
         readonly = declaration.isReadonly();
+        setVisibility = declaration.access() == null ? 0 : declaration.access().setVisibility();
     }
     void reflectionIdentity(String name) { reflectionIdentity = name; }
     boolean readonly() { return readonly; }
@@ -66,8 +68,9 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         }
     }
     void checkReadonlyScope(B1RequestContext ctx, String operation) {
-        if (!ctx.classRuntime.visibleFrom(2, rootScope, ctx.scope())) {
-            throw ctx.error("Error", "Cannot " + operation + " protected(set) readonly property "
+        int visibility = setVisibility == 0 ? 2 : setVisibility;
+        if (!ctx.classRuntime.visibleFrom(visibility, rootScope, ctx.scope())) {
+            throw ctx.error("Error", "Cannot " + operation + (visibility == 4 ? " private" : " protected") + "(set) readonly property "
                     + property + " from " + ctx.scopeName());
         }
     }
@@ -171,6 +174,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         slot.scope = scope;
         slot.rootScope = rootScope;
         slot.readonly = readonly;
+        slot.setVisibility = setVisibility;
         slot.reflectionIdentity = reflectionIdentity;
         slot.unset = true;
         return slot;
@@ -220,7 +224,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
     }
     /** ZEND_ASSIGN_*_OP on this place. The result is a scalar or string owned by the place. */
     public Object compound(B1RequestContext ctx,int opcode,Object value) {
-        Object result = ctx.arithmetic(opcode,readProperty(ctx),value);
+        Object result = ctx.keep(ctx.arithmetic(opcode,readProperty(ctx),value));
         set(ctx,result);
         return result;
     }

@@ -110,6 +110,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** The name of slot i reaches slot i from the current scope (a public one always does). */
     private boolean visible(B1RequestContext ctx, int slot) {
         if (layout.access[slot] == 1) return true;
+        // a hooked or asymmetric property takes the slow paths, which run its hooks and check its set visibility
+        if ((layout.access[slot] & B1RequestContext.MethodSites.SPECIAL) != 0) return false;
         String owner = layout.owners[slot];
         String scope = ctx.scope();
         String effective = owner == null ? type : owner;
@@ -143,7 +145,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         return layout.access[i] == 1 ? i : reach(ctx, i, name, silent);
     }
     private int reach(B1RequestContext ctx, int i, String name, boolean silent) {
-        int access = layout.access[i];
+        int access = layout.access[i] & ~B1RequestContext.MethodSites.SPECIAL;
         if (access == 1) return i;
         String scope = ctx.scope(), owner = owner(i);
         if (owner.equals(scope)) return i;
@@ -200,6 +202,100 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** A slot holding an uninitialized typed property (one unset() never cleared). */
     private static boolean uninit(Object slot) { return slot instanceof B1Ref ref && ref.uninitialized() && ref.typed(); }
 
+    private pl.codeloom.php.ir.IrUnit.PropertyAccess access(int slot) {
+        if ((layout.access[slot] & B1RequestContext.MethodSites.SPECIAL) == 0) return null;
+        B1RequestContext.Property declaration = layout.declarations[slot];
+        return declaration == null ? null : declaration.access();
+    }
+
+    private boolean inPropertyHook(B1RequestContext ctx, String name) {
+        B1Frame frame = ctx.frame();
+        if (frame == null || frame.calledThis != this) return false;
+        String suffix = "::$" + name + "::";
+        return frame.function.endsWith(suffix + "get") || frame.function.endsWith(suffix + "set");
+    }
+
+    private Object hookRead(B1RequestContext ctx, int i, String name, boolean quiet) {
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        if (access == null || inPropertyHook(ctx, name)) return B1Array.MISSING;
+        if (access.get()) {
+            B1Callable hook = method(ctx, ctx.folded("$" + name + "::get"));
+            return ctx.keep(hook.invoke0(ctx, this));
+        }
+        if (access.virtual()) throw ctx.error("Error", "Property " + typedName(i, name) + " is write-only");
+        return B1Array.MISSING;
+    }
+
+    private void checkSetVisibility(B1RequestContext ctx, int i, String operation) {
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        if (access == null || access.setVisibility() <= 1 || ctx.classRuntime.visibleFrom(access.setVisibility(), owner(i), ctx.scope())) return;
+        throw ctx.error("Error", "Cannot " + operation + " " + (access.setVisibility() == 4 ? "private" : "protected")
+                + "(set) " + (layout.declarations[i].isReadonly() ? "readonly " : "") + "property "
+                + typedName(i, layout.names[i]) + " from " + ctx.scopeName());
+    }
+
+    /** Whether slot i has a get or set hook that runs here (not inside one of its own hooks on this object). */
+    private boolean hookActive(B1RequestContext ctx, int i) {
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        return access != null && (access.get() || access.set()) && !inPropertyHook(ctx, layout.names[i]);
+    }
+
+    /** A place for value that only a held object survives (a temporary), or the error php-src raises instead. */
+    private B1Ref indirectPlace(B1RequestContext ctx, Object value, String error) {
+        if (value instanceof B1Object || value instanceof B1Closure) {
+            B1Ref temp = new B1Ref();
+            temp.adopt(retain(value));
+            return ctx.keep(temp);
+        }
+        throw ctx.error("Error", error);
+    }
+
+    /** Whether a fetch of slot i for writing must take specialPlace: an active hook, or a set visibility the
+     * scope lacks (a readonly property's own checks cover it). */
+    private boolean specialFetch(B1RequestContext ctx, int i) {
+        if (hookActive(ctx, i)) return true;
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        return access != null && access.setVisibility() > 1 && !layout.declarations[i].isReadonly()
+                && !ctx.classRuntime.visibleFrom(access.setVisibility(), owner(i), ctx.scope());
+    }
+
+    /**
+     * zend_std_get_property_ptr_ptr of a hooked or asymmetric property (slot i, specialFetch): direct (++, op=) on
+     * a hooked one gives null, so the caller reads through the get hook and writes through the set hook; an
+     * indirect fetch (dim write, reference, by-reference argument) of a hooked one, or of one whose set visibility
+     * the scope lacks, reaches only a held object.
+     */
+    private B1Ref specialPlace(B1RequestContext ctx, int i, String name, boolean direct) {
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        if (hookActive(ctx, i)) {
+            if (direct) return null;
+            Object value;
+            if (access.get()) value = hookRead(ctx, i, name, false);
+            else if (access.virtual()) throw ctx.error("Error", "Property " + typedName(i, name) + " is write-only");
+            else value = defined(slots[i]) ? value(slots[i]) : null;
+            return indirectPlace(ctx, value, "Indirect modification of " + typedName(i, name) + " is not allowed");
+        }
+        if (direct) checkSetVisibility(ctx, i, "modify");
+        return indirectPlace(ctx, defined(slots[i]) ? value(slots[i]) : null, "Cannot indirectly modify "
+                + (access.setVisibility() == 4 ? "private" : "protected") + "(set) property " + typedName(i, name)
+                + " from " + ctx.scopeName());
+    }
+
+    private boolean hookWrite(B1RequestContext ctx, int i, Object value) {
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        if (access == null) return false;
+        checkSetVisibility(ctx, i, "modify");
+        String name = layout.names[i];
+        if (inPropertyHook(ctx, name)) return false;
+        if (access.set()) {
+            B1Callable hook = method(ctx, ctx.folded("$" + name + "::set"));
+            release(ctx, hook.invoke1(ctx, this, value));
+            return true;
+        }
+        if (access.virtual()) throw ctx.error("Error", "Property " + typedName(i, name) + " is read-only");
+        return false;
+    }
+
     /** zend_std_read_property past the fast path: BP_VAR_R, or BP_VAR_IS (quiet). The value is borrowed. */
     Object readSlow(B1RequestContext ctx, String name, boolean quiet) {
         int magic = magic();
@@ -207,6 +303,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = offset(ctx, name, quiet || get);
         boolean typed = false;
         if (i >= 0) {
+            Object hooked = hookRead(ctx, i, name, quiet);
+            if (hooked != B1Array.MISSING) return hooked;
             Object v = slots[i];
             if (defined(v)) return v instanceof B1Ref ref ? ref.get() : v;
             if (uninit(v)) return uninitialized(ctx, i, name, quiet, true);
@@ -336,6 +434,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int magic = magic();
         int i = offset(ctx, name, true);
         if (i >= 0) {
+            Object hooked = hookRead(ctx, i, name, true);
+            if (hooked != B1Array.MISSING) return found(hooked, empty);
             Object v = slots[i];
             if (defined(v)) return found(value(v), empty);
             if (uninit(v)) return false;
@@ -367,6 +467,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         boolean magic = (magic() & B1Linkage.MAGIC_UNSET) != 0;
         int i = offset(ctx, name, magic);
         if (i >= 0) {
+            checkSetVisibility(ctx, i, "unset");
+            if (hookActive(ctx, i)) throw ctx.error("Error", "Cannot unset hooked property " + typedName(i, name));
             Object v = slots[i];
             if (v instanceof B1Ref ref && ref.readonly()) {
                 if (ref.defined()) {
@@ -447,10 +549,16 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     /** direct: true for direct ++/-- and op= on the property itself (not indirect dim/ref fetch). */
     private B1Ref placeOrNull(B1RequestContext ctx, String name, boolean rw, boolean direct) {
+        return placeOrNull(ctx, name, rw, direct, false);
+    }
+    /** foreach: FE_FETCH_RW over the object's properties (it checks no set visibility). */
+    private B1Ref placeOrNull(B1RequestContext ctx, String name, boolean rw, boolean direct, boolean foreach) {
         checkReadonlyReceiver(ctx);
         boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
         int i = offset(ctx, name, get);
         if (i >= 0) {
+            if (!foreach && (layout.access[i] & B1RequestContext.MethodSites.SPECIAL) != 0 && specialFetch(ctx, i))
+                return specialPlace(ctx, i, name, direct);
             Object v = slots[i];
             if (defined(v)) {
                 if (!direct && v instanceof B1Ref ref && ref.readonly()) return readonlyPlace(ctx, ref);
@@ -546,7 +654,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 if (vp != null) return vp;
             }
         }
-        return placeOrNull(ctx, name, false, false);
+        return placeOrNull(ctx, name, false, false, true);
     }
     private void checkReadonlyReceiver(B1RequestContext ctx) {
         B1DateState ds = B1DateState.of(this);
@@ -684,7 +792,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** A defined, declared, visible property's value at a call site, or MISSING (the slow path decides). */
     Object readAt(B1RequestContext ctx, String name, int symbol) {
         int i = layout.slotAt(name, symbol);
-        if (i < 0 || !visible(ctx, i)) return B1Array.MISSING;
+        if (i < 0 || !visible(ctx, i) || access(i) != null) return B1Array.MISSING;
         Object v = slots[i];
         return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v;
     }
@@ -771,7 +879,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     private boolean matchesOwnSlotSub(String name, String owner, int slot) {
         return slot < slots.length && layout.names[slot] == name
-                && (layout.access[slot] == 1 || layout.owners[slot] == owner);
+                && (layout.access[slot] == 1 || (layout.access[slot] & B1RequestContext.MethodSites.SPECIAL) == 0
+                        && layout.owners[slot] == owner);
     }
     /** Non-volatile direct slot read for $this->prop inside the declaring class (handles plain and defined B1Ref). */
     /** Side-effect-free probe: a missing/uninitialized slot must be resolved only by the fallback. */
@@ -893,7 +1002,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** FETCH_OBJ_R of a defined property declared visible from the current scope, or MISSING for every other case. */
     Object readVisible(B1RequestContext ctx, String name) {
         int i = slot(name);
-        if (i < 0 || !visible(ctx, i)) return B1Array.MISSING;
+        if (i < 0 || !visible(ctx, i) || access(i) != null) return B1Array.MISSING;
         Object v = slots[i];
         return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v;
     }
@@ -908,6 +1017,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         checkReadonlyReceiver(ctx);
         boolean get = (magic() & B1Linkage.MAGIC_GET) != 0;
         int i = offset(ctx, name, get);
+        if (i >= 0 && (layout.access[i] & B1RequestContext.MethodSites.SPECIAL) != 0 && specialFetch(ctx, i))
+            return specialPlace(ctx, i, name, false);
         if (i >= 0 && defined(slots[i])) {
             if (slots[i] instanceof B1Ref ref && ref.readonly()) return readonlyPlace(ctx, ref);
             return box(slots, i);
@@ -956,12 +1067,30 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /**
      * The properties as php-src's property table lists them (zend_get_properties_for): the declared ones in layout
      * order, a protected one's name mangled "\0*\0name" and a private one's "\0Class\0name", then the dynamic
-     * ones; name (the key's bytes as ISO-8859-1 chars), raw slot value, ... An undefined declared one isn't there.
+     * ones; name (the key's bytes as ISO-8859-1 chars), raw slot value, ... An undefined declared one isn't there,
+     * nor is a virtual one (a hooked property without a backing value).
      */
-    Object[] rawPropertyTable() {
+    Object[] rawPropertyTable() { return propertyTableOf(null); }
+    /** The property table json_encode reads (zend_std_get_properties_for, ZEND_PROP_PURPOSE_JSON): a public
+     * property's get hook gives its value (a virtual one with a get hook is there too). */
+    Object[] jsonPropertyTable(B1RequestContext ctx) {
+        Object[] table = propertyTableOf(ctx);
+        B1DateState ds = B1DateState.of(this);
+        return ds != null ? B1DateState.withVirtualTable(ctx, ds, table) : table;
+    }
+    private Object[] propertyTableOf(B1RequestContext hooks) {
         Object[] table = new Object[(slots.length + dynCount) * 2];
         int n = 0;
         for (int i = 0; i < slots.length; i++) {
+            pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+            if (access != null) {
+                if (hooks != null && layout.visibility[i] == 1 && access.get() && hookActive(hooks, i)) {
+                    table[n++] = mangled(i);
+                    table[n++] = hookRead(hooks, i, layout.names[i], false);
+                    continue;
+                }
+                if (access.virtual()) continue;
+            }
             if (!defined(slots[i])) continue;
             table[n++] = mangled(i);
             table[n++] = slots[i];
@@ -1202,9 +1331,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         B1Array result = B1Array.hashed(slots.length + dynCount);
 
         for (int i = 0; i < slots.length; i++) {
-            Object v = slots[i];
-            if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
             if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
+            Object v = propertyValue(ctx, i);
+            if (v == B1Array.MISSING) continue;
             result.put(ctx,layout.keys[i],v);
         }
         for (int i = 0; i < dynCount; i++) {
@@ -1255,9 +1384,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         B1Array result = B1Array.unindexed(slots.length + dynCount);
 
         for (int i = 0; i < slots.length; i++) {
-            Object v = slots[i];
-            if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
             if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
+            Object v = propertyValue(ctx, i);
+            if (v == B1Array.MISSING) continue;
             result.appendDistinct(layout.keys[i].arrayKey(), v);
         }
         for (int i = 0; i < dynCount; i++) {
@@ -1266,6 +1395,48 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             result.appendDistinct(dynamicKey(i).arrayKey(), v);
         }
         return result;
+    }
+    /** Whether a declared property has a get hook: foreach then reads each property as it reaches it, running the
+     * hook at that step (zend_hooked_object_get_iterator), instead of from a table built up front. */
+    boolean hookedIteration() {
+        for (int i = 0; i < slots.length; i++) {
+            pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+            if (access != null && access.get()) return true;
+        }
+        return false;
+    }
+    /** The hooked foreach's step from position pos (declared slots, then dynamic properties): the next visible defined
+     * property as {next position, key, borrowed value}, or null at the end. */
+    Object[] hookedEntry(B1RequestContext ctx, int pos) {
+        for (; pos < slots.length; pos++) {
+            if (layout.access[pos] != 1 && reach(ctx, pos, layout.names[pos], true) != pos) continue;
+            Object v = propertyValue(ctx, pos);
+            if (v != B1Array.MISSING) return new Object[]{pos + 1, layout.keys[pos], v};
+        }
+        for (int d = pos - slots.length; d < dynCount; d++) {
+            if (dynNames[d].startsWith("\0")) throw ctx.unsupported("foreach over a property unserialize() named with a mangled key");
+            Object v = dynValues[d];
+            if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
+            return new Object[]{slots.length + d + 1, dynamicKey(d), v};
+        }
+        return null;
+    }
+    /** A declared property's value as get_object_vars and foreach read it (through an active get hook), or MISSING
+     * for an undefined one and a virtual one without a get hook. */
+    private Object propertyValue(B1RequestContext ctx, int i) {
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        if (access != null) {
+            if (access.get() && hookActive(ctx, i)) return hookRead(ctx, i, layout.names[i], false);
+            if (access.virtual()) return B1Array.MISSING;
+        }
+        Object v = slots[i];
+        if (v instanceof B1Ref ref) return ref.defined() ? ref.get() : B1Array.MISSING;
+        return v;
+    }
+    /** A hooked property without a backing value: no property table lists it. */
+    private boolean virtualSlot(int i) {
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+        return access != null && access.virtual();
     }
     void dump(B1RequestContext ctx,B1Dump dump,int depth) {
         if (definition.isEnum()) {
@@ -1289,14 +1460,14 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             ds.appendVirtualEntries(ctx, virt);
         }
         long count = virt != null ? virt.size() / 2 : 0;
-        for (Object v : slots) if (defined(v)) count++;
+        for (int i = 0; i < slots.length; i++) if (defined(slots[i]) && !virtualSlot(i)) count++;
         for (int i = 0; i < dynCount; i++) if (defined(dynValues[i])) count++;
         ctx.echo("object(" + definition.name() + ")#" + id + " (" + count + ") {\n");
         String indent = "  ".repeat(depth + 1);
         for (int i = 0; i < slots.length; i++) {
             String name = layout.names[i];
             Object v = slots[i];
-            if (!defined(v) && !(v instanceof B1Ref r && r.typed())) continue;
+            if (virtualSlot(i) || !defined(v) && !(v instanceof B1Ref r && r.typed())) continue;
             String visibility = switch (layout.visibility[i]) {
                 case 2 -> ":protected";
                 case 4 -> ":\"" + ownerName(i) + "\":private";
@@ -1353,7 +1524,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     public void writeNamed(B1RequestContext ctx, Object nameValue, Object value) {
         if (nameValue instanceof B1Bytes bytes) {
             int i = layout.slotOf(bytes);
-            if (i >= 0 && layout.access[i] == 1) {
+            if (i >= 0 && layout.access[i] == 1 && access(i) == null) {
                 Object old = slots[i];
                 if (!(old instanceof B1Ref)) {
                     if (retainCheck(value)) hasCounted = true;
@@ -1393,7 +1564,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     public Object writeNamedValue(B1RequestContext ctx, Object nameValue, Object value) {
         if (nameValue instanceof B1Bytes bytes) {
             int i = layout.slotOf(bytes);
-            if (i >= 0 && layout.access[i] == 1) {
+            if (i >= 0 && layout.access[i] == 1 && access(i) == null) {
                 Object old = slots[i];
                 if (!(old instanceof B1Ref)) {
                     if (retainCheck(value)) hasCounted = true;
@@ -1426,6 +1597,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         return writeSlowValue(ctx, name, key, value);
     }
     private Object assignValue(B1RequestContext ctx, Object[] table, int i, Object value) {
+        if (table == slots && hookWrite(ctx, i, value)) return value;
         if (table == dynValues) cachedVars = null;
         Object old = table[i];
         if (old instanceof B1Ref ref) return ref.setPropertyValue(ctx, value);
@@ -1435,6 +1607,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         return value;
     }
     private void assign(B1RequestContext ctx, Object[] table, int i, Object value) {
+        if (table == slots && hookWrite(ctx, i, value)) return;
         if (table == dynValues) cachedVars = null;
         Object old = table[i];
         if (old instanceof B1Ref ref) { ref.setProperty(ctx, value); return; }

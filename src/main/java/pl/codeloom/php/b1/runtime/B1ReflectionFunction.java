@@ -53,7 +53,9 @@ final class B1ReflectionFunction extends B1Reflection {
         }
         String display = body.display;
         if (!display.startsWith("{closure:") && display.contains("::")) display = display.substring(display.indexOf("::") + 2);
-        ClassDef scope = body.scope == null ? null : ctx.classDefinition(body.scope);
+        // a closure's scope is its bound one (Closure::bind/bindTo may change it), not its declaring class's
+        String bound = closure != null ? closure.scope : body.scope;
+        ClassDef scope = bound == null ? null : ctx.classDefinition(bound);
         return new B1ReflectionFunction(display, scope, null, closure, body, null, null);
     }
 
@@ -182,11 +184,15 @@ final class B1ReflectionFunction extends B1Reflection {
             }
             case "invoke", "invokeArgs" -> {
                 B1Closure invoked = closureInvocation() && args.get(0) instanceof B1Closure c ? c : null;
-                B1Object receiver = invoked == null ? receiver(ctx, op, args) : invoked.self;
+                // ReflectionMethod(Closure, 'bindTo'|'call')->invoke($closure, ...): that closure's own method
+                B1Callable closureOp = lookup != null && lookup.lower().equals("closure") && args.get(0) instanceof B1Closure target
+                        ? B1Reflection.closureMethod(ctx, target, AsciiCase.lower(name)) : null;
+                B1Object receiver = closureOp != null ? null : invoked == null ? receiver(ctx, op, args) : invoked.self;
                 int start = lookup == null ? 0 : 1;
                 B1Array values = op.equals("invokeArgs") ? args.array(start) : args.pack(ctx, start);
                 try {
                     if (lookup != null && body.isStatic) ctx.classRuntime.prepareCallable(body, lookup);
+                    if (closureOp != null) yield ctx.callReflected(closureOp, null, null, values, null);
                     yield ctx.callReflected(invoked == null ? body : invoked.body, receiver,
                             invoked == null ? closure : invoked, values, null);
                 } finally { values.release(ctx); }

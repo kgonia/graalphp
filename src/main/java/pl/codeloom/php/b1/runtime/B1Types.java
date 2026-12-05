@@ -176,6 +176,11 @@ final class B1Types {
 
     /** Whether the value is of the type part as it is (no coercion). */
     private static boolean matches(B1RequestContext ctx, Object value, String part, String scope) {
+        if (part.indexOf('&') >= 0) {
+            String intersection = part.startsWith("(") ? part.substring(1, part.length() - 1) : part;
+            for (String member : intersection.split("&")) if (!matches(ctx, value, member, scope)) return false;
+            return true;
+        }
         switch (part) {
             case "int": return value instanceof Long;
             case "float": return value instanceof Double;
@@ -205,7 +210,7 @@ final class B1Types {
             default: {
                 String lower = AsciiCase.lower(part.startsWith("\\") ? part.substring(1) : part);
                 if (value instanceof B1Closure) return lower.equals("closure");
-                return value instanceof B1Object o && o.definition().isA(lower);
+                return ctx.instanceOf(value, lower);
             }
         }
     }

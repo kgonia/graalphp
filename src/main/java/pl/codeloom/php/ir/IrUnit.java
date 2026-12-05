@@ -37,6 +37,27 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
             for (Attribute a : attributes) if (a.is(folded)) return true;
             return false;
         }
+        /**
+         * The message suffix the engine attribute {@code folded} ("deprecated" or "nodiscard") among attributes adds
+         * to its diagnostic, or null without that attribute: #[\Deprecated]'s " since $since" then ", $message"
+         * (zend_attribute_get_deprecation_message), #[\NoDiscard]'s ", $message". Literal arguments only.
+         */
+        public static String suffix(List<Attribute> attributes, String folded) {
+            for (Attribute attribute : attributes) {
+                if (!attribute.is(folded)) continue;
+                String message = null, since = null;
+                for (int i = 0; i < attribute.args().size(); i++) {
+                    AttributeArg arg = attribute.args().get(i);
+                    String key = arg.name() != null ? arg.name() : i == 0 ? "message" : i == 1 ? "since" : "";
+                    String text = arg.value() instanceof Literal(Object v) ? v instanceof String s ? s
+                            : v instanceof byte[] b ? new String(b, java.nio.charset.StandardCharsets.UTF_8) : null : null;
+                    if (key.equals("message")) message = text;
+                    else if (key.equals("since") && folded.equals("deprecated")) since = text;
+                }
+                return (since == null ? "" : " since " + since) + (message == null ? "" : ", " + message);
+            }
+            return null;
+        }
     }
     /**
      * An attribute argument: name is a named argument's name (null: positional). value is its constant expression
@@ -92,9 +113,9 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     }
     /** A class constant; value is a constant expression (literals, constants, class constants and operators). */
     public record ClassConst(String name, int visibility, boolean isFinal, Expr value, IrSourceSpan at,
-                             List<Attribute> attributes) {
+                             List<Attribute> attributes, String type) {
         public ClassConst(String name, int visibility, boolean isFinal, Expr value, IrSourceSpan at) {
-            this(name, visibility, isFinal, value, at, List.of());
+            this(name, visibility, isFinal, value, at, List.of(), null);
         }
         public ClassConst {
             attributes = List.copyOf(attributes);
@@ -117,9 +138,14 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
             attributes = List.copyOf(attributes);
         }
     }
+    public record PropertyAccess(int setVisibility, boolean get, boolean set, boolean virtual) {}
     /** at: the property's declaration (null below the B1 level, which reports no property's line). */
     public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized,
-                              List<Attribute> attributes, IrSourceSpan at, boolean isReadonly) {
+                              List<Attribute> attributes, IrSourceSpan at, boolean isReadonly, PropertyAccess access) {
+        public PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized,
+                           List<Attribute> attributes, IrSourceSpan at, boolean isReadonly) {
+            this(name, visibility, isStatic, type, initial, initialized, attributes, at, isReadonly, null);
+        }
         public PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized) {
             this(name, visibility, isStatic, type, initial, initialized, List.of(), null, false);
         }
@@ -219,7 +245,9 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     public record Global(int local) implements Action {}
     /** B1 level: {@code $GLOBALS[name] = value} (a delayed FETCH_W with the global fetch type): the name, the value,
      * then the global variable (created when missing) is assigned. */
-    public record WriteGlobal(Expr name, Expr value) implements Action {}
+    public record WriteGlobal(Expr name, Expr value, boolean local) implements Action {
+        public WriteGlobal(Expr name, Expr value) { this(name, value, false); }
+    }
     /** B1 level: ZEND_BIND_STATIC. The initializer runs when the request first executes the statement. */
     public record StaticVar(int local, Expr init) implements Action {}
     public record WriteNamedProperty(Expr receiver, Expr name, Expr value) implements Action {}
@@ -337,7 +365,9 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     /** {@code $GLOBALS[name]} (a FETCH with the global fetch type): the global variable the operand names, as a value
      * (quiet: isset/??/empty, no warning) or a place. name null: {@code $GLOBALS} itself, a copy of the global symbol
      * table (owned, read-only). */
-    public record GlobalVar(Expr name, boolean quiet) implements Expr {}
+    public record GlobalVar(Expr name, boolean quiet, boolean local) implements Expr {
+        public GlobalVar(Expr name, boolean quiet) { this(name, quiet, false); }
+    }
     /** {@code @value} (ZEND_BEGIN_SILENCE / ZEND_END_SILENCE): error_reporting is reduced while value runs. */
     public record Silence(Expr value) implements Expr {}
     /** A list() / [...] = destructuring element (ZEND_FETCH_LIST_R): an array's element (a missing key warns), an

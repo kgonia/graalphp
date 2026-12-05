@@ -23,7 +23,7 @@ final class B1ArrayBuiltins extends B1Module {
             RSORT = 44, ASORT = 45, ARSORT = 46, KSORT = 47, KRSORT = 48, USORT = 49, UASORT = 50, UKSORT = 51,
             NATSORT = 52, NATCASESORT = 53, CURRENT = 54, POS = 55, KEY = 56, NEXT = 57, PREV = 58, RESET = 59,
             END = 60, ARRAY_FIND = 63, ARRAY_ANY = 64,
-            ARRAY_ALL = 65, ARRAY_FIND_KEY = 66;
+            ARRAY_ALL = 65, ARRAY_FIND_KEY = 66, ARRAY_FIRST = 67, ARRAY_LAST = 68;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1ArrayBuiltins m = new B1ArrayBuiltins();
@@ -67,6 +67,8 @@ final class B1ArrayBuiltins extends B1Module {
         b.add("array_intersect_assoc", m, ARRAY_INTERSECT_ASSOC);
         b.add("array_sum", m, ARRAY_SUM);
         b.add("array_product", m, ARRAY_PRODUCT);
+        b.add("array_first", m, ARRAY_FIRST);
+        b.add("array_last", m, ARRAY_LAST);
         b.add("array_key_first", m, ARRAY_KEY_FIRST);
         b.add("array_key_last", m, ARRAY_KEY_LAST);
         b.add("array_is_list", m, ARRAY_IS_LIST);
@@ -326,6 +328,10 @@ final class B1ArrayBuiltins extends B1Module {
                     total = fn.id == ARRAY_SUM ? ctx.add(total, number) : ctx.multiply(total, number);
                 }
                 return total;
+            }
+            case ARRAY_FIRST, ARRAY_LAST: {
+                B1Array array = arr(ctx, fn, a, 0);
+                return array.size() == 0 ? null : out(array.valueAt(fn.id == ARRAY_FIRST ? 0 : array.size() - 1));
             }
             case ARRAY_KEY_FIRST: { B1Array array = arr(ctx, fn, a, 0); return array.size() == 0 ? null : array.keyAt(0); }
             case ARRAY_KEY_LAST: { B1Array array = arr(ctx, fn, a, 0); return array.size() == 0 ? null : array.keyAt(array.size() - 1); }

@@ -179,15 +179,11 @@ class W4AttributesTest {
         assertEquals(List.of("a", "b", "c", "d"), args.subList(2, 6).stream().map(IrUnit.AttributeArg::name).toList());
     }
 
-    /** #[\Deprecated], #[\NoDiscard] and #[\DelayedTargetValidation] change what code does (a deprecation per call,
-     * a warning for an unused result, run-time target checks), which B1 does not implement: the unit is declined. A
-     * namespaced attribute of the same short name is a user attribute. */
-    @Test void behaviouralAttributesB1DoesNotImplementDecline() {
-        for (String attribute : new String[]{"\\Deprecated", "NoDiscard", "\\DelayedTargetValidation"}) {
-            var declined = assertThrows(PhpIrLowerer.UnsupportedIr.class,
-                    () -> lower("<?php\n#[" + attribute + "]\nfunction f() {}\n"));
-            assertEquals("AST_ATTRIBUTE(" + attribute.replace("\\", "").toLowerCase() + ")", declined.category());
-        }
+    /** Delayed target validation is declined. Namespaced lookalikes keep their fully qualified names. */
+    @Test void delayedValidationAndNamespacedAttributes() {
+        var declined = assertThrows(PhpIrLowerer.UnsupportedIr.class,
+                () -> lower("<?php\n#[\\DelayedTargetValidation]\nfunction f() {}\n"));
+        assertEquals("AST_ATTRIBUTE(delayedtargetvalidation)", declined.category());
         IrUnit unit = lower("<?php\nnamespace N;\n#[Deprecated] #[NoDiscard]\nfunction f() { return 1; }\nf();\n");
         assertEquals(List.of("N\\Deprecated", "N\\NoDiscard"), names(unit.functions().get(1).attributes()));
         // closures and casts in constant expressions (PHP 8.5) are not classified: declined

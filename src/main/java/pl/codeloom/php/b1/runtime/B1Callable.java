@@ -41,6 +41,8 @@ public abstract class B1Callable implements Cloneable {
     /** The function reads its called class (static::, new static, get_called_class(), forwarding self:: and
      * parent:: calls): static calls hand it over ({@link B1RequestContext#prepareStatic}). */
     public boolean usesCalled;
+    /** The body reads $this (ZEND_ACC_USES_THIS): a closure bound to an object cannot be unbound. */
+    public boolean usesThis;
     /** The function's own #[...] attributes and each parameter's (empty when none has any): descriptor metadata
      * for Reflection, which no call reads. */
     public java.util.List<pl.codeloom.php.ir.IrUnit.Attribute> attributes = java.util.List.of();

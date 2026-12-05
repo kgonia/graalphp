@@ -234,7 +234,7 @@ public final class B1Compiler {
         Set<Integer> result = new HashSet<>();
         for (IrUnit.IrClass cls : unit.classes()) {
             if ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) == 0 || cls.parent() != null || !cls.traits().isEmpty()) continue;
-            boolean hasGet = false;
+            boolean hasGet = cls.properties().stream().anyMatch(prop -> prop.access() != null);
             for (int id : cls.methods()) {
                 if ("__get".equalsIgnoreCase(unit.functions().get(id).name())) { hasGet = true; break; }
             }
@@ -251,7 +251,10 @@ public final class B1Compiler {
             Map<String, Integer> slots = new HashMap<>();
             int idx = 0;
             for (IrUnit.PropertyDef prop : cls.properties()) {
-                if (!prop.isStatic()) slots.put(prop.name(), idx++);
+                if (!prop.isStatic()) {
+                    if (prop.access() == null) slots.put(prop.name(), idx);
+                    idx++;
+                }
             }
             if (slots.isEmpty()) continue;
             Map<String, Integer> map = Map.copyOf(slots);
@@ -309,6 +312,7 @@ public final class B1Compiler {
                 callable.isStatic = function.isStatic();
                 callable.returnsByRef = function.returnsByRef();
                 callable.usesCalled = B1Analysis.usesCalledClass(function);
+                callable.usesThis = B1Analysis.usesThis(function);
                 callable.visibility = function.visibility();
                 callable.access = function.visibility();
                 callable.extendedLanguage = extended;
@@ -428,7 +432,7 @@ public final class B1Compiler {
             Object initial = literalTree(prop.initial()) ? B1LiteralBlob.propertyDefault(prop.initial())
                     : new pl.codeloom.php.b1.runtime.B1Linkage.Deferred(prop.initial(), owner);
             props.add(new B1ClassDecl.Prop(prop.name(), prop.visibility(), prop.isStatic(), prop.type(), initial, prop.initialized(),
-                    prop.attributes(), prop.isReadonly()));
+                    prop.attributes(), prop.isReadonly(), prop.access()));
         }
         List<pl.codeloom.php.b1.runtime.B1Linkage.ConstDef> constants = new ArrayList<>();
         Map<String, List<IrUnit.Attribute>> constantAttributes = new HashMap<>();
@@ -437,7 +441,7 @@ public final class B1Compiler {
             Object value = literalTree(c.value()) ? B1LiteralBlob.propertyDefault(c.value())
                     : pl.codeloom.php.b1.runtime.B1Linkage.UNEVALUATED;
             constants.add(new pl.codeloom.php.b1.runtime.B1Linkage.ConstDef(c.name(), owner, cls.name(), c.visibility(),
-                    c.isFinal(), value, c.value()));
+                    c.isFinal(), value, c.value(), c.type()));
         }
         int flags = ((cls.flags() & IrUnit.IrClass.CLASS_ABSTRACT) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.ABSTRACT : 0)
                 | ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) != 0 ? pl.codeloom.php.b1.runtime.B1Linkage.FINAL : 0)

@@ -1,0 +1,12 @@
+int(4)
+int(6)
+string(2) "sg"
+int(9)
+int(2)
+int(4)
+string(3) "sgc"
+string(3) "sgc"
+int(7)
+string(6) "sample"
+Cannot modify private(set) property Sample::$x from global scope
+TypeError

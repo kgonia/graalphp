@@ -14,13 +14,15 @@ final class B1ClassBuiltins extends B1Module {
             INTERFACE_EXISTS = 4, TRAIT_EXISTS = 5, ENUM_EXISTS = 6, METHOD_EXISTS = 7, PROPERTY_EXISTS = 8, IS_A = 9,
             IS_SUBCLASS_OF = 10, GET_CLASS_METHODS = 11, GET_CLASS_VARS = 12, CLASS_IMPLEMENTS = 13, CLASS_PARENTS = 14,
             CLASS_USES = 15, SPL_AUTOLOAD_REGISTER = 16, SPL_AUTOLOAD_UNREGISTER = 17, SPL_AUTOLOAD_FUNCTIONS = 18,
-            SPL_AUTOLOAD_CALL = 19, ITERATOR_TO_ARRAY = 20, ITERATOR_COUNT = 21, ITERATOR_APPLY = 22;
+            SPL_AUTOLOAD_CALL = 19, ITERATOR_TO_ARRAY = 20, ITERATOR_COUNT = 21, ITERATOR_APPLY = 22, CLASS_ALIAS = 23, CLONE = 24;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1ClassBuiltins m = new B1ClassBuiltins();
         b.add("get_class", m, GET_CLASS);
         b.add("get_called_class", m, GET_CALLED_CLASS);
         b.add("get_parent_class", m, GET_PARENT_CLASS);
+        b.add("clone", m, CLONE);
+        b.add("class_alias", m, CLASS_ALIAS);
         b.add("class_exists", m, CLASS_EXISTS);
         b.add("interface_exists", m, INTERFACE_EXISTS);
         b.add("trait_exists", m, TRAIT_EXISTS);
@@ -130,6 +132,31 @@ final class B1ClassBuiltins extends B1Module {
 
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         return switch (fn.id) {
+            case CLONE -> {
+                B1Array changes = has(args, 1) ? arr(ctx, fn, args[1], 1) : null;
+                Object copy = ctx.cloneValue(args[0]);
+                if (changes != null && changes.size() > 0) {
+                    if (copy instanceof B1Closure) throw abandon(ctx, copy, ctx.error("Error",
+                                "Cannot create dynamic property Closure::$" + changes.keyAt(0)));
+                    B1Object object = (B1Object) copy;
+                    object.setReinitable(true);
+                    try {
+                        for (int i = 0; i < changes.size(); i++)
+                            object.write(ctx, changes.keyAt(i).toString(), changes.valueAt(i));
+                    } catch (Throwable ex) { throw abandon(ctx, copy, ex); }
+                    finally { object.setReinitable(false); }
+                }
+                yield copy;
+            }
+            case CLASS_ALIAS -> {
+                String original = className(name(ctx, fn, args[0], 0)), alias = className(name(ctx, fn, args[1], 1));
+                B1RequestContext.ClassDef cls = ctx.classRuntime.lookup(original, bool(ctx, fn, args, 2, true));
+                if (cls == null) {
+                    ctx.diagnostic("Warning", "Class \"" + original + "\" not found");
+                    yield false;
+                }
+                yield ctx.aliasClass(cls, alias);
+            }
             case ITERATOR_TO_ARRAY -> iteratorToArray(ctx, fn, args);
             case ITERATOR_COUNT -> iterate(ctx, fn, args, false);
             case ITERATOR_APPLY -> iterate(ctx, fn, args, true);
@@ -234,6 +261,7 @@ final class B1ClassBuiltins extends B1Module {
                 String scope = ctx.scope();
                 B1Array result = new B1Array(cls.link().methodNames.size());
                 for (Map.Entry<String, String> e : cls.link().methodNames.entrySet()) {
+                    if (e.getKey().startsWith("$")) continue; // a property hook is no method of the class
                     B1Callable m = cls.methods().get(e.getKey());
                     if (m != null) {
                         if (m.visibility == 1 || scope != null && (m.visibility == 2

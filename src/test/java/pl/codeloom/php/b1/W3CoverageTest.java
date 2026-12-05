@@ -52,11 +52,11 @@ class W3CoverageTest {
             {"<?php $a = $b <=> $c;", "lowered", "AST_BINARY_OP(<=>)"},
             {"<?php echo @$x;", "lowered", "AST_UNARY_OP(@)"},
             {"<?php $x = (object)[];", "lowered", "AST_CAST(object)"},
-            {"<?php function f() { return compact('a'); }", "AST_CALL(compact)", "AST_CALL(unknown function)"},
+            {"<?php function f() { return compact('a'); }", "lowered", "AST_CALL(unknown function)"},
             {"<?php function f($x = PHP_EOL) {}", "lowered", "AST_CONST(default value)"},
             {"<?php class A { public $x = [1, M_PI]; }", "lowered", "AST_CONST(default value)"},
             {"<?php switch (1) { case $x: }", "lowered", "AST_VAR(case label)"},
-            {"<?php echo STDIN;", "AST_CONST(engine constant)", "AST_CONST"},
+            {"<?php echo SID;", "AST_CONST(engine constant)", "AST_CONST"},
             {"<?php echo \\Foo\\BAR;", "lowered", "AST_CONST"},
             {"<?php [$a, $b] = [1, 2];", "lowered", "AST_ASSIGN(destructuring)"},
             {"<?php if (true) { function f() {} }", "lowered", "AST_FUNC_DECL(nested)"},
@@ -69,14 +69,14 @@ class W3CoverageTest {
             {"<?php class A { use T; }", "lowered", "AST_USE_TRAIT"},
             {"<?php class A { function __construct(private $x) {} }", "lowered", "AST_PARAM(promoted)"},
             {"<?php class A { public readonly int $x; }", "lowered", "AST_PROP_GROUP(readonly)"},
-            {"<?php class A { public int $x { get => 1; } }", "AST_PROP_ELEM(hooks)", "AST_PROP_ELEM(hooks)"},
+            {"<?php class A { public int $x { get => 1; } }", "lowered", "AST_PROP_ELEM(hooks)"},
             {"<?php class A { function __call($n, $a) {} }", "lowered", "AST_METHOD(__call)"},
             {"<?php function f(): bool { return true; }", "lowered", "AST_TYPE(bool)"},
             {"<?php function f(Foo $x) {}", "lowered", "AST_NAME(type)"},
             {"<?php $x = parent::foo();", "lowered", "AST_NAME(parent)"},
             {"<?php $x = static::foo();", "lowered", "AST_NAME(static)"},
             {"<?php $o->$m();", "lowered", "AST_METHOD_CALL(dynamic method)"},
-            {"<?php echo $$x;", "AST_VAR(dynamic name)", "AST_VAR(dynamic name)"},
+            {"<?php echo $$x;", "lowered", "AST_VAR(dynamic name)"},
             {"<?php function f() { return $this; }", "AST_VAR($this outside class)", "AST_VAR($this outside class)"},
             {"<?php $y = function() { static $z; };", "lowered", "AST_STATIC"},
             {"<?php echo __NAMESPACE__;", "lowered", "AST_MAGIC_CONST(__NAMESPACE__)"},
@@ -100,8 +100,8 @@ class W3CoverageTest {
 
     @Test void messagesKeepKindAndLineAndAddTheNameInvolved() {
         var declined = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
-                "<?php\n\necho STDIN;".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
-        assertEquals("AST_CONST@3 (engine constant): STDIN", declined.getMessage());
+                "<?php\n\necho SID;".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
+        assertEquals("AST_CONST@3 (engine constant): SID", declined.getMessage());
         assertEquals("AST_CONST(engine constant)", declined.category());
         var plain = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
                 "<?php\n__halt_compiler();".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
@@ -176,8 +176,8 @@ class W3CoverageTest {
         write(wp, "index.php", "<?php echo wp_helper(); echo strlen('x'); echo soundex('a');");
         write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return metaphone('a', 3); } function wp_other() { return acosh(1); }");
         write(wp, "wp-includes/ns.php", "<?php namespace Foo; function bar() { return metaphone('b', 2); } echo bar(); echo \\soundex('c'); echo Baz\\qux();");
-        write(wp, "wp-includes/class-a.php", "<?php class A { public int $x { get => 1; } function f() { return compact('x'); } }");
-        write(wp, "wp-includes/class-c.php", "<?php class C { public int $x { get => 1; } }");
+        write(wp, "wp-includes/class-a.php", "<?php echo SID; mb_parse_str('x', $values);");
+        write(wp, "wp-includes/class-c.php", "<?php echo SID;");
         write(wp, "wp-admin/broken.php", "<?php function (");
         write(wp, "wp-admin/fatal.php", "<?php function f() {} function F() {}");
         write(wp, "wp-content/plain.php", "<?php echo count([1]);");
@@ -195,12 +195,12 @@ class W3CoverageTest {
                 "| lowered, compiled, no missing builtin call | 1 | 12.5% |",
                 // W3-4b: ns.php's namespace lowers
                 "| `wp-includes/` | 4 | 2 | 2 | 0 | 0 | 0 |",
-                "| 1 | `AST_PROP_ELEM(hooks)` | 2 | 100.0% | AST_PROP_ELEM@1 (hooks) | `wp-includes/class-a.php` |",
+                "| 1 | `AST_CONST(engine constant)` | 2 | 100.0% | AST_CONST@1 (engine constant): SID | `wp-includes/class-a.php` |",
                 // Sorted by files, then call sites, then name. wp_helper and bar are declared by the corpus.
                 "| 1 | `metaphone()` | 2 | 2 | 2 |",
                 "| 2 | `soundex()` | 2 | 2 | 2 |",
                 "| 3 | `acosh()` | 1 | 1 | 1 |",
-                "| 4 | `compact()` (frame-sensitive: declined as `AST_CALL(compact)`) | 1 | 1 | 0 |"))
+                "| 4 | `mb_parse_str()` (frame-sensitive: declined as `AST_CALL(mb_parse_str)`) | 1 | 1 | 0 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
         assertFalse(report.contains("wp_helper()"), report);
         // ns.php's bar() is Foo\bar, which it declares; Baz\qux() is Foo\Baz\qux, namespaced, so never a builtin.
@@ -268,14 +268,14 @@ class W3CoverageTest {
         write(root, "cases/Zend/tests/a.php", "<?php require __DIR__ . '/a.inc'; echo helper(); echo soundex('x');");
         write(root, "cases/Zend/tests/a.inc", "<?php function helper() { return str_word_count('A'); }");
         write(root, "cases/Zend/tests/b.php", "<?php echo skipped_function();");
-        write(root, "cases/Zend/tests/c.php", "<?php class X { public int $x { get => 1; } }");
+        write(root, "cases/Zend/tests/c.php", "<?php echo SID;");
         write(root, "cases/ext/standard/tests/d.php", "<?php echo metaphone('a', 2); echo helper();");
         String report = scan(dir.resolve("phpt.md"), "--phpt=" + root);
         for (String row : List.of(
                 "| manifest cases | 4 | |", "| skipped (SKIPIF) | 1 | |", "| ran on PHP | 3 | |", "| scanned (runnable) | 3 | |",
                 "| `lowerB1File` lowered | 2 | 66.7% |", "| `lowerB1File` unsupported | 1 | 33.3% |",
                 "| `Zend/tests` | 2 | 1 | 1 | 0 | 0 | 0 |", "| `ext/standard/tests` | 1 | 1 | 0 | 0 | 0 | 0 |",
-                "| 1 | `AST_PROP_ELEM(hooks)` | 1 | 100.0% | AST_PROP_ELEM@1 (hooks) | `Zend/tests/c.php` |",
+                "| 1 | `AST_CONST(engine constant)` | 1 | 100.0% | AST_CONST@1 (engine constant): SID | `Zend/tests/c.php` |",
                 // helper() is declared for a.php by its include, not for d.php; a.inc's own calls are not a case's.
                 "| 1 | `helper()` | 1 | 1 | 1 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);

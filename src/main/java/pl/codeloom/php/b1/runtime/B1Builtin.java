@@ -56,6 +56,7 @@ public final class B1Builtin extends B1Callable {
 
     /** zend_wrong_parameters_count_error. */
     B1Thrown arityError(B1RequestContext ctx, int count) {
+        ctx.takeDirectCall(this);
         int expected = count < required ? required : max;
         String limit = required == max ? "exactly" : count < required ? "at least" : "at most";
         return ctx.error("ArgumentCountError", name + "() expects " + limit + " " + expected + " argument"

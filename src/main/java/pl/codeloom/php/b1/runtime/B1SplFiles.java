@@ -85,7 +85,8 @@ final class B1SplFiles {
                 sync(st);
                 return null;
             }
-            case RD_HAS: return Boolean.valueOf(hasChild(ctx, self));
+            case RD_HAS: return hasChild(ctx, self, n > 0 && pl.codeloom.php.core.CoreArgs.bool(
+                    ctx.builtins().host, a, "RecursiveDirectoryIterator::hasChildren", 1, "allowLinks"));
             case RD_CHILDREN: return childDir(ctx, self);
             case RD_SUB_PATH: return text(dir(ctx, self).subPath);
             case RD_SUB_PATHNAME: {
@@ -331,11 +332,11 @@ final class B1SplFiles {
         return text(st.path);
     }
 
-    private static boolean hasChild(B1RequestContext ctx, Object self) {
+    private static boolean hasChild(B1RequestContext ctx, Object self, boolean allowLinks) {
         B1SplDirState st = dir(ctx, self);
         if (st.filename.isEmpty() || ".".equals(st.filename) || "..".equals(st.filename)) return false;
         boolean link = kind(ctx, st.path, false, 0120000);
-        if (link && (st.flags & FOLLOW_SYMLINKS) == 0) return false;
+        if (link && !allowLinks && (st.flags & FOLLOW_SYMLINKS) == 0) return false;
         return kind(ctx, st.path, true, 0040000);
     }
 

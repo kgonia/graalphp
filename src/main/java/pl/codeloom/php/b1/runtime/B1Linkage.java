@@ -30,10 +30,13 @@ public final class B1Linkage {
     public record Slot(String name, int visibility, String owner, String ownerName, String root,
                        B1RequestContext.Property declaration, boolean changed) {}
 
+
     /** A class constant: its value once known (a literal's at link time), else the expression to evaluate in the
      * declaring class's scope. */
     public record ConstDef(String name, String owner, String ownerName, int visibility, boolean isFinal, Object value,
-                           IrUnit.Expr expr) {
+                           IrUnit.Expr expr, String type) {
+        public ConstDef(String name, String owner, String ownerName, int visibility, boolean isFinal, Object value,
+                        IrUnit.Expr expr) { this(name, owner, ownerName, visibility, isFinal, value, expr, null); }
         public boolean evaluated() { return value != UNEVALUATED && value != ENUM_CASE; }
         public boolean isEnumCase() { return value == ENUM_CASE; }
     }
@@ -141,7 +144,7 @@ public final class B1Linkage {
     static {
         String[][] parents = {
                 {"Exception", null}, {"Error", null}, {"ReflectionException", "Exception"}, {"ErrorException", "Exception"}, {"TypeError", "Error"},
-                {"ValueError", "Error"}, {"ArithmeticError", "Error"}, {"DivisionByZeroError", "ArithmeticError"},
+                {"AssertionError", "Error"}, {"ValueError", "Error"}, {"ArithmeticError", "Error"}, {"DivisionByZeroError", "ArithmeticError"},
                 {"ArgumentCountError", "TypeError"}, {"CompileError", "Error"}, {"ParseError", "CompileError"},
                 {"UnhandledMatchError", "Error"}, {"FiberError", "Error"}, {"ClosedGeneratorException", "Exception"},
                 {"JsonException", "Exception"}, {"Random\\RandomError", "Error"},
@@ -255,9 +258,10 @@ public final class B1Linkage {
 
     /** A builtin interface: its methods' signatures (name, parameter names, tentative return type). */
     static B1RequestContext.ClassDef builtinInterface(String name, String[][] methods) {
-        return builtinInterface(name, methods, Map.of());
+        return builtinInterface(name, methods, Map.of(), Map.of());
     }
-    static B1RequestContext.ClassDef builtinInterface(String name, String[][] methods, Map<String, ConstDef> constants) {
+    static B1RequestContext.ClassDef builtinInterface(String name, String[][] methods, Map<String, ConstDef> constants,
+                                                       Map<String, IrUnit.Param> typedParams) {
         String lower = AsciiCase.lower(name);
         Set<String> ancestors = new LinkedHashSet<>();
         List<String> names = new ArrayList<>();
@@ -267,7 +271,10 @@ public final class B1Linkage {
         Map<String, String> methodNames = new LinkedHashMap<>();
         for (String[] m : methods) {
             List<IrUnit.Param> params = new ArrayList<>();
-            for (int i = 2; i < m.length; i++) params.add(new IrUnit.Param(m[i], false, null, false, null, null));
+            for (int i = 2; i < m.length; i++) {
+                IrUnit.Param param = typedParams.get(m[i]);
+                params.add(param != null ? param : new IrUnit.Param(m[i], false, null, false, null, null));
+            }
             abstracts.put(AsciiCase.lower(m[0]), new Abstract(name, m[0], 1, params, m[1]));
             methodNames.put(AsciiCase.lower(m[0]), m[0]);
         }
@@ -439,7 +446,11 @@ public final class B1Linkage {
                         {"getTimezone", "DateTimeZone|false"}, {"getOffset", "int"}, {"getTimestamp", "int"},
                         {"getMicrosecond", "int"}, {"diff", "DateInterval", "targetObject", "absolute"},
                         {"__wakeup", "void"}, {"__serialize", "array"}, {"__unserialize", "void", "data"}},
-                        dateTimeInterfaceConstants()));
+                        dateTimeInterfaceConstants(), Map.of(
+                                "format", new IrUnit.Param("format", false, "string", false, null, null),
+                                "targetObject", new IrUnit.Param("targetObject", false, "DateTimeInterface", false, null, null),
+                                "absolute", new IrUnit.Param("absolute", false, "bool", false, new IrUnit.Literal(false), null),
+                                "data", new IrUnit.Param("data", false, "array", false, null, null))));
     }
 
     /** Builtin enum interfaces (UnitEnum / BackedEnum) with public static methods and typed params. */

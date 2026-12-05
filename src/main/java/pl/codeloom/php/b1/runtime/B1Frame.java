@@ -10,7 +10,7 @@ public final class B1Frame {
     /** The called class (late static binding) of a call whose code reads it; null: the scope's class or $this's. */
     B1RequestContext.ClassDef called;
     /** The active $this of a frame whose code reads its called class (for relative callables like 'self::inst'). */
-    B1Object calledThis;
+    public B1Object calledThis;
     private String[] names;
     private final B1Ref[] locals;
     private final Object[] temps;
@@ -44,6 +44,8 @@ public final class B1Frame {
     /** A frame-based caller registered sends that its callee's entry releases (bound()). */
     boolean hasOutgoing() { return outgoing.length != 0; }
     boolean hasDiscard() { return discardedCall != null; }
+    /** Whether this frame's pending call of fn discards its result (the callee has not taken the flag yet). */
+    boolean discards(B1Callable fn) { return discardedCall == fn; }
     /** The frame of a leaf call, built when something first needed it: what its entry recorded so far. */
     void materialized(int line, int arity, Object a0, Object a1, Object a2) {
         this.line = line;
@@ -102,6 +104,7 @@ public final class B1Frame {
     /** A fast frame left its call: drop what it borrowed or owned so the pool retains no PHP value. */
     void retire() {
         caller = null;
+        calledThis = null;
         line = 0;
         m0 = m1 = m2 = m3 = null;
         result = null;
@@ -733,6 +736,8 @@ public final class B1Frame {
         if (subject instanceof B1Generator gen) return new B1Generator.Cursor(ctx,gen);
         if (subject instanceof B1Object obj) {
             if (ctx.instanceOf(obj,"traversable")) return B1IteratorCursor.of(ctx,obj);
+            Object hooked = B1IteratorCursor.ofHooked(ctx, obj);
+            if (hooked != null) return hooked;
             B1Array properties = obj.foreachProperties(ctx);
             B1Array.Cursor cursor = new B1Array.Cursor(properties, obj.hasNumericDynamicProperty());
             properties.release(ctx);
@@ -758,6 +763,8 @@ public final class B1Frame {
         if (subject instanceof B1Generator gen) return new B1Generator.Cursor(ctx,gen);
         if (subject instanceof B1Object obj) {
             if (ctx.instanceOf(obj,"traversable")) return B1IteratorCursor.of(ctx,obj);
+            Object hooked = B1IteratorCursor.ofHooked(ctx, obj);
+            if (hooked != null) return hooked;
             B1Array properties = obj.foreachProperties(ctx);
             if (!obj.hasNumericDynamicProperty()) return properties;
             B1Array.Cursor cursor = new B1Array.Cursor(properties, true);
@@ -994,7 +1001,20 @@ public final class B1Frame {
     void attachEval(B1RequestContext ctx, B1Frame source) {
         for (int i = 0; i < names.length; i++) locals[i] = source.symbol(ctx,names[i]);
     }
-    private B1Ref symbol(B1RequestContext ctx, String name) {
+    B1Ref findSymbol(B1RequestContext ctx, String name) {
+        if (superglobal(name) || top && !eval) return ctx.findGlobal(name);
+        if (eval) return caller.findSymbol(ctx, name);
+        for (int i = 0; i < names.length; i++) if (name.equals(names[i])) return locals[i];
+        return dynamic == null ? null : dynamic.get(name);
+    }
+    /** Whether the symbol table has an entry for the name: a compiled variable (defined or not) or a dynamic one. */
+    boolean declaresSymbol(B1RequestContext ctx, String name) {
+        if (superglobal(name) || top && !eval) return ctx.declaresGlobal(name);
+        if (eval) return caller.declaresSymbol(ctx, name);
+        for (String declared : names) if (name.equals(declared)) return true;
+        return dynamic != null && dynamic.containsKey(name);
+    }
+    B1Ref symbol(B1RequestContext ctx, String name) {
         if (superglobal(name)) return ctx.global(name);
         for (int i = 0; i < names.length; i++) if (name.equals(names[i])) return slot(ctx,i);
         if (eval) return caller.symbol(ctx,name);
@@ -1019,6 +1039,8 @@ public final class B1Frame {
         else if (subject instanceof B1Array a) temps[iterator] = new B1Array.Cursor(a);
         else if (subject instanceof B1Object obj) {
             if (ctx.instanceOf(obj,"traversable")) { temps[iterator] = B1IteratorCursor.of(ctx,obj); return; }
+            Object hooked = B1IteratorCursor.ofHooked(ctx, obj);
+            if (hooked != null) { temps[iterator] = hooked; return; }
             B1Array properties = obj.foreachProperties(ctx);
             temps[iterator] = new B1Array.Cursor(properties, obj.hasNumericDynamicProperty());
             properties.release(ctx);
@@ -1104,9 +1126,13 @@ public final class B1Frame {
         return ref;
     }
     public void bind(B1RequestContext ctx,int id,B1Ref next) {
+        bindSymbol(ctx, names[id], next);
+    }
+
+    void bindSymbol(B1RequestContext ctx, String name, B1Ref next) {
         next.markReference(ctx);
         next.bind();
-        B1Ref old = replaceBinding(ctx,names[id],next);
+        B1Ref old = replaceBinding(ctx,name,next);
         if (old != null) old.unbind(ctx);
     }
     /** Binds CV to a returned B1Ref, or writes a non-ref value (with optional notice) when assigning by ref from a call/value. */
@@ -1157,7 +1183,7 @@ public final class B1Frame {
         locals[id] = null;
         if (old != null) old.unbind(ctx);
     }
-    private void unsetSymbol(B1RequestContext ctx,String name) {
+    void unsetSymbol(B1RequestContext ctx,String name) {
         for (int i = 0; i < names.length; i++) if (names[i].equals(name)) { unset(ctx,i); return; }
         B1Ref old = top ? ctx.removeGlobal(name) : dynamic == null ? null : dynamic.remove(name);
         if (old != null) old.unbind(ctx);
@@ -1429,6 +1455,30 @@ public final class B1Frame {
 
     public boolean supplied(int id) { return id < passed && locals[id] != null; }
     private int passed;
+    int argumentCount() {
+        return passed + (hasExtra0 ? 1 : 0) + (extras == null ? 0 : extras.length);
+    }
+
+    Object argument(int i) {
+        if (i < passed) return fast ? mirrored(i) : locals[i] == null ? null : locals[i].get();
+        Object extra = hasExtra0 ? extra0 : extras[i - passed];
+        return extra instanceof B1Ref ref ? ref.get() : extra;
+    }
+
+    B1Array definedVariables(B1RequestContext ctx) {
+        if (eval) return caller.definedVariables(ctx);
+        if (top) return ctx.globalsArray();
+        B1Array result = new B1Array(names.length);
+        for (int i = 0; i < names.length; i++) {
+            if (!names[i].startsWith("#") && locals[i] != null && locals[i].defined())
+                result.put(ctx, names[i], locals[i].reference() ? locals[i] : locals[i].get());
+        }
+        if (dynamic != null) dynamic.forEach((name, slot) -> {
+            if (slot.defined()) result.put(ctx, name, slot.reference() ? slot : slot.get());
+        });
+        return result;
+    }
+
     boolean isTop() { return top && !eval; }
     public B1Array traceArguments(B1RequestContext ctx) {
         return traceArguments(ctx, false);

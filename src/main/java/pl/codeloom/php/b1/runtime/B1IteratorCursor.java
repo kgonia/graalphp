@@ -14,10 +14,29 @@ final class B1IteratorCursor extends B1Counted {
     private final long handle;
     private boolean started;
     Object current, key;
+    /** A foreach over an object whose class has get hooks ({@link #ofHooked}): the position of its next property. */
+    private final boolean hooked;
+    private int hookedPos;
+    private Object hookedKey;
+
+    /** Takes ownership of subject: its properties are read one per step, from the first. */
+    private B1IteratorCursor(B1RequestContext ctx, B1Object subject, boolean hooked) {
+        this.iterator = subject;
+        this.hooked = hooked;
+        handle = ctx.acquireObjectId();
+        listState = null;
+        listMode = 0;
+    }
+    /** FE_RESET of a plain object whose class has get hooks (zend_hooked_object_get_iterator), else null. */
+    static Object ofHooked(B1RequestContext ctx, B1Object subject) {
+        if (!subject.hookedIteration()) return null;
+        return new B1IteratorCursor(ctx, (B1Object) B1Object.retain(subject), true);
+    }
 
     /** Takes ownership of iterator and calls its rewind(). */
     private B1IteratorCursor(B1RequestContext ctx, B1Object iterator) {
         this.iterator = iterator;
+        this.hooked = false;
         handle = ctx.acquireObjectId();
         if (iterator instanceof B1InternalObject in && B1SplLists.hasNativeListIter(ctx, in)) {
             this.listState = (B1SplListState) in.internal();
@@ -76,6 +95,14 @@ final class B1IteratorCursor extends B1Counted {
     /** Moves to the next element, fetching current() only when asked (spl_iterator_apply does not). */
     private boolean advance(B1RequestContext ctx, boolean fetch) {
         drop(ctx);
+        if (hooked) {
+            Object[] entry = iterator.hookedEntry(ctx, hookedPos);
+            if (entry == null) return false;
+            hookedPos = (Integer) entry[0];
+            hookedKey = entry[1];
+            if (fetch) current = B1Object.retain(entry[2]);
+            return true;
+        }
         if (listState != null) {
             boolean lifo = (listMode & B1SplListState.IT_MODE_LIFO) != 0;
             boolean del = (listMode & B1SplListState.IT_MODE_DELETE) != 0;
@@ -112,6 +139,7 @@ final class B1IteratorCursor extends B1Counted {
     Object value() { return plain(current); }
     /** The current key, borrowed (null when key() returns nothing). */
     Object key(B1RequestContext ctx) {
+        if (hooked) return hookedKey;
         if (listState != null) return Long.valueOf(listIndex);
         Object old = key;
         key = null;

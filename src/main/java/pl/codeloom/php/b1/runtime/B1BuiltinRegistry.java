@@ -113,6 +113,7 @@ public final class B1BuiltinRegistry {
         Builder builder = new Builder();
         B1CoreBuiltins.register(builder);
         B1ClassBuiltins.register(builder);
+        B1FrameBuiltins.register(builder);
         B1StringBuiltins.register(builder);
         B1HashBuiltins.register(builder);
         B1ArrayBuiltins.register(builder);

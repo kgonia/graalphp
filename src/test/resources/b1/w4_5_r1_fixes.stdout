@@ -1,0 +1,193 @@
+-- P0-1
+int(3)
+string(6) "hidden"
+array(2) {
+  [0]=>
+  string(1) "A"
+  [1]=>
+  string(1) "B"
+}
+int(1)
+string(6) "hidden"
+string(4) "none"
+-- P0-2
+int(10)
+string(3) "HEY"
+int(12)
+-- P1-1
+int(1)
+int(1)
+int(1)
+int(2)
+int(2)
+int(9)
+int(3)
+int(9)
+-- P1-2
+Error: Cannot call compact() dynamically
+TypeError: extract(): Argument #1 ($array) must be of type array, string given
+ArgumentCountError: func_num_args() expects exactly 0 arguments, 1 given
+ArgumentCountError: func_get_args() expects exactly 0 arguments, 1 given
+ArgumentCountError: get_defined_vars() expects exactly 0 arguments, 1 given
+func_get_arg(): Argument #1 ($position) must be less than the number of the arguments passed to the currently executed function
+array(1) {
+  ["a"]=>
+  int(1)
+}
+array(1) {
+  ["a"]=>
+  int(1)
+}
+array(1) {
+  ["a"]=>
+  int(1)
+}
+get_defined_vars() expects exactly 0 arguments, 1 given
+-- P1-3
+string(3) "BOB"
+string(3) "a b"
+int(50)
+get attrs
+Indirect modification of Hooked::$attrs is not allowed
+Indirect modification of Hooked::$name is not allowed
+Cannot unset hooked property Hooked::$name
+Property Hooked::$virtSet is write-only
+object(Hooked)#2 (5) {
+  ["name"]=>
+  string(3) "BOB"
+  ["first"]=>
+  string(1) "a"
+  ["last"]=>
+  string(1) "b"
+  ["attrs"]=>
+  array(0) {
+  }
+  ["counter"]=>
+  int(50)
+}
+get attrs
+array(6) {
+  [0]=>
+  string(4) "name"
+  [1]=>
+  string(4) "full"
+  [2]=>
+  string(5) "first"
+  [3]=>
+  string(4) "last"
+  [4]=>
+  string(5) "attrs"
+  [5]=>
+  string(7) "counter"
+}
+array(5) {
+  [0]=>
+  string(4) "name"
+  [1]=>
+  string(5) "first"
+  [2]=>
+  string(4) "last"
+  [3]=>
+  string(5) "attrs"
+  [4]=>
+  string(7) "counter"
+}
+name => "BOB"
+full => "a b"
+first => "a"
+last => "b"
+get attrs
+attrs => []
+counter => 50
+get attrs
+{"name":"BOB","full":"a b","first":"a","last":"b","attrs":[],"counter":50}
+base set
+int(7)
+int(21)
+array(2) {
+  [0]=>
+  string(3) "get"
+  [1]=>
+  string(3) "set"
+}
+string(11) "$attrs::get"
+-- P1-4
+Cannot modify private(set) property Asym::$x from global scope
+Cannot modify private(set) property Asym::$x from global scope
+Cannot indirectly modify protected(set) property Asym::$list from global scope
+Cannot indirectly modify protected(set) property Asym::$list from global scope
+Cannot indirectly modify protected(set) property Asym::$list from global scope
+Cannot indirectly modify private(set) property Asym::$x from global scope
+int(2)
+array(1) {
+  [0]=>
+  int(2)
+}
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+-- P1-5
+
+Deprecated: Function oldFn() is deprecated in /fixtures/w4_5_r1_fixes.php on line 123
+
+Deprecated: Function oldFn2() is deprecated since 1.0, use newFn in /fixtures/w4_5_r1_fixes.php on line 123
+
+Deprecated: Constant WithDeprecations::X is deprecated in /fixtures/w4_5_r1_fixes.php on line 123
+
+Deprecated: Method WithDeprecations::m() is deprecated, m in /fixtures/w4_5_r1_fixes.php on line 123
+int(1)
+int(2)
+string(1) "x"
+string(1) "m"
+
+Warning: The return value of function mustUse() should either be used or intentionally ignored by casting it as (void) in /fixtures/w4_5_r1_fixes.php on line 124
+
+Warning: The return value of function mustUse2() should either be used or intentionally ignored by casting it as (void), because in /fixtures/w4_5_r1_fixes.php on line 125
+int(3)
+-- P1-6
+array(2) {
+  [0]=>
+  int(2)
+  [1]=>
+  int(3)
+}
+-- P1-7
+AssertionError: assert(1 === 2)
+assert($a > 0 && strlen('x') == 1)
+assert(\strlen('ab') == 3 && !\is_int(1))
+custom
+assert($this instanceof stdClass)
+-- P1-8
+string(2) "s1"
+string(2) "s2"
+int(1)
+int(2)
+
+Warning: Cannot bind an instance to a static closure, this will be an error in PHP 9 in /fixtures/w4_5_r1_fixes.php on line 157
+
+Warning: Cannot bind an instance to a static closure, this will be an error in PHP 9 in /fixtures/w4_5_r1_fixes.php on line 157
+NULL
+NULL
+
+Warning: Cannot unbind $this of closure using $this, this will be an error in PHP 9 in /fixtures/w4_5_r1_fixes.php on line 160
+string(3) "Ctx"
+NULL
+
+Warning: Cannot rebind scope of closure created from function, this will be an error in PHP 9 in /fixtures/w4_5_r1_fixes.php on line 162
+NULL
+
+Warning: Cannot bind method M::hi() to object of class Ctx, this will be an error in PHP 9 in /fixtures/w4_5_r1_fixes.php on line 164
+
+Warning: Cannot unbind $this of method, this will be an error in PHP 9 in /fixtures/w4_5_r1_fixes.php on line 164
+NULL
+NULL
+string(4) "hi M"
+
+Warning: Cannot bind closure to scope of internal class stdClass, this will be an error in PHP 9 in /fixtures/w4_5_r1_fixes.php on line 165
+NULL
+string(1) "M"
+string(1) "M"
+string(1) "M"
+string(3) "Svc"
+done

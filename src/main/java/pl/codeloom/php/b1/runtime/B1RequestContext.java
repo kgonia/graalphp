@@ -198,7 +198,10 @@ public final class B1RequestContext {
      * {@link B1Linkage.Deferred} is a constant expression the request evaluates.
      */
     public record Property(String type, boolean isStatic, boolean initialized, Object initial, String owner, int visibility,
-                           boolean isReadonly) {
+                           boolean isReadonly, pl.codeloom.php.ir.IrUnit.PropertyAccess access) {
+        public Property(String type, boolean isStatic, boolean initialized, Object initial, String owner, int visibility, boolean isReadonly) {
+            this(type, isStatic, initialized, initial, owner, visibility, isReadonly, null);
+        }
         public Property(String type, boolean isStatic, boolean initialized, Object initial) {
             this(type, isStatic, initialized, initial, null, 1, false);
         }
@@ -391,6 +394,8 @@ public final class B1RequestContext {
         return result;
     }
     Object callInternal(B1Callable fn, B1Object self, Object[] args) { return callInternal(fn, self, args, null); }
+    /** Calls a closure from a builtin (Closure::call) with its $this, scope, captures and statics. */
+    Object callClosure(B1Closure closure, Object[] args) { return callInternal(closure.body, closure.self, args, closure); }
     /** The closure a call made with no PHP frame (an output handler at the request's shutdown) binds. */
     private B1Closure orphanClosure;
     private Object callInternal(B1Callable fn, B1Object self, Object[] args, B1Closure closure) {
@@ -440,6 +445,8 @@ public final class B1RequestContext {
         return def != null && def.isA(lowerTarget);
     }
     /** This request's class runtime (autoloaders, evaluated constants, late static binding). */
+    // Parent and interface identities are available while mutually dependent signatures are being linked.
+    final Map<String, List<ClassDef>> linkingParents = new HashMap<>();
     final B1ClassRuntime classRuntime = new B1ClassRuntime(this);
     /** The php-cli defaults (main.c's INI entries, php_cli.c's overrides) of the settings B1 answers ini_get for. */
     private static final Map<String, String> INI_DEFAULTS = iniDefaults();
@@ -449,6 +456,7 @@ public final class B1RequestContext {
         defaults.put("memory_limit", "128M");
         defaults.put("max_execution_time", "0");
         defaults.put("default_charset", "UTF-8");
+        defaults.put("zend.assertions", "1");
         defaults.put("precision", "14");
         defaults.put("serialize_precision", "-1");
         defaults.put("html_errors", "0");
@@ -509,6 +517,7 @@ public final class B1RequestContext {
     private Map<String, String> iniStart = Map.of();
     /** ini_get(): the request's value, false for a setting PHP doesn't have; B1 stops on one it doesn't model. */
     Object iniGet(String name) {
+        if (name.equals("php.output_encoding") || name.startsWith("xdebug.")) return Boolean.FALSE;
         return B1Bytes.ofUtf8(iniValue(name));
     }
     /** A setting's value as the shared core reads it (PhpHost#ini); B1 stops on one it doesn't model. */
@@ -520,12 +529,18 @@ public final class B1RequestContext {
     /** ini_set(): the old value; B1 stops on a setting it doesn't model or whose change it would not apply. */
     Object iniSet(String name, String value) {
         Object old = iniGet(name);
+        if (name.equals("zend.assertions") && (value.startsWith("-") || old.toString().startsWith("-"))) {
+            diagnostic("Warning", "zend.assertions may be completely enabled or disabled only in php.ini");
+            return false;
+        }
         if (name.equals("filter.default") || name.equals("filter.default_flags")) return Boolean.FALSE;
         int serialize = B1SerializeBuiltins.iniSetting(this, name, value); // W3-3b serialize: SerializeCore reads them
         if (serialize == 0) return Boolean.FALSE;
         if (serialize > 0) { if (ini == null) ini = new HashMap<>(); ini.put(name, value); return old; }
+        if (name.equals("display_errors") && (value.equalsIgnoreCase("stderr") || iniBytes(value) == 2))
+            throw unsupported("sending display_errors to stderr");
         // the settings whose change B1 does not need to apply (it enforces no limits and sends no headers)
-        if (!Set.of("memory_limit", "max_execution_time", "html_errors", "default_charset", "implicit_flush",
+        if (!Set.of("display_errors", "zend.assertions", "memory_limit", "max_execution_time", "html_errors", "default_charset", "implicit_flush",
                 "max_input_time", "upload_max_filesize", "post_max_size").contains(name))
             throw unsupported("ini_set(\"" + name + "\")");
         // B1 enforces no memory limit: a raised one (wp_raise_memory_limit) changes nothing, a lowered one would
@@ -536,6 +551,12 @@ public final class B1RequestContext {
         if (ini == null) ini = new HashMap<>();
         ini.put(name, value);
         return old;
+    }
+    private boolean displaysErrors() {
+        if (!displayErrors) return false;
+        String value = iniValue("display_errors");
+        return value.equalsIgnoreCase("stdout") || value.equalsIgnoreCase("on") || value.equalsIgnoreCase("yes")
+                || value.equalsIgnoreCase("true") || iniBytes(value) != 0;
     }
     /** ini_restore(): the setting's value at the request's start again (nothing for one B1 never changed). */
     void iniRestore(String name) {
@@ -818,6 +839,7 @@ public final class B1RequestContext {
         if (value instanceof B1Object obj) return obj.method(this,"__invoke") != null;
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object recv = pair.get(0L);
+            if (recv instanceof B1Closure closure) return B1Reflection.closureMethod(this, closure, name.symbolKey()) != null;
             if (recv instanceof B1Object obj) {
                 String lowerName = name.symbolKey();
                 B1Callable fn = obj.method(this, lowerName);
@@ -872,6 +894,10 @@ public final class B1RequestContext {
         }
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object receiver = pair.get(0L);
+            if (receiver instanceof B1Closure closure) {
+                B1Callable method = B1Reflection.closureMethod(this, closure, name.symbolKey());
+                if (method != null) return method;
+            }
             if (receiver instanceof B1Object obj) return resolve(obj, name.symbolKey(), name.toString(), name.symbol(this));
             if (receiver instanceof B1Bytes cls) {
                 ClassDef def = classAt(cls.symbolKey(), cls.symbol(this));
@@ -1108,7 +1134,13 @@ public final class B1RequestContext {
         }
         B1Object.release(this, offsetCall(arrayAccess(base), "offsetset", key, value, true));
     }
-    void offsetUnset(Object base, Object key) {
+    public B1Ref temporaryPlace(Object value) {
+        if (value instanceof B1Ref ref) return ref;
+        B1Ref place = new B1Ref();
+        place.adopt(B1Object.retain(value));
+        return keep(place);
+    }
+    public void offsetUnset(Object base, Object key) {
         if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
             B1SimpleXmlClasses.unsetDim(this, in, key);
             return;
@@ -1372,7 +1404,8 @@ public final class B1RequestContext {
         if (obj instanceof B1Generator) return lower.equals("iterator") || lower.equals("traversable");
         if (lower.equals("self") || lower.equals("parent") || lower.equals("static"))
             return obj.definition().isA(classRuntime.reference(lower, false));
-        return obj.definition().isA(lower);
+        ClassDef target = classDefinition(lower);
+        return target != null && obj.definition().isA(target);
     }
     /** $value instanceof $class: the class an object or a name string. */
     public boolean instanceOfDynamic(Object value, Object cls) {
@@ -1388,6 +1421,13 @@ public final class B1RequestContext {
     /** Class::NAME, Class::class (cls a name, or self, parent, static) and get_called_class(), get_class(),
      * get_parent_class() without arguments ("#called", "#scope", "#parent"). Borrowed. */
     public Object classConstant(String cls, String name) {
+        if (name.startsWith("#deprecated")) {
+            // const NAME = ...; declared #[\Deprecated]: its fetches report it (zend_deprecated_constant)
+            if (deprecatedConstants == null) deprecatedConstants = new HashMap<>();
+            deprecatedConstants.put(pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(cls),
+                    "Constant " + cls + " is deprecated" + name.substring("#deprecated".length()));
+            return null;
+        }
         switch (name) {
             case "#called": {
                 ClassDef called = classRuntime.calledOrNull();
@@ -1513,6 +1553,8 @@ public final class B1RequestContext {
         String name = nameValue.toString();
         if (rawRecv instanceof B1Closure closure) {
             if (name.equalsIgnoreCase("__invoke")) return closure.body;
+            B1Callable method = B1Reflection.closureMethod(this, closure, folded(name));
+            if (method != null) return method;
             throw error("Error", "Call to undefined method Closure::" + name + "()");
         }
         if (!(rawRecv instanceof B1Object obj))
@@ -1530,6 +1572,8 @@ public final class B1RequestContext {
         if (rawRecv instanceof B1Object obj) return resolve(obj, lowerName, name, symbol);
         if (rawRecv instanceof B1Closure closure) {
             if (lowerName.equals("__invoke")) return closure.body;
+            B1Callable method = B1Reflection.closureMethod(this, closure, lowerName);
+            if (method != null) return method;
             throw error("Error", "Call to undefined method Closure::" + name + "()");
         }
         throw error("Error", "Call to a member function " + name + "() on " + typeName(rawRecv));
@@ -1920,7 +1964,7 @@ public final class B1RequestContext {
         if (caseInsensitive) diagnostic("Warning","define(): Argument #3 ($case_insensitive) is ignored since declaration of case-insensitive constants is no longer supported");
         // zend_register_constant: the namespace part of the name is case-insensitive
         name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
-        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
+        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.standardStream(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
                 || pl.codeloom.php.core.CoreConstants.value(name) != null) {
             diagnostic("Warning","Constant " + name + " already defined, this will be an error in PHP 9");
             return false;
@@ -1947,7 +1991,7 @@ public final class B1RequestContext {
         }
         if (name.startsWith("\\")) name = name.substring(1);
         name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
-        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
+        if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.standardStream(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
                 || pl.codeloom.php.core.CoreConstants.value(name) != null) return true;
         if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(name)) throw unsupported("defined() of the engine constant " + name);
         return false;
@@ -1979,6 +2023,7 @@ public final class B1RequestContext {
     public Object constant(String name) {
         name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
         Object value = constants.get(name);
+        if (deprecatedConstants != null) deprecatedConstant(name);
         if (value == null && !constants.containsKey(name)) {
             Object engine = engineConstant(name);
             if (engine != null) {
@@ -1990,8 +2035,21 @@ public final class B1RequestContext {
         }
         return value;
     }
+    /** The deprecation diagnostics of the #[\Deprecated] constants this request declared, by folded name. */
+    private Map<String, String> deprecatedConstants;
+    private void deprecatedConstant(String folded) {
+        String message = deprecatedConstants.get(folded);
+        if (message != null && constants.containsKey(folded)) diagnostic("Deprecated", message);
+    }
     /** A predefined constant of the shared table (CoreConstants) as a B1 value, or null. */
-    static Object engineConstant(String name) {
+    private final pl.codeloom.php.core.PhpResource[] standardStreams = new pl.codeloom.php.core.PhpResource[3];
+    private Object engineConstant(String name) {
+        if (pl.codeloom.php.ir.PhpIrLowerer.standardStream(name)) {
+            int fd = name.equals("STDIN") ? 0 : name.equals("STDOUT") ? 1 : 2;
+            if (standardStreams[fd] == null) standardStreams[fd] = new pl.codeloom.php.core.PhpResource(fd + 1, "stream",
+                    new pl.codeloom.php.core.PhpStreams.Standard(builtins.host, fd, fd == 0 ? "rb" : "wb", "php://" + folded(name)));
+            return standardStreams[fd];
+        }
         Object value = pl.codeloom.php.core.CoreConstants.value(name);
         return value instanceof String text ? B1Bytes.ofUtf8(text) : value;
     }
@@ -2009,6 +2067,7 @@ public final class B1RequestContext {
         }
         String lookup = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name.startsWith("\\") ? name.substring(1) : name);
         Object value = constants.get(lookup);
+        if (deprecatedConstants != null) deprecatedConstant(lookup);
         if (value != null || constants.containsKey(lookup)) return B1Object.retain(value);
         Object engine = engineConstant(lookup);
         if (engine != null) {
@@ -2018,7 +2077,7 @@ public final class B1RequestContext {
                 diagnostic("Deprecated",
                         "Constant DATE_RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT");
             }
-            return engine;
+            return B1Object.retain(engine);
         }
         switch (pl.codeloom.php.ir.AsciiCase.lower(lookup)) {
             case "true": return Boolean.TRUE;
@@ -2326,6 +2385,11 @@ public final class B1RequestContext {
     }
 
     public boolean hasFunction(String lower) { return functions.containsKey(lower); }
+    boolean aliasClass(ClassDef original, String alias) {
+        if (classes.putIfAbsent(folded(alias), original) == null) return true;
+        diagnostic("Warning", "Cannot declare class " + alias + ", because the name is already in use");
+        return false;
+    }
     public boolean hasClass(String lower) { return classes.containsKey(lower); }
     private final Set<String> runtimeFunctions = new HashSet<>();
     private final Set<String> runtimeClasses = new HashSet<>();
@@ -2350,7 +2414,15 @@ public final class B1RequestContext {
             }
         List<ClassDef> ifaces = new ArrayList<>();
         for (String iface : decl.interfaces) ifaces.add(dependency(iface, "Interface"));
-        ClassDef def = decl.linked(this, parent, ifaces, traits);
+        List<ClassDef> parents = new ArrayList<>(ifaces);
+        if (parent != null) parents.add(parent);
+        linkingParents.put(decl.lower, parents);
+        ClassDef def;
+        try {
+            def = decl.linked(this, parent, ifaces, traits);
+        } finally {
+            linkingParents.remove(decl.lower);
+        }
         previous = classes.putIfAbsent(decl.lower, def);
         if (previous != null) throw redeclaredClass(decl, previous);
         initializeStatics(staticProperties, pendingStatics, decl.lower, def);
@@ -2375,7 +2447,7 @@ public final class B1RequestContext {
         builtins.lastErrorMessage = message;
         builtins.lastErrorFile = at.file();
         builtins.lastErrorLine = at.line();
-        if (!displayErrors || (builtins.errorReporting & ErrorLevels.ofLabel(level)) == 0) return;
+        if (!displaysErrors() || (builtins.errorReporting & ErrorLevels.ofLabel(level)) == 0) return;
         echo("\n" + level + ": " + message + " in " + at.file() + " on line " + at.line() + "\n");
     }
 
@@ -2421,7 +2493,7 @@ public final class B1RequestContext {
             pl.codeloom.php.ir.PhpCompileFatal fatal = new pl.codeloom.php.ir.PhpCompileFatal(message,at,B1Exception.traceString(this,trace));
             // Embedded hosts own compile-fatal reporting; php-cli reports the runtime fatal before shutdown.
             if (current == null && leaf == null || !cli) return fatal;
-            if (displayErrors) echo(fatal.diagnostic());
+            if (displaysErrors()) echo(fatal.diagnostic());
             abortDestructors = true;
             uncaughtFatal = true;
             exitStatus = 255;
@@ -2561,9 +2633,12 @@ public final class B1RequestContext {
          * (protected access checks compatibility with it). */
         final String[] owners, ownerNames, roots;
         /** Per slot: 1 for a public property any scope reaches through its name directly; otherwise its
-         * visibility, with 8 added when a parent's private property of the same name exists (ZEND_ACC_CHANGED):
-         * those take {@link B1Object}'s scope-aware lookup. */
+         * visibility, with 8 added when a parent's private property of the same name exists (ZEND_ACC_CHANGED)
+         * and {@link #SPECIAL} for a hooked or asymmetric-visibility one: those take {@link B1Object}'s
+         * scope-aware lookup. */
         final int[] access;
+        /** The access bit of a property with hooks or a set visibility: it takes no slot fast path. */
+        static final int SPECIAL = 16;
         MethodSites(List<String> props, Map<String,Integer> visibilities, Map<String,Property> properties) {
             this(props, visibilities, properties, java.util.function.UnaryOperator.identity());
         }
@@ -2584,7 +2659,7 @@ public final class B1RequestContext {
             int n = slots.size();
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
             owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];
-            boolean ro = false;
+            boolean ro = false, special = false;
             for (int i = 0; i < n; i++) {
                 B1Linkage.Slot slot = slots.get(i);
                 String name = slot.name().intern();
@@ -2596,7 +2671,9 @@ public final class B1RequestContext {
                 owners[i] = slot.owner() == null ? null : slot.owner().intern();
                 ownerNames[i] = slot.ownerName();
                 roots[i] = slot.root() == null ? owners[i] : slot.root().intern();
-                access[i] = slot.visibility() | (slot.changed() ? 8 : 0);
+                access[i] = slot.visibility() | (slot.changed() ? 8 : 0)
+                        | (slot.declaration() != null && slot.declaration().access() != null ? SPECIAL : 0);
+                if ((access[i] & SPECIAL) != 0) special = true;
                 index.put(name, i);
             }
             hasReadonly = ro;
@@ -2609,7 +2686,8 @@ public final class B1RequestContext {
                 if (single != null && owners[i] != single) single = null;
             }
             allUnowned = unowned;
-            exactOwner = single;
+            // a hooked or asymmetric property never takes the $this->name slot paths (B1Object.matchesOwnSlot)
+            exactOwner = special ? null : single;
             byteSlots = new int[Math.max(4, Integer.highestOneBit(Math.max(1, n) * 2) * 2)];
             for (int i = 0; i < n; i++) {
                 int mask = byteSlots.length - 1, s = keys[i].hashCode() & mask;
@@ -2909,6 +2987,29 @@ public final class B1RequestContext {
 
     /** Whether the next called returnsByRef function should return its B1Ref directly instead of unwrapping. */
     boolean returnRef;
+    /** The builtin a direct call site is about to call (B1BytecodeEmit.directFrameCall): any other call of a builtin
+     * that refuses dynamic calls (zend_forbid_dynamic_call) is dynamic. */
+    private B1Callable directCall;
+    /** Whether a direct call_user_func() forwarding into a target discards its result (#[\NoDiscard]). */
+    boolean discardNextCall;
+    public void directCall(B1Callable fn) { directCall = fn; }
+    /** The entry of a function declared #[\Deprecated] (suffix deprecated) or #[\NoDiscard] (suffix noDiscard), in
+     * the caller's frame: E_DEPRECATED for the call, then E_WARNING when the caller discards its result. */
+    public void attributedCall(B1Callable fn, String deprecated, String noDiscard) {
+        B1Frame caller = frame();
+        boolean discarded = discardNextCall || (caller != null && caller.discards(fn));
+        discardNextCall = false;
+        boolean method = fn.scope != null && fn.display != null && fn.display.contains("::");
+        if (deprecated != null) diagnostic("Deprecated", (method ? "Method " : "Function ") + fn.display + "() is deprecated" + deprecated);
+        if (noDiscard != null && discarded)
+            diagnostic("Warning", "The return value of " + (method ? "method " : "function ") + fn.display
+                    + "() should either be used or intentionally ignored by casting it as (void)" + noDiscard);
+    }
+    boolean takeDirectCall(B1Callable fn) {
+        boolean direct = directCall == fn;
+        directCall = null;
+        return direct;
+    }
     public void wantReturnRef(boolean on) { returnRef = on; }
     public void wantReturnRef(B1Callable callee) { returnRef = callee != null && callee.returnsByRef; }
     boolean takeReturnRef() {
@@ -2932,10 +3033,16 @@ public final class B1RequestContext {
         else f = allocFastFrame(depth);
         f.reenter(caller, file, name, fn);
         returnRef = false;
+        discardNextCall = false;
         if (caller != null) {
-            if (caller.nextClosure != null) { f.closure = caller.nextClosure; caller.nextClosure = null; }
+            B1Closure next = caller.nextClosure;
+            if (next != null) {
+                caller.nextClosure = null;
+                // A builtin a closure wraps leaves nextClosure behind: only the closure's own body adopts it.
+                if (next.enters(fn)) f.closure = next;
+            }
         } else enterFastOrphan(f);
-        if (f.closure != null && f.closure.scope != null) f.scope = f.closure.scope;
+        if (f.closure != null) f.scope = f.closure.scope;
         current = f;
         return f;
     }
@@ -2964,15 +3071,17 @@ public final class B1RequestContext {
         frame.strictTypes = fn.strictTypes;
         frame.staticCall = fn.isStatic;
         frame.returnRef = takeReturnRef() && fn.returnsByRef;
+        discardNextCall = false;
         frame.scope = eval && frame.caller != null ? frame.caller.scope : fn.scope;
         if (frame.caller != null) {
-            frame.closure = frame.caller.nextClosure;
+            B1Closure next = frame.caller.nextClosure;
             frame.caller.nextClosure = null;
+            if (next != null && next.enters(fn)) frame.closure = next;
             if (eval) frame.attachEval(this, frame.caller);
         }
         if (frame.caller == null && currentFiber != null) frame.closure = currentFiber.entryClosure();
         else if (frame.caller == null && orphanClosure != null) { frame.closure = orphanClosure; orphanClosure = null; }
-        if (frame.closure != null && frame.closure.scope != null) frame.scope = frame.closure.scope;
+        if (frame.closure != null) frame.scope = frame.closure.scope;
         return frame;
     }
     void pop(B1Frame f) {
@@ -3028,6 +3137,7 @@ public final class B1RequestContext {
         B1Ref slot = globals.get(name);
         return slot == null && B1Frame.superglobal(name) ? global(name) : slot;
     }
+    boolean declaresGlobal(String name) { return globals.containsKey(name) || B1Frame.superglobal(name); }
     /** The CLI's arguments ($argv; the script first), or null when the host set none. */
     private List<String> argv;
     private String scriptPath;
@@ -3205,6 +3315,24 @@ public final class B1RequestContext {
         return slot == null ? null : slot.get();
     }
     /** $GLOBALS[key] as a place (FETCH_W global): the global's slot, created when missing. */
+    public B1Ref localPlace(Object key) { return frame().symbol(this, globalName(key)); }
+    public Object localQuiet(Object key) { return localPlace(key).get(); }
+    public Object localRead(Object key) { return localPlaceRW(key).get(); }
+    public B1Ref localPlaceRW(Object key) {
+        String name = globalName(key);
+        B1Ref slot = frame().symbol(this, name);
+        if (!slot.defined()) diagnostic("Warning", "Undefined variable $" + name);
+        return slot;
+    }
+    public void unsetLocal(Object key) { frame().unsetSymbol(this, globalName(key)); }
+    public Object bindLocalRef(Object key, Object source, boolean emitNotice) {
+        if (source instanceof B1Ref ref) {
+            frame().bindSymbol(this, globalName(key), ref);
+            return ref.get();
+        }
+        if (emitNotice) assignRefNotice();
+        return localPlace(key).setValue(this, source);
+    }
     public B1Ref globalPlace(Object key) { return global(globalName(key)); }
     /** $GLOBALS[key] read and written (FETCH_RW global): an undefined global warns, then is created. */
     public B1Ref globalPlaceRW(Object key) {
@@ -3469,7 +3597,10 @@ public final class B1RequestContext {
     /** A namespaced constant read unqualified: the namespaced one, else the global fallback. */
     public Object constant(String name, String fallback) {
         String folded = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
-        if (constants.containsKey(folded)) return constants.get(folded);
+        if (constants.containsKey(folded)) {
+            if (deprecatedConstants != null) deprecatedConstant(folded);
+            return constants.get(folded);
+        }
         if (fallback == null) throw error("Error", "Undefined constant \"" + name + "\"");
         if (!constants.containsKey(fallback) && engineConstant(fallback) == null
                 && !pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(fallback))
@@ -3849,6 +3980,38 @@ public final class B1RequestContext {
         return thrown;
     }
 
+    /** Allocates an error/exception whose trace starts with an internal function frame (e.g. assert()). */
+    B1Thrown errorWithBuiltinFrame(String type, String message, String function, Object[] args) {
+        B1Object obj = allocate(pl.codeloom.php.ir.AsciiCase.lower(type), type);
+        obj.constructing = false;
+        obj.write(this, "message", message);
+        B1Array trace = internalTraceArray(function, args);
+        obj.writeInternal(this, "trace", trace);
+        B1Object.release(this, trace);
+        B1Thrown thrown = new B1Thrown(obj);
+        B1Object.release(this, obj);
+        return thrown;
+    }
+
+    private B1Array internalTraceArray(String function, Object[] args) {
+        B1Frame at = frame();
+        B1Array trace = new B1Array(4);
+        B1Array row = new B1Array(4);
+        row.put(this, "file", at == null ? "Unknown" : at.file);
+        row.put(this, "line", at == null ? 0L : (long) at.line);
+        row.put(this, "function", function);
+        B1Array passed = new B1Array(args.length);
+        for (Object arg : args) passed.append(this, arg);
+        row.put(this, "args", passed);
+        B1Object.release(this, passed);
+        trace.append(this, row);
+        B1Object.release(this, row);
+        B1Array frames = B1Exception.trace(this, at);
+        for (int i = 0; i < frames.size(); i++) trace.append(this, frames.valueAt(i));
+        B1Object.release(this, frames);
+        return trace;
+    }
+
     String argumentType(Object value) { return value instanceof Boolean b ? b.toString() : typeName(value); }
     String typeName(Object value) {
         if (value instanceof B1Closure) return "Closure";
@@ -3938,7 +4101,7 @@ public final class B1RequestContext {
         builtins.lastErrorMessage = message;
         builtins.lastErrorFile = file;
         builtins.lastErrorLine = line;
-        if (!displayErrors || (builtins.errorReporting & type) == 0) return false;
+        if (!displaysErrors() || (builtins.errorReporting & type) == 0) return false;
         echo("\n" + level + ": " + message + " in " + file + " on line " + line + "\n"
                 + (trace == null ? "" : "Stack trace:\n" + trace + "\n"));
         return false;
@@ -4083,7 +4246,7 @@ public final class B1RequestContext {
     /** clone $value (ZEND_CLONE): the visibility of __clone, a shallow copy, then __clone on it. Owned. */
     public Object cloneValue(Object value) {
         if (!(value instanceof B1Object obj)) {
-            if (value instanceof B1Closure) throw unsupported("cloning a closure");
+            if (value instanceof B1Closure closure) return closure.copy(this);
             throw error("TypeError", "clone(): Argument #1 ($object) must be of type object, " + typeName(value) + " given");
         }
         ClassDef cls = obj.definition();
@@ -4376,6 +4539,9 @@ public final class B1RequestContext {
         if (divisor == 0) throw error("DivisionByZeroError","Modulo by zero");
         return left % divisor;
     }
+    public Object addBorrowed(Object left, Object right) {
+        return keep(add(left, right));
+    }
     public Object add(Object left, Object right) {
         if (left instanceof Long x && right instanceof Long y) {
             long a = x, b = y, sum = a + b;
@@ -4384,6 +4550,14 @@ public final class B1RequestContext {
         return addSlow(left, right);
     }
     private Object addSlow(Object left, Object right) {
+        if (left instanceof B1Array first && right instanceof B1Array second) {
+            B1Array result = first.mutableCopy();
+            for (int i = 0; i < second.size(); i++) {
+                Object key = second.keyAt(i);
+                if (!result.contains(key)) result.putInit(this, key, B1ArrayBuiltins.elementValue(second, i));
+            }
+            return result;
+        }
         Number a = number(left, true), b = number(right, true);
         if (a == null || b == null) throw error("TypeError", "Unsupported operand types: " + typeName(left) + " + " + typeName(right));
         if (a instanceof Long && b instanceof Long) {
@@ -4434,7 +4608,7 @@ public final class B1RequestContext {
                 byte[] text = B1Bytes.bytes(B1Exception.format(this, ex));
                 Object file = ex.read("file"), line = ex.read("line");
                 builtins.lastErrorLevel = "Fatal error";
-                if (displayErrors) {
+                if (displaysErrors()) {
                     echo("\nFatal error: Uncaught ");
                     echo(B1Bytes.of(text));
                     echo("\n  thrown in ");

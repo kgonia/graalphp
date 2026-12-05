@@ -7,11 +7,15 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     private final Object[] captures;
     /** The closure object's own static variables, created by its first static statement. */
     private java.util.LinkedHashMap<String, B1Ref> statics;
+    /** Closure::call's closure runs with the called closure's own static variables (php-src copies the function
+     * but shares its static_variables_ptr): it holds that closure while it lives. */
+    private B1Closure staticsOf;
     java.util.Map<String, B1Ref> statics() {
+        if (staticsOf != null) return staticsOf.statics();
         if (statics == null) statics = new java.util.LinkedHashMap<>();
         return statics;
     }
-    java.util.Map<String, B1Ref> liveStatics() { return statics; }
+    java.util.Map<String, B1Ref> liveStatics() { return staticsOf != null ? staticsOf.liveStatics() : statics; }
     java.util.List<String> boundNames() {
         java.util.List<String> out = new java.util.ArrayList<>(captures.length + body.staticDecls.size());
         for (int i = 0; i < captures.length; i++)
@@ -47,6 +51,90 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         this.scope = body.scope;
         this.id = ctx.acquireObjectId();
         this.captures = new Object[0];
+    }
+    private B1Closure(B1RequestContext ctx, B1Closure source, B1Object receiver, String newScope, B1RequestContext.ClassDef called) {
+        this(ctx, source, receiver, newScope, called, false);
+    }
+    private B1Closure(B1RequestContext ctx, B1Closure source, B1Object receiver, String newScope, B1RequestContext.ClassDef called,
+            boolean shareStatics) {
+        body = source.body;
+        fake = source.fake;
+        id = ctx.acquireObjectId();
+        self = (B1Object) B1Object.retain(receiver);
+        scope = newScope;
+        this.called = called;
+        captures = new Object[source.captures.length];
+        for (int i = 0; i < captures.length; i++) capture(i, source.captures[i]);
+        if (shareStatics) {
+            B1Closure owner = source.staticsOf != null ? source.staticsOf : source;
+            owner.retain();
+            staticsOf = owner;
+        } else if (source.liveStatics() != null) source.liveStatics().forEach((name, slot) -> {
+            B1Ref copy = new B1Ref();
+            copy.set(ctx, slot.get());
+            statics().put(name, copy);
+        });
+    }
+
+    B1Closure copy(B1RequestContext ctx) { return new B1Closure(ctx, this, self, scope, called); }
+
+    /** Closure::bind/bindTo (do_closure_bind): the scope argument resolved first, then zend_valid_closure_binding. */
+    B1Closure rebind(B1RequestContext ctx, B1Object receiver, Object newScope) {
+        String target = null;
+        if (newScope instanceof B1Object object) target = object.definition().lower();
+        else if (newScope != null) {
+            String name = newScope.toString();
+            if (name.equals("static")) target = scope;
+            else {
+                B1RequestContext.ClassDef cls = ctx.classRuntime.lookup(name, true);
+                if (cls == null) {
+                    ctx.diagnostic("Warning", "Class \"" + name + "\" not found");
+                    return null;
+                }
+                target = cls.lower();
+            }
+        }
+        if (!validBinding(ctx, receiver, target)) return null;
+        return new B1Closure(ctx, this, receiver, target,
+                receiver != null ? receiver.definition() : target == null ? null : ctx.classDefinition(target));
+    }
+    /** Closure::call's closure: bound to receiver with its class as scope and called class, else null (warned). */
+    B1Closure rebound(B1RequestContext ctx, B1Object receiver) {
+        String target = receiver.definition().lower();
+        if (!validBinding(ctx, receiver, target)) return null;
+        B1Closure bound = new B1Closure(ctx, this, receiver, target, receiver.definition(), true);
+        return bound;
+    }
+    /** zend_valid_closure_binding: false (after its warning) when the closure cannot take this $this and scope. */
+    boolean validBinding(B1RequestContext ctx, B1Object receiver, String target) {
+        String php9 = ", this will be an error in PHP 9";
+        if (receiver != null) {
+            if (body.isStatic) {
+                ctx.diagnostic("Warning", "Cannot bind an instance to a static closure" + php9);
+                return false;
+            }
+            if (fake && scope != null && !receiver.definition().isA(ctx.classDefinition(scope))) {
+                String method = body.display == null ? "" : body.display.substring(body.display.indexOf("::") + 2);
+                ctx.diagnostic("Warning", "Cannot bind method " + ctx.classDefinition(scope).name() + "::" + method
+                        + "() to object of class " + receiver.definition().name() + php9);
+                return false;
+            }
+        } else if (fake && scope != null && !body.isStatic) {
+            ctx.diagnostic("Warning", "Cannot unbind $this of method" + php9);
+            return false;
+        } else if (!fake && self != null && body.usesThis) {
+            ctx.diagnostic("Warning", "Cannot unbind $this of closure using $this" + php9);
+            return false;
+        }
+        if (target != null && !target.equals(scope) && ctx.classDefinition(target).declaration() == null) {
+            ctx.diagnostic("Warning", "Cannot bind closure to scope of internal class " + ctx.classDefinition(target).name() + php9);
+            return false;
+        }
+        if (fake && !java.util.Objects.equals(target, scope)) {
+            ctx.diagnostic("Warning", "Cannot rebind scope of closure created from " + (scope == null ? "function" : "method") + php9);
+            return false;
+        }
+        return true;
     }
     public B1Closure capture(int i, Object value) {
         if (value instanceof B1Ref ref) ref.bind();
@@ -94,6 +182,11 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         return result;
     }
     boolean hasCaptures() { return captures.length != 0; }
+    /** Whether a frame entered for fn runs this closure's body (directly, or under its called-class or magic wrapper). */
+    boolean enters(B1Callable fn) {
+        return body == fn || body instanceof B1CalledCallable cc && cc.target() == fn
+                || body instanceof B1MagicCall magic && magic.handler() == fn;
+    }
     /** zend_closure_compare: two fake closures are equal when wrapping the same callable, $this, and called scope. */
     boolean fakeEquals(B1Closure other) {
         if (!fake || !other.fake || self != other.self || called != other.called) return false;
@@ -105,6 +198,7 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     public int gcCount() { return owners; }
     public void gcEdges(java.util.function.Consumer<Object> visit) {
         visit.accept(self);
+        visit.accept(staticsOf);
         for (var capture : captures) visit.accept(capture);
         if (statics != null) for (B1Ref slot : statics.values()) visit.accept(slot);
     }
@@ -134,6 +228,9 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         var receiver = self;
         self = null;
         try { B1Object.release(ctx,receiver); } catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
+        B1Closure shared = staticsOf;
+        staticsOf = null;
+        try { B1Object.release(ctx,shared); } catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }
         B1Thrown.propagate(pending);
     }
 }

@@ -1011,6 +1011,10 @@ public final class B1Array extends B1Counted implements B1GcNode {
     }
     B1Array writable() {
         if (!frozen && owners == 1) return this;
+        return mutableCopy();
+    }
+
+    B1Array mutableCopy() {
         B1Array copy = copyShape();
         if (!hasCounted) {
             if (longValues == null && doubleValues == null && size > 0) System.arraycopy(values, 0, copy.values, 0, size);

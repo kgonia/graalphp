@@ -15,7 +15,7 @@ final class B1CoreBuiltins extends B1Module {
             INI_GET = 25, INI_SET = 26, SET_TIME_LIMIT = 27, HEADER = 28, HEADERS_SENT = 29, HTTP_RESPONSE_CODE = 30,
             GC_ENABLED = 31, IGNORE_USER_ABORT = 32, HEADERS_LIST = 33, HEADER_REMOVE = 34,
             EXIT = 35, SET_ERROR_HANDLER = 36, RESTORE_ERROR_HANDLER = 37, TRIGGER_ERROR = 38, REGISTER_SHUTDOWN_FUNCTION = 39,
-            CALL_USER_FUNC = 40;
+            CALL_USER_FUNC = 40, GET_CFG_VAR = 41;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1CoreBuiltins m = new B1CoreBuiltins();
@@ -36,6 +36,7 @@ final class B1CoreBuiltins extends B1Module {
         b.add("is_callable", m, IS_CALLABLE);
         b.add("error_reporting", m, ERROR_REPORTING);
         b.add("ini_get", m, INI_GET);
+        b.add("get_cfg_var", m, GET_CFG_VAR);
         b.add("ini_set", m, INI_SET);
         b.add("set_time_limit", m, SET_TIME_LIMIT);
         b.add("header", m, HEADER);
@@ -184,6 +185,11 @@ final class B1CoreBuiltins extends B1Module {
                 if (has(args, 0) && args[0] != null) state(ctx).errorReporting = state(ctx).iniErrorReporting = lng(ctx, fn, args[0], 0);
                 yield previous;
             }
+            case GET_CFG_VAR -> {
+                str(ctx, fn, args[0], 0);
+                // The standalone runtime has no startup php.ini file.
+                yield false;
+            }
             case INI_GET -> ctx.iniGet(B1Bytes.of(str(ctx, fn, args[0], 0)).toString());
             case INI_SET -> {
                 String name = B1Bytes.of(str(ctx, fn, args[0], 0)).toString();
@@ -262,6 +268,9 @@ final class B1CoreBuiltins extends B1Module {
     }
 
     private static Object callUserFunc(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        boolean direct = ctx.takeDirectCall(fn);
+        B1Frame caller = ctx.frame();
+        boolean discard = caller != null && caller.takeDiscard(fn) && direct;
         B1Array extra = ctx.nextNamedExtras;
         ctx.nextNamedExtras = null;
         Object callback = args[0];
@@ -290,7 +299,13 @@ final class B1CoreBuiltins extends B1Module {
                 return null;
             }
         }
-        if (relative != null) return ctx.forwardResolvedOwned(relative.target(), relative.self(), fwdArgs);
-        return ctx.forwardOwned(callback, fwdArgs);
+        boolean previous = ctx.discardNextCall;
+        ctx.discardNextCall = discard;
+        try {
+            if (relative != null) return ctx.forwardResolvedOwned(relative.target(), relative.self(), fwdArgs);
+            return ctx.forwardOwned(callback, fwdArgs);
+        } finally {
+            ctx.discardNextCall = previous;
+        }
     }
 }

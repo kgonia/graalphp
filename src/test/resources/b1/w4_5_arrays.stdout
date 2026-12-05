@@ -1,0 +1,6 @@
+string(5) "first"
+string(3) "two"
+int(9)
+{"0":"first","second":"two","1":9}
+[{"4":null,"x":"new"},{"4":5,"0":2,"y":"new"},{"4":null,"x":"new","0":3,"y":"new"},null,"new",null,null]
+{"4":null,"x":"new","0":3,"y":"new","5":7}

@@ -84,7 +84,7 @@ public final class B1CoreHost implements PhpHost {
         if (object instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle sxe) {
             return B1SimpleXmlClasses.propertyTable(ctx, sxe);
         }
-        return object instanceof B1Object obj ? obj.propertyTable(ctx) : new Object[0];
+        return object instanceof B1Object obj ? obj.jsonPropertyTable(ctx) : new Object[0];
     }
     @Override public boolean isEnum(Object object) { return object instanceof B1Object obj && obj.definition().isEnum(); }
     @Override public Object enumValue(Object object) {

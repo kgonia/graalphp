@@ -8,8 +8,12 @@ final class B1Exception {
     private B1Exception() {}
 
     static B1Array trace(B1RequestContext ctx,B1Frame frame) {
-        var trace = new B1Array(4);
-        for (B1Frame f = frame; f != null && !f.isTop(); f = f.caller) {
+        return trace(ctx, frame, 0, 0);
+    }
+
+    static B1Array trace(B1RequestContext ctx, B1Frame frame, long options, long limit) {
+        B1Array trace = new B1Array(4);
+        for (B1Frame f = frame; f != null && !f.isTop() && (limit <= 0 || trace.size() < limit); f = f.caller) {
             var row = new B1Array(6);
             if (f.caller != null) {
                 row.put(ctx,"file", f.caller.file);
@@ -19,12 +23,15 @@ final class B1Exception {
             row.put(ctx,"function", f.function.substring(scope < 0 ? 0 : scope + 2));
             if (scope >= 0) {
                 row.put(ctx,"class", f.function.substring(0, scope));
+                if ((options & 1) != 0 && f.calledThis != null) row.put(ctx,"object", f.calledThis);
                 row.put(ctx,"type", f.staticCall ? "::" : "->");
             }
-            B1Array args = f.traceArguments(ctx, true);
-            B1Callable sensitive = f.sensitiveCallee();
-            if (sensitive != null) args = masked(ctx, sensitive, args);
-            row.put(ctx,"args",args); B1Object.release(ctx,args);
+            if ((options & 2) == 0) {
+                B1Array args = f.traceArguments(ctx, true);
+                B1Callable sensitive = f.sensitiveCallee();
+                if (sensitive != null) args = masked(ctx, sensitive, args);
+                row.put(ctx,"args",args); B1Object.release(ctx,args);
+            }
             trace.append(ctx,row); B1Object.release(ctx,row);
         }
         return trace;

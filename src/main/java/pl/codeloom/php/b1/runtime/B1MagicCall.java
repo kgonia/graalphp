@@ -22,6 +22,7 @@ final class B1MagicCall extends B1Callable {
     }
 
     @Override boolean isMagicCall() { return true; }
+    B1Callable handler() { return handler; }
     boolean sameAs(B1MagicCall other) {
         return handler == other.handler && isStatic == other.isStatic && name.equals(other.name);
     }

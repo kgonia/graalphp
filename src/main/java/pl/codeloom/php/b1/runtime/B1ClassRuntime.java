@@ -300,7 +300,18 @@ final class B1ClassRuntime {
         if (c.visibility() != 1 && !visibleFrom(c.visibility(), c.owner(), ctx.scope()))
             throw ctx.error("Error", "Cannot access " + (c.visibility() == 4 ? "private" : "protected") + " constant "
                     + def.name() + "::" + name);
+        deprecatedConstant(def, c);
         return value(c);
+    }
+    /** zend_deprecated_class_constant: a #[\Deprecated] class constant or enum case reports each fetch. */
+    private void deprecatedConstant(B1RequestContext.ClassDef def, B1Linkage.ConstDef c) {
+        java.util.Map<String, java.util.List<IrUnit.Attribute>> attributes = c.owner().equals(def.lower())
+                ? def.link().constantAttributes : ctx.classDefinition(c.owner()).link().constantAttributes;
+        if (attributes.isEmpty()) return;
+        java.util.List<IrUnit.Attribute> own = attributes.get(c.name());
+        String suffix = own == null ? null : IrUnit.Attribute.suffix(own, "deprecated");
+        if (suffix != null) ctx.diagnostic("Deprecated", (c.isEnumCase() ? "Enum case " : "Constant ")
+                + c.ownerName() + "::" + c.name() + " is deprecated" + suffix);
     }
     Object value(B1Linkage.ConstDef c) {
         if (c.isEnumCase()) return enumCase(ctx.classDefinition(c.owner()), c.name(), true);
@@ -308,16 +319,26 @@ final class B1ClassRuntime {
             ctx.diagnostic("Deprecated",
                     "Constant DateTimeInterface::RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT");
         }
-        if (c.evaluated()) return c.value();
+        if (c.evaluated()) return checkedConstant(c, c.value());
         Object value = constants.get(c);
         if (value != null || constants.containsKey(c)) return value;
         if (!evaluating.add(c)) throw ctx.error("Error", "Cannot declare self-referencing constant " + c.ownerName() + "::" + c.name());
         try {
             value = evaluate(c.expr(), c.owner());
+            try { value = checkedConstant(c, value); }
+            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(ctx, value, ex)); throw ex; }
         } finally { evaluating.remove(c); }
         constants.put(c, value);
         return value;
     }
+    private Object checkedConstant(B1Linkage.ConstDef c, Object value) {
+        if (c.type() == null) return value;
+        Object checked = B1Types.accept(ctx, value, c.type(), true, c.owner());
+        if (checked == B1Types.REJECT) throw ctx.error("TypeError", "Cannot assign " + ctx.typeName(value)
+                + " to class constant " + c.ownerName() + "::" + c.name() + " of type " + c.type());
+        return checked;
+    }
+
     /** A declared property's default: its value, or a constant expression's this request evaluated (borrowed). */
     Object propertyDefault(Object initial) {
         if (!(initial instanceof B1Linkage.Deferred d)) return initial;

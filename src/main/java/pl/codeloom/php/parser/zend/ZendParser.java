@@ -111,9 +111,19 @@ public final class ZendParser {
      * short_open_tag.
      */
     public static Result parse(byte[] script, ScriptText text, boolean shortTags) {
+        return parse(script, text, shortTags, false);
+    }
+
+    /** PHP file compilation starts in SHEBANG mode. An eval string starts in INITIAL mode. */
+    public static Result parseFile(byte[] script) {
+        return parse(script, null, true, true);
+    }
+
+    private static Result parse(byte[] script, ScriptText text, boolean shortTags, boolean file) {
         CompilerGlobals CG = new CompilerGlobals();
         CG.short_tags = shortTags;
         ZendScannerBase scanner = new ZendLanguageScanner(CG, script);
+        if (file) scanner.yy_state = ZendLanguageScanner.yycSHEBANG;
         ZendAst ast = parse(CG, scanner, new ZendLexer(CG, scanner));
         Bodies bodies = text == null ? null : new Bodies(text, script, 0, scanner.brace_ends, shortTags, true);
         Result result = new Result((Ast) PhpAst.convert(ast, 0, bodies), List.copyOf(CG.diagnostics));

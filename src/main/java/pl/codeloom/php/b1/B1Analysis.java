@@ -174,6 +174,7 @@ final class B1Analysis {
     private static final Visitor JVM_LOCAL_NODES = new Visitor() {
         @Override public boolean action(Action a) {
             return switch (a) {
+                case WriteGlobal w when w.local() -> false;
                 case StaticVar _ -> false; // binds the CV to a slot that outlives the call
                 case Write _, CoalesceDim _, WriteDim _, Unset _, Bind _, BindRef _, WriteStatic _, Global _, WriteGlobal _, WriteNamedProperty _,
                      WriteProperty _, Echo _, Return _, Raise _, Evaluate _ -> true;
@@ -181,7 +182,11 @@ final class B1Analysis {
         }
         @Override public boolean expr(Expr e) {
             return switch (e) {
+                case GlobalVar g when g.local() -> false;
                 case Eval _, Include _ -> false;  // read and write CVs by name
+                case Call call when call.target().kind() == Dispatch.FUNCTION
+                        && java.util.Set.of("extract", "compact", "get_defined_vars", "func_get_arg", "func_num_args")
+                                .contains(pl.codeloom.php.ir.AsciiCase.lower(call.target().name())) -> false;
                 case Yield _ -> false;            // suspends the frame
                 case ByReference _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _,
                      Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, BitNot _, ConstNew _,
@@ -215,13 +220,25 @@ final class B1Analysis {
     static boolean leafEligible(B1Cfg cfg) {
         IrFunction f = cfg.function();
         if (Boolean.getBoolean("b1.noLeaf") || f.returnsByRef() || f.params().size() > 3 || !f.captures().isEmpty()
-                || !simpleReturnType(f.returnType()) || cfg.blocks().size() > 160) return false;
+                || !simpleReturnType(f.returnType()) || cfg.blocks().size() > 160 || propertyHook(f) || callAttributed(f)) return false;
         for (Param p : f.params()) {
             if (p.byRef() || p.variadic()) return false;
             if (p.type() != null && !simpleType(p.type())) return false;
             if (p.defaultValue() != null && !(p.defaultValue() instanceof Literal)) return false;
         }
         return !usesCalledClass(f) && walk(f.body(), LEAF_NODES);
+    }
+
+    /** A property hook method ($prop::get / $prop::set): it always runs in a frame, which is how the runtime
+     * recognizes the hook's own backing-store accesses (B1Object.inPropertyHook). */
+    static boolean propertyHook(IrFunction f) {
+        return f.owner() != null && f.name() != null && f.name().startsWith("$");
+    }
+
+    /** A function whose calls report its #[\Deprecated] or #[\NoDiscard] attribute (B1RequestContext.attributedCall,
+     * from the caller's frame before its own frame exists). */
+    static boolean callAttributed(IrFunction f) {
+        return Attribute.any(f.attributes(), "deprecated") || Attribute.any(f.attributes(), "nodiscard");
     }
 
     /** A read-only leaf function: writes only its own CVs, allocates no counted values, calls only pure read-only
@@ -544,6 +561,12 @@ final class B1Analysis {
         if (f.returnType() != null && f.returnType().contains("static")) return true;
         return !walk(f.body(), f.owner() == null ? CALLED_FREE : CALLED_FREE_IN_CLASS);
     }
+    /** Whether the body reads $this (ZEND_ACC_USES_THIS). */
+    static boolean usesThis(IrFunction f) {
+        return !walk(f.body(), new Visitor() {
+            @Override public boolean expr(Expr e) { return !(e instanceof This); }
+        });
+    }
     /** Builtins that may resolve a relative class callable (self/static/parent) in the caller's class scope. */
     private static final Set<String> CALLABLE_BUILTINS = Set.of(
             "call_user_func", "call_user_func_array", "is_callable",
@@ -842,7 +865,7 @@ final class B1Analysis {
             case WriteStatic(StaticProperty sp, Expr value) -> mayKeepExpr(sp.dynamicOwner(), residual, plainThis, arrayCvs)
                     || mayKeepExpr(sp.dynamicName(), residual, plainThis, arrayCvs)
                     || mayKeepExpr(value, residual, plainThis, arrayCvs);
-            case WriteGlobal(Expr name, Expr value) -> mayKeepExpr(name, residual, plainThis, arrayCvs) || mayKeepExpr(value, residual, plainThis, arrayCvs);
+            case WriteGlobal(Expr name, Expr value, _) -> mayKeepExpr(name, residual, plainThis, arrayCvs) || mayKeepExpr(value, residual, plainThis, arrayCvs);
             case Global _ -> false;
             case StaticVar(_, Expr init) -> mayKeepExpr(init, residual, plainThis, arrayCvs);
             case WriteNamedProperty(Expr recv, Expr name, Expr value) ->
@@ -881,7 +904,7 @@ final class B1Analysis {
                      StoreTemp _, Allocate _, Call _, Assign _, InstanceOf _, UpdatePlace _, ByReference _, Convert _,
                      Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, ClassConstant _, Clone _ -> mayKeepExpr(inner, residual, plainThis, arrayCvs);
             };
-            case ByReference(Expr source) -> mayKeepPlace(source, residual, plainThis, arrayCvs);
+            case ByReference(Expr source) -> source instanceof StoreTemp || mayKeepPlace(source, residual, plainThis, arrayCvs);
             case StoreTemp(_, Expr value) -> {
                 if (!residual) yield mayKeepExpr(value, false, plainThis, arrayCvs);
                 // truth() bypasses StoreTemp for type-test intrinsics (is_array($a[$k]), ...), evaluating the arg directly.
@@ -922,7 +945,7 @@ final class B1Analysis {
             case DynamicAllocate(Expr name, _) -> mayKeepExpr(name, residual, plainThis, arrayCvs);
             case Eval(Expr code, _) -> mayKeepExpr(code, residual, plainThis, arrayCvs);
             case Include(Expr path, _, _) -> mayKeepExpr(path, residual, plainThis, arrayCvs);
-            case GlobalVar(Expr name, _) -> mayKeepExpr(name, residual, plainThis, arrayCvs);
+            case GlobalVar(Expr name, _, _) -> mayKeepExpr(name, residual, plainThis, arrayCvs);
             case Silence _ -> true;
             case ListDim _ -> true;
             case AssignAction(Action w) -> mayKeepAction(w, residual, plainThis, arrayCvs);
@@ -956,7 +979,7 @@ final class B1Analysis {
             case Choose(Expr t, Expr y, Expr n) ->
                     mayKeepExpr(t, residual, plainThis, arrayCvs) || mayKeepExpr(y, residual, plainThis, arrayCvs)
                             || mayKeepExpr(n, residual, plainThis, arrayCvs);
-            case Binary(_, Expr l, Expr r) -> mayKeepExpr(l, residual, plainThis, arrayCvs) || mayKeepExpr(r, residual, plainThis, arrayCvs);
+            case Binary(Operator op, Expr l, Expr r) -> op == Operator.ADD || mayKeepExpr(l, residual, plainThis, arrayCvs) || mayKeepExpr(r, residual, plainThis, arrayCvs);
             case InstanceOf(Expr v, _, Expr d) ->
                     mayKeepExpr(v, residual, plainThis, arrayCvs) || mayKeepExpr(d, residual, plainThis, arrayCvs);
             case ClassConstant(Expr cls, _) -> mayKeepExpr(cls, residual, plainThis, arrayCvs);

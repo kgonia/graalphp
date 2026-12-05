@@ -24,7 +24,11 @@ public final class B1ClassDecl {
     /** An own property: initial is a value, or {@link B1Linkage.Deferred} for a constant expression; attributes are
      * its #[...] attributes (ReflectionProperty::getAttributes). */
     public record Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized,
-                       List<IrUnit.Attribute> attributes, boolean isReadonly) {
+                       List<IrUnit.Attribute> attributes, boolean isReadonly, IrUnit.PropertyAccess access) {
+        public Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized,
+                    List<IrUnit.Attribute> attributes, boolean isReadonly) {
+            this(name, visibility, isStatic, type, initial, initialized, attributes, isReadonly, null);
+        }
         public Prop(String name, int visibility, boolean isStatic, String type, Object initial, boolean initialized) {
             this(name, visibility, isStatic, type, initial, initialized, List.of(), false);
         }
@@ -146,7 +150,9 @@ public final class B1ClassDecl {
         for (int i = 0; i < ifaces.size(); i++) deps[1 + i] = ifaces.get(i);
         for (int i = 0; i < traitDefs.size(); i++) deps[1 + ifaces.size() + i] = traitDefs.get(i);
         if (linked != null && sameDeps(deps, linkedDeps)) return linked;
-        B1RequestContext.ClassDef def = new Linker(ctx, parentDef, ifaces, traitDefs).link();
+        Linker linker = new Linker(ctx, parentDef, ifaces, traitDefs);
+        B1RequestContext.ClassDef def = linker.link();
+        if (linker.requestVariance) return def;
         linked = def;
         linkedDeps = deps;
         return def;
@@ -166,6 +172,7 @@ public final class B1ClassDecl {
     // ---------------------------------------------------------------- linking
 
     private final class Linker {
+        boolean requestVariance;
         final B1RequestContext ctx;
         final B1RequestContext.ClassDef parentDef;
         final List<B1RequestContext.ClassDef> ifaces, traitDefs;
@@ -469,17 +476,32 @@ public final class B1ClassDecl {
         /** Whether subType (declared in subScope) is a subtype of supType (declared in supScope). */
         boolean isSubtype(String subType, String subScope, String supType, String supScope) {
             String sub = subType.trim(), sup = supType.trim();
-            if (sub.indexOf('&') >= 0 || sup.indexOf('&') >= 0) {
-                if (sub.equalsIgnoreCase(sup) && !containsRelative(sub)) return true;
-                if (ctx != null) throw ctx.unsupported("intersection type variance check");
-                return false;
-            }
             if (sub.equalsIgnoreCase("never")) return true;
             if (sup.equalsIgnoreCase("never")) return false;
             if (sub.equalsIgnoreCase("void")) return sup.equalsIgnoreCase("void");
             if (sup.equalsIgnoreCase("void")) return false;
             if (sup.equalsIgnoreCase("mixed")) return true;
             if (sub.equalsIgnoreCase("mixed")) return false;
+            if (sub.contains("&") || sup.contains("&")) {
+                if (sub.equalsIgnoreCase(sup) && !containsRelative(sub)) return true;
+                // In disjunctive normal form each source alternative must imply a target alternative.
+                for (String from : sub.replace("?", "null|").split("[|]")) {
+                    boolean accepted = false;
+                    for (String to : sup.replace("?", "null|").split("[|]")) {
+                        boolean covers = true;
+                        for (String required : to.replace("(", "").replace(")", "").split("&")) {
+                            boolean found = false;
+                            for (String part : from.replace("(", "").replace(")", "").split("&")) {
+                                if (isSubtype(part, subScope, required, supScope)) { found = true; break; }
+                            }
+                            if (!found) { covers = false; break; }
+                        }
+                        if (covers) { accepted = true; break; }
+                    }
+                    if (!accepted) return false;
+                }
+                return true;
+            }
             List<TypeAtom> subAtoms = parseType(sub, subScope);
             List<TypeAtom> supAtoms = parseType(sup, supScope);
             for (TypeAtom s : subAtoms) {
@@ -533,22 +555,23 @@ public final class B1ClassDecl {
                         atoms.add(new TypeAtom(TypeAtom.CLASS, p != null ? p : "parent"));
                     }
                     case "static" -> atoms.add(new TypeAtom(TypeAtom.STATIC, scope != null ? scope : lower));
-                    default -> atoms.add(new TypeAtom(TypeAtom.CLASS, lo));
+                    default -> atoms.add(new TypeAtom(TypeAtom.CLASS, part));
                 }
             }
             return atoms;
         }
         private int atomSubtype(TypeAtom sub, TypeAtom sup) {
             if (sup.kind == TypeAtom.MIXED) return SUB_TRUE;
-            if (sub.kind == sup.kind && sub.name.equals(sup.name)) return SUB_TRUE;
+            if (sub.kind == sup.kind && sub.name.equalsIgnoreCase(sup.name)) return SUB_TRUE;
             if (sup.kind == TypeAtom.OBJECT) {
                 return sub.kind == TypeAtom.OBJECT || sub.kind == TypeAtom.CLASS || sub.kind == TypeAtom.STATIC ? SUB_TRUE : SUB_FALSE;
             }
             if (sup.kind == TypeAtom.CALLABLE) {
-                return sub.kind == TypeAtom.CALLABLE || (sub.kind == TypeAtom.CLASS && sub.name.equals("closure")) ? SUB_TRUE : SUB_FALSE;
+                return sub.kind == TypeAtom.CALLABLE || (sub.kind == TypeAtom.CLASS && sub.name.equalsIgnoreCase("closure")) ? SUB_TRUE : SUB_FALSE;
             }
             if (sub.kind == TypeAtom.STATIC) {
-                if (sup.kind == TypeAtom.STATIC || sup.kind == TypeAtom.CLASS) return classSubtype(sub.name, sup.name);
+                if (sup.kind == TypeAtom.STATIC) return SUB_TRUE;
+                if (sup.kind == TypeAtom.CLASS) return classSubtype(sub.name, sup.name);
                 return SUB_FALSE;
             }
             if (sub.kind == TypeAtom.CLASS) {
@@ -560,12 +583,22 @@ public final class B1ClassDecl {
             }
             return SUB_FALSE;
         }
-        private int classSubtype(String subLower, String supLower) {
+        private int classSubtype(String subName, String supName) {
+            String subLower = AsciiCase.lower(subName), supLower = AsciiCase.lower(supName);
             if (subLower.equals(supLower)) return SUB_TRUE;
             if (subLower.equals("closure")) return SUB_FALSE;
             if (subLower.equals(lower)) return ancestors.contains(supLower) ? SUB_TRUE : SUB_FALSE;
             B1RequestContext.ClassDef def = lookupClassDef(subLower);
-            if (def != null) return def.isA(supLower) ? SUB_TRUE : SUB_FALSE;
+            if (ctx != null && def == null) {
+                requestVariance = true;
+                List<B1RequestContext.ClassDef> parents = ctx.linkingParents.get(subLower);
+                if (parents != null) return parents.stream().anyMatch(p -> p.isA(supLower)) ? SUB_TRUE : SUB_FALSE;
+                def = ctx.classRuntime.lookup(subName, true);
+            }
+            if (def != null) {
+                if (ctx != null && def != parentDef && !ifaces.contains(def) && !traitDefs.contains(def)) requestVariance = true;
+                return def.isA(supLower) ? SUB_TRUE : SUB_FALSE;
+            }
             return SUB_UNKNOWN;
         }
         private B1RequestContext.ClassDef lookupClassDef(String targetLower) {
@@ -751,7 +784,7 @@ public final class B1ClassDecl {
                                 + trait.name() + "::$" + slot.name(), at);
                     Prop p = new Prop(slot.name(), slot.visibility(), false, slot.declaration().type(),
                             slot.declaration().initial(), slot.declaration().initialized(),
-                            attrs.getOrDefault(slot.name(), List.of()), propRo);
+                            attrs.getOrDefault(slot.name(), List.of()), propRo, slot.declaration().access());
                     mergeTraitProp(p, own, added, trait);
                 }
                 for (Map.Entry<String, B1RequestContext.Property> e : trait.properties().entrySet()) {
@@ -938,7 +971,7 @@ public final class B1ClassDecl {
         void declareProperty(Prop p, List<B1Linkage.Slot> slots, Map<String, B1RequestContext.Property> properties) {
             if (p.initial() instanceof B1Linkage.Deferred) deferred = true;
             B1RequestContext.Property declaration = new B1RequestContext.Property(p.type(), p.isStatic(), p.initialized(),
-                    p.initial(), lower, p.visibility(), p.isReadonly());
+                    p.initial(), lower, p.visibility(), p.isReadonly(), p.access());
             if (p.isStatic()) {
                 B1RequestContext.Property inherited = properties.get(p.name());
                 if (inherited != null && inherited.visibility() != 4) {
@@ -967,10 +1000,21 @@ public final class B1ClassDecl {
                 checkRedeclared(p, old.visibility(), old.declaration() == null ? null : old.declaration().type(),
                         old.declaration() != null && old.declaration().isReadonly(), old.owner());
                 overridingProps.add(p.name());
+                IrUnit.PropertyAccess access = inheritedHooks(p.access(), old.declaration() == null ? null : old.declaration().access());
+                if (access != p.access()) declaration = new B1RequestContext.Property(p.type(), false, p.initialized(),
+                        p.initial(), lower, p.visibility(), p.isReadonly(), access);
                 slots.set(i, new B1Linkage.Slot(p.name(), p.visibility(), lower, name, old.root(), declaration, old.changed()));
                 return;
             }
             slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, false));
+        }
+        /** zend_do_inheritance of property hooks: a redeclaration keeps the parent's hooks it doesn't declare itself;
+         * a plain redeclaration is backed. */
+        IrUnit.PropertyAccess inheritedHooks(IrUnit.PropertyAccess own, IrUnit.PropertyAccess parent) {
+            if (parent == null || !parent.get() && !parent.set()) return own;
+            if (own == null) return new IrUnit.PropertyAccess(0, parent.get(), parent.set(), false);
+            return new IrUnit.PropertyAccess(own.setVisibility(), own.get() || parent.get(), own.set() || parent.set(),
+                    own.virtual() && parent.virtual());
         }
         void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean parentReadonly, String parentOwner) {
             String parentName = displayOf(parentOwner);
@@ -1040,7 +1084,7 @@ public final class B1ClassDecl {
                 for (B1Linkage.ConstDef c : trait.link().constants.values()) {
                     B1Linkage.ConstDef own = consts.get(c.name());
                     if (own != null) continue;
-                    consts.put(c.name(), new B1Linkage.ConstDef(c.name(), lower, name, c.visibility(), c.isFinal(), c.value(), c.expr()));
+                    consts.put(c.name(), new B1Linkage.ConstDef(c.name(), lower, name, c.visibility(), c.isFinal(), c.value(), c.expr(), c.type()));
                     if (!c.evaluated()) deferred = true;
                 }
             if (parentDef != null) for (B1Linkage.ConstDef c : parentDef.link().constants.values()) {

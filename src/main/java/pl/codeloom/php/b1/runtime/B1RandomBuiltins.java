@@ -11,7 +11,7 @@ import pl.codeloom.php.core.RandomCore;
 final class B1RandomBuiltins extends B1Module {
     private static final int MT_SRAND = 0, SRAND = 1, MT_RAND = 2, RAND = 3, MT_GETRANDMAX = 4, GETRANDMAX = 5,
             RANDOM_INT = 6, RANDOM_BYTES = 7, LCG_VALUE = 8, SHUFFLE = 9, STR_SHUFFLE = 10, ARRAY_RAND = 11,
-            UNIQID = 12;
+            UNIQID = 12, SESSION_CREATE_ID = 13;
     /** random_bytes() lengths B1 declines: php-src allocates them against memory_limit, which B1 doesn't enforce. */
     private static final long BYTES_LIMIT = 1L << 26;
 
@@ -29,6 +29,7 @@ final class B1RandomBuiltins extends B1Module {
         b.add("shuffle", m, SHUFFLE);
         b.add("str_shuffle", m, STR_SHUFFLE);
         b.add("array_rand", m, ARRAY_RAND);
+        b.add("session_create_id", m, SESSION_CREATE_ID);
         b.add("uniqid", m, UNIQID);
     }
 
@@ -57,6 +58,18 @@ final class B1RandomBuiltins extends B1Module {
                 return fn.id == MT_RAND ? RandomCore.mtRand(host(ctx), min, max) : RandomCore.rand(host(ctx), min, max);
             }
             case MT_GETRANDMAX, GETRANDMAX: return RandomCore.MT_RAND_MAX;
+            case SESSION_CREATE_ID: {
+                byte[] prefix = str(ctx, fn, args, 0, new byte[0]);
+                if (prefix.length > 256) throw valueError(ctx, fn, 0, "cannot be longer than 256 characters");
+                for (byte ch : prefix) {
+                    if (!(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == ',')) {
+                        ctx.diagnostic("Warning", "session_create_id(): Prefix cannot contain special characters. Only the A-Z, a-z, 0-9, \"-\", and \",\" characters are allowed");
+                        return false;
+                    }
+                }
+                String id = java.util.HexFormat.of().formatHex(RandomCore.randomBytes(host(ctx), 16));
+                return ascii(new String(prefix, java.nio.charset.StandardCharsets.US_ASCII) + id);
+            }
             case RANDOM_INT: return RandomCore.randomInt(host(ctx), lng(ctx, fn, args[0], 0), lng(ctx, fn, args[1], 1));
             case RANDOM_BYTES: {
                 long length = lng(ctx, fn, args[0], 0);

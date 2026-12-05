@@ -188,7 +188,27 @@ abstract class B1Reflection {
             return execute(ctx, self, new Args(args.length, args.length > 0 ? args[0] : null,
                     args.length > 1 ? args[1] : null, args));
         }
+        /** $closure->bindTo / $closure->call resolved on a closure (also as [$closure, 'bindTo'] callables). */
+        private B1Closure receiver;
+        Method on(B1Closure closure) {
+            try {
+                Method copy = (Method) clone();
+                copy.receiver = closure;
+                return copy;
+            } catch (CloneNotSupportedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
         private Object execute(B1RequestContext ctx, B1Object self, Args args) {
+            B1Closure boundReceiver = receiver;
+            boolean instanceOp = cls.equals("Closure") && (op.equals("bindTo") || op.equals("call"));
+            if (instanceOp && ctx.frame() != null) {
+                // a direct $closure->bindTo() call hands the closure over in nextClosure: consume it either way
+                B1Closure next = ctx.frame().nextClosure;
+                ctx.frame().nextClosure = null;
+                if (boundReceiver == null) boundReceiver = next;
+            }
+            if (instanceOp && boundReceiver == null) throw ctx.unsupported(display + "() without its Closure");
             if (args.count < requiredParams || !variadic && args.count > arity()) {
                 int n = args.count < requiredParams ? requiredParams : arity();
                 String limit = requiredParams == arity() && !variadic ? "exactly" : args.count < requiredParams ? "at least" : "at most";
@@ -210,6 +230,13 @@ abstract class B1Reflection {
                 else if (i == 1) args.b = val;
             }
             if (cls.equals("Closure")) {
+                if (op.equals("bind") || op.equals("bindTo")) {
+                    int i = op.equals("bind") ? 1 : 0;
+                    B1Closure source = i == 1 ? (B1Closure) args.get(0) : boundReceiver;
+                    if (args.get(i) instanceof B1Closure) throw ctx.unsupported("binding a Closure object as $this");
+                    return source.rebind(ctx, (B1Object) args.get(i), args.count > i + 1 ? args.get(i + 1) : "static");
+                }
+                if (op.equals("call")) return call(ctx, boundReceiver, args);
                 if (op.equals("fromCallable")) return ctx.callableConvertDynamic(args.get(0));
                 if (op.equals("getCurrent") && ctx.frame() != null && ctx.frame().closure != null)
                     return B1Object.retain(ctx.frame().closure);
@@ -252,6 +279,25 @@ abstract class B1Reflection {
             }
             return state.query(ctx, op, args);
         }
+    }
+
+    /** Resolves $closure->bindTo / ->call (any case) to the Closure method bound to that closure, else null. */
+    static B1Callable closureMethod(B1RequestContext ctx, B1Closure closure, String lowerName) {
+        if (!lowerName.equals("bindto") && !lowerName.equals("call")) return null;
+        return ((Method) ctx.classDefinition("closure").methods().get(lowerName)).on(closure);
+    }
+
+    /** Closure::call(): the closure bound to $newThis and its class for this one call (zend_valid_closure_binding). */
+    private static Object call(B1RequestContext ctx, B1Closure source, Args args) {
+        Object newThis = args.get(0);
+        if (newThis instanceof B1Closure) throw ctx.unsupported("binding a Closure object as $this");
+        B1Object target = (B1Object) newThis;
+        B1Closure bound = source.rebound(ctx, target);
+        if (bound == null) return null;
+        Object[] values = new Object[args.count - 1];
+        for (int i = 1; i < args.count; i++) values[i - 1] = args.get(i);
+        try { return ctx.callClosure(bound, values); }
+        finally { B1Object.release(ctx, bound); }
     }
 
     static final class Payload implements HeldValues, AutoCloseable {

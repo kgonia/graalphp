@@ -126,6 +126,7 @@ final class B1ReflectionClass extends B1Reflection {
         B1Array result = new B1Array(0);
         for (String n : cls.link().methodNames.values()) {
             if (cls.lower().equals("closure") && instance == null && n.equals("__invoke")) continue;
+            if (n.startsWith("$")) continue; // a property hook ($name::get) is no method of the class
             B1ReflectionFunction m = getMethod(ctx, n);
             if ((m.declaring == cls || (m.modifiers() & 4) == 0) && args.matches(m.modifiers()))
                 insert(ctx, result, null, m.object(ctx));

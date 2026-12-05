@@ -370,7 +370,7 @@ final class B1SplClasses {
         Map<String, B1Callable> rd = new LinkedHashMap<String, B1Callable>();
         Map<String, String> rdn = new LinkedHashMap<String, String>();
         add(rd, rdn, "RecursiveDirectoryIterator", "__construct", B1SplFiles.RD_CONSTRUCT, 1, "directory", "flags");
-        add(rd, rdn, "RecursiveDirectoryIterator", "hasChildren", B1SplFiles.RD_HAS, 0);
+        add(rd, rdn, "RecursiveDirectoryIterator", "hasChildren", B1SplFiles.RD_HAS, 0, "allowLinks");
         add(rd, rdn, "RecursiveDirectoryIterator", "getChildren", B1SplFiles.RD_CHILDREN, 0);
         add(rd, rdn, "RecursiveDirectoryIterator", "getSubPath", B1SplFiles.RD_SUB_PATH, 0);
         add(rd, rdn, "RecursiveDirectoryIterator", "getSubPathname", B1SplFiles.RD_SUB_PATHNAME, 0);

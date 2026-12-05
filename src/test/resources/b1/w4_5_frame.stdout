@@ -1,0 +1,20 @@
+int(1)
+int(4)
+func_get_arg(): Argument #1 ($position) must be greater than or equal to 0
+func_get_arg(): Argument #1 ($position) must be less than the number of the arguments passed to the currently executed function
+int(3)
+int(6)
+int(5)
+func_get_arg(): Argument #1 ($position) must be greater than or equal to 0
+func_get_arg(): Argument #1 ($position) must be less than the number of the arguments passed to the currently executed function
+func_num_args() must be called from a function context
+func_get_arg() cannot be called from the global scope
+2 {"x":1,"y":2}
+1 {"x":0,"y":2}
+2 {"x":0,"p_x":1,"y":2}
+4 {"x":0,"p_x":1,"p_y":2,"p_9abc":3,"p_4":5}
+4 {"x":1,"y":2,"p_9abc":3,"p_4":5}
+1 {"x":0,"p_x":1}
+1 {"x":1}
+{"x":4,"dynamic":7,"src":{"x":4},"copy":{"x":1}}
+bool(false)
