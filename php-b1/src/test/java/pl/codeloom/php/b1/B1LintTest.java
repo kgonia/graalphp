@@ -309,6 +309,49 @@ class B1LintTest {
         assertEquals(java.util.List.of(), findings);
     }
 
+    /**
+     * W6-2's server boundary: the request supervisor (B1ServerConcurrency and its backends) and the public embedding
+     * API (b1/api) keep the rules about state and the JVM: no Truffle/GraalVM (B1-08), no mutable statics or ambient
+     * context (B1-04, B1-11), no virtual threads (B1-13), no JVM-global mutation (B1-14). The dispatch rules (B1-02,
+     * B1-03, B1-04's context parameter, ...) are the runtime's hot paths', not a supervisor's of Callables. On JDK 28 the
+     * Multi-Release JAR's versions/28 classes are linted as well; their one sanctioned finding is B1ServerConcurrency's
+     * ScopedValue (B1-04 ambient context), which binds the request id at the server boundary, never in a request context.
+     */
+    @Test void serverBoundaryAndEmbeddingApiClassesAreClean() throws Exception {
+        var findings = new java.util.ArrayList<String>();
+        int count = 0;
+        try (var b1 = openClassRoot(B1RequestContext.class)) {
+            var files = new java.util.ArrayList<java.nio.file.Path>();
+            for (String pattern : java.util.List.of("B1ServerConcurrency*.class", "B1RequestSupervisor*.class")) {
+                try (var stream = java.nio.file.Files.newDirectoryStream(b1.root.resolve("b1"), pattern)) {
+                    stream.forEach(files::add);
+                }
+            }
+            try (var walk = java.nio.file.Files.walk(b1.root.resolve("b1/api"))) {
+                walk.filter(p -> p.toString().endsWith(".class")).forEach(files::add);
+            }
+            // the class directory or the jar's root (b1.root is its pl/codeloom/php)
+            var versioned = b1.root.getParent().getParent().getParent().resolve("META-INF/versions/28/pl/codeloom/php/b1");
+            if (java.nio.file.Files.isDirectory(versioned)) {
+                try (var stream = java.nio.file.Files.newDirectoryStream(versioned, "*.class")) { stream.forEach(files::add); }
+            }
+            for (var file : files) {
+                count++;
+                for (String finding : B1Lint.inspect(java.nio.file.Files.readAllBytes(file), B1Lint.Kind.RUNTIME)) {
+                    boolean boundaryRule = finding.startsWith("B1-08") || finding.startsWith("B1-04 mutable static")
+                            || finding.startsWith("B1-04 ambient context") || finding.startsWith("B1-11")
+                            || finding.startsWith("B1-13") || finding.startsWith("B1-14");
+                    if (!boundaryRule) continue;
+                    boolean sanctioned = file.toString().replace('\\', '/').contains("META-INF/versions/28/")
+                            && finding.equals("B1-04 ambient context in pl/codeloom/php/b1/B1ServerConcurrency");
+                    if (!sanctioned) findings.add(finding);
+                }
+            }
+        }
+        assertTrue(count >= 6, "found only " + count + " classes");
+        assertEquals(java.util.List.of(), findings);
+    }
+
     record ClassRoot(java.nio.file.Path root, java.nio.file.FileSystem fs) implements AutoCloseable {
         @Override public void close() throws java.io.IOException { if (fs != null) fs.close(); }
     }

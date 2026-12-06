@@ -128,6 +128,20 @@ public final class B1Compiler {
         return load(ctx, file.toAbsolutePath(), 8, budget, false, null);
     }
 
+    /**
+     * Runs PHP source text no file stands for (an embedding host's, {@code pl.codeloom.php.b1.api.PhpContext#eval})
+     * at the B1 language level, as a file named name would run: the text starts outside {@code <?php}, and name is its
+     * __FILE__ and diagnostics' file. Linked through the context's code cache (keyed by the text's digest) when it has
+     * one. Returns the code's owned result, without the request shutdown (the host calls it).
+     */
+    public static Object runSource(B1RequestContext ctx, String name, byte[] source, int budget) {
+        IrUnit unit;
+        try { unit = lowerFile(ctx, ctx.codeCache(), name, source); }
+        catch (IOException ex) { throw new UncheckedIOException(ex); }
+        String key = ctx.codeCache() == null ? null : B1CodeCache.digest(source);
+        return ctx.execute(compile(unit, ctx, budget, false, true, key, false).entry());
+    }
+
     /** Links only the named top-level declarations of an unmodified file ({@link PhpIrLowerer#lowerB1Declarations}). */
     public static CompiledFile linkDeclarations(B1RequestContext ctx, Path file, Set<String> names, int budget) {
         B1CodeCache cache = ctx.codeCache();

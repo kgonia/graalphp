@@ -4659,6 +4659,19 @@ public final class B1RequestContext {
      */
     public void useHttpSapi() { builtins.httpSapi = true; }
 
+    /**
+     * php_request_startup of an embedding host's php-cli request on this idle context
+     * ({@code pl.codeloom.php.b1.api.PhpContext}), whose code the host runs piece by piece ({@link #runRequest}) with
+     * no shutdown between them. As php_execute_script, an uncaught exception is PHP's fatal error instead of a throw to
+     * the host; and as a web request's, what the host links for it is the request's, so {@link #restoreFrom} removes
+     * it. Call it on a new context and after each {@link #restoreFrom}.
+     */
+    public void beginCliRequest() {
+        if (current != null || leaf != null) throw new IllegalStateException("Cannot begin a request during PHP execution");
+        cli = true;
+        requestLinks = true;
+    }
+
     /** SG(request_info).proto_num as php -S sets it: HTTP/major.minor is major * 100 + minor (0 when unknown). */
     private static int protocolNumber(String protocol) {
         if (protocol == null || protocol.length() != 8 || !protocol.startsWith("HTTP/") || protocol.charAt(6) != '.'
@@ -5575,6 +5588,12 @@ public final class B1RequestContext {
             return pending;
         }
         return B1Thrown.chain(this, failure, pending);
+    }
+
+    /** Reports an uncaught PHP throwable to the error log/stdout and sets exitStatus 255 (for embedding hosts). */
+    public void reportUncaught(B1Thrown thrown) {
+        resetSilence();
+        uncaught(thrown);
     }
 
     public void shutdown() {

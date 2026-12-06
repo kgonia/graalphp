@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,10 +25,12 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -38,7 +41,7 @@ import java.util.zip.GZIPOutputStream;
  *
  * <p>{@code B1HttpMain [--host=127.0.0.1] [--port=8080] [--threads=4] [--docroot=dir] [--mode=fpm|worker]
  * [--worker-script=path] [--budget=7500] [--gzip=true|false] [--server-name=name] [--close-after=N]
- * [-d name=value...]}
+ * [--request-timeout-ms=N] [-d name=value...]}
  *
  * <p>Every worker owns one {@link B1RequestContext} and its output buffer. The workers wait in a bounded queue: a
  * request takes an idle one, runs on it, and gives it back. All workers share one {@link B1CodeCache}, so a file
@@ -93,6 +96,14 @@ import java.util.zip.GZIPOutputStream;
  * sets it: the server writes a response's headers and a body over its 8 KB buffer separately, and without it Nagle's
  * algorithm holds the body until the client's delayed ACK of the headers, 40 ms on Linux, on every keep-alive request.
  *
+ * <p>{@code --request-timeout-ms=N} (none by default) supervises each PHP request with {@link B1ServerConcurrency}: the
+ * request runs on a request thread of its own, which is interrupted N ms after it started. As php-fpm's
+ * request_terminate_timeout, a request past its deadline answers 500 and its worker's context is replaced. B1 runs PHP
+ * code to its end (only blocking Java code reacts to the interrupt), so the answer and the replacement come once the
+ * request's code has ended; the worker serves nothing else meanwhile. Without the option a request runs on the HTTP
+ * thread that received it, as before. The concurrency backend ({@link B1ServerConcurrency#backendName}) is logged at
+ * startup.
+ *
  * <p>SIGINT, SIGTERM or {@code --close-after=N} stops the server. Stopping drains every worker and shuts its
  * context down. The exit status is 0 only when no request failed inside the server and every context ended with
  * 0 live destructibles, 0 GC roots and 0 open PDO connections.
@@ -115,18 +126,26 @@ public final class B1HttpMain {
     static final int WORKER_GC_ROOTS = 1_000;
     private static final String USAGE = "usage: B1HttpMain [--host=127.0.0.1] [--port=8080] [--threads=4] [--docroot=dir] "
             + "[--mode=fpm|worker] [--worker-script=path] [--budget=7500] [--gzip=true|false] [--server-name=name] "
-            + "[--close-after=N] [-d name=value...]";
+            + "[--close-after=N] [--request-timeout-ms=N] [-d name=value...]";
 
     /** How requests run: php-fpm's fresh request each time, or one booted worker per context. */
     public enum Mode { FPM, WORKER }
 
-    /** The server's settings. ini holds php.ini settings every request starts from. */
+    /** The server's settings. ini holds php.ini settings every request starts from; requestTimeout is null for none. */
     public record Config(String host, int port, int threads, Path docroot, Mode mode, Path workerScript, int budget,
-                         boolean gzip, String serverName, int closeAfter, Map<String, String> ini) {
+                         boolean gzip, String serverName, int closeAfter, Map<String, String> ini, Duration requestTimeout) {
         public Config {
             if (threads < 1) throw new IllegalArgumentException("--threads must be at least 1");
             if (mode == Mode.WORKER && workerScript == null) throw new IllegalArgumentException("--mode=worker needs --worker-script");
+            if (requestTimeout != null && (requestTimeout.isNegative() || requestTimeout.isZero()))
+                throw new IllegalArgumentException("--request-timeout-ms must be positive");
             ini = Map.copyOf(ini);
+        }
+
+        /** Settings without a request timeout. */
+        public Config(String host, int port, int threads, Path docroot, Mode mode, Path workerScript, int budget,
+                      boolean gzip, String serverName, int closeAfter, Map<String, String> ini) {
+            this(host, port, threads, docroot, mode, workerScript, budget, gzip, serverName, closeAfter, ini, null);
         }
 
         /** Parses B1HttpMain's command line. */
@@ -141,6 +160,7 @@ public final class B1HttpMain {
             boolean gzip = false;
             String serverName = null;
             int closeAfter = 0;
+            Duration requestTimeout = null;
             // php.ini-production's error display; -d changes it
             Map<String, String> ini = new LinkedHashMap<>();
             ini.put("display_errors", "0");
@@ -157,13 +177,19 @@ public final class B1HttpMain {
                 else if (arg.startsWith("--gzip=")) gzip = Boolean.parseBoolean(value);
                 else if (arg.startsWith("--server-name=")) serverName = value;
                 else if (arg.startsWith("--close-after=")) closeAfter = Integer.parseInt(value);
+                else if (arg.startsWith("--request-timeout-ms=")) {
+                    long ms = Long.parseLong(value);
+                    if (ms < 1) throw new IllegalArgumentException("--request-timeout-ms must be positive: " + value);
+                    requestTimeout = Duration.ofMillis(ms);
+                }
                 else if (arg.equals("-d") && i + 1 < args.length) putIni(ini, args[++i]);
                 else if (arg.startsWith("-d") && arg.length() > 2) putIni(ini, arg.substring(2));
                 else throw new IllegalArgumentException("unknown argument " + arg);
             }
             try {
                 return new Config(host, port, threads, Path.of(docroot).toRealPath(), mode,
-                        workerScript == null ? null : Path.of(workerScript).toRealPath(), budget, gzip, serverName, closeAfter, ini);
+                        workerScript == null ? null : Path.of(workerScript).toRealPath(), budget, gzip, serverName, closeAfter, ini,
+                        requestTimeout);
             } catch (IOException ex) {
                 throw new IllegalArgumentException("no such file: " + ex.getMessage(), ex);
             }
@@ -176,16 +202,18 @@ public final class B1HttpMain {
         }
     }
 
-    /** What stopping the server found: requests served, failures inside the server, and what the contexts left. */
+    /** What stopping the server found: requests served, failures inside the server, requests past
+     * --request-timeout-ms, and what the contexts left. */
     public record Summary(long requests, long serverErrors, int workers, int liveDestructibles, int gcRoots,
-                          int openPdoConnections, int workerRestarts) {
+                          int openPdoConnections, int workerRestarts, long requestTimeouts) {
         public boolean clean() {
             return serverErrors == 0 && liveDestructibles == 0 && gcRoots == 0 && openPdoConnections == 0;
         }
 
         @Override public String toString() {
             return "requests=" + requests + " serverErrors=" + serverErrors + " workers=" + workers
-                    + " workerRestarts=" + workerRestarts + " liveDestructibles=" + liveDestructibles + " gcRoots=" + gcRoots
+                    + " workerRestarts=" + workerRestarts + " requestTimeouts=" + requestTimeouts
+                    + " liveDestructibles=" + liveDestructibles + " gcRoots=" + gcRoots
                     + " openPdoConnections=" + openPdoConnections;
         }
     }
@@ -218,7 +246,11 @@ public final class B1HttpMain {
     private final List<Worker> workers = new ArrayList<>();
     private final HttpServer http;
     private final ExecutorService pool;
+    /** The PHP requests' supervisor with --request-timeout-ms, else null. */
+    private final B1ServerConcurrency supervisor;
     private final AtomicLong requests = new AtomicLong();
+    private final AtomicLong requestIds = new AtomicLong();
+    private final AtomicLong requestTimeouts = new AtomicLong();
     private final AtomicLong serverErrors = new AtomicLong();
     private final AtomicInteger restarts = new AtomicInteger();
     private final AtomicInteger liveDestructibles = new AtomicInteger();
@@ -232,6 +264,7 @@ public final class B1HttpMain {
         this.config = config;
         this.snapshot = config.mode() == Mode.FPM ? seed(config) : null;
         this.idle = new ArrayBlockingQueue<>(config.threads());
+        this.supervisor = config.requestTimeout() == null ? null : new B1ServerConcurrency(config.threads());
         HttpServer server = null;
         try {
             for (int i = 0; i < config.threads(); i++) {
@@ -246,6 +279,7 @@ public final class B1HttpMain {
             for (Worker worker : workers) {
                 try { retire(worker); } catch (RuntimeException | Error retiring) { ex.addSuppressed(retiring); }
             }
+            if (supervisor != null) supervisor.close();
             throw ex;
         }
         http = server;
@@ -288,7 +322,9 @@ public final class B1HttpMain {
         Thread hook = new Thread(server::close, "b1-http-shutdown");
         Runtime.getRuntime().addShutdownHook(hook);
         System.err.println("B1HttpMain listening on " + config.host() + ":" + server.port() + " (" + config.threads()
-                + " workers, mode " + config.mode().name().toLowerCase(Locale.ROOT) + "), docroot " + config.docroot());
+                + " workers, mode " + config.mode().name().toLowerCase(Locale.ROOT) + "), docroot " + config.docroot()
+                + ", concurrency " + B1ServerConcurrency.backendName()
+                + (config.requestTimeout() == null ? "" : ", request timeout " + config.requestTimeout().toMillis() + " ms"));
         server.closed.await();
         Summary result = server.summary;
         try { Runtime.getRuntime().removeShutdownHook(hook); } catch (IllegalStateException alreadyStopping) { return; }
@@ -317,18 +353,19 @@ public final class B1HttpMain {
                 drained.add(worker);
             }
             for (Worker worker : drained) retire(worker);
+            if (supervisor != null) supervisor.close();
             // a request still reading its body finds no worker left: interrupted, it answers 503 (php())
             pool.shutdownNow();
             if (!pool.awaitTermination(10, TimeUnit.SECONDS))
                 System.err.println("B1HttpMain: a request thread did not stop within 10 s");
             summary = new Summary(requests.get(), serverErrors.get(), workers.size(), liveDestructibles.get(), gcRoots.get(),
-                    openPdoConnections.get(), restarts.get());
+                    openPdoConnections.get(), restarts.get(), requestTimeouts.get());
             System.err.println("B1HttpMain stopped: " + summary);
             return summary;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             summary = new Summary(requests.get(), serverErrors.get() + 1, workers.size(), liveDestructibles.get(),
-                    gcRoots.get(), openPdoConnections.get(), restarts.get());
+                    gcRoots.get(), openPdoConnections.get(), restarts.get(), requestTimeouts.get());
             return summary;
         } finally {
             closed.countDown();
@@ -352,7 +389,7 @@ public final class B1HttpMain {
         B1RequestContext ctx = new B1RequestContext(worker.out);
         ctx.shareCode(cache);
         ctx.useHttpSapi();
-        ctx.setErrorLog(message -> System.err.println("[worker " + worker.id + "] " + message));
+        ctx.setErrorLog(message -> System.err.println(logPrefix(worker) + message));
         worker.ctx = ctx;
         worker.broken = false;
         if (config.mode() == Mode.FPM) return;
@@ -378,6 +415,12 @@ public final class B1HttpMain {
                     + (ctx.endedUncaught() ? " (uncaught exception or fatal error)" : ctx.exitStatus() != 0 ? " (exit " + ctx.exitStatus() + ")" : ""));
         }
         worker.handler = handler;
+    }
+
+    /** "[worker N] ", with the request's id where the concurrency backend binds one (JDK 28). */
+    private static String logPrefix(Worker worker) {
+        String request = B1ServerConcurrency.currentRequestId();
+        return request == null ? "[worker " + worker.id + "] " : "[worker " + worker.id + " " + request + "] ";
     }
 
     /** Shuts a worker's context down and records what it left. */
@@ -535,6 +578,7 @@ public final class B1HttpMain {
         }
         try {
             if (worker.broken || worker.ctx == null) restart(worker);
+            if (supervisor != null) return supervised(worker, script, server, body);
             return config.mode() == Mode.FPM ? fpm(worker, script, server, body) : worker(worker, server, body);
         } catch (RuntimeException | Error ex) {
             // the context may be anywhere in its code (a StackOverflowError too): it is replaced before the next request
@@ -542,6 +586,35 @@ public final class B1HttpMain {
             throw ex;
         } finally {
             idle.add(worker);
+        }
+    }
+
+    /**
+     * A request under --request-timeout-ms: it runs on a request thread of the supervisor, which interrupts it at the
+     * deadline and returns once it has ended. A request past its deadline answers 500 and its worker is replaced
+     * before the next request (php-fpm's request_terminate_timeout); a failure inside it is the server's, as unsupervised.
+     */
+    private Response supervised(Worker worker, Path script, Map<String, String> server, byte[] body) {
+        String request = "request-" + requestIds.incrementAndGet();
+        try {
+            return supervisor.call(request, config.requestTimeout(), () -> config.mode() == Mode.FPM
+                    ? fpm(worker, script, server, body) : worker(worker, server, body));
+        } catch (TimeoutException ex) {
+            requestTimeouts.incrementAndGet();
+            worker.broken = true;
+            System.err.println("B1HttpMain worker " + worker.id + ": " + server.get("REQUEST_METHOD") + " " + server.get("REQUEST_URI")
+                    + " exceeded --request-timeout-ms=" + config.requestTimeout().toMillis() + "; the worker is replaced");
+            return plain(500, "Internal Server Error");
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException failure) throw failure;
+            if (cause instanceof Error failure) throw failure;
+            throw new IllegalStateException(cause);
+        } catch (InterruptedException ex) {
+            // close() stops the request threads: the request ended (structured), its worker is replaced
+            Thread.currentThread().interrupt();
+            worker.broken = true;
+            return plain(503, "Service Unavailable");
         }
     }
 

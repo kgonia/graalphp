@@ -29,6 +29,18 @@
 
     <build>
         <plugins>
+            <!-- A Multi-Release JAR: on JDK 28 B1ServerConcurrency comes from META-INF/versions/28 (the jdk28 profile) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Multi-Release>true</Multi-Release>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
             <!-- target/lib: the runtime class path of a standalone B1 run (B1Main, B1HttpMain) -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -49,4 +61,84 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+          Built on JDK 28: src/main/java28 (B1ServerConcurrency with ScopedValue) and src/main/java28-preview
+          (B1StructuredSupervisor on JEP 543's StructuredTaskScope) compile into target/classes/META-INF/versions/28.
+          StructuredTaskScope is a preview API in JDK 28: only B1StructuredSupervisor compiles with preview features
+          enabled, and only a JDK 28 that enables them loads it. B1ServerConcurrency compiles without them (in
+          JDK 28-ea+20 even java.time.Duration is a preview class then), so it loads on every JDK 28 and falls back to
+          the executor. javac enables preview features only for its own release, hence [28,29): a JDK 25 build has no
+          versions/28 entries and needs no JDK 28.
+          The tests then run against the packaged jar (a class directory is never multi-release), preview enabled.
+        -->
+        <profile>
+            <id>jdk28-structured-concurrency</id>
+            <activation>
+                <jdk>[28,29)</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>compile-java28</id>
+                                <phase>compile</phase>
+                                <goals>
+                                    <goal>compile</goal>
+                                </goals>
+                                <configuration>
+                                    <release>28</release>
+                                    <compileSourceRoots>
+                                        <compileSourceRoot>${project.basedir}/src/main/java28</compileSourceRoot>
+                                    </compileSourceRoots>
+                                    <multiReleaseOutput>true</multiReleaseOutput>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>compile-java28-preview</id>
+                                <phase>compile</phase>
+                                <goals>
+                                    <goal>compile</goal>
+                                </goals>
+                                <configuration>
+                                    <release>28</release>
+                                    <enablePreview>true</enablePreview>
+                                    <compileSourceRoots>
+                                        <compileSourceRoot>${project.basedir}/src/main/java28-preview</compileSourceRoot>
+                                    </compileSourceRoots>
+                                    <multiReleaseOutput>true</multiReleaseOutput>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <argLine>--enable-preview</argLine>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>multi-release-jar-test</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>test</goal>
+                                </goals>
+                                <configuration>
+                                    <classesDirectory>${project.build.directory}/${project.build.finalName}.jar</classesDirectory>
+                                    <systemPropertyVariables>
+                                        <b1.expectedBackend>jdk28-structured</b1.expectedBackend>
+                                    </systemPropertyVariables>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

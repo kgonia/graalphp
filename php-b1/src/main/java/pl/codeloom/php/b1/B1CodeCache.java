@@ -66,19 +66,28 @@ public final class B1CodeCache {
     private final ConcurrentHashMap<Key, B1Compiler.CompiledFile> linked = new ConcurrentHashMap<>();
     private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong(), reads = new AtomicLong();
     private final B1Symbols symbols = new B1Symbols();
-    private final boolean eager, lint;
+    private final boolean eager, lint, validateTimestamps;
     private volatile B1RequestContext.BuiltinClasses builtins;
     private volatile MethodHandles.Lookup definer;
 
     /** A cache whose units link lazily: a function's hidden class is defined by its first call. Each class is
      * linted (B1Lint) before it is defined. */
-    public B1CodeCache() { this(false, true); }
-    private B1CodeCache(boolean eager, boolean lint) { this.eager = eager; this.lint = lint; }
+    public B1CodeCache() { this(false, true, VALIDATE_TIMESTAMPS); }
+    private B1CodeCache(boolean eager, boolean lint, boolean validateTimestamps) {
+        this.eager = eager;
+        this.lint = lint;
+        this.validateTimestamps = validateTimestamps;
+    }
     /** A cache whose units define every function's hidden class when they link (method-size reports, B1BenchMain). */
-    public static B1CodeCache eager() { return new B1CodeCache(true, true); }
+    public static B1CodeCache eager() { return new B1CodeCache(true, true, VALIDATE_TIMESTAMPS); }
     /** A lazy cache for a server: its emitted classes are not linted again before they are defined (the emitter's
      * tests and CI lint them) unless {@code -Db1.lint=true}. */
-    public static B1CodeCache server() { return new B1CodeCache(false, LINT_PROPERTY); }
+    public static B1CodeCache server() { return new B1CodeCache(false, LINT_PROPERTY, VALIDATE_TIMESTAMPS); }
+    /** A lazy cache for an embedding host (PhpEngine): whether each emitted class is linted before it is defined, and
+     * whether a cached file is checked against its size and modification time (opcache.validate_timestamps). */
+    public static B1CodeCache configured(boolean lint, boolean validateTimestamps) {
+        return new B1CodeCache(false, lint, validateTimestamps);
+    }
     boolean linksEagerly() { return eager; }
     /** Whether each emitted class is linted before it is defined. */
     boolean lintsEmitted() { return lint; }
@@ -109,7 +118,7 @@ public final class B1CodeCache {
      */
     Unit file(String key, Path real, Function<byte[], IrUnit> lower) throws IOException {
         Unit cached = files.get(key);
-        if (cached != null && !VALIDATE_TIMESTAMPS) return cached;
+        if (cached != null && !validateTimestamps) return cached;
         BasicFileAttributes attributes = Files.readAttributes(real, BasicFileAttributes.class);
         long size = attributes.size(), modified = attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS);
         if (cached != null && cached.size == size && cached.modified == modified) return cached;

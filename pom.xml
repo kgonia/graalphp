@@ -59,6 +59,12 @@
                     <artifactId>maven-compiler-plugin</artifactId>
                     <version>3.16.0</version>
                 </plugin>
+                <!-- Maven 3.9's default version, pinned: php-b1's Multi-Release manifest is configured on it -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.1</version>
+                </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-dependency-plugin</artifactId>
