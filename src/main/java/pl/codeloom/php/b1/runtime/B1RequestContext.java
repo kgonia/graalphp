@@ -44,10 +44,16 @@ public final class B1RequestContext {
     private long[] freeObjectIds = new long[16];
     private int freeObjectCount;
     private long nextObjectId = 1;
+    /** WeakMap / WeakReference registry keyed by live target object id (cleared on notifyDead / restore). */
+    HashMap<Long, B1WeakClasses.WeakEntry> weakObjects;
     long acquireObjectId() { return freeObjectCount == 0 ? nextObjectId++ : freeObjectIds[--freeObjectCount]; }
     void releaseObjectId(long id) {
-        if (freeObjectCount == freeObjectIds.length) freeObjectIds = Arrays.copyOf(freeObjectIds, freeObjectCount * 2);
-        freeObjectIds[freeObjectCount++] = id;
+        try {
+            if (weakObjects != null) B1WeakClasses.notifyDead(this, id);
+        } finally {
+            if (freeObjectCount == freeObjectIds.length) freeObjectIds = Arrays.copyOf(freeObjectIds, freeObjectCount * 2);
+            freeObjectIds[freeObjectCount++] = id;
+        }
     }
     /** The innermost materialized PHP frame. Read it through {@link #frame()}: a deferred leaf call is above it. */
     private B1Frame current;
@@ -387,6 +393,7 @@ public final class B1RequestContext {
     /** Calls a PHP callable as an internal function does (array_map's callback, usort's comparison): the caller's
      * frame is marked internal for the call. Arguments are borrowed; the result is owned. */
     Object callInternal(Object callable, Object[] args) {
+        callable = closureCallback(callable);
         B1Callable fn = callable(callable);
         B1Object self = receiver(callable);
         B1Closure closure = callable instanceof B1Closure c ? c : null;
@@ -632,6 +639,7 @@ public final class B1RequestContext {
      */
     public Object forwardOwned(Object value, Object source) {
         returnRef = false;
+        value = closureCallback(value);
         B1Builtin builtin = value instanceof B1Bytes name && source instanceof B1Array
                 && functions.get(name.symbolKey()) instanceof B1Builtin b ? b : null;
         Object result = null;
@@ -846,7 +854,8 @@ public final class B1RequestContext {
         if (value instanceof B1Object obj) return obj.method(this,"__invoke") != null;
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object recv = pair.get(0L);
-            if (recv instanceof B1Closure closure) return B1Reflection.closureMethod(this, closure, name.symbolKey()) != null;
+            if (recv instanceof B1Closure closure) return name.symbolKey().equals("__invoke")
+                    || B1Reflection.closureMethod(this, closure, name.symbolKey()) != null;
             if (recv instanceof B1Object obj) {
                 String lowerName = name.symbolKey();
                 B1Callable fn = obj.method(this, lowerName);
@@ -864,6 +873,145 @@ public final class B1RequestContext {
             if (recv instanceof B1Bytes cls) return staticCallableFromScope(cls.toString(), name.toString());
         }
         return false;
+    }
+    /** [$closure, '__invoke'] calls the closure itself (zend_closure_get_method): its $this, scope and captures. */
+    static Object closureCallback(Object value) {
+        if (value instanceof B1Array pair && pair.size() == 2 && pair.get(0L) instanceof B1Closure closure) {
+            Object name = pair.get(1L);
+            if ((name instanceof B1Bytes || name instanceof String) && name.toString().equalsIgnoreCase("__invoke")) return closure;
+        }
+        return value;
+    }
+    /**
+     * zend_is_callable_ex at the calling user frame, as is_callable() asks it: relative class names (self, parent,
+     * static) resolve against the caller's scope and called class with their deprecations, a method name may be
+     * class-qualified ('parent::f'), and a Closure's methods include __invoke (zend_closure_get_method).
+     */
+    boolean isCallableAtFrame(Object value) {
+        if (value instanceof B1Ref ref) value = ref.get();
+        if (value instanceof B1Bytes || value instanceof String) {
+            String text = value.toString();
+            // a function name has no "::"; zend_is_callable_check_func splits a method's at the last one
+            if (text.indexOf("::") < 0) return isCallable(value);
+            return callableMethod(text, null, null, false);
+        }
+        if (value instanceof B1Array pair) {
+            if (pair.size() != 2 || !pair.contains(0L) || !pair.contains(1L)) return false;
+            Object target = pair.get(0L), method = pair.get(1L);
+            if (!(method instanceof B1Bytes || method instanceof String)) return false;
+            if (target instanceof B1Bytes || target instanceof String) {
+                CallableClass named = callableClass(target.toString(), scopeDefinition(), null, false);
+                return named != null && callableMethod(method.toString(), named.calling, named.object, named.strict, named.calling);
+            }
+            if (target instanceof B1Closure) {
+                String name = method.toString();
+                if (name.indexOf("::") < 0) {
+                    String lower = folded(name);
+                    return lower.equals("__invoke") || classDefinition("closure").method(this, lower) != null;
+                }
+                return callableMethod(name, classDefinition("closure"), null, false, classDefinition("closure"));
+            }
+            if (target instanceof B1Object obj) return callableMethod(method.toString(), obj.definition(), obj, false, obj.definition());
+            return false;
+        }
+        return isCallable(value);
+    }
+    private ClassDef scopeDefinition() {
+        String scope = scope();
+        return scope == null ? null : classDefinition(scope);
+    }
+    /** The caller's $this (zend_get_this_object), when its frame keeps it. */
+    private B1Object frameThis() {
+        B1Frame at = frame();
+        return at == null ? null : at.calledThis;
+    }
+    /** zend_is_callable_check_class's outcome: the calling scope, the object it binds and strict_class. */
+    private record CallableClass(ClassDef calling, B1Object object, boolean strict) {
+    }
+    /** zend_is_callable_check_class: null when the class cannot be named here. */
+    private CallableClass callableClass(String name, ClassDef scope, B1Object object, boolean suppress) {
+        String lower = folded(name);
+        switch (lower) {
+            case "self" -> {
+                if (scope == null) return null;
+                if (!suppress) diagnostic("Deprecated", "Use of \"self\" in callables is deprecated");
+                return new CallableClass(scope, object != null ? object : frameThis(), false);
+            }
+            case "parent" -> {
+                if (scope == null || scope.parent() == null) return null;
+                if (!suppress) diagnostic("Deprecated", "Use of \"parent\" in callables is deprecated");
+                return new CallableClass(scope.parent(), object != null ? object : frameThis(), true);
+            }
+            case "static" -> {
+                ClassDef called = classRuntime.calledOrNull();
+                if (called == null) return null;
+                if (!suppress) diagnostic("Deprecated", "Use of \"static\" in callables is deprecated");
+                return new CallableClass(called, object != null ? object : frameThis(), true);
+            }
+            default -> {
+                ClassDef def = classRuntime.lookup(name, true);
+                if (def == null) return null;
+                ClassDef frameScope = scopeDefinition();
+                if (frameScope != null && object == null) {
+                    B1Object self = frameThis();
+                    if (self != null && self.definition().isA(frameScope) && frameScope.isA(def)) object = self;
+                }
+                return new CallableClass(def, object, true);
+            }
+        }
+    }
+    private boolean callableMethod(String callable, ClassDef origin, B1Object object, boolean strict) {
+        return callableMethod(callable, origin, object, strict, origin);
+    }
+    /** zend_is_callable_check_func for a method: origin (ce_org) is the class an array callback names, or null. */
+    private boolean callableMethod(String callable, ClassDef origin, B1Object object, boolean strict, ClassDef calling) {
+        int colon = callable.lastIndexOf("::");
+        String method;
+        if (colon >= 0 && callable.indexOf(':', colon + 2) < 0) {
+            if (colon == 0) return false;
+            ClassDef scope = origin != null ? origin : scopeDefinition();
+            CallableClass named = callableClass(callable.substring(0, colon), scope, object, origin != null);
+            if (named == null) return false;
+            if (origin != null && !origin.isA(named.calling)) return false;
+            if (origin != null) {
+                diagnostic("Deprecated", "Callables of the form [\"" + origin.name() + "\", \"" + callable + "\"] are deprecated");
+            }
+            calling = named.calling;
+            object = named.object;
+            strict = named.strict;
+            method = callable.substring(colon + 2);
+        } else if (origin != null) {
+            method = callable;
+        } else {
+            return false;
+        }
+        String lower = folded(method);
+        B1Callable fn = calling.method(this, lower);
+        if (strict && lower.equals("__construct")) return fn != null;
+        if (fn == null && calling.link().abstracts.containsKey(lower)) return false;
+        if (fn != null && !strict) {
+            // ZEND_ACC_CHANGED: the scope's own private method of that name, which a subclass redeclared
+            ClassDef scope = scopeDefinition();
+            ClassDef owner = fn.scope == null ? null : classDefinition(fn.scope);
+            if (scope != null && owner != null && owner != scope && owner.isA(scope)) {
+                B1Callable own = scope.method(this, lower);
+                if (own != null && own.visibility == 4 && scope.lower().equals(own.scope)) fn = own;
+            }
+        }
+        if (fn != null && fn.visibility != 1 && (object != null ? calling.method(this, "__call") != null
+                : calling.method(this, "__callstatic") != null) && !callableFromScope(fn)) fn = null;
+        if (fn == null) {
+            // get_function_via_handler: __call on the object a callback names, else zend_std_get_static_method
+            if (object != null && calling == origin) {
+                if (origin.lower().equals("closure")) return lower.equals("__invoke");
+                return calling.method(this, "__call") != null;
+            }
+            B1Object self = frameThis();
+            return calling.method(this, "__call") != null && self != null && self.definition().isA(calling)
+                    || calling.method(this, "__callstatic") != null;
+        }
+        if (object == null && !fn.isStatic) return false;
+        return callableFromScope(fn);
     }
     private boolean staticCallableFromScope(String cls, String method) {
         ClassDef def = classRuntime.lookup(cls, true);
@@ -902,6 +1050,7 @@ public final class B1RequestContext {
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object receiver = pair.get(0L);
             if (receiver instanceof B1Closure closure) {
+                if (name.symbolKey().equals("__invoke")) return closure.body;
                 B1Callable method = B1Reflection.closureMethod(this, closure, name.symbolKey());
                 if (method != null) return method;
             }
@@ -1128,21 +1277,31 @@ public final class B1RequestContext {
     }
     /** offsetGet's result, borrowed (the frame keeps it). */
     Object offsetGet(B1Object obj, Object key) {
+        if (B1WeakClasses.isMap(obj)) return keep(B1WeakClasses.readDimension(this, (B1InternalObject) obj, key));
         Object got = keep(offsetCall(obj, "offsetget", key, null, false));
         return got instanceof B1Ref ref ? ref.get() : got;
     }
     boolean offsetExists(B1Object obj, Object key) {
+        if (B1WeakClasses.isMap(obj)) return B1WeakClasses.hasDimension(this, (B1InternalObject) obj, key);
         Object result = offsetCall(obj, "offsetexists", key, null, false);
         try { return truth(result instanceof B1Ref ref ? ref.get() : result); } finally { B1Object.release(this, result); }
     }
-    void offsetSet(Object base, Object key, Object value) {
+    void offsetSet(Object base, Object key, Object value) { offsetSet(base, key, key == null, value); }
+    /** write_dimension: an append ($obj[] = v) passes ArrayAccess::offsetSet a null offset, as an explicit null does;
+     * a WeakMap tells the two apart. */
+    void offsetSet(Object base, Object key, boolean append, Object value) {
         finishDiagnostic();
-        if (base instanceof B1PdoRow) throw error("Error", key == null ? "Cannot append to PDORow offset" : "Cannot write to PDORow offset");
+        if (base instanceof B1PdoRow) throw error("Error", append ? "Cannot append to PDORow offset" : "Cannot write to PDORow offset");
         if (base instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
-            B1SimpleXmlClasses.writeDim(this, in, key, value);
+            B1SimpleXmlClasses.writeDim(this, in, append ? null : key, value);
             return;
         }
-        B1Object.release(this, offsetCall(arrayAccess(base), "offsetset", key, value, true));
+        if (B1WeakClasses.isMap(base)) {
+            if (append) B1WeakClasses.append(this, (B1InternalObject) base);
+            B1WeakClasses.writeDimension(this, (B1InternalObject) base, key, value);
+            return;
+        }
+        B1Object.release(this, offsetCall(arrayAccess(base), "offsetset", append ? null : key, value, true));
     }
     public B1Ref temporaryPlace(Object value) {
         if (value instanceof B1Ref ref) return ref;
@@ -1156,6 +1315,10 @@ public final class B1RequestContext {
             B1SimpleXmlClasses.unsetDim(this, in, key);
             return;
         }
+        if (B1WeakClasses.isMap(base)) {
+            B1WeakClasses.unsetDimension(this, (B1InternalObject) base, key);
+            return;
+        }
         B1Object.release(this, offsetCall(arrayAccess(base), "offsetunset", key, null, false));
     }
     /** FETCH_DIM_W/RW/UNSET of an ArrayAccess element: offsetGet's result in a temporary place, so a write
@@ -1163,10 +1326,21 @@ public final class B1RequestContext {
     B1Ref offsetPlace(Object base, Object key) {
         return offsetPlace(base, key, false);
     }
+    /** FETCH_DIM_W of an append ($obj[][k] = v, $obj[] as a place): offsetGet(null), a WeakMap's Error. */
+    B1Ref offsetAppendPlace(Object base) {
+        if (B1WeakClasses.isMap(base)) return B1WeakClasses.dimPlace(this, (B1InternalObject) base, null, true);
+        return offsetPlace(base, null, false);
+    }
+    /** FETCH_DIM_UNSET of an object's element (unset($obj[k][...])). */
+    B1Ref offsetUnsetPlace(Object base, Object key) {
+        if (B1WeakClasses.isMap(base)) return B1WeakClasses.unsetPlace(this, (B1InternalObject) base, key);
+        return offsetPlace(base, key);
+    }
     B1Ref offsetPlace(Object base, Object key, boolean rw) {
         if (base instanceof B1InternalObject in) {
             if (B1SplArrays.hasNativeOffsetGet(this, in)) return B1SplArrays.dimPlace(this, in, key, rw);
             if (in.internal() instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.dimPlace(this, in, key);
+            if (in.internal() instanceof B1WeakClasses.WeakMapState) return B1WeakClasses.dimPlace(this, in, key, false);
         }
         B1Object obj = arrayAccess(base);
         B1Callable fn = obj.method(this, "offsetget");
@@ -1186,6 +1360,7 @@ public final class B1RequestContext {
     }
     /** zend_binary_assign_op_obj_dim: offsetGet, the operator, offsetSet. The result is borrowed. */
     Object offsetCompound(Object base, Object key, int opcode, Object value) {
+        if (B1WeakClasses.isMap(base)) return B1WeakClasses.compound(this, (B1InternalObject) base, key, false, opcode, value);
         B1Object obj = arrayAccess(base);
         Object result = keep(arithmetic(opcode, offsetGet(obj, key), value));
         offsetSet(obj, key, result);
@@ -2133,24 +2308,28 @@ public final class B1RequestContext {
         if (ownXmlBackend == null) ownXmlBackend = pl.codeloom.php.core.xml.XmlBackend.select();
         return ownXmlBackend;
     }
-    public boolean markIncluded(String realPath) { return included.add(realPath); }
+    public boolean markIncluded(String realPath) { return included.add(B1FileSystem.phpPath(realPath)); }
     /** A script run under a logical name (B1Main's "/fixtures/x.php" for the real file): include paths in its
      * logical directory name the real one. */
     private String logicalDirectory, realDirectory;
-    public void mapScriptDirectory(String logical, String real) { logicalDirectory = logical; realDirectory = real; }
+    public void mapScriptDirectory(String logical, String real) {
+        logicalDirectory = logical;
+        realDirectory = real == null ? null : B1FileSystem.phpPath(real);
+    }
     /** The logical name of a real file under the script's directory (its __FILE__ and diagnostics name), else itself. */
     public String logicalPath(String real) {
-        if (realDirectory == null || !real.startsWith(realDirectory) || real.length() <= realDirectory.length()) return real;
-        char separator = real.charAt(realDirectory.length());
-        if (separator != '/' && separator != java.io.File.separatorChar) return real;
-        return logicalDirectory + real.substring(realDirectory.length()).replace(java.io.File.separatorChar, '/');
+        String norm = B1FileSystem.phpPath(real);
+        if (realDirectory == null || !norm.startsWith(realDirectory) || norm.length() <= realDirectory.length())
+            return norm;
+        if (norm.charAt(realDirectory.length()) != '/') return norm;
+        return logicalDirectory + norm.substring(realDirectory.length());
     }
     /** An include path with the logical script directory replaced by the real one. */
     public String realIncludePath(String path) {
         if (logicalDirectory == null || !path.startsWith(logicalDirectory + "/")) return path;
         return realDirectory + path.substring(logicalDirectory.length());
     }
-    public boolean wasIncluded(String realPath) { return included.contains(realPath); }
+    public boolean wasIncluded(String realPath) { return included.contains(B1FileSystem.phpPath(realPath)); }
     /** Global scope: every frame up the chain is a file top level (a class file an autoloader included is not). */
     public boolean atTopLevel() {
         B1Frame top = frame();
@@ -2821,6 +3000,17 @@ public final class B1RequestContext {
         if (lower.equals("generator")) throw error("Error","The \"Generator\" class is reserved for internal use and cannot be manually instantiated");
         if (lower.equals("sensitiveparametervalue")) {
             B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls, new SensitiveValueState(this));
+            obj.constructing = true;
+            return obj;
+        }
+        if (lower.equals("weakmap")) {
+            B1WeakClasses.WeakMapState state = new B1WeakClasses.WeakMapState(this);
+            B1InternalObject map = new B1InternalObject(this, acquireObjectId(), lower, cls, state);
+            state.owner = map;
+            return map;
+        }
+        if (lower.equals("weakreference")) {
+            B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls, null);
             obj.constructing = true;
             return obj;
         }
@@ -3834,6 +4024,7 @@ public final class B1RequestContext {
         Throwable pending = endRequest();
         freeObjectCount = 0;
         nextObjectId = 1;
+        weakObjects = null;
         abortDestructors = false;
         exitStatus = 0;
         uncaughtFatal = false;
@@ -3865,6 +4056,8 @@ public final class B1RequestContext {
         iniStart = settings.ini();
         exceptionHandler = settings.exceptionHandler();
         outputStarted = false;
+        outputStartFile = null;
+        outputStartLine = 0;
         B1Thrown.propagate(pending);
     }
     boolean strict() {
@@ -3968,13 +4161,25 @@ public final class B1RequestContext {
     }
     /** Bytes for the SAPI (past every output buffer). */
     void write(byte[] bytes) {
-        if (bytes.length != 0) outputStarted = true;
+        if (bytes.length != 0 && !outputStarted) startOutput();
         try { output.write(bytes); }
         catch (IOException ex) { throw new UncheckedIOException(ex); }
     }
+    /** php_output_header: the first output sends the headers and records where the script was (if it runs). */
+    private void startOutput() {
+        outputStarted = true;
+        B1Frame at = frame();
+        outputStartFile = at == null ? null : at.file;
+        outputStartLine = at == null ? 0 : at.line;
+    }
     private boolean outputStarted;
+    /** php_output_get_start_filename / _lineno: null and 0 when the output started with no PHP code running. */
+    private String outputStartFile;
+    private int outputStartLine;
     /** headers_sent() under php-cli: output has reached the SAPI. */
     boolean outputStarted() { return outputStarted; }
+    String outputStartFile() { return outputStartFile; }
+    int outputStartLine() { return outputStartLine; }
     public B1Thrown compileError(String type,byte[] message,String file,int line) {
         B1Thrown result = error(type,"");
         result.exception.write(this,"message",B1Bytes.of(message));
@@ -4267,6 +4472,12 @@ public final class B1RequestContext {
                 SensitiveValueState cloned = new SensitiveValueState(this);
                 if (svState.isInitialized()) cloned.init(svState.peek());
                 return allocateInternal("SensitiveParameterValue", cloned);
+            }
+            if (state instanceof B1WeakClasses.WeakMapState wmState) {
+                B1WeakClasses.WeakMapState copy = wmState.copy();
+                B1InternalObject map = allocateInternal("WeakMap", copy);
+                copy.owner = map;
+                return map;
             }
             if (state instanceof B1XmlState.DomNodeHandle) return B1DomProps.cloneDomNode(this, in);
             if (state instanceof B1XmlState.SxeHandle) return B1SimpleXmlClasses.cloneSxe(this, in);
@@ -4739,6 +4950,7 @@ public final class B1RequestContext {
         while (!destructibles.isEmpty()) {
             try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         }
+        weakObjects = null;
         return pending instanceof B1Exit ? shutdownFailure(pending, null) : pending;
     }
 }

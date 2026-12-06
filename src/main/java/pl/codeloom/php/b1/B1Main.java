@@ -38,7 +38,8 @@ public final class B1Main {
         B1RequestContext ctx = new B1RequestContext(System.out);
         if (cache != null) ctx.shareCode(cache);
         Path path = Path.of(args[0]);
-        String logical = args.length > 1 ? args[1] : path.toString();
+        // php-src on POSIX names the script with "/" separators (a Windows host's backslashes become slashes)
+        String logical = args.length > 1 ? args[1] : path.toString().replace(java.io.File.separatorChar, '/');
         byte[] source = java.nio.file.Files.readAllBytes(path);
         int budget = args.length > 2 ? Integer.parseInt(args[2]) : 7500;
         // -Db1.extended=true: B1's language level (PhpIrLowerer.lowerB1File), as B1BatchMain --extended runs it

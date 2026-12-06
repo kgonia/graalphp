@@ -1,0 +1,32 @@
+
+Notice: Indirect modification of overloaded element of WeakMap has no effect in /fixtures/w4_5_boot_r1_4.php on line 7
+after_unset={"a":{"b":2}}
+
+Notice: Indirect modification of overloaded element of WeakMap has no effect in /fixtures/w4_5_boot_r1_4.php on line 9
+after_unset1={"a":{"b":2}}
+orig=200 cl=200
+orig2=200 cl2=300 r=200
+add:Error: Cannot use object of type WeakMap as array
+add_ok=6
+cat_ok=6x
+inc_ok=7
+coal=7
+nested_new:Error: Object stdClass#N not contained in WeakMap
+nested_set={"x":1,"y":2}
+ref5:Error: Object stdClass#N not contained in WeakMap
+ref5=2
+ref5b=2
+ref5c=2
+bad_to_empty: ValueError: mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, "NO_SUCH" given
+bad_to_ints: ValueError: mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, "NO_SUCH" given
+bad_from_empty: ValueError: mb_convert_encoding(): Argument #3 ($from_encoding) contains invalid encoding "NO_SUCH"
+from_empty_arr: ValueError: mb_convert_encoding(): Argument #3 ($from_encoding) must specify at least one encoding
+from_empty_str: ValueError: mb_convert_encoding(): Argument #3 ($from_encoding) must specify at least one encoding
+from_arr_bad: ValueError: mb_convert_encoding(): Argument #3 ($from_encoding) contains invalid encoding "NO_SUCH"
+from_list_bad: ValueError: mb_convert_encoding(): Argument #3 ($from_encoding) contains invalid encoding "NO_SUCH"
+from_list_ok: OK 61
+from_arr_empty_to_bad: ValueError: mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, "NO_SUCH" given
+to_empty: ValueError: mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, "" given
+arr_nested: OK {"x":["\u00e9"]}
+from_auto: OK e9
+from_arr_int: ValueError: mb_convert_encoding(): Argument #3 ($from_encoding) contains invalid encoding "1"

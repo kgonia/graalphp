@@ -224,6 +224,7 @@ public final class B1CoreHost implements PhpHost {
         String lower = ctx.folded(def.name());
         if (lower.equals("closure") || lower.equals("generator") || lower.equals("fiber")
                 || lower.equals("sensitiveparametervalue") || B1Reflection.internalLayout(def.link().ancestors)
+                || lower.equals("weakmap") || lower.equals("weakreference")
                 || lower.equals("pdorow") || def.isA("pdo") || def.isA("pdostatement"))
             return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         if (lower.equals("hashcontext"))

@@ -1,0 +1,52 @@
+utf16=0041
+utf16_2=0041d83dde00
+utf16le=4100
+utf32=00000041
+from_utf16_bom=41
+from_utf16_bebom=41
+from_utf16_nobom=41
+surr_iso=3f3f3f
+surr_utf8=3f3f3f
+trunc_iso=3f
+trunc_utf8=613f62
+overlong_iso=3f3f
+f5_iso=3f3f3f3f
+f4_90_iso=3f3f3f3f
+e0_80_iso=3f3f3f
+cont_iso=3f3f
+ascii=3f3f3f
+html=ERR(8192): mb_convert_encoding(): Handling HTML entities via mbstring is deprecated; use htmlspecialchars, htmlentities, or mb_encode_numericentity/mb_decode_numericentity instead
+&eacute;<
+html_from=c3a9c3a9c3a926
+b64=ERR(8192): mb_convert_encoding(): Handling Base64 via mbstring is deprecated; use base64_encode/base64_decode instead
+w6k=
+b64_from=c3a9
+uue=ERR(8192): mb_convert_encoding(): Handling Uuencode via mbstring is deprecated; use convert_uuencode/convert_uudecode instead
+'begin 0644 filename
+"86(`
+'
+qp=ERR(8192): mb_convert_encoding(): Handling QPrint via mbstring is deprecated; use quoted_printable_encode/quoted_printable_decode instead
+=C3=A9
+qp_from=c3a9
+html_lc=ERR(8192): mb_convert_encoding(): Handling HTML entities via mbstring is deprecated; use htmlspecialchars, htmlentities, or mb_encode_numericentity/mb_decode_numericentity instead
+&eacute;
+tr=616562
+ti=616562
+it=616562
+bad=ERR(2): iconv(): Wrong encoding, conversion from "NO_SUCH" to "UTF-8" is not allowed
+false
+bad_to=ERR(2): iconv(): Wrong encoding, conversion from "UTF-8" to "NO_SUCH" is not allowed
+false
+emp='a'
+emp_to='aé'
+emp_both='a'
+tr2='Lodz "q" EUR ss AE -- ...'
+tr3=4ce9455552
+tr_cjk='a?'
+tr_cjk_ig='a?b'
+ig_bad_in='ab'
+ig='ab'
+plain=ERR(8): iconv(): Detected an illegal character in input string
+false
+tr_lc='u'
+tr_umlaut='aouAOUnc'

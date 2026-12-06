@@ -789,21 +789,22 @@ class W3SharedBuiltinsTest {
                     . $config['site'] . "\\n";
                 echo $state;
                 """);
+        // mutate runs first in its request: http_response_code() can set the code only before output starts
+        // (SG(headers_sent)), and a restored request starts with no output, whatever the one before printed
         for (int round = 0; round < 3; round++) {
             ctx.restoreFrom(snapshot);
-            runEntry(ctx, report);
             runEntry(ctx, mutate);
             runEntry(ctx, report);
+            ctx.restoreFrom(snapshot);
+            runEntry(ctx, report);
         }
-        ctx.restoreFrom(snapshot);
-        runEntry(ctx, report);
         ctx.shutdown();
         assertEquals(0, ctx.liveDestructibleCount());
         assertEquals(0, ctx.gcRootCount());
         String fresh = "0 0 Europe/Paris UTF-8 63 22527 false 1 128M false 0 seeded\n";
         String changed = "4 1 Asia/Tokyo ASCII 42 30719 404 0 512M true 1 seeded\n";
         // the second report of a round went into the buffer request one left open, flushed by the next restore
-        assertEquals((fresh + "request one; left open;" + changed).repeat(3) + fresh, out.toString(StandardCharsets.UTF_8));
+        assertEquals(("request one; left open;" + changed + fresh).repeat(3), out.toString(StandardCharsets.UTF_8));
     }
 
     /**

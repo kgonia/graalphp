@@ -440,6 +440,7 @@ final class B1ArrayBuiltins extends B1Module {
         }
         // php-src deletes a hash's first bucket in place (a hole unless renumbering rehashes it)
         result.inheritHoles(!array.packed() || array.mayHaveHoles());
+        if (array.walked()) result.inheritWalks(array, true, 0);
         Throwable pending = null;
         try { place.set(ctx, result); } catch (Throwable ex) { pending = ex; }
         pending = B1Thrown.released(ctx, result, pending);
@@ -456,6 +457,7 @@ final class B1ArrayBuiltins extends B1Module {
             if (key instanceof Long) result.append(ctx, array.rawAt(i));
             else result.put(ctx, key, array.rawAt(i));
         }
+        if (array.walked()) result.inheritWalks(array, false, args.length - 1);
         try { place.set(ctx, result); } finally { result.release(ctx); }
         return (long) result.size();
     }
@@ -492,10 +494,10 @@ final class B1ArrayBuiltins extends B1Module {
             target = pair.get(0L);
             method = pair.get(1L);
         } else return "no array or string given";
-        if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
+        if (!(target instanceof B1Object || target instanceof B1Closure || target instanceof B1Bytes || target instanceof String))
             return "first array member is not a valid class name or object";
         if (!(method instanceof B1Bytes || method instanceof String)) return "second array member is not a valid method";
-        String owner = target instanceof B1Object obj ? ctx.typeName(obj) : target.toString();
+        String owner = target instanceof B1Object obj ? ctx.typeName(obj) : target instanceof B1Closure ? "Closure" : target.toString();
         B1RequestContext.ClassDef cls = ctx.classDefinition(ctx.folded(owner));
         if (cls == null) return "class \"" + owner + "\" not found";
         B1Callable found = cls.methods().get(ctx.folded(method.toString()));
@@ -623,7 +625,13 @@ final class B1ArrayBuiltins extends B1Module {
         return carry;
     }
 
-    /** array_walk(array|object &$array, callable $callback, mixed $arg): the callback gets each element by reference. */
+    /**
+     * array_walk(array|object &$array, callable $callback, mixed $arg): the callback gets each element by reference.
+     * As php_array_walk, the position moves to the next element before each call and follows the variable: a
+     * deletion keeps it on its element, a copy-on-write separation of the walked array carries it (both
+     * {@link B1Array.Iteration}), any other array assigned to the variable restarts the walk at that array's internal
+     * pointer, and a value that is no array ends it with a TypeError.
+     */
     private Object walk(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         B1Ref place = ref(args[0]);
         Object value = deref(args[0]);
@@ -633,27 +641,46 @@ final class B1ArrayBuiltins extends B1Module {
         Checked target = checked(ctx, fn, callback, 1, false);
         boolean passArg = has(args, 2);
         Object extra = passArg ? args[2] : null;
-        // held across the calls, as php-src's frame holds $arg and the callback: a callback that clears their
-        // variables destroys nothing in use; a write to the array through its variable then separates it (declined)
-        Object[] held = hold(callback, extra);
-        B1Array array = null;
+        // held across the calls, as php-src's frame holds $arg, the callback and the target zval reference
+        // (not an extra refcount on the HashTable itself, so in-place appends by the callback don't trigger COW)
+        Object[] held = hold(callback, extra, place);
+        B1Array.Iteration walk = new B1Array.Iteration();
         Throwable pending = null;
         try {
             if (place == null) throw ctx.unsupported("array_walk() of a value");
             // separating it can start a collection (PHP code): the callback's object is pinned already
-            array = place.writable(ctx);
-            array.retain();
-            for (int i = 0; i < array.size(); i++) {
-                if (place.get() != array) throw ctx.unsupported("array_walk() of an array the callback replaced");
-                Object key = array.keyAt(i);
-                B1Ref element = target.fn().byRef(0) ? array.reference(ctx, key) : null;
-                Object first = element != null ? element : array.valueAt(i);
+            B1Array array = place.writable(ctx);
+            boolean byRef = target.fn().byRef(0);
+            // zend_hash_internal_pointer_reset_ex: the first element (an empty array calls nothing)
+            if (array.size() != 0) walk.position(array, 0);
+            while (array.size() != 0) {
+                int pos = walk.position(array);
+                if (pos < 0 || pos >= array.size()) break;
+                Object key = array.keyAt(pos);
+                // php-src makes the element a reference in the table as it is (no separation inside the loop)
+                Object first = byRef ? array.reference(ctx, key) : array.valueAt(pos);
+                walk.position(array, pos + 1);
                 Object r = passArg ? target.call(ctx, first, key, extra) : target.call(ctx, first, key);
                 B1Object.release(ctx, r);
+                // zend_hash_iterator_pos_ex: reload the array and its position, both may have changed
+                Object current = place.get();
+                if (current == array) continue;
+                if (current instanceof B1Object) throw ctx.unsupported("array_walk() continuing over an object");
+                if (!(current instanceof B1Array next)) {
+                    throw ctx.error("TypeError", "Iterated value is no longer an array or object");
+                }
+                if (walk.position(next) < 0) {
+                    // another array: separated, its internal pointer is the position
+                    next = place.writable(ctx);
+                    if (walk.position(next) < 0) walk.position(next, next.cursor());
+                }
+                walk.keepOnly(next);
+                array = next;
             }
         } catch (Throwable ex) { pending = ex; }
+        walk.close();
         pending = B1Thrown.released(ctx, held[0], pending);
-        pending = B1Thrown.released(ctx, array, pending);
+        pending = B1Thrown.released(ctx, held[2], pending);
         pending = B1Thrown.released(ctx, held[1], pending);
         B1Thrown.propagate(unpinned(ctx, target, pending));
         return Boolean.TRUE;

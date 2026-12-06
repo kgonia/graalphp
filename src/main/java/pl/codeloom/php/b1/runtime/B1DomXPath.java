@@ -305,6 +305,17 @@ final class B1DomXPath {
                 case ITER_KEY -> "key"; case ITER_NEXT -> "next"; default -> throw new IllegalStateException();
             });
         }
+        if (raw instanceof B1WeakClasses.WeakMapIter wmIter) {
+            int op = switch (id) {
+                case ITER_REWIND -> 0;
+                case ITER_VALID -> 1;
+                case ITER_CURRENT -> 2;
+                case ITER_KEY -> 3;
+                case ITER_NEXT -> 4;
+                default -> throw new IllegalStateException("unknown iter id " + id);
+            };
+            return wmIter.step(op);
+        }
         B1XmlState.DomIterHandle h = (B1XmlState.DomIterHandle) raw;
         switch (id) {
             case ITER_REWIND:

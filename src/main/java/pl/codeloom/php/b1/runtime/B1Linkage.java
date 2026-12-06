@@ -307,7 +307,8 @@ public final class B1Linkage {
                 || ancestors.contains("domnodelist") || ancestors.contains("domnamednodemap")
                 || ancestors.contains("domxpath") || ancestors.contains("simplexmlelement")
                 || ancestors.contains("pdo") || ancestors.contains("pdostatement")
-                || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator")) return true;
+                || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator")
+                || ancestors.contains("weakmap") || ancestors.contains("weakreference")) return true;
         return isSplAncestors(ancestors);
     }
 

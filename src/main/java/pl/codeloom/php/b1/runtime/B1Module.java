@@ -127,7 +127,8 @@ abstract class B1Module extends B1BuiltinRegistry.Module {
     }
     /** A resolved callback with its object pinned; nothing runs between resolving and pinning. */
     static Checked pinned(B1RequestContext ctx, B1Callable target, Object callback) {
-        return new Checked(target, B1Object.pin(ctx.receiver(callback)), callback);
+        Object invoked = B1RequestContext.closureCallback(callback);
+        return new Checked(target, B1Object.pin(ctx.receiver(invoked)), invoked);
     }
     /** Gives up a {@link #checked} callback's pin (none: nothing); returns the throw to raise. */
     static Throwable unpinned(B1RequestContext ctx, Checked checked, Throwable pending) {

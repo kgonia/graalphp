@@ -92,7 +92,7 @@ public final class B1Compiler {
         byte[] bytes;
         String real;
         try {
-            real = file.toRealPath().toString();
+            real = ctx.logicalPath(file.toRealPath().toString());
             bytes = Files.readAllBytes(file);
         } catch (IOException ex) { throw new UncheckedIOException(ex); }
         String key = new java.util.TreeSet<>(names) + new String(bytes,StandardCharsets.ISO_8859_1);

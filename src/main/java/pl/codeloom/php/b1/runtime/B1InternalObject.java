@@ -41,7 +41,9 @@ public final class B1InternalObject extends B1Object {
     }
 
     @Override boolean allowDynamicProperties() {
-        return !(internal instanceof B1RequestContext.SensitiveValueState);
+        return !(internal instanceof B1RequestContext.SensitiveValueState)
+                && !(internal instanceof B1WeakClasses.WeakMapState)
+                && !(internal instanceof B1WeakClasses.WeakRefState);
     }
 
     /** Attaches the builtin's state during an internal class's constructor. */

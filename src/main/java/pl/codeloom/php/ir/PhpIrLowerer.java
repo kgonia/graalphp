@@ -73,7 +73,9 @@ public final class PhpIrLowerer {
             case Dim d -> delayable(d.base()) && delayable(d.key());
             case LoadTemp ignored -> true;
             // A dimension chain whose computed keys are already held: the keys run first, the fetch is delayed.
-            case Prepared p -> delayable(p.result());
+            // An expression-context destructuring ([$a] = $rhs as a value, destructureExpr) yields its held source
+            // after unpacking, side effects PHP runs where the expression stands: never delayed.
+            case Prepared p -> !(p.result() instanceof LoadTemp) && delayable(p.result());
             default -> false;
         };
     }
@@ -1907,6 +1909,52 @@ public final class PhpIrLowerer {
                 }
             }
         }
+        /** Expression-context array destructuring ([$a, $b] = $rhs used as a value): evaluates $rhs, unpacks, yields $rhs. */
+        Expr destructureExpr(Ast n) {
+            refuseNullsafeList(n.node("var"), n.get("expr"), n);
+            List<StoreTemp> steps = new ArrayList<>();
+            int source = reserve(TempKind.VALUE);
+            releases.add(new ReleaseTemp(source));
+            steps.add(new StoreTemp(source, expr(n.get("expr"), false)));
+            unpackExpr(n.node("var"), source, steps);
+            return new Prepared(List.copyOf(steps), new LoadTemp(source));
+        }
+        void unpackExpr(Ast list, int source, List<StoreTemp> steps) {
+            boolean keyed = false, positional = false;
+            for (Object item : list.children()) if (item instanceof Ast e) {
+                if (e.get("key") == null) positional = true; else keyed = true;
+            }
+            if (!keyed && !positional) throw new PhpCompileFatal("Cannot use empty list", at(list), "#0 {main}");
+            if (keyed && positional)
+                throw new PhpCompileFatal("Cannot mix keyed and unkeyed array entries in assignments", at(list), "#0 {main}");
+            long index = 0;
+            for (Object item : list.children()) {
+                if (item == null) { index++; continue; }
+                Ast e = node(item);
+                check(e.is("AST_ARRAY_ELEM") && e.flags == 0, e, "by-reference destructuring");
+                Object key = e.get("key") != null ? e.get("key") : (Object) index++;
+                Ast target = e.node("value");
+                check(target != null, e, "destructuring target");
+                Ast fetch = new Ast("B1_LIST", 0, e.line, e.line, null, java.util.Map.of("temp", (long) source, "key", key));
+                if (target.is("AST_ARRAY")) {
+                    int inner = reserve(TempKind.VALUE);
+                    releases.add(new ReleaseTemp(inner));
+                    steps.add(new StoreTemp(inner, expr(fetch, false)));
+                    unpackExpr(target, inner, steps);
+                } else {
+                    Ast assign = new Ast("AST_ASSIGN", 0, e.line, e.line, null,
+                            java.util.Map.of("var", target, "expr", fetch));
+                    Expr written = expr(assign, false);
+                    if (written instanceof StoreTemp st) {
+                        steps.add(st);
+                    } else {
+                        int slot = reserve(TempKind.VALUE);
+                        releases.add(new ReleaseTemp(slot));
+                        steps.add(new StoreTemp(slot, written));
+                    }
+                }
+            }
+        }
         /** const NAME = value as the call define("ns\NAME", value). */
         Ast defineCall(Ast element) {
             String constant = foldNamespace(names.declared(name(element)));
@@ -2608,6 +2656,9 @@ public final class PhpIrLowerer {
                     }
                     if (place.is("AST_PROP") || place.is("AST_DIM") || place.is("AST_STATIC_PROP")) {
                         yield owned(new AssignAction(assignAction(n, true)));
+                    }
+                    if (place.is("AST_ARRAY")) {
+                        yield destructureExpr(n);
                     }
                     throw unsupported(n, "result used, to " + place.kind);
                 }
@@ -3408,6 +3459,18 @@ public final class PhpIrLowerer {
                 throw new PhpCompileFatal("Can't use method return value in write context", at(stmt), "#0 {main}");
             if (deepestNullsafe(target) != null)
                 throw new PhpCompileFatal("Can't use nullsafe operator in write context", at(stmt), "#0 {main}");
+            refuseTemporaryTarget(target, stmt);
+        }
+
+        /** zend_compile_var_inner in a write context: the root of a written dimension or property chain must be a
+         * variable or a call; any other expression ((new C)->p = 1, ([$a] = $x)[0] = 1) is a compile error. */
+        private void refuseTemporaryTarget(Ast target, Ast stmt) {
+            if (!(target.is("AST_DIM") || target.is("AST_PROP"))) return;
+            Object root = target;
+            while (root instanceof Ast a && (a.is("AST_DIM") || a.is("AST_PROP"))) root = a.get("expr");
+            if (root == null || root instanceof Ast a && (a.is("AST_VAR") || a.is("AST_STATIC_PROP") || a.is("AST_CALL")
+                    || a.is("AST_METHOD_CALL") || a.is("AST_STATIC_CALL") || a.is("B1_TEMP"))) return;
+            throw new PhpCompileFatal("Cannot use temporary expression in write context", at(stmt), "#0 {main}");
         }
 
         private void refuseNullsafeList(Ast list, Object rhs, Ast stmt) {

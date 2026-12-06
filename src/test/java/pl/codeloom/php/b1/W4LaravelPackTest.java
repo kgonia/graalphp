@@ -19,7 +19,8 @@ class W4LaravelPackTest {
         B1RequestContext base = new B1RequestContext(new ByteArrayOutputStream());
         B1Snapshot snapshot = base.freezePureData();
         base.shutdown();
-        for (String feature : List.of("frame", "arrays", "objects", "builtins", "r1_fixes")) {
+        for (String feature : List.of("frame", "arrays", "objects", "builtins", "r1_fixes", "laravel_boot_fixes",
+                "boot_r1_1", "boot_r1_2", "boot_r1_3", "boot_r1_4", "boot_r1_5", "boot_r1_6")) {
             String name = "w4_5_" + feature;
             byte[] source = Files.readAllBytes(fixtures.resolve(name + ".php"));
             byte[] expected = Files.readAllBytes(fixtures.resolve(name + ".stdout"));

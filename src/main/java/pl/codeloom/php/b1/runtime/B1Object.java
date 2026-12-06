@@ -1669,6 +1669,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         else if (value instanceof B1IteratorCursor it) B1Thrown.propagate(it.release(ctx));
         else if (value instanceof B1SplArrayRefCursor it) it.release(ctx);
         else if (value instanceof B1PropertyRefCursor it) release(ctx, it.object);
+        else if (value instanceof B1WeakClasses.WeakMapRefCursor it) it.release(ctx);
         else if (value instanceof B1ArgCollector col) col.release(ctx);
     }
 
@@ -1793,7 +1794,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         try { clear(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
         if (this instanceof B1InternalObject internal) pending = internal.freeInternal(ctx, pending);
-        ctx.releaseObjectId(id);
+        // zend_objects_store_del: zend_weakrefs_notify frees the object's WeakMap values, whose destructors may
+        // throw after the object's own did: the newer exception gets the earlier one as its previous
+        try { ctx.releaseObjectId(id); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         return pending;
     }
 

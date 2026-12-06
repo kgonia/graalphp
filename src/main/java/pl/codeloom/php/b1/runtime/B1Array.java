@@ -38,6 +38,8 @@ public final class B1Array extends B1Counted implements B1GcNode {
     private int owners = 1;
     private boolean frozen;
     int comparing;
+    /** The positions of the array_walk calls running over this array (php-src's HashTableIterators), or null. */
+    private Walk walks;
     boolean isFrozen() { return frozen; }
 
     private static boolean counted(Object v) {
@@ -1016,6 +1018,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
 
     B1Array mutableCopy() {
         B1Array copy = copyShape();
+        if (walks != null) copyWalks(copy);
         if (!hasCounted) {
             if (longValues == null && doubleValues == null && size > 0) System.arraycopy(values, 0, copy.values, 0, size);
             return copy;
@@ -1192,6 +1195,84 @@ public final class B1Array extends B1Counted implements B1GcNode {
     int cursor() { return cursor; }
     void cursor(int position) { cursor = position; }
 
+    /**
+     * php-src's HashTableIterator of a builtin that walks an array by position (php_array_walk). Every array it runs
+     * over keeps its own position: the walked one, and each duplicate separated from it meanwhile (a copy-on-write
+     * of the walked array inside the callback, zend_array_dup_ht_iterators). Deleting an element before a position
+     * moves it back, so it keeps naming the same next element (zend_hash_iterators_update: positions here are dense,
+     * php-src's step to the next live bucket is the shift down).
+     */
+    static final class Iteration {
+        private final java.util.ArrayList<B1Array> holders = new java.util.ArrayList<>(2);
+        /** This iteration's position in array, or -1 when array holds none. */
+        int position(B1Array array) {
+            for (Walk w = array.walks; w != null; w = w.next) if (w.owner == this) return w.pos;
+            return -1;
+        }
+        void position(B1Array array, int pos) {
+            for (Walk w = array.walks; w != null; w = w.next) {
+                if (w.owner == this) { w.pos = pos; return; }
+            }
+            array.walks = new Walk(this, pos, array.walks);
+            holders.add(array);
+        }
+        /** zend_hash_remove_iterator_copies: only array keeps its position. */
+        void keepOnly(B1Array array) {
+            for (int i = 0; i < holders.size(); i++) if (holders.get(i) != array) holders.get(i).unwalk(this);
+            holders.clear();
+            if (position(array) >= 0) holders.add(array);
+        }
+        /** zend_hash_iterator_del. */
+        void close() {
+            for (int i = 0; i < holders.size(); i++) holders.get(i).unwalk(this);
+            holders.clear();
+        }
+    }
+    private static final class Walk {
+        final Iteration owner;
+        int pos;
+        Walk next;
+        Walk(Iteration owner, int pos, Walk next) { this.owner = owner; this.pos = pos; this.next = next; }
+    }
+    private void unwalk(Iteration owner) {
+        Walk previous = null;
+        for (Walk w = walks; w != null; previous = w, w = w.next) {
+            if (w.owner != owner) continue;
+            if (previous == null) walks = w.next; else previous.next = w.next;
+            return;
+        }
+    }
+    private void copyWalks(B1Array copy) {
+        for (Walk w = walks; w != null; w = w.next) {
+            copy.walks = new Walk(w.owner, w.pos, copy.walks);
+            w.owner.holders.add(copy);
+        }
+    }
+    /** The element at removed is gone: the positions past it move back. */
+    private void walkRemoved(int removed) {
+        for (Walk w = walks; w != null; w = w.next) if (w.pos > removed) w.pos--;
+    }
+    /** An element is prepended (zend_hash_iterators_advance): the positions keep naming their elements. */
+    private void walkUnshifted() {
+        for (Walk w = walks; w != null; w = w.next) w.pos++;
+    }
+    /** Takes back {@link #walkUnshifted} before unshift retries (a primitive array promoted to objects). */
+    private void walkShifted() {
+        for (Walk w = walks; w != null; w = w.next) w.pos--;
+    }
+    /**
+     * array_shift / array_unshift give the variable a new array where php-src rebuilds the same table in place: the
+     * walks over source go on over this array, their positions following the elements (shift removes the first,
+     * unshift prepends count).
+     */
+    void inheritWalks(B1Array source, boolean shifted, int count) {
+        for (Walk w = source.walks; w != null; w = w.next) {
+            int pos = shifted ? (w.pos > 0 ? w.pos - 1 : 0) : w.pos + count;
+            w.owner.position(this, pos);
+        }
+    }
+    boolean walked() { return walks != null; }
+
     public void remove(B1RequestContext ctx, Object key) {
         if (frozen) throw new IllegalStateException("Write to frozen array");
         int pos = position(key(key));
@@ -1206,7 +1287,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     void removeLong(B1RequestContext ctx, long k) {
         if (frozen) throw new IllegalStateException("Write to frozen array");
         int last = size - 1;
-        if (keys == null && k == last && last >= 0 && values != EMPTY && !sharedValues) {
+        if (keys == null && k == last && last >= 0 && values != EMPTY && !sharedValues && walks == null) {
             version++;
             Object old = values[last];
             values[last] = null;
@@ -1219,6 +1300,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     }
     private void removeAt(B1RequestContext ctx, int pos) {
         version++;
+        if (walks != null) walkRemoved(pos);
         if (pos != size - 1) holes = true;
         if (keys != null && table == null) { removeUnindexed(ctx, pos); return; }
         int last = size - 1;
@@ -1283,6 +1365,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     long unshift(B1RequestContext ctx, Object value) {
         if (!unique()) throw new IllegalStateException("unshift of a shared array");
         version++;
+        if (walks != null) walkUnshifted();
         if (keys == null && longValues == null && doubleValues == null) {
             if (size == values.length) grow();
             else ownValues();
@@ -1308,6 +1391,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
                 return size;
             }
             promoteToObjects();
+            walkShifted();
             return unshift(ctx, value);
         }
         if (doubleValues != null) {
@@ -1320,6 +1404,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
                 return size;
             }
             promoteToObjects();
+            walkShifted();
             return unshift(ctx, value);
         }
         return unshiftHashed(ctx, value);

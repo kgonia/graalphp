@@ -42,7 +42,7 @@ class WeekTwoOptFixTest {
             ctx.shutdown();
             assertEquals(0, ctx.liveDestructibleCount());
             assertEquals(0, ctx.gcRootCount());
-            String dir = FIXTURES.toAbsolutePath().toRealPath() + java.io.File.separator;
+            String dir = FIXTURES.toAbsolutePath().toRealPath().toString().replace(java.io.File.separatorChar, '/') + "/";
             String actual = out.toString(StandardCharsets.UTF_8).replace(dir, "/fixtures/");
             assertEquals(Files.readString(FIXTURES.resolve(fixture + ".stdout")), actual);
         } finally {

@@ -2062,6 +2062,13 @@ final class B1BytecodeEmit {
         for (int i = 0; i < keys.size(); i++) {
             if (u.early(i)) { expr(keys.get(i)); early[i] = ref(); c.astore(early[i]); }
         }
+        // zend_delayed_compile_prop: a held receiver and property name (temporaries the statement releases) run
+        // before the value; CVs and chains of them are fetched after it
+        int earlyRecv = -1, earlyName = -1;
+        if (keys.isEmpty() && u.root() instanceof NamedProperty np) {
+            if (np.receiver() instanceof StoreTemp) { earlyRecv = ref(); expr(np.receiver()); c.astore(earlyRecv); }
+            if (np.name() instanceof StoreTemp) { earlyName = ref(); expr(np.name()); c.astore(earlyName); }
+        }
         expr(u.value()); int v = ref(); c.astore(v);
         if (keys.isEmpty() && u.root() instanceof Property prop) {
             // ZEND_ASSIGN_OBJ_OP: __get/__set handle a property the class overloads
@@ -2070,7 +2077,10 @@ final class B1BytecodeEmit {
             return;
         }
         if (keys.isEmpty() && u.root() instanceof NamedProperty(Expr recv, Expr name, boolean quiet)) {
-            c.aload(0); expr(recv); expr(name); c.loadConstant(u.op().ordinal()).aload(v)
+            c.aload(0);
+            if (earlyRecv >= 0) c.aload(earlyRecv); else expr(recv);
+            if (earlyName >= 0) c.aload(earlyName); else expr(name);
+            c.loadConstant(u.op().ordinal()).aload(v)
                     .invokevirtual(CTX,"assignOpNamedProperty",sig(CD_Object,CD_Object,CD_Object,CD_int,CD_Object));
             return;
         }

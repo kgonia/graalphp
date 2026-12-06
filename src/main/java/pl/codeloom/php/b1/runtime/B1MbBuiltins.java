@@ -1,7 +1,9 @@
 package pl.codeloom.php.b1.runtime;
 
 import pl.codeloom.php.core.Ascii;
+import pl.codeloom.php.core.CoreArgs;
 import pl.codeloom.php.core.CoreState;
+import pl.codeloom.php.core.MbConvert;
 import pl.codeloom.php.core.MbCore;
 
 /**
@@ -11,7 +13,7 @@ import pl.codeloom.php.core.MbCore;
  */
 final class B1MbBuiltins extends B1Module {
     private static final int CHECK_ENCODING = 0, SUBSTR = 1, STRLEN = 2, STRTOLOWER = 3, STRTOUPPER = 4, SCRUB = 5,
-            ORD = 6, CHR = 7, INTERNAL_ENCODING = 8, SUBSTITUTE_CHARACTER = 9;
+            ORD = 6, CHR = 7, INTERNAL_ENCODING = 8, SUBSTITUTE_CHARACTER = 9, CONVERT_ENCODING = 10, ICONV = 11;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1MbBuiltins m = new B1MbBuiltins();
@@ -25,6 +27,8 @@ final class B1MbBuiltins extends B1Module {
         b.add("mb_chr", m, CHR);
         b.add("mb_internal_encoding", m, INTERNAL_ENCODING);
         b.add("mb_substitute_character", m, SUBSTITUTE_CHARACTER);
+        b.add("mb_convert_encoding", m, CONVERT_ENCODING);
+        b.add("iconv", m, ICONV);
     }
 
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
@@ -74,6 +78,31 @@ final class B1MbBuiltins extends B1Module {
                 MbCore.substitute(host(ctx), state, lng(ctx, fn, value, 0));
                 return Boolean.TRUE;
             }
+            case CONVERT_ENCODING: {
+                // zend_parse_parameters: array|string, string, array|string|null
+                Object input = args[0] instanceof B1Ref r ? r.get() : args[0];
+                Object source = input instanceof B1Array ? input
+                        : CoreArgs.string(host(ctx), input, fn.name, 1, fn.paramName(0), "array|string");
+                byte[] to = str(ctx, fn, args[1], 1);
+                Object from = null;
+                if (has(args, 2)) {
+                    Object raw = args[2] instanceof B1Ref r ? r.get() : args[2];
+                    if (raw != null) {
+                        from = raw instanceof B1Array ? raw
+                                : CoreArgs.string(host(ctx), raw, fn.name, 3, fn.paramName(2), "array|string|null");
+                    }
+                }
+                Object result = MbConvert.convert(host(ctx), state, source, to, from);
+                if (result instanceof byte[] converted) return text(input, (byte[]) source, converted);
+                return result == null ? Boolean.FALSE : result;
+            }
+            case ICONV: {
+                String fromEnc = new String(str(ctx, fn, args[0], 0), java.nio.charset.StandardCharsets.ISO_8859_1);
+                String toEnc = new String(str(ctx, fn, args[1], 1), java.nio.charset.StandardCharsets.ISO_8859_1);
+                byte[] input = str(ctx, fn, args[2], 2);
+                byte[] converted = pl.codeloom.php.core.IconvCore.iconv(host(ctx), fromEnc, toEnc, input);
+                return converted == null ? Boolean.FALSE : text(args[2], input, converted);
+            }
             default: throw new IllegalStateException(fn.name);
         }
     }
@@ -85,6 +114,8 @@ final class B1MbBuiltins extends B1Module {
         String upper = new String(name, java.nio.charset.StandardCharsets.ISO_8859_1).toUpperCase(java.util.Locale.ROOT);
         String encoding = MbCore.encoding(upper);
         if (encoding == null) throw ctx.unsupported("mbstring encoding " + upper);
+        // php_mb_get_encoding remembers the name (mb_internal_encoding() looks names up directly)
+        if (fn.id != INTERNAL_ENCODING) MbConvert.remember(state(ctx).core, name);
         return encoding;
     }
 }

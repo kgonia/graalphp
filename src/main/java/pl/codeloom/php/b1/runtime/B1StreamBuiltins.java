@@ -23,7 +23,7 @@ final class B1StreamBuiltins extends B1Module {
             FPRINTF = 25, VFPRINTF = 26, GET_RESOURCE_TYPE = 27, GET_RESOURCE_ID = 28, FILE_GET_CONTENTS = 29,
             FILE_PUT_CONTENTS = 30, FILE = 31, READFILE = 32, STREAM_CONTEXT_CREATE = 33,
             STREAM_CONTEXT_GET_OPTIONS = 34, STREAM_CONTEXT_SET_OPTION = 35, STREAM_CONTEXT_SET_OPTIONS = 36,
-            STREAM_CONTEXT_GET_DEFAULT = 37, STREAM_CONTEXT_SET_DEFAULT = 38, STR_GETCSV = 39;
+            STREAM_CONTEXT_GET_DEFAULT = 37, STREAM_CONTEXT_SET_DEFAULT = 38, STR_GETCSV = 39, STREAM_ISATTY = 40;
     /** The ids below are a stream's functions: their first parameter is checked first. */
     private static final int STREAM_FUNCTIONS = 29;
 
@@ -35,7 +35,7 @@ final class B1StreamBuiltins extends B1Module {
             "stream_is_local", "stream_get_wrappers", "fprintf", "vfprintf", "get_resource_type", "get_resource_id",
             "file_get_contents", "file_put_contents", "file", "readfile", "stream_context_create",
             "stream_context_get_options", "stream_context_set_option", "stream_context_set_options",
-            "stream_context_get_default", "stream_context_set_default", "str_getcsv"};
+            "stream_context_get_default", "stream_context_set_default", "str_getcsv", "stream_isatty"};
         for (int id = 0; id < names.length; id++) b.add(names[id], m, id);
     }
 
@@ -222,6 +222,12 @@ final class B1StreamBuiltins extends B1Module {
                 int escape = CsvCore.escape(host, escapeText, fn.name, 4);
                 Object values = CsvCore.parse(host, null, string, delimiter, enclosure, escape, host.multibyteCtype());
                 return values != null ? values : new B1Array(1).append(ctx, null);
+            }
+            case STREAM_ISATTY: {
+                PhpStream stream = StreamCore.stream(host, args[0], fn.name);
+                if (System.console() == null || stream.uri == null) return Boolean.FALSE;
+                return Boolean.valueOf(stream.uri.equals("php://stdin") || stream.uri.equals("php://stdout")
+                        || stream.uri.equals("php://stderr"));
             }
             default: throw new IllegalStateException(fn.name);
         }

@@ -83,7 +83,8 @@ class W3ModularEmitterTest {
     /** The fixture prints PHP's output in every mode and at every budget (220 outlines nearly every block). */
     private static void fixture(String name, int... budgets) throws Exception {
         Path file = FIXTURES.resolve(name + ".php").toAbsolutePath();
-        String expected = Files.readString(FIXTURES.resolve(name + ".stdout")).replace("/fixtures/" + name + ".php", file.toString());
+        String expected = Files.readString(FIXTURES.resolve(name + ".stdout")).replace("/fixtures/" + name + ".php",
+                file.toString().replace(java.io.File.separatorChar, '/'));
         for (String mode : MODES) {
             for (int budget : budgets) {
                 String actual = with(mode, () -> run(file, budget));

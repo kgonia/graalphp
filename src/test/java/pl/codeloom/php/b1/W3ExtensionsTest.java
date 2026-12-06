@@ -159,7 +159,7 @@ class W3ExtensionsTest {
      */
     @org.junit.jupiter.api.Test void serializeDeclinesWhatB1DoesNotModel() {
         String[][] cases = {
-            {"builtin.php", "<?php\nunserialize('O:7:\"WeakMap\":0:{}');\n", "the built-in class WeakMap"},
+            {"builtin.php", "<?php\nunserialize('O:13:\"SplFixedArray\":0:{}');\n", "the built-in class SplFixedArray"},
             {"enum.php", "<?php\nunserialize('E:29:\"RoundingMode:HalfAwayFromZero\";');\n", "the built-in class RoundingMode"},
             {"exception.php", "<?php\nserialize([new Exception('x')]);\n", "Exception objects"},
             {"quantity.php", "<?php\nini_set('unserialize_max_depth', '1K');\n", "unserialize_max_depth"},
@@ -534,7 +534,7 @@ class W3ExtensionsTest {
                 <?php
                 echo get_resource_id(fopen('php://memory', 'r')), ' ', getcwd(), ' ', isset($h) ? 'h' : '-', "\\n";
                 """);
-        String home = Path.of("").toAbsolutePath().toString();
+        String home = Path.of("").toAbsolutePath().toString().replace('\\', '/');
         for (int round = 0; round < 3; round++) {
             ctx.restoreFrom(snapshot);
             assertFalse(ctx.builtinState().core().holdsHandles(), "round " + round + " starts with no stream");
@@ -556,7 +556,7 @@ class W3ExtensionsTest {
         Files.delete(dir.resolve("held.txt"));
         Files.delete(dir);
         String fresh = "5 " + home + " -\n";
-        String changed = "8 " + dir + " h\n";
+        String changed = "8 " + dir.toString().replace('\\', '/') + " h\n";
         assertEquals((fresh + changed).repeat(3) + fresh, out.toString(StandardCharsets.UTF_8));
     }
 

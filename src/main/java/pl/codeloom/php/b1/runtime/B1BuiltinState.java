@@ -40,6 +40,8 @@ public final class B1BuiltinState implements AutoCloseable {
     long iniErrorReporting = ErrorLevels.E_ALL;
     /** http_response_code() as a script set it, or 0 (none set: false under the CLI). */
     long responseCode;
+    /** Whether a header('HTTP/...') status line is set (SG(sapi_headers).http_status_line). */
+    boolean statusLine;
     /**
      * The id of the request's next resource (B1CoreHost#newResource). php-cli's STDIN, STDOUT and STDERR are 1-3; the
      * default stream context a script's first fopen() makes (FG(default_context)) is 4, so that stream is resource(5).
@@ -163,14 +165,14 @@ public final class B1BuiltinState implements AutoCloseable {
      * What a script set here, as a snapshot keeps it (B1Snapshot): error_reporting(), http_response_code() and the
      * core's settings. A request restored from the snapshot starts from them.
      */
-    record Baseline(long errorReporting, long responseCode, CoreState.Settings core) {
+    record Baseline(long errorReporting, long responseCode, boolean statusLine, CoreState.Settings core) {
     }
 
     /** This request's settings; an idle request's (no output buffer open). */
     Baseline baseline() {
         if (!buffers.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open output buffers");
         if (core.holdsHandles() || !pdoConnections.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open OS or native handles");
-        return new Baseline(errorReporting, responseCode, core.settings());
+        return new Baseline(errorReporting, responseCode, statusLine, core.settings());
     }
 
     /** Starts over from a baseline: what a script set before is gone (the compiled patterns stay). Buffers are closed. */
@@ -178,6 +180,7 @@ public final class B1BuiltinState implements AutoCloseable {
         if (!buffers.isEmpty() || running != null) throw new IllegalStateException("output buffers are open");
         errorReporting = iniErrorReporting = baseline.errorReporting();
         responseCode = baseline.responseCode();
+        statusLine = baseline.statusLine();
         clearLastError();
         core.restore(baseline.core());
         closePdoConnections();

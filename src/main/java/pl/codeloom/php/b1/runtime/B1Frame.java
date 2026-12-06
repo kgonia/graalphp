@@ -699,6 +699,8 @@ public final class B1Frame {
             if (obj instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState) {
                 return B1SplArrays.startEachRef(ctx, in);
             }
+            // zend_weakmap_get_iterator by reference: the entries' values become references
+            if (B1WeakClasses.isMap(obj)) return B1WeakClasses.refCursor(ctx, (B1InternalObject) obj);
             if (ctx.instanceOf(obj, "traversable")) throw ctx.error("Error", "An iterator cannot be used with foreach by reference");
             return new B1PropertyRefCursor(ctx, obj);
         }
@@ -722,12 +724,14 @@ public final class B1Frame {
         }
         if (iterator instanceof B1SplArrayRefCursor it) return it.next(ctx);
         if (iterator instanceof B1PropertyRefCursor it) return it.next(ctx);
+        if (iterator instanceof B1WeakClasses.WeakMapRefCursor it) return it.next(ctx);
         return null;
     }
     /** Current key of a by-reference foreach iterator (after nextEachRefFast returned non-null). */
     public static Object currentRefKey(Object iterator) {
         if (iterator instanceof B1Array.RefCursor it) return it.lastKey;
         if (iterator instanceof B1SplArrayRefCursor it) return it.key();
+        if (iterator instanceof B1WeakClasses.WeakMapRefCursor it) return it.key();
         return ((B1PropertyRefCursor) iterator).name();
     }
     /** FE_RESET_R in a read-only pure leaf: borrows a B1Array without retaining; wraps objects in an owned Cursor. */
@@ -959,6 +963,7 @@ public final class B1Frame {
                 visit.accept(cursor.iterator); visit.accept(cursor.current); visit.accept(cursor.key);
             } else if (temp instanceof B1SplArrayRefCursor cursor) cursor.visit(visit);
             else if (temp instanceof B1PropertyRefCursor cursor) visit.accept(cursor.object);
+            else if (temp instanceof B1WeakClasses.WeakMapRefCursor cursor) cursor.visit(visit);
             else visit.accept(temp);
         }
         if (extras != null) for (var extra : extras) visit.accept(extra);
@@ -1059,6 +1064,10 @@ public final class B1Frame {
                 temps[iterator] = B1SplArrays.startEachRef(ctx, in);
                 return;
             }
+            if (B1WeakClasses.isMap(obj)) {
+                temps[iterator] = B1WeakClasses.refCursor(ctx, (B1InternalObject) obj);
+                return;
+            }
             if (ctx.instanceOf(obj,"traversable")) throw ctx.error("Error","An iterator cannot be used with foreach by reference");
             temps[iterator] = new B1PropertyRefCursor(ctx,obj);
         }
@@ -1100,6 +1109,13 @@ public final class B1Frame {
             if (slot == null) return false;
             bind(ctx, value, slot);
             if (key >= 0) write(ctx, key, it.name());
+            return true;
+        }
+        if (temps[iterator] instanceof B1WeakClasses.WeakMapRefCursor it) {
+            B1Ref slot = it.next(ctx);
+            if (slot == null) return false;
+            bind(ctx, value, slot);
+            if (key >= 0) write(ctx, key, it.key());
             return true;
         }
         if (temps[iterator] instanceof B1Generator.Cursor it) {

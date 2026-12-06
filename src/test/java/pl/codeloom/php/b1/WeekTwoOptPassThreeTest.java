@@ -39,7 +39,8 @@ class WeekTwoOptPassThreeTest {
 
     private static void fixture(String name) throws Exception {
         Path file = FIXTURES.resolve(name + ".php").toAbsolutePath();
-        String expected = Files.readString(FIXTURES.resolve(name + ".stdout")).replace("/fixtures/" + name + ".php", file.toString());
+        String expected = Files.readString(FIXTURES.resolve(name + ".stdout")).replace("/fixtures/" + name + ".php",
+                file.toString().replace(java.io.File.separatorChar, '/'));
         for (String mode : MODES) {
             if (!mode.isEmpty()) System.setProperty(mode, "true");
             try { assertEquals(expected, run(file), name + " with " + (mode.isEmpty() ? "every optimization" : mode)); }

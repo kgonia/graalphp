@@ -1,0 +1,63 @@
+hs0:false:S:I
+h1:201 h2:202
+bool(false)
+bool(false)
+NULL
+int(1)
+before unset k2 count=2
+dtor:v2
+after unset k2 count=1
+dim:1,2
+closure:closure-val
+orig-k1=NULL clone-k1=cloned-k1
+iter:k1=NULL;k3=2;Closure='closure-val'
+after unset offset count=2 clone=3
+Error:OK
+TypeError:WeakMap key must be an object
+Error:Cannot append to WeakMap
+Error:Cannot create dynamic property WeakMap::$dyn
+Exception:Serialization of 'WeakMap' is not allowed
+Error:Direct instantiation of WeakReference is not allowed, use WeakReference::create instead
+wr_same=1 wr_get=1
+Error:Trying to clone an uncloneable object of class WeakReference
+Exception:Serialization of 'WeakReference' is not allowed
+wr_dead=NULL wm_count=1 clone_count=2
+mb1:Hello
+mb2:c3a9
+mb3:e9
+mb4:c3a9,5
+mb5:c3a9
+mb_err:ValueError
+ic1:c3a9
+ic2:e9
+ic3:ab
+ic4:false
+tty_mem=false
+tty_stdout=false
+tty_err:TypeError
+aw1:0:1,1:2,2:3,3:4|1,2,3,4
+aw2:0:10,1:20,2:30|20,40,60
+aw3:0:x,0:z,1:w|z,w
+aw4:A,B,C|A,B,C
+de1:10,20,10:20
+de2:1,2,3,2
+de3:foo=bar
+de4:first,second,first:second
+de5:P,X,P:X
+isc0:T:
+isc1:T:foo
+isc2:T:A::b
+isc3:F:123
+isc4:F:
+isc5:F:1
+isc6:T:InvObj::__invoke
+isc7:F:PlainObj::__invoke
+isc8:F:Array
+isc9:T:A::b
+isc10:T:PlainObj::b
+isc11:F:Array
+isc12:T:A::b
+isc13:F:Array
+isc14:F:Array
+isc_real:T:strlen
+hs:true:S:I

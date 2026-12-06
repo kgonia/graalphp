@@ -53,19 +53,32 @@ final class B1CycleCollector {
         return list;
     }
 
-    private static LinkedHashSet<B1GcNode> discover(Iterable<B1GcNode> roots) {
+    /**
+     * The nodes reachable from the roots. With weak objects in the request a WeakMap entry's value is reached from
+     * the map and from the key alike (zend_gc's mark_grey of both): {@link B1WeakClasses#ephemerons}.
+     */
+    private static LinkedHashSet<B1GcNode> discover(B1RequestContext ctx, Iterable<B1GcNode> roots) {
         var graph = new LinkedHashSet<B1GcNode>();
         var queue = new ArrayDeque<B1GcNode>();
         for (var root : roots) if (graph.add(root)) queue.add(root);
+        boolean weak = B1WeakClasses.active(ctx);
+        java.util.function.Consumer<Object> reach = value -> {
+            if (value instanceof B1GcNode child && B1GcNode.count(child) > 0 && graph.add(child)) queue.add(child);
+        };
         while (!queue.isEmpty()) {
-            B1GcNode.edges(queue.remove(),value -> {
-                if (value instanceof B1GcNode child && B1GcNode.count(child) > 0 && graph.add(child)) queue.add(child);
-            });
+            B1GcNode node = queue.remove();
+            B1GcNode.edges(node, reach);
+            if (weak) B1WeakClasses.ephemerons(ctx, node, (other, entry) -> reach.accept(entry.value));
         }
         return graph;
     }
 
-    private static ArrayList<B1GcNode> garbage(Iterable<B1GcNode> graph,int protection) {
+    /**
+     * Trial deletion over graph. A WeakMap entry's value is an ephemeron: the entry's one count on it is taken back
+     * once (from the map or the key, whichever the graph has), and it is live through the entry only when the map
+     * and the key both are; a map or key outside the graph is live (zend_gc's black).
+     */
+    private static ArrayList<B1GcNode> garbage(B1RequestContext ctx, Iterable<B1GcNode> graph, int protection) {
         var counts = new LinkedHashMap<B1GcNode,Integer>();
         var live = new ArrayDeque<B1GcNode>();
         for (var node : graph) counts.put(node,B1GcNode.count(node) - protection);
@@ -73,11 +86,26 @@ final class B1CycleCollector {
             Integer rc = counts.get(child);
             if (rc != null) counts.put((B1GcNode)child,rc - 1);
         });
+        boolean weak = B1WeakClasses.active(ctx);
+        if (weak) {
+            java.util.Set<B1WeakClasses.MapEntry> taken =
+                    java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (B1GcNode node : graph) B1WeakClasses.ephemerons(ctx, node, (other, entry) -> {
+                Integer rc = entry.value instanceof B1GcNode child ? counts.get(child) : null;
+                if (rc != null && taken.add(entry)) counts.put((B1GcNode) entry.value, rc - 1);
+            });
+        }
         counts.forEach((node,count) -> { if (count > 0) live.add(node); });
         while (!live.isEmpty()) {
             var node = live.remove();
-            if (counts.remove(node) != null) B1GcNode.edges(node,value -> {
+            if (counts.remove(node) == null) continue;
+            B1GcNode.edges(node,value -> {
                 if (value instanceof B1GcNode child && counts.containsKey(child)) live.add(child);
+            });
+            // the entries whose other side is live already: their values are live (the fixed point of both orders)
+            if (weak) B1WeakClasses.ephemerons(ctx, node, (other, entry) -> {
+                if (!(other instanceof B1GcNode peer && counts.containsKey(peer))
+                        && entry.value instanceof B1GcNode child && counts.containsKey(child)) live.add(child);
             });
         }
         return new ArrayList<>(counts.keySet());
@@ -88,7 +116,7 @@ final class B1CycleCollector {
         active = true;
         try {
             var roots = roots();
-            var white = garbage(discover(roots),0);
+            ArrayList<B1GcNode> white = garbage(ctx,discover(ctx,roots),0);
             for (var root : roots) { B1GcNode.markRoot(root, false); B1GcNode.slot(root,-1); }
             java.util.Arrays.fill(buffer,0,used,null);
             used = live = 0;
@@ -108,17 +136,25 @@ final class B1CycleCollector {
             }
         }
         // Remove the collector's protection from trial counts before testing for resurrection.
-        ArrayList<B1GcNode> garbage = garbage(white,1);
+        ArrayList<B1GcNode> garbage = garbage(ctx,white,1);
         // A pinned object keeps its scalar properties, references among them (typed or once referenced): those stay
         // bound until its unpinned() frees them. The references are cleared after every container, since one can
         // come before its object (a root of its own).
         java.util.Set<B1Ref> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        boolean weak = B1WeakClasses.active(ctx);
         for (B1GcNode node : garbage) {
             try {
                 switch (node) {
                     case B1Array array -> array.clear(ctx);
-                    case B1Closure closure -> closure.clear(ctx);
-                    case B1Object object -> object.clearGarbage(ctx, kept);
+                    case B1Closure closure -> {
+                        if (weak) B1WeakClasses.leaveMaps(ctx, closure);
+                        closure.clear(ctx);
+                    }
+                    case B1Object object -> {
+                        // free_obj's zend_weakrefs_notify: a garbage key leaves its WeakMaps, their values released
+                        if (weak) B1WeakClasses.leaveMaps(ctx, object);
+                        object.clearGarbage(ctx, kept);
+                    }
                     case B1Ref ref -> { }
                 }
             } catch (Throwable ex) { pending = B1Thrown.chain(ctx,ex,pending); }

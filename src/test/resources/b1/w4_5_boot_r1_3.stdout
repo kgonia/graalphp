@@ -1,0 +1,20 @@
+iter=i1=10,i3=30,i4=40
+byref=10,20
+byref_ins=a!,b!,c!
+unset_cur=i1,i3 cnt=2
+readd=i1,i3,i2
+nested=i1i1,i1i2,i2i1,i2i2
+dead=t cnt=1
+byref_arr=[1,2]
+dimref=6
+TypeError: WeakMap key must be an object
+Error: Cannot append to WeakMap
+TypeError: WeakMap key must be an object
+TypeError: WeakMap key must be an object
+TypeError: WeakMap key must be an object
+TypeError: WeakMap key must be an object
+Error: Cannot append to WeakMap
+TypeError: WeakMap key must be an object
+TypeError: WeakMap key must be an object
+Error: Cannot use object of type WeakMap as array
+TypeError: WeakMap key must be an object

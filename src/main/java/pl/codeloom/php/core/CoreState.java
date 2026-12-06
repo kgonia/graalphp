@@ -24,6 +24,9 @@ public final class CoreState implements AutoCloseable {
     public int mbSubstitute = '?';
     /** mb_internal_encoding(): one of MbCore's normalized names, UTF-8 until set (php.ini's default_charset). */
     public String mbInternalEncoding = MbCore.UTF_8;
+    /** php_mb_get_encoding's MBSTRG(last_used_encoding_name) and _encoding (MbConvert): null until one is used. */
+    public byte[] mbLastEncodingName;
+    public int mbLastEncoding;
     /** date_default_timezone_set()'s zone as given (DATEG(timezone)); null until set (date.timezone, else UTC). */
     public String timezone;
     /** preg_last_error() for the engine made on first use (a restored request's, see {@link #restore}). */
@@ -109,6 +112,7 @@ public final class CoreState implements AutoCloseable {
         timezone = settings.timezone();
         mbSubstitute = settings.mbSubstitute();
         mbInternalEncoding = settings.mbInternalEncoding();
+        mbLastEncodingName = null;
         pcreLastError = settings.pcreLastError();
         if (pcre != null) {
             pcre.restoreLastError(pcreLastError);

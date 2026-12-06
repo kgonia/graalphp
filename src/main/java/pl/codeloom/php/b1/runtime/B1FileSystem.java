@@ -46,6 +46,16 @@ final class B1FileSystem implements PhpFileSystem {
     /** The host is Windows, where a backslash separates path segments too. */
     private static final boolean WINDOWS = java.io.File.separatorChar == '\\';
 
+    /**
+     * A host path as B1's PHP reports it. B1 is php-src on POSIX (PHP_OS_FAMILY Linux, DIRECTORY_SEPARATOR "/"), whose
+     * tsrm_realpath, getcwd and the compiled __FILE__ separate segments with "/": a Windows host's backslashes become
+     * slashes (java.nio reads either back), so dirname(), basename() and str_replace(DIRECTORY_SEPARATOR, ...) see
+     * the segments PHP on Linux sees.
+     */
+    static String phpPath(String host) {
+        return WINDOWS ? host.replace('\\', '/') : host;
+    }
+
     private final StreamCore.State state;
     private final FileLocks locks = new FileLocks(false);
 
@@ -80,7 +90,7 @@ final class B1FileSystem implements PhpFileSystem {
         if (!Files.isDirectory(path)) {
             throw new NotDirectoryException(path.toString());
         }
-        state.currentDirectory = path.toRealPath().toString();
+        state.currentDirectory = phpPath(path.toRealPath().toString());
     }
 
     @Override
@@ -91,7 +101,7 @@ final class B1FileSystem implements PhpFileSystem {
 
     @Override
     public String temporaryDirectory() {
-        return System.getProperty("java.io.tmpdir").replaceAll("[/\\\\]$", "");
+        return phpPath(System.getProperty("java.io.tmpdir").replaceAll("[/\\\\]$", ""));
     }
 
     @Override
@@ -150,7 +160,7 @@ final class B1FileSystem implements PhpFileSystem {
 
         @Override
         public String path() {
-            return path.toString();
+            return phpPath(path.toString());
         }
 
         @Override

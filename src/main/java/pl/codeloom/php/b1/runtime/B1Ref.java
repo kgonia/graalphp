@@ -238,7 +238,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         }
         if (base instanceof B1Bytes || base instanceof String) throw ctx.error("Error","Cannot unset string offsets");
         if (base instanceof B1InternalObject in && in.internal() instanceof B1SplArrayState) return B1SplArrays.unsetChildPlace(ctx,in,key);
-        if (base instanceof B1Object || base instanceof B1Closure) return ctx.offsetPlace(base,key);
+        if (base instanceof B1Object || base instanceof B1Closure) return ctx.offsetUnsetPlace(base,key);
         return null;
     }
     public static void unsetElementOf(B1Ref ref,B1RequestContext ctx,Object key) {
@@ -254,6 +254,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         if (!append && (get() instanceof B1Bytes || get() instanceof String))
             throw ctx.error("Error", "Cannot create references to/from string offsets");
         if (get() instanceof B1Object || get() instanceof B1Closure) {
+            if (B1WeakClasses.isMap(get())) { B1WeakClasses.bindElement(ctx, (B1InternalObject) get(), key, append, ref); return; }
             ctx.diagnostic("Notice", "Indirect modification of overloaded element of " + ctx.typeName(get()) + " has no effect");
             return;
         }
@@ -262,7 +263,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         array.putInit(ctx, canonical, ref);
     }
     public B1Ref child(B1RequestContext ctx,Object key,boolean append) {
-        if (get() instanceof B1Object || get() instanceof B1Closure) return ctx.offsetPlace(get(),append ? null : key);
+        if (get() instanceof B1Object || get() instanceof B1Closure) return append ? ctx.offsetAppendPlace(get()) : ctx.offsetPlace(get(),key);
         if (!append && (get() instanceof B1Bytes || get() instanceof String)) throw ctx.error("Error","Cannot use string offset as an array");
         B1Array array = writable(ctx);
         return array.reference(ctx,append ? array.appendKey(ctx) : ctx.arrayKey(key));
@@ -305,7 +306,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
             set(ctx,B1Bytes.of(result));
             return B1Bytes.of(new byte[]{source[0]});
         }
-        if (base instanceof B1Object || base instanceof B1Closure) { ctx.offsetSet(base,append ? null : key,val); return val; }
+        if (base instanceof B1Object || base instanceof B1Closure) { ctx.offsetSet(base,key,append,val); return val; }
         B1Array array = writable(ctx);
         if (append) { array.append(ctx, val); return val; }
         return array.putValue(ctx, key, val);
@@ -342,7 +343,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
             result[(int)index] = source[0];
             set(ctx,B1Bytes.of(result)); return;
         }
-        if (base instanceof B1Object || base instanceof B1Closure) { ctx.offsetSet(base,append ? null : key,value); return; }
+        if (base instanceof B1Object || base instanceof B1Closure) { ctx.offsetSet(base,key,append,value); return; }
         B1Array array = writable(ctx);
         if (append) array.append(ctx,value); else array.put(ctx,key,value);
     }

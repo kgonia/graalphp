@@ -1,0 +1,41 @@
+cl_arr=T:Closure::__invoke
+cl_arr_syn=T:Closure::__invoke
+cl_arr_other=T:Closure::bind
+cl_arr_call=T:Closure::call
+cl_str=F:Closure::__invoke
+cl_call=1
+rel0=T:self::p
+rel1=T:self::p
+rel2=T:static::f
+rel3=T:parent::f
+rel4=T:parent::f
+rel5=T:static::p
+rel6=F:self::nope
+rel7=T:parent::g
+rel8=T:Sub::parent::g
+rel9=T:Sub::self::p
+rel10=T:Sub::parent::f
+rel11=T:SELF::p
+rel12=T:Self::p
+srel0=T:self::p
+srel1=T:static::f
+srel2=T:parent::f
+top0=F:self::f
+top1=F:self::f
+top2=F:static::f
+top3=F:parent::f
+fn=F:self::f
+eval:key
+eval:val
+prop_res=NEW k1=a k2=b
+eval:key2
+eval:val2
+dim_res={"q":"V"} k3=q
+eval:key3
+eval:val3
+
+Warning: Undefined property: stdClass::$z in /fixtures/w4_5_boot_r1_6.php on line 52
+compound={"z":"w"}
+eval:key4
+eval:val4
+static={"s":4}
