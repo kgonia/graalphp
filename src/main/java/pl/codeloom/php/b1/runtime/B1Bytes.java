@@ -24,6 +24,9 @@ public final class B1Bytes {
     private String name, lower;
     Object arrayKey;
     private byte scoped;
+    /** A concatenation's result: only such a left operand (a likely accumulator, $s = $s . $x) gets a {@link Tail}
+     * with room to grow; a one-shot join of a fresh string is sized exactly. */
+    private boolean joined;
 
     static final B1Bytes EMPTY = new B1Bytes(new byte[0]);
     private static final B1Bytes[] SMALL_INTS = new B1Bytes[256];
@@ -58,6 +61,7 @@ public final class B1Bytes {
     private B1Bytes(Tail tail, int len) {
         this.tail = tail;
         this.len = len;
+        joined = true;
     }
     public static B1Bytes of(byte[] bytes) { return bytes.length == 0 ? EMPTY : new B1Bytes(bytes.clone()); }
     /** Takes ownership of a freshly built array. */
@@ -231,7 +235,11 @@ public final class B1Bytes {
         if (right.length == 0) return wrap(left.length < 2 ? left : left.clone());
         byte[] joined = Arrays.copyOf(left, left.length + right.length);
         System.arraycopy(right, 0, joined, left.length, right.length);
-        return new B1Bytes(joined);
+        return joined(new B1Bytes(joined));
+    }
+    private static B1Bytes joined(B1Bytes result) {
+        result.joined = true;
+        return result;
     }
     static B1Bytes concat(B1Bytes left, B1Bytes right) {
         int lLen = left.len, rLen = right.len;
@@ -252,7 +260,7 @@ public final class B1Bytes {
         }
         byte[] lSrc = left.backing();
         byte[] rSrc = right.backing();
-        if (lLen >= 32) {
+        if (lLen >= 32 && left.joined) {
             int cap = Math.max(needed * 2, 64);
             byte[] buf = Arrays.copyOf(lSrc, cap);
             System.arraycopy(rSrc, 0, buf, lLen, rLen);
@@ -261,7 +269,7 @@ public final class B1Bytes {
         byte[] joined = new byte[needed];
         System.arraycopy(lSrc, 0, joined, 0, lLen);
         System.arraycopy(rSrc, 0, joined, lLen, rLen);
-        return new B1Bytes(joined);
+        return joined(new B1Bytes(joined));
     }
     /** Three-way string concatenation into a single byte[] (avoids intermediate B1Bytes/byte[]). */
     static B1Bytes concat3(B1Bytes a, B1Bytes b, B1Bytes c) {
@@ -273,7 +281,7 @@ public final class B1Bytes {
         Tail t = a.tail;
         if (t != null && aLen == t.used) return concat(concat(a, b), c);
         byte[] aSrc = a.backing(), bSrc = b.backing(), cSrc = c.backing();
-        if (aLen >= 32) {
+        if (aLen >= 32 && a.joined) {
             int cap = Math.max(needed * 2, 64);
             byte[] buf = Arrays.copyOf(aSrc, cap);
             System.arraycopy(bSrc, 0, buf, aLen, bLen);
@@ -284,7 +292,7 @@ public final class B1Bytes {
         System.arraycopy(aSrc, 0, joined, 0, aLen);
         System.arraycopy(bSrc, 0, joined, aLen, bLen);
         System.arraycopy(cSrc, 0, joined, aLen + bLen, cLen);
-        return new B1Bytes(joined);
+        return joined(new B1Bytes(joined));
     }
     /** Concatenates prefix + decimal(value) + suffix in one byte[] allocation. */
     static B1Bytes concatBytesLongBytes(B1Bytes a, long value, B1Bytes c) {
@@ -297,7 +305,7 @@ public final class B1Bytes {
         if (aLen > 0) System.arraycopy(a.backing(), 0, joined, 0, aLen);
         writeLong(joined, aLen + bLen, value);
         if (cLen > 0) System.arraycopy(c.backing(), 0, joined, aLen + bLen, cLen);
-        return new B1Bytes(joined);
+        return joined(new B1Bytes(joined));
     }
     /** Direct concatenation of a byte string and an integer without intermediate String/B1Bytes allocations.
      * For short non-tail prefixes + small ints 0..99, computes the result hash incrementally in O(1) via the
@@ -324,7 +332,7 @@ public final class B1Bytes {
                     r ^= (r >>> 16);
                     nh = r == 0 ? 1 : r;
                 }
-                return new B1Bytes(joined, nh, nonNum);
+                return joined(new B1Bytes(joined, nh, nonNum));
             }
             int q = v / 10;
             byte d0 = (byte) ('0' + q);
@@ -339,7 +347,7 @@ public final class B1Bytes {
                 r ^= (r >>> 16);
                 nh = r == 0 ? 1 : r;
             }
-            return new B1Bytes(joined, nh, nonNum);
+            return joined(new B1Bytes(joined, nh, nonNum));
         }
         return concatLongSlow(left, value);
     }
@@ -356,7 +364,7 @@ public final class B1Bytes {
             return new B1Bytes(t, needed);
         }
         byte[] lSrc = left.backing();
-        if (lLen >= 32) {
+        if (lLen >= 32 && left.joined) {
             byte[] buf = Arrays.copyOf(lSrc, Math.max(needed * 2, 64));
             writeLong(buf, needed, value);
             return new B1Bytes(new Tail(buf, needed), needed);
@@ -364,7 +372,7 @@ public final class B1Bytes {
         byte[] joined = new byte[needed];
         System.arraycopy(lSrc, 0, joined, 0, lLen);
         writeLong(joined, needed, value);
-        return new B1Bytes(joined);
+        return joined(new B1Bytes(joined));
     }
 
     private static boolean trimByte(byte b) { return b == 0 || b == ' ' || b >= 9 && b <= 11 || b == 13; }

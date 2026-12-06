@@ -7,11 +7,14 @@ package pl.codeloom.php.b1.runtime;
 final class B1MagicCall extends B1Callable {
     private final B1Callable handler;
     private final String name;
+    /** The name __call receives (an immutable string, one per stand-in). */
+    private final B1Bytes nameBytes;
 
     B1MagicCall(B1Callable handler, String name, boolean isStatic) {
         super(new boolean[0], new String[]{"arguments"});
         this.handler = handler;
         this.name = name;
+        this.nameBytes = B1Bytes.ofUtf8(name);
         this.isStatic = isStatic;
         this.scope = handler.scope;
         this.display = handler.display == null ? name : handler.display.substring(0, Math.max(0, handler.display.indexOf("::") + 2)) + name;
@@ -23,6 +26,7 @@ final class B1MagicCall extends B1Callable {
 
     @Override boolean isMagicCall() { return true; }
     B1Callable handler() { return handler; }
+    String name() { return name; }
     boolean sameAs(B1MagicCall other) {
         return B1Callable.same(handler, other.handler) && isStatic == other.isStatic && name.equals(other.name);
     }
@@ -42,7 +46,7 @@ final class B1MagicCall extends B1Callable {
         }
         Throwable pending = null;
         Object result = null;
-        try { result = handler.invoke2(ctx, self, B1Bytes.ofUtf8(name), list); }
+        try { result = handler.invoke2(ctx, self, nameBytes, list); }
         catch (Throwable ex) { pending = ex; }
         pending = B1Thrown.released(ctx, list, pending);
         B1Thrown.propagate(pending);

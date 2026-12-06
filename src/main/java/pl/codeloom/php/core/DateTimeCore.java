@@ -75,7 +75,10 @@ public final class DateTimeCore {
 
     /** A DateTime's time: its zone parsed, the wall clock of sse in it. */
     static Timelib.Time time(PhpHost host, Value value) {
-        Timelib.Time t = new Timelib.Time();
+        return time(host, value, new Timelib.Time());
+    }
+    /** time() into t, a Time as new. */
+    private static Timelib.Time time(PhpHost host, Value value, Timelib.Time t) {
         parseZone(host, value.zone(), t);
         Timelib.unixtime2local(t, value.sse());
         t.us = value.us();
@@ -88,12 +91,18 @@ public final class DateTimeCore {
 
     /** timelib_get_current_offset: the zone's UTC offset at a moment. */
     public static long offset(PhpHost host, String zone, long sse) {
-        return Timelib.currentOffset(time(host, new Value(sse, 0, zone)));
+        DateCore.State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try { return Timelib.currentOffset(time(host, new Value(sse, 0, zone), t)); }
+        finally { state.giveBack(t); }
     }
 
-    /** DateTimeInterface::format(). */
+    /** DateTimeInterface::format(): its Time is the request's scratch (the formatting keeps none of it). */
     public static String format(PhpHost host, byte[] format, Value value) {
-        return DateFormat.format(DateCore.latin1(format), time(host, value), true);
+        DateCore.State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try { return DateFormat.format(DateCore.latin1(format), time(host, value, t), true); }
+        finally { state.giveBack(t); }
     }
 
     /** "Failed to parse time string (%s) at position %d (%c): %s" of the first error. */

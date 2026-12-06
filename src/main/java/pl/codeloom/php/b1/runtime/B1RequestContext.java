@@ -270,21 +270,13 @@ public final class B1RequestContext {
         /** A method by its folded name and process-wide symbol id. Only found methods are cached. */
         @HotPath
         B1Callable methodAtBytes(B1RequestContext ctx, B1Bytes name, int symbol) {
-            B1Callable[] table = sites.table;
-            if (symbol < table.length) {
-                B1Callable fn = table[symbol];
-                if (fn != null) return fn;
-            }
-            return sites.link(ctx, methods, name.symbolKey(), symbol);
+            Object fn = sites.methodAt(symbol);
+            return fn != B1Array.MISSING ? (B1Callable) fn : sites.link(ctx, methods, name.symbolKey(), symbol);
         }
         @HotPath
         B1Callable methodAt(B1RequestContext ctx, String lower, int symbol) {
-            B1Callable[] table = sites.table;
-            if (symbol < table.length) {
-                B1Callable fn = table[symbol];
-                if (fn != null) return fn;
-            }
-            return sites.link(ctx, methods, lower, symbol);
+            Object fn = sites.methodAt(symbol);
+            return fn != B1Array.MISSING ? (B1Callable) fn : sites.link(ctx, methods, lower, symbol);
         }
         boolean magicAccess() { return (link.magic & (B1Linkage.MAGIC_GET | B1Linkage.MAGIC_ISSET)) != 0; }
         @HotPath(lookup = true)
@@ -1747,7 +1739,8 @@ public final class B1RequestContext {
     }
     private B1Callable staticMethodOf(ClassDef def, String lowerMethod, String method, B1Object self) {
         B1Callable fn = def.method(this,lowerMethod);
-        if (fn != null && (fn.visibility == 1 || callableFromScope(fn))) return fn;
+        // the linked callable: a warm call does not pass through the lazily linked function's stub
+        if (fn != null && (fn.visibility == 1 || callableFromScope(fn))) return fn.linked(this);
         if (fn == null) {
             B1Linkage.Abstract abs = def.link().abstracts.get(lowerMethod);
             if (abs != null) throw error("Error", "Cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()");
@@ -2924,27 +2917,109 @@ public final class B1RequestContext {
     /** A class's resolved methods by symbol id. Class definitions are shared by contexts; the table only caches the
      * immutable method map, and a racing reader that misses a slot falls back to the map. */
     public static final class MethodSites {
-        volatile B1Callable[] table = new B1Callable[0];
+        /**
+         * The methods linked by symbol id so far: an open-addressed table (key symbol + 1, 0 empty) holding each
+         * name's linked callable, or null for a name the class lacks (a miss is kept too: the method map is
+         * immutable). Sized by the names actually called on the class, not by the registry; published whole
+         * (copy-on-write under the lock), so a reader sees a complete table or the previous one.
+         */
+        private volatile MethodTable methods = new MethodTable(4);
+        static final class MethodTable {
+            final int[] keys;
+            final B1Callable[] fns;
+            final int mask;
+            int size;
+            MethodTable(int capacity) { keys = new int[capacity]; fns = new B1Callable[capacity]; mask = capacity - 1; }
+            /** The slot of symbol's entry, or the empty slot where it goes. */
+            int find(int symbol) {
+                int key = symbol + 1, i = (symbol * 0x9E3779B1 >>> 16) & mask;
+                while (keys[i] != 0 && keys[i] != key) i = (i + 1) & mask;
+                return i;
+            }
+        }
+        /** The method a symbol names: linked, null when the class has none; B1Array.MISSING when not yet linked. */
+        Object methodAt(int symbol) {
+            MethodTable t = methods;
+            int[] keys = t.keys;
+            int key = symbol + 1, i = (symbol * 0x9E3779B1 >>> 16) & t.mask;
+            for (int k; (k = keys[i]) != 0; i = (i + 1) & t.mask) if (k == key) return t.fns[i];
+            return B1Array.MISSING;
+        }
         /** The instance property layout: declared names (interned), their array keys, declarations, visibility. */
         final String[] names;
         final B1Bytes[] keys;
         final Property[] declarations;
         final int[] visibility;
         final HashMap<String,Integer> index = new HashMap<>();
-        /** The initial slots of a new instance when every declared property is untyped, initialized and holds an
-         * uncounted value (scalar or frozen literal array): a new object then clones them. Null otherwise. */
+        /** The initial slots of a new instance when every declared property holds an uncounted value (scalar or
+         * frozen literal array) from the start: an untyped initialized one, or an inline typed one (its default
+         * one its type takes as it is, or int to float; without a default {@link B1Object#UNINIT}). A new object
+         * then clones them. Null otherwise. */
         final Object[] plainDefaults;
-        private static Object[] plainDefaults(Property[] declarations) {
+        private static Object[] plainDefaults(Property[] declarations, boolean[] inlineTyped, byte[] typeKind) {
             Object[] values = new Object[declarations.length];
             for (int i = 0; i < declarations.length; i++) {
                 Property p = declarations[i];
-                if (p == null || p.type() != null || !p.initialized()) return null;
+                if (p == null || p.type() != null && !inlineTyped[i]) return null;
+                if (!p.initialized()) {
+                    if (p.type() == null) return null;
+                    values[i] = B1Object.UNINIT;
+                    continue;
+                }
                 Object v = p.initial();
                 if (!(v == null || v instanceof Long || v instanceof B1Bytes || v instanceof Boolean || v instanceof Double
                         || v instanceof B1Array a && a.frozen())) return null;
+                if (p.type() != null) {
+                    int kind = typeKind[i];
+                    if (v == null) { if (!acceptsNull(p.type())) return null; }
+                    else if ((kind & 7) == TYPE_FLOAT && v instanceof Long l) v = (double) l;
+                    else if (!(kind != TYPE_OTHER && fastAccepts(kind, v))) return null;
+                }
                 values[i] = v;
             }
             return values;
+        }
+        /** Per slot: a typed property whose value the slot holds itself (or {@link B1Object#UNINIT}), its type
+         * checked on each write from this layout; it becomes a typed B1Ref only when referenced, unset or reflected.
+         * A readonly or hooked/asymmetric one keeps its B1Ref. */
+        final boolean[] inlineTyped;
+        /** Per inline typed slot: the TYPE_* of its type (with TYPE_NULLABLE) a write checks inline, TYPE_OTHER
+         * for one B1Types decides. */
+        final byte[] typeKind;
+        static final int TYPE_OTHER = 0, TYPE_MIXED = 1, TYPE_INT = 2, TYPE_FLOAT = 3, TYPE_STRING = 4, TYPE_BOOL = 5,
+                TYPE_ARRAY = 6, TYPE_NULLABLE = 8;
+        private static byte typeKind(String type) {
+            if (type == null) return TYPE_OTHER;
+            boolean nullable = type.startsWith("?");
+            int kind = switch (nullable ? type.substring(1) : type) {
+                case "mixed" -> nullable ? TYPE_OTHER : TYPE_MIXED;
+                case "int" -> TYPE_INT;
+                case "float" -> TYPE_FLOAT;
+                case "string" -> TYPE_STRING;
+                case "bool" -> TYPE_BOOL;
+                case "array" -> TYPE_ARRAY;
+                default -> TYPE_OTHER;
+            };
+            return (byte) (kind == TYPE_OTHER ? kind : nullable ? kind | TYPE_NULLABLE : kind);
+        }
+        /** ?T, mixed, or a union with null. */
+        private static boolean acceptsNull(String type) {
+            if (type.startsWith("?") || type.equals("mixed")) return true;
+            for (String part : type.split("[|]")) if (part.equals("null")) return true;
+            return false;
+        }
+        /** Whether a value of the kind's type as it is (no coercion). */
+        static boolean fastAccepts(int kind, Object v) {
+            if (v == null) return (kind & TYPE_NULLABLE) != 0 || kind == TYPE_MIXED;
+            return switch (kind & 7) {
+                case TYPE_MIXED -> true;
+                case TYPE_INT -> v instanceof Long;
+                case TYPE_FLOAT -> v instanceof Double;
+                case TYPE_STRING -> v instanceof B1Bytes;
+                case TYPE_BOOL -> v instanceof Boolean;
+                case TYPE_ARRAY -> v instanceof B1Array;
+                default -> false;
+            };
         }
         /** No two declared slots share a name (get_object_vars can skip the key lookups). */
         final boolean distinctNames;
@@ -2975,23 +3050,45 @@ public final class B1RequestContext {
             }
             return decl;
         }
-        /** Declared slot by property-name symbol: 0 unknown, 1 not declared, slot + 2. */
-        private volatile int[] slotTable = new int[0];
+        /** Declared slot by property-name symbol, open-addressed as {@link #methods}: keys symbol + 1 (0 empty),
+         * values the slot or -1 (not declared); published whole. */
+        private volatile int[][] slotTable = {new int[4], new int[4]};
+        private int slotCount;
         int slotAt(String name, int symbol) {
-            int[] table = slotTable;
-            if (symbol < table.length) {
-                int entry = table[symbol];
-                if (entry != 0) return entry - 2;
+            if (symbol < 0) {
+                Integer idx = index.get(name);
+                return idx == null ? -1 : idx;
             }
+            int[][] table = slotTable;
+            int[] keys = table[0];
+            int mask = keys.length - 1, key = symbol + 1, i = (symbol * 0x9E3779B1 >>> 16) & mask;
+            for (int k; (k = keys[i]) != 0; i = (i + 1) & mask) if (k == key) return table[1][i];
             return linkSlot(name, symbol);
         }
         private synchronized int linkSlot(String name, int symbol) {
             Integer i = index.get(name);
             int slot = i == null ? -1 : i;
-            int[] current = slotTable;
-            int[] next = symbol < current.length ? current.clone() : Arrays.copyOf(current, Math.max(symbol + 1, current.length * 2));
-            next[symbol] = slot + 2;
-            slotTable = next;
+            int[][] current = slotTable;
+            int capacity = current[0].length;
+            while ((slotCount + 1) * 2 > capacity) capacity *= 2;
+            int[] keys = new int[capacity], values = new int[capacity];
+            int mask = capacity - 1;
+            for (int j = 0; j < current[0].length; j++) {
+                int k = current[0][j];
+                if (k == 0 || k == symbol + 1) continue;
+                int at = ((k - 1) * 0x9E3779B1 >>> 16) & mask;
+                while (keys[at] != 0) at = (at + 1) & mask;
+                keys[at] = k;
+                values[at] = current[1][j];
+            }
+            int at = (symbol * 0x9E3779B1 >>> 16) & mask;
+            while (keys[at] != 0) at = (at + 1) & mask;
+            keys[at] = symbol + 1;
+            values[at] = slot;
+            int count = 0;
+            for (int k : keys) if (k != 0) count++;
+            slotCount = count;
+            slotTable = new int[][]{keys, values};
             return slot;
         }
         /** Per slot: the declaring class (folded, interned; null for a class built without one, which then is
@@ -3025,6 +3122,7 @@ public final class B1RequestContext {
             int n = slots.size();
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
             owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];
+            inlineTyped = new boolean[n]; typeKind = new byte[n];
             boolean ro = false, special = false;
             for (int i = 0; i < n; i++) {
                 B1Linkage.Slot slot = slots.get(i);
@@ -3040,11 +3138,14 @@ public final class B1RequestContext {
                 access[i] = slot.visibility() | (slot.changed() ? 8 : 0)
                         | (slot.declaration() != null && slot.declaration().access() != null ? SPECIAL : 0);
                 if ((access[i] & SPECIAL) != 0) special = true;
+                Property d = slot.declaration();
+                inlineTyped[i] = d != null && d.type() != null && !d.isStatic() && !d.isReadonly() && d.access() == null;
+                typeKind[i] = inlineTyped[i] ? typeKind(d.type()) : TYPE_OTHER;
                 index.put(name, i);
             }
             hasReadonly = ro;
             distinctNames = index.size() == n;
-            plainDefaults = plainDefaults(declarations);
+            plainDefaults = plainDefaults(declarations, inlineTyped, typeKind);
             String single = n > 0 ? owners[0] : null;
             boolean unowned = n > 0;
             for (int i = 0; i < n; i++) {
@@ -3082,16 +3183,32 @@ public final class B1RequestContext {
                 if (key == name || key.equals(name)) return e - 1;
             }
         }
-        /** Caches the method's linked callable (B1LazyCallable): a warm call runs it without passing through the stub. */
+        /** Caches the method's linked callable (B1LazyCallable), or that the class has none: a warm call runs it
+         * without passing through the stub, and a repeated miss (a __call method) probes no map. */
         B1Callable link(B1RequestContext ctx, Map<String,B1Callable> methods, String lower, int symbol) {
             B1Callable fn = methods.get(lower);
-            return fn == null ? null : store(fn.linked(ctx), symbol);
+            return store(fn == null ? null : fn.linked(ctx), symbol);
         }
         private synchronized B1Callable store(B1Callable fn, int symbol) {
-            B1Callable[] current = table;
-            B1Callable[] next = symbol < current.length ? current.clone() : Arrays.copyOf(current, Math.max(symbol + 1, current.length * 2));
-            next[symbol] = fn;
-            table = next;
+            MethodTable current = methods;
+            int at = current.find(symbol);
+            if (current.keys[at] != 0) return current.fns[at];
+            if (fn == null && current.size >= 256) return null;
+            int capacity = current.keys.length;
+            while ((current.size + 1) * 2 > capacity) capacity *= 2;
+            MethodTable next = new MethodTable(capacity);
+            for (int j = 0; j < current.keys.length; j++) {
+                int k = current.keys[j];
+                if (k == 0) continue;
+                int i = next.find(k - 1);
+                next.keys[i] = k;
+                next.fns[i] = current.fns[j];
+            }
+            int i = next.find(symbol);
+            next.keys[i] = symbol + 1;
+            next.fns[i] = fn;
+            next.size = current.size + 1;
+            methods = next;
             return fn;
         }
     }
@@ -3103,9 +3220,9 @@ public final class B1RequestContext {
         return target;
     }
     /** A method zend_std_get_method resolved through its slow path for a receiver's class, a method symbol and a
-     * calling scope; magic: fn is the __call handler the call goes through (its stand-in names the method as each
-     * call wrote it, so each call builds its own). */
-    private record ScopedMethod(ClassDef cls, int symbol, String scope, B1Callable fn, boolean magic) {}
+     * calling scope (null: none); a __call stand-in (B1MagicCall) names the method as the call wrote it, so it is
+     * reused only by a call that wrote the same name (a call site's name is one constant string). */
+    private record ScopedMethod(ClassDef cls, int symbol, String scope, B1Callable fn) {}
     /** The slow path's resolutions, direct-mapped by receiver class (identity) and method symbol: a result depends
      * only on those, the scope and the request's class hierarchy, which stays for the request (restoreFrom clears
      * the table; class definitions are shared by the contexts of a code cache, so the table is the context's). An
@@ -3114,15 +3231,17 @@ public final class B1RequestContext {
     private B1Callable scopedMethod(B1Object recv, ClassDef def, B1Callable target, String lowerName, String name, int symbol) {
         String scope = scope();
         int index = (System.identityHashCode(def) * 0x9E3779B1 + symbol * 0x7FEB352D) >>> 20;
-        if (scope != null) {
-            ScopedMethod hit = scopedMethods[index];
-            if (hit != null && hit.cls() == def && hit.symbol() == symbol && scope.equals(hit.scope()))
-                return hit.magic() ? new B1MagicCall(hit.fn(), name, false) : hit.fn();
+        ScopedMethod hit = scopedMethods[index];
+        if (hit != null && hit.cls() == def && hit.symbol() == symbol && java.util.Objects.equals(scope, hit.scope())) {
+            B1Callable fn = hit.fn();
+            if (!(fn instanceof B1MagicCall magic)) return fn;
+            if (magic.name() == name) return magic;
+            B1MagicCall renamed = new B1MagicCall(magic.handler(), name, false);
+            scopedMethods[index] = new ScopedMethod(def, symbol, scope, renamed);
+            return renamed;
         }
         B1Callable fn = methodAccess(recv, target, lowerName, name);
-        if (scope != null && !(target == null && recv instanceof B1InternalObject))
-            scopedMethods[index] = fn instanceof B1MagicCall magic ? new ScopedMethod(def, symbol, scope, magic.handler(), true)
-                    : new ScopedMethod(def, symbol, scope, fn, false);
+        if (!(target == null && recv instanceof B1InternalObject)) scopedMethods[index] = new ScopedMethod(def, symbol, scope, fn);
         return fn;
     }
     private B1Callable resolveBytes(B1Object recv, B1Bytes name) {
@@ -3143,12 +3262,12 @@ public final class B1RequestContext {
             ClassDef scopeDef = findClass(this, scope);
             if (scopeDef != null && recv.definition().isA(scopeDef)) {
                 B1Callable own = scopeDef.method(this, lowerName);
-                if (own != null && own.visibility == 4 && scope.equals(own.scope)) return own;
+                if (own != null && own.visibility == 4 && scope.equals(own.scope)) return own.linked(this);
             }
         }
         if (target != null && callableFromScope(target)) return target;
         B1Callable call = recv.method(this, "__call");
-        if (call != null) return new B1MagicCall(call, name, false);
+        if (call != null) return new B1MagicCall(call.linked(this), name, false);
         if (target == null && recv instanceof B1InternalObject in) {
             B1Callable forwarded = B1SplIters.forwardedMethod(this, in, lowerName, name);
             if (forwarded != null) return forwarded;

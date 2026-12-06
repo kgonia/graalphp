@@ -126,7 +126,7 @@ class W3ModularEmitterTest {
         expected.put("by_ref", List.of(true, false));        // a by-reference parameter
         expected.put("closure_maker", List.of(true, false)); // creates a closure
         expected.put("has_finally", List.of(true, false));   // try/finally
-        expected.put("statics", List.of(false, false));      // static binds the CV beyond the call
+        expected.put("statics", List.of(true, false));       // JVM locals, the static CV boxed (W5-5.3)
         expected.put("by_ref_each", List.of(true, false));   // foreach by reference (JVM-local, not leaf)
         expected.put("evals", List.of(false, false));        // eval reads CVs by name
         expected.put("gen", List.of(false, false));          // suspends

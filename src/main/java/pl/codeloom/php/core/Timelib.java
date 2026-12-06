@@ -61,7 +61,12 @@ public final class Timelib {
         }
 
         public void clear() {
-            copyFrom(new Rel());
+            y = m = d = h = i = s = us = 0;
+            weekday = weekdayBehavior = firstLastDayOf = invert = 0;
+            days = 0;
+            specialType = 0;
+            specialAmount = 0;
+            haveWeekdayRelative = haveSpecialRelative = false;
         }
     }
 
@@ -78,6 +83,20 @@ public final class Timelib {
         public int haveTime, haveDate, haveZone, haveRelative, haveWeeknrDay;
         public boolean sseUptodate, timUptodate, isLocaltime;
         public int zoneType;
+
+        /** Every part back to a new Time's (zero, null, false). */
+        void reset() {
+            y = m = d = h = i = s = us = 0;
+            z = 0;
+            tzAbbr = null;
+            tzInfo = null;
+            dst = 0;
+            relative.clear();
+            sse = 0;
+            haveTime = haveDate = haveZone = haveRelative = haveWeeknrDay = 0;
+            sseUptodate = timUptodate = isLocaltime = false;
+            zoneType = 0;
+        }
 
         /** timelib_time_clone. */
         public Time copy() {

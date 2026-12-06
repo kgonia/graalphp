@@ -25,6 +25,19 @@ public final class DateCore {
         private String defaultName;
         private DateZones.Tz defaultTz;
         DateParser.Errors lastErrors;
+        /** A Time a short computation borrows ({@link #borrowTime}): none while one is out. */
+        private Timelib.Time scratch;
+
+        /** A Time as new, reused across calls (DateTime::format's per call): give it back with {@link #giveBack}.
+         * A nested borrow while one is out gets a fresh one. */
+        Timelib.Time borrowTime() {
+            Timelib.Time t = scratch;
+            if (t == null) return new Timelib.Time();
+            scratch = null;
+            t.reset();
+            return t;
+        }
+        void giveBack(Timelib.Time t) { scratch = t; }
 
         /** Resets request-local parse diagnostics on snapshot restore. */
         public void reset() {

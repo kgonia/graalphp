@@ -1,0 +1,11 @@
+Cannot assign string to property S::$i of type int
+float(5)
+Cannot assign int to property S::$s of type ?string
+object(S)#1 (3) {
+  ["i"]=>
+  int(0)
+  ["f"]=>
+  float(5)
+  ["s"]=>
+  NULL
+}

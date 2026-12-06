@@ -4,9 +4,13 @@ import java.util.List;
 
 /** A request-local instance. The registry tracks destructors independently of the JVM garbage collector.
  * Declared properties live in a flat slot array laid out by the class; dynamic ones follow in creation order. A
- * slot holds its value directly, or a B1Ref once it is typed, undefined, or fetched as a place (a reference). */
+ * slot holds its value directly, or a B1Ref once it is readonly, hooked, unset, or fetched as a place (a
+ * reference). A typed one (MethodSites#inlineTyped) holds its value too, or {@link #UNINIT} before its first
+ * write: its writes check the layout's type, and a B1Ref boxing it takes its declaration. */
 public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private static final Object[] NO_SLOTS = {};
+    /** An inline typed slot never written yet (php-src's IS_UNDEF with IS_PROP_UNINIT): no value, no edge. */
+    static final Object UNINIT = new Object();
     /** Ensure PhpResource is loaded before C2 compiles retain/release instanceof checks. */
     private static final Class<?> RESOURCE_CLASS = pl.codeloom.php.core.PhpResource.class;
     final long id;
@@ -48,28 +52,66 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (getClass() != B1Object.class) hasCounted = true;
             return;
         }
-        hasCounted = true;
+        boolean held = getClass() != B1Object.class;
         slots = new Object[n];
         for (int i = 0; i < n; i++) {
-            var prop = layout.declarations[i];
-            if (prop != null && prop.type() == null && prop.initialized()) slots[i] = retain(ctx.classRuntime.propertyDefault(prop.initial()));
-            else if (prop == null) slots[i] = null; // an internal class's property: null until its builtin writes it
-            else {
+            B1RequestContext.Property prop = layout.declarations[i];
+            if (prop != null && prop.type() == null && prop.initialized()) {
+                Object v = retain(ctx.classRuntime.propertyDefault(prop.initial()));
+                slots[i] = v;
+                if (counted(v)) held = true;
+            } else if (prop == null) slots[i] = null; // an internal class's property: null until its builtin writes it
+            else if (layout.inlineTyped[i] && !prop.initialized()) slots[i] = UNINIT;
+            else if (layout.inlineTyped[i] && inlineDefault(ctx, i, prop)) {
+                if (counted(slots[i])) held = true;
+            } else {
                 B1Ref slot = new B1Ref();
-                B1Ref.Decl decl = layout.refDecl(i, definition);
-                if (decl == null) decl = layout.keepRefDecl(i, definition, B1Ref.Decl.of(ownerName(i), layout.names[i], root(i), prop));
-                slot.declare(ctx, decl, prop);
+                slot.declare(ctx, decl(i), prop);
                 slots[i] = slot;
+                held = true;
             }
         }
+        hasCounted = held;
+    }
+    /** An inline typed slot's default as its type takes it (B1Ref#assign's check), stored; false when the type
+     * rejects it (the B1Ref path then raises B1Ref's error). */
+    private boolean inlineDefault(B1RequestContext ctx, int i, B1RequestContext.Property prop) {
+        Object v = ctx.classRuntime.propertyDefault(prop.initial());
+        Object coerced = typedOrReject(ctx, i, v);
+        if (coerced == B1Types.REJECT) return false;
+        slots[i] = retain(coerced);
+        return true;
+    }
+    /** Slot i's declaration as a B1Ref checks it (one per class and slot, MethodSites#refDecl). */
+    private B1Ref.Decl decl(int i) {
+        B1Ref.Decl decl = layout.refDecl(i, definition);
+        if (decl == null) decl = layout.keepRefDecl(i, definition, B1Ref.Decl.of(ownerName(i), layout.names[i], root(i),
+                layout.declarations[i]));
+        return decl;
+    }
+    /** next as inline typed slot i's type takes it in the running code's mode (B1Ref#assign's check), or REJECT. */
+    private Object typedOrReject(B1RequestContext ctx, int i, Object next) {
+        if (B1RequestContext.MethodSites.fastAccepts(layout.typeKind[i], next)) return next;
+        String type = layout.declarations[i].type();
+        if (type.equals("mixed") || next == null && type.startsWith("?")) return next;
+        return B1Types.accept(ctx, next, type, ctx.strict(), decl(i).scope);
+    }
+    /** next as inline typed slot i's type takes it, or B1Ref#assign's TypeError. */
+    private Object typed(B1RequestContext ctx, int i, Object next) {
+        Object coerced = typedOrReject(ctx, i, next);
+        if (coerced != B1Types.REJECT) return coerced;
+        B1Ref.Decl d = decl(i);
+        ctx.finishDiagnostic();
+        throw ctx.error("TypeError", "Cannot assign " + ctx.typeName(next) + " to property " + d.property + " of type "
+                + B1Types.display(ctx, d.type, d.scope));
     }
 
     B1RequestContext.ClassDef definition() { return definition; }
     @HotPath(lookup = true)
     B1Callable method(B1RequestContext ctx, String folded) { return definition.methods().get(folded); }
 
-    private static Object value(Object slot) { return slot instanceof B1Ref ref ? ref.get() : slot; }
-    private static boolean defined(Object slot) { return !(slot instanceof B1Ref ref) || ref.defined(); }
+    private static Object value(Object slot) { return slot instanceof B1Ref ref ? ref.get() : slot == UNINIT ? null : slot; }
+    private static boolean defined(Object slot) { return slot instanceof B1Ref ref ? ref.defined() : slot != UNINIT; }
     /** The declared slot of a property name, or -1. */
     int slot(String name) {
         Integer i = layout.index.get(name);
@@ -202,7 +244,11 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         return result;
     }
     /** A slot holding an uninitialized typed property (one unset() never cleared). */
-    private static boolean uninit(Object slot) { return slot instanceof B1Ref ref && ref.uninitialized() && ref.typed(); }
+    private static boolean uninit(Object slot) {
+        return slot == UNINIT || slot instanceof B1Ref ref && ref.uninitialized() && ref.typed();
+    }
+    /** A slot of a typed property: an inline one's sentinel, or a typed B1Ref. */
+    private static boolean typedSlot(Object slot) { return slot == UNINIT || slot instanceof B1Ref ref && ref.typed(); }
 
     private pl.codeloom.php.ir.IrUnit.PropertyAccess access(int slot) {
         if ((layout.access[slot] & B1RequestContext.MethodSites.SPECIAL) == 0) return null;
@@ -310,7 +356,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             Object v = slots[i];
             if (defined(v)) return v instanceof B1Ref ref ? ref.get() : v;
             if (uninit(v)) return uninitialized(ctx, i, name, quiet, true);
-            typed = v instanceof B1Ref ref && ref.typed();
+            typed = typedSlot(v);
         } else if (i == DYNAMIC) {
             B1DateState ds = B1DateState.of(this);
             if (ds != null) {
@@ -493,13 +539,18 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                     return;
                 }
             } else if (defined(v)) {
-                B1Ref emptied = v instanceof B1Ref ref ? ref.emptied() : unsetSlot();
+                B1Ref emptied = v instanceof B1Ref ref ? ref.emptied() : unsetSlot(i);
                 emptied.markUnset();
                 slots[i] = emptied;
                 hasCounted = true;
                 if (v instanceof B1Ref ref) ref.unbind(ctx); else release(ctx, v);
                 return;
             } else if (v instanceof B1Ref ref && !ref.wasUnset()) { ref.markUnset(); return; }
+            else if (v == UNINIT) {
+                slots[i] = unsetSlot(i);
+                hasCounted = true;
+                return;
+            }
         } else if (i == DYNAMIC) {
             B1DateState ds = B1DateState.of(this);
             if (ds != null && ds.unsetVirtual(ctx, this, name)) return;
@@ -567,14 +618,17 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 return box(slots, i);
             }
             if (!get || guarded(name, IN_GET) || uninit(v)) {
-                B1Ref ref = (B1Ref) v;
                 if (rw) {
-                    if (ref.typed()) throw ctx.error("Error", "Typed property " + typedName(i, name) + " must not be accessed before initialization");
+                    if (typedSlot(v)) throw ctx.error("Error", "Typed property " + typedName(i, name) + " must not be accessed before initialization");
+                    B1Ref ref = (B1Ref) v;
                     ref.setProperty(ctx, null);
                     ctx.deferredDiagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
-                } else if (ref.readonly()) {
-                    return readonlyPlace(ctx, ref);
-                } else if (!ref.typed()) ref.setProperty(ctx, null);
+                    return ref;
+                }
+                if (v instanceof B1Ref ref && ref.readonly()) return readonlyPlace(ctx, ref);
+                // an inline typed one boxes into its (undefined, typed) place
+                B1Ref ref = box(slots, i);
+                if (!ref.typed()) ref.setProperty(ctx, null);
                 return ref;
             }
             return null;
@@ -804,7 +858,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = layout.slotAt(name, symbol);
         if (i < 0 || !visible(ctx, i) || access(i) != null) return B1Array.MISSING;
         Object v = slots[i];
-        return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v;
+        return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v == UNINIT ? B1Array.MISSING : v;
     }
     /** isset of a defined, declared, visible property at a call site, or MISSING. */
     Object quietAt(B1RequestContext ctx, String name, int symbol) {
@@ -815,9 +869,11 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = layout.slotAt(name, symbol);
         if (i >= 0 && visible(ctx, i)) {
             Object v = slots[i];
-            if (!(v instanceof B1Ref)) return box(slots, i);
-            B1Ref ref = (B1Ref) v;
-            if (ref.defined() && !ref.readonly()) return ref;
+            if (!(v instanceof B1Ref)) { if (v != UNINIT) return box(slots, i); }
+            else {
+                B1Ref ref = (B1Ref) v;
+                if (ref.defined() && !ref.readonly()) return ref;
+            }
         }
         return property(ctx, name);
     }
@@ -854,7 +910,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = layout.slotAt(name, symbol);
         if (i >= 0 && visible(ctx, i)) {
             Object slot = slots[i];
-            if (!(slot instanceof B1Ref)) {
+            if (plainDim(i, slot)) {
                 Object next = B1Frame.writeDim(ctx, slot, key, append, value);
                 slots[i] = next;
                 if (counted(next)) hasCounted = true;
@@ -883,6 +939,11 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         }
         B1Ref.unsetElementOf(existingProperty(ctx, name), ctx, key);
     }
+    /** Whether a dim write may go to slot i's value in place: an untyped value, or an inline typed one holding an
+     * array (it stays one); any other typed one takes its typed place, which checks the container it becomes. */
+    private boolean plainDim(int i, Object slot) {
+        return !(slot instanceof B1Ref) && (!layout.inlineTyped[i] || slot instanceof B1Array);
+    }
     /** Non-volatile direct slot check for $this->prop inside the declaring class (17 B fast path). */
     boolean matchesOwnSlot(String name, String owner, int slot) {
         return layout.exactOwner == owner || matchesOwnSlotSub(name, owner, slot);
@@ -897,21 +958,21 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     Object peekThisSlot(String name, String owner, int slot) {
         if (!matchesOwnSlot(name, owner, slot)) return B1Array.MISSING;
         Object value = slots[slot];
-        return value instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : value;
+        return value instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : value == UNINIT ? B1Array.MISSING : value;
     }
     public Object readThisSlot(B1RequestContext ctx, String name, String owner, int slot) {
         if (layout.exactOwner == owner) {
             Object v = slots[slot];
-            if (!(v instanceof B1Ref)) return v;
-            if (((B1Ref) v).defined()) return ((B1Ref) v).get();
+            if (!(v instanceof B1Ref)) { if (v != UNINIT) return v; }
+            else if (((B1Ref) v).defined()) return ((B1Ref) v).get();
         }
         return readSlow(ctx, name, false);
     }
     public Object quietThisSlot(B1RequestContext ctx, String name, String owner, int slot) {
         if (layout.exactOwner == owner) {
             Object v = slots[slot];
-            if (!(v instanceof B1Ref)) return v;
-            if (((B1Ref) v).defined()) return ((B1Ref) v).get();
+            if (!(v instanceof B1Ref)) { if (v != UNINIT) return v; }
+            else if (((B1Ref) v).defined()) return ((B1Ref) v).get();
         }
         return readSlow(ctx, name, true);
     }
@@ -948,7 +1009,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private void writePropertyDimSlotSlow(B1RequestContext ctx, String name, String owner, int slot, Object key, boolean append, Object value) {
         if (matchesOwnSlot(name, owner, slot)) {
             Object s = slots[slot];
-            if (!(s instanceof B1Ref)) {
+            if (plainDim(slot, s)) {
                 Object next = B1Frame.writeDim(ctx, s, key, append, value);
                 slots[slot] = next;
                 if (counted(next)) hasCounted = true;
@@ -966,7 +1027,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 if (counted(value)) hasCounted = true;
                 return;
             }
-            if (!(s instanceof B1Ref)) {
+            if (plainDim(slot, s)) {
                 Object next = B1Frame.writeDim(ctx, s, B1Frame.boxLong(key), false, value);
                 slots[slot] = next;
                 if (counted(next)) hasCounted = true;
@@ -1014,7 +1075,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = slot(name);
         if (i < 0 || !visible(ctx, i) || access(i) != null) return B1Array.MISSING;
         Object v = slots[i];
-        return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v;
+        return v instanceof B1Ref ref ? ref.defined() ? ref.get() : B1Array.MISSING : v == UNINIT ? B1Array.MISSING : v;
     }
     /** FETCH_OBJ_RW: an undefined property is created, then reported; __get's when the class has one. */
     public B1Ref propertyRW(B1RequestContext ctx,String name) {
@@ -1046,7 +1107,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         Object v = table[i];
         if (v instanceof B1Ref ref) return ref;
         B1Ref ref = new B1Ref();
-        ref.adopt(v);
+        // an inline typed slot's place checks its type from now on (an UNINIT one stays undefined, unset not)
+        if (table == slots && layout.inlineTyped[i]) ref.typedAs(decl(i));
+        if (v != UNINIT) ref.adopt(v);
         table[i] = ref;
         hasCounted = true;
         cachedVars = null;
@@ -1187,6 +1250,25 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (i >= 0) {
             B1RequestContext.Property declaration = layout.declarations[i];
             Object old = slots[i];
+            if (declaration != null && declaration.type() != null && !(old instanceof B1Ref)) {
+                // an inline typed slot: checked in strict mode as below, stored in place
+                if (value instanceof B1Ref) throw ctx.unsupported("unserialize() of a reference into a typed property");
+                String type = declaration.type();
+                Object stored = value;
+                if (!type.equals("mixed") && !(value == null && type.startsWith("?"))) {
+                    Object coerced = B1Types.accept(ctx, value, type, true, owner(i));
+                    if (coerced == B1Types.REJECT) {
+                        slots[i] = UNINIT;
+                        release(ctx, old);
+                        throw ctx.error("TypeError", "Cannot assign " + ctx.argumentType(value) + " to property "
+                                + ownerName(i) + "::$" + layout.names[i] + " of type " + B1Types.display(ctx, type, owner(i)));
+                    }
+                    stored = coerced;
+                }
+                slots[i] = retain(stored);
+                if (counted(stored)) hasCounted = true;
+                return displaced(old);
+            }
             if (declaration != null && declaration.type() != null) {
                 B1Ref slot = (B1Ref) old;
                 if (value instanceof B1Ref || slot.reference() && slot.shared())
@@ -1242,8 +1324,11 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         ref.markReference(ctx);
         return ref;
     }
-    private static B1Ref unsetSlot() {
+    /** The slot unset() leaves for declared slot i: undefined, marked unset, an inline typed one's declaration kept
+     * (as B1Ref#emptied keeps a typed B1Ref's). */
+    private B1Ref unsetSlot(int i) {
         B1Ref slot = new B1Ref();
+        if (layout.inlineTyped[i]) slot.typedAs(decl(i));
         slot.markUnset();
         return slot;
     }
@@ -1257,9 +1342,10 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
                 ref.bind();
                 copy.slots[i] = ref;
                 copy.hasCounted = true;
-            } else if (v instanceof B1Ref ref && !ref.defined()) {
-                if (!ref.wasUnset() && old instanceof B1Ref r && !r.defined()) continue;
-                copy.slots[i] = old instanceof B1Ref r ? r.emptied() : unsetSlot();
+            } else if (!defined(v)) {
+                boolean unset = v instanceof B1Ref ref && ref.wasUnset();
+                if (!unset && (old == UNINIT || old instanceof B1Ref r && !r.defined())) continue;
+                copy.slots[i] = old instanceof B1Ref r ? r.emptied() : copy.unsetSlot(i);
                 copy.hasCounted = true;
             } else {
                 Object value = value(v);
@@ -1441,7 +1527,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         }
         Object v = slots[i];
         if (v instanceof B1Ref ref) return ref.defined() ? ref.get() : B1Array.MISSING;
-        return v;
+        return v == UNINIT ? B1Array.MISSING : v;
     }
     /** A hooked property without a backing value: no property table lists it. */
     private boolean virtualSlot(int i) {
@@ -1477,7 +1563,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         for (int i = 0; i < slots.length; i++) {
             String name = layout.names[i];
             Object v = slots[i];
-            if (virtualSlot(i) || !defined(v) && !(v instanceof B1Ref r && r.typed())) continue;
+            if (virtualSlot(i) || !defined(v) && !typedSlot(v)) continue;
             String visibility = switch (layout.visibility[i]) {
                 case 2 -> ":protected";
                 case 4 -> ":\"" + ownerName(i) + "\":private";
@@ -1534,7 +1620,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     public void writeNamed(B1RequestContext ctx, Object nameValue, Object value) {
         if (nameValue instanceof B1Bytes bytes) {
             int i = layout.slotOf(bytes);
-            if (i >= 0 && layout.access[i] == 1 && access(i) == null) {
+            if (i >= 0 && layout.access[i] == 1 && access(i) == null && !layout.inlineTyped[i]) {
                 Object old = slots[i];
                 if (!(old instanceof B1Ref)) {
                     if (retainCheck(value)) hasCounted = true;
@@ -1574,7 +1660,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     public Object writeNamedValue(B1RequestContext ctx, Object nameValue, Object value) {
         if (nameValue instanceof B1Bytes bytes) {
             int i = layout.slotOf(bytes);
-            if (i >= 0 && layout.access[i] == 1 && access(i) == null) {
+            if (i >= 0 && layout.access[i] == 1 && access(i) == null && !layout.inlineTyped[i]) {
                 Object old = slots[i];
                 if (!(old instanceof B1Ref)) {
                     if (retainCheck(value)) hasCounted = true;
@@ -1611,6 +1697,11 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (table == dynValues) cachedVars = null;
         Object old = table[i];
         if (old instanceof B1Ref ref) return ref.setPropertyValue(ctx, value);
+        if (table == slots && layout.inlineTyped[i]) {
+            value = typed(ctx, i, value);
+            old = table[i];
+            if (old instanceof B1Ref ref) return ref.setPropertyValue(ctx, value);
+        }
         if (retainCheck(value)) hasCounted = true;
         table[i] = value;
         release(ctx, old);
@@ -1621,6 +1712,11 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (table == dynValues) cachedVars = null;
         Object old = table[i];
         if (old instanceof B1Ref ref) { ref.setProperty(ctx, value); return; }
+        if (table == slots && layout.inlineTyped[i]) {
+            value = typed(ctx, i, value);
+            old = table[i];
+            if (old instanceof B1Ref ref) { ref.setProperty(ctx, value); return; }
+        }
         if (retainCheck(value)) hasCounted = true;
         table[i] = value;
         release(ctx, old);

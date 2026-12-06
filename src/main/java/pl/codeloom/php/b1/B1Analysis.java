@@ -152,7 +152,8 @@ final class B1Analysis {
     // ---------------------------------------------------------------- slot strategy eligibility
 
     /** A function whose CVs and temporaries can live in JVM locals: nothing addresses them by name or across
-     * suspensions (no eval, include, generator, static variables or by-reference places of this extended set). */
+     * suspensions (no eval, include, generator or by-reference places of this extended set). A static variable's
+     * CV holds its binding (a B1Ref, as a global's does); the function's other CVs stay unboxed. */
     static boolean fastEligible(B1Cfg cfg) {
         IrFunction f = cfg.function();
         if (f.generator() || f.fileBody() || f.returnsByRef() || Boolean.getBoolean("b1.slow")) return false;
@@ -175,9 +176,8 @@ final class B1Analysis {
         @Override public boolean action(Action a) {
             return switch (a) {
                 case WriteGlobal w when w.local() -> false;
-                case StaticVar _ -> false; // binds the CV to a slot that outlives the call
                 case Write _, CoalesceDim _, WriteDim _, Unset _, Bind _, BindRef _, WriteStatic _, Global _, WriteGlobal _, WriteNamedProperty _,
-                     WriteProperty _, Echo _, Return _, Raise _, Evaluate _ -> true;
+                     WriteProperty _, Echo _, Return _, Raise _, Evaluate _, StaticVar _ -> true;
             };
         }
         @Override public boolean expr(Expr e) {
@@ -202,6 +202,10 @@ final class B1Analysis {
     static boolean simpleType(String type) {
         return type != null && (type.equals("int") || type.equals("float") || type.equals("string")
                 || type.equals("bool") || type.equals("array"));
+    }
+    /** ?int, ?float, ?string, ?bool or ?array: null or a simpleType value passes inline. */
+    static boolean nullableSimpleType(String type) {
+        return type != null && type.length() > 1 && type.charAt(0) == '?' && simpleType(type.substring(1));
     }
     static boolean simpleReturnType(String type) {
         return type == null || simpleType(type) || type.equals("void") || type.equals("null");
@@ -1877,6 +1881,8 @@ final class B1Analysis {
             if (!(op instanceof B1Cfg.Execute || op instanceof B1Cfg.TestBranch || op instanceof B1Cfg.Cleanup || op instanceof B1Cfg.Pass))
                 return null;
             if (op instanceof B1Cfg.Execute(_, Action a)) {
+                // a static variable binds through the method's own callable and frame (JvmLocal.staticCv)
+                if (a instanceof StaticVar) return null;
                 boolean[] found = {false};
                 walk(a, new Visitor() {
                     @Override public boolean expr(Expr e) {

@@ -1,0 +1,5 @@
+NULL
+int(5)
+float(5)
+ni(): Argument #1 ($x) must be of type ?int, string given
+ret(): Return value must be of type ?string, int returned

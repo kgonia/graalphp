@@ -548,13 +548,7 @@ final class B1BytecodeEmit {
                 }
             }
             case Global(int id) -> slots.globalCv(id);
-            case StaticVar(int id, Expr init) -> {
-                // Frame bodies only (B1Analysis.fastEligible): the CV binds to the function's static slot.
-                Label bound = c.newLabel();
-                frameCtx(); c.loadConstant(id).aload(2).invokevirtual(FRAME,"bindStatic",sig(CD_boolean,CTX,CD_int,CALLABLE)).ifeq(bound);
-                if (init != null) slots.writeCv(id, () -> expr(init));
-                c.labelBinding(bound);
-            }
+            case StaticVar(int id, Expr init) -> slots.staticCv(id, init);
             case Unset(Expr root, Expr key) -> {
                 if (key == null) switch (root) {
                     case Property(Expr recv, String name) -> {
@@ -1610,6 +1604,22 @@ final class B1BytecodeEmit {
             }
             case CheckedReturn(Expr value, boolean missing) -> {
                 String rt = f.returnType();
+                if (!missing && !f.returnsByRef() && ("mixed".equals(rt) || B1Analysis.nullableSimpleType(rt))) {
+                    // mixed takes any returned value; ?T a null or a T inline, anything else through checkReturn
+                    expr(value);
+                    if ("mixed".equals(rt)) break;
+                    Label ok = c.newLabel();
+                    c.dup().ifnull(ok);
+                    c.dup().instanceOf(simpleTypeDesc(rt.substring(1))).ifne(ok);
+                    int val = ref();
+                    c.astore(val);
+                    if (slots instanceof Leaf) c.aload(0).invokevirtual(CTX, "ensureFrame", sig(FRAME));
+                    else c.aload(frame);
+                    c.aload(0).ldc(rt).aload(val).iconst_0()
+                            .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_String, CD_Object, CD_boolean));
+                    c.labelBinding(ok);
+                    break;
+                }
                 if (slots instanceof JvmLocal && B1Analysis.simpleReturnType(rt)) {
                     if ("void".equals(rt) && missing) { c.aconst_null(); break; }
                     if (!missing && (B1Analysis.simpleType(rt) || "null".equals(rt))) {
@@ -3323,6 +3333,8 @@ final class B1BytecodeEmit {
         abstract void bindCv(int id, Runnable place);
         /** global $id. */
         abstract void globalCv(int id);
+        /** static $id = init: the CV binds to the function's static slot; init runs when the slot was just created. */
+        abstract void staticCv(int id, Expr init);
         /** unset($id). */
         abstract void unsetCv(int id);
         /** A matched catch: the pending exception moves into CV id. */
@@ -3498,6 +3510,12 @@ final class B1BytecodeEmit {
             c.invokevirtual(FRAME,"bind",sig(CD_void,CTX,CD_int,REF));
         }
         @Override void globalCv(int id) { frameCtx(); c.loadConstant(id).invokevirtual(FRAME,"bindGlobal",sig(CD_void,CTX,CD_int)); }
+        @Override void staticCv(int id, Expr init) {
+            Label bound = c.newLabel();
+            frameCtx(); c.loadConstant(id).aload(2).invokevirtual(FRAME,"bindStatic",sig(CD_boolean,CTX,CD_int,CALLABLE)).ifeq(bound);
+            if (init != null) writeCv(id, () -> expr(init));
+            c.labelBinding(bound);
+        }
         @Override void unsetCv(int id) { frameCtx(); c.loadConstant(id).invokevirtual(FRAME,"unset",sig(CD_void,CTX,CD_int)); }
         @Override void catchCv(int id) {
             frameCtx();
@@ -3729,8 +3747,14 @@ final class B1BytecodeEmit {
                     }
                     c.labelBinding(given);
                 }
-                if (p.type() == null) c.aload(cvs[i]).getstatic(FRAME,"UNDEF",CD_Object).if_acmpne(checked);
+                // mixed accepts every passed value; ?T a passed null or a T (checkFast decides the rest)
+                if (p.type() == null || p.type().equals("mixed"))
+                    c.aload(cvs[i]).getstatic(FRAME,"UNDEF",CD_Object).if_acmpne(checked);
                 else if (B1Analysis.simpleType(p.type())) c.aload(cvs[i]).instanceOf(simpleTypeDesc(p.type())).ifne(checked);
+                else if (B1Analysis.nullableSimpleType(p.type())) {
+                    c.aload(cvs[i]).ifnull(checked);
+                    c.aload(cvs[i]).instanceOf(simpleTypeDesc(p.type().substring(1))).ifne(checked);
+                }
                 c.aload(frame).aload(0).aload(cvs[i]).loadConstant(i).loadConstant(required).loadConstant(fixedCount);
                 if (p.type() == null) c.aconst_null(); else c.ldc(p.type());
                 c.invokevirtual(FRAME,"checkFast",sig(CD_Object,CTX,CD_Object,CD_int,CD_int,CD_int,CD_String)).astore(cvs[i]);
@@ -3965,6 +3989,19 @@ final class B1BytecodeEmit {
                     .invokestatic(FRAME,"globalFast",sig(CD_Object,CTX,CD_Object,CD_String,CD_int,CD_boolean));
             setCv(id);
             c.aload(0).aload(scratchOld).aload(cvs[id]).invokestatic(FRAME,"drop",sig(CD_void,CTX,CD_Object,CD_Object));
+        }
+        /** The CV takes the static slot's binding (B1Frame.staticFast), as globalCv takes the global's; the rest of
+         * the function's CVs stay in their unboxed locals. Never in a cold branch (B1Analysis.tryColdBranch). */
+        @Override void staticCv(int id, Expr init) {
+            Label bound = c.newLabel();
+            c.aload(cvs[id]).astore(scratchOld);
+            c.aload(frame).aload(0).aload(scratchOld).ldc(f.locals().get(id)).aload(2)
+                    .invokevirtual(FRAME,"staticFast",sig(REF,CTX,CD_Object,CD_String,CALLABLE));
+            setCv(id);
+            c.aload(0).aload(scratchOld).aload(cvs[id]).invokestatic(FRAME,"drop",sig(CD_void,CTX,CD_Object,CD_Object));
+            c.aload(frame).getfield(FRAME,"staticCreated",CD_boolean).ifeq(bound);
+            if (init != null) writeCv(id, () -> expr(init));
+            c.labelBinding(bound);
         }
         @Override void unsetCv(int id) {
             c.aload(cvs[id]).astore(scratchOld);

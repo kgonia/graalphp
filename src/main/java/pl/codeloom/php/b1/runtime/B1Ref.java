@@ -70,6 +70,8 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         decl = d;
         if (!defined && declaration.initialized()) setProperty(ctx, ctx.classRuntime.propertyDefault(declaration.initial()));
     }
+    /** An inline typed property's slot boxed into this binding (B1Object.box): its declaration, its value as it is. */
+    void typedAs(Decl d) { decl = d; }
     /** The declaration's type, name and declaring class scope, the default left for later. */
     void declareType(String owner, String name, B1RequestContext.Property declaration) {
         declareType(owner, name, null, declaration);
