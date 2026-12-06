@@ -290,21 +290,32 @@ final class B1CfgLayout {
                 else throw ex;
                 continue;
             }
-            if (leafPad == 0) {
-                int leaf = leafLength(bytes);
-                if (leaf > 0 && leaf < LEAF_INLINE_LIMIT) { leafPad = LEAF_INLINE_LIMIT - leaf; continue; }
+            // one parse measures the build: the leaf's padding, the constant pool, every method's length
+            java.lang.classfile.ClassModel model = ClassFile.of().parse(bytes);
+            List<MethodModel> methods = model.methods();
+            int count = methods.size();
+            String[] names = new String[count];
+            int[] lengths = new int[count];
+            int leaf = 0;
+            boolean fast = false;
+            for (int i = 0; i < count; i++) {
+                MethodModel method = methods.get(i);
+                names[i] = method.methodName().stringValue();
+                lengths[i] = method.findAttribute(Attributes.code()).orElseThrow().codeLength();
+                if (names[i].equals("runLeaf")) leaf = lengths[i];
+                if (names[i].equals("run")) fast = method.methodTypeSymbol().equals(B1ClassFileEmitter.RUN3);
             }
+            if (leafPad == 0 && leaf > 0 && leaf < LEAF_INLINE_LIMIT) { leafPad = LEAF_INLINE_LIMIT - leaf; continue; }
             List<Chunk> next = new ArrayList<>(chunks);
             boolean retry = false, coarse = false;
             int max = 0, helpers = 0;
-            java.lang.classfile.ClassModel model = ClassFile.of().parse(bytes);
             if (!pooled && model.constantPool().size() > TEXT_POOL_CP) { pooled = true; continue; }
-            for (MethodModel method : model.methods()) {
-                int length = method.findAttribute(Attributes.code()).orElseThrow().codeLength();
-                if (method.methodName().stringValue().startsWith("fragment")) helpers++;
+            for (int i = 0; i < count; i++) {
+                int length = lengths[i];
+                String name = names[i];
+                if (name.startsWith("fragment")) helpers++;
                 max = Math.max(max,length);
                 if (length <= limit) continue;
-                String name = method.methodName().stringValue();
                 if (name.equals("runLeaf")) { noLeaf = true; retry = true; }
                 else if (name.startsWith("coldBranch")) { noCold = true; retry = true; }
                 else if (chunks.isEmpty() && (name.equals("run") || name.equals("resumeBody"))) next.add(new Chunk(1,cfg.blocks().size()));
@@ -317,16 +328,10 @@ final class B1CfgLayout {
                 } else if (name.startsWith("fragment") && grain > 0) coarse = true;
                 else throw overflow(name, length, limit);
             }
-            if (max <= limit) return new Emission(bytes, blobs, helpers, max);
+            if (max <= limit) return new Emission(bytes, blobs, helpers, max, leaf > 0, fast, names, lengths);
             if (coarse) grain /= 2;
             if (!retry) chunks = next;
         }
-    }
-
-    private static int leafLength(byte[] bytes) {
-        for (MethodModel method : ClassFile.of().parse(bytes).methods())
-            if (method.methodName().stringValue().equals("runLeaf")) return method.findAttribute(Attributes.code()).orElseThrow().codeLength();
-        return 0;
     }
 
     private static IllegalArgumentException overflow(String what, int length, int limit) {

@@ -919,18 +919,22 @@ public final class B1Array extends B1Counted implements B1GcNode {
     void retain() { if (!frozen) owners++; }
     /** Kept <= 31 B (C2 MaxInlineSize): live arrays already in GC roots return immediately. */
     void release(B1RequestContext ctx) {
-        if (frozen || (--owners > 0 && inGcRoots)) return;
+        if (frozen || (--owners > 0 && gcState < 0)) return;
         released(ctx, owners);
     }
     private void released(B1RequestContext ctx, int remaining) {
         if (remaining != 0) {
-            if (!inGcRoots && ctx != null) ctx.cycles.dropped(ctx, this, remaining);
+            // a scalar array can't be on a cycle: only its stamp is kept
+            if (ctx != null) {
+                if (hasCounted) ctx.cycles.dropped(ctx, this, remaining);
+                else ctx.cycles.scalarDropped(this);
+            }
             return;
         }
-        if (inGcRoots && ctx != null) ctx.cycles.dropped(ctx, this, 0);
+        if (gcState != 0 && ctx != null) ctx.cycles.dropped(ctx, this, 0);
         if (hasCounted) {
             clear(ctx);
-            if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen && !inGcRoots) {
+            if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen && gcState == 0) {
                 size = 0; next = 0; cursor = 0; version++;
                 hasIntegerKey = false; hasCounted = false; holes = false; nextCursor = null; owners = 1;
                 ctx.recycleSmallArray(this);

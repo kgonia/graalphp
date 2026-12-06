@@ -208,8 +208,9 @@ class W5LazyEmitTest {
         assertEquals(2, file.lintedClasses());
     }
 
-    /** A cached unit's classes are strong (they share their loader's data, and the cache keeps the unit anyway);
-     * an eval()'s and an uncached unit's stay weak, so the JVM unloads them once their unit is unreachable. */
+    /** A cached unit's classes are strong, defined in their cache's own class loader: they share its data, stay
+     * while the cache does and are unloaded with it. An eval()'s and an uncached unit's stay weak, so the JVM
+     * unloads them once their unit is unreachable. */
     @Test void cachedClassesAreStrongEvalStaysWeak(@TempDir Path dir) throws IOException {
         Path script = dir.resolve("strong.php");
         Files.writeString(script, """
@@ -242,13 +243,19 @@ class W5LazyEmitTest {
             try { Thread.sleep(20); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
         }
         assertNull(evalClass.get(), "an unreachable eval()'s class is unloaded");
+        assertNotNull(strongClass.get(), "a strong hidden class stays while its cache does");
+        assertNotSame(ClassLoader.getSystemClassLoader(), strongClass.get().getClassLoader(), "the cache's own loader");
+        assertSame(strongClass.get().getClassLoader(), cache.definer().lookupClass().getClassLoader());
         ctx.shutdown();
         ctx = null;
         cached = null;
         evaluated = null;
         cache = null;
-        System.gc();
-        assertNotNull(strongClass.get(), "a strong hidden class stays with its loader");
+        for (int i = 0; i < 50 && strongClass.get() != null; i++) {
+            System.gc();
+            try { Thread.sleep(20); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+        }
+        assertNull(strongClass.get(), "a cache's classes are unloaded with it");
     }
     private static WeakReference<Class<?>> evalFunctionClass() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();

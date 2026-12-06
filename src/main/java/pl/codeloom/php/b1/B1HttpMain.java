@@ -87,8 +87,11 @@ import java.util.zip.GZIPOutputStream;
  * <p>Like php -S this is a test and development server. It listens on the loopback interface unless told
  * otherwise. A request body is read up to post_max_size's default, 8 MB, and a larger one is refused with 413.
  * multipart/form-data (file uploads) is not implemented: such a POST is refused with 501, never run with an empty
- * $_POST. The server changes no JVM-wide setting: a limit on the time to receive a request is the JDK server's
- * {@code -Dsun.net.httpserver.maxReqTime=SECONDS} on the java command line (none by default).
+ * $_POST. {@link #start} changes no JVM-wide setting: a limit on the time to receive a request is the JDK server's
+ * {@code -Dsun.net.httpserver.maxReqTime=SECONDS} on the java command line (none by default). The java command's
+ * {@link #main} turns the JDK server's TCP_NODELAY on ({@code sun.net.httpserver.nodelay}) unless the command line
+ * sets it: the server writes a response's headers and a body over its 8 KB buffer separately, and without it Nagle's
+ * algorithm holds the body until the client's delayed ACK of the headers, 40 ms on Linux, on every keep-alive request.
  *
  * <p>SIGINT, SIGTERM or {@code --close-after=N} stops the server. Stopping drains every worker and shuts its
  * context down. The exit status is 0 only when no request failed inside the server and every context ended with
@@ -105,6 +108,11 @@ public final class B1HttpMain {
             Map.entry("xml", "application/xml"), Map.entry("webp", "image/webp"), Map.entry("map", "application/json"));
     /** post_max_size's default (8M): a larger body is refused with 413. */
     private static final int MAX_BODY = 8 * 1024 * 1024;
+    /** The JDK server's TCP_NODELAY switch, which {@link #main} defaults to true. */
+    static final String NODELAY = "sun.net.httpserver.nodelay";
+    /** In worker mode, a request that leaves more possible cycle roots than this collects them before it ends (as
+     * Octane's CollectGarbage listener does): a worker then keeps about one request of cyclic garbage. */
+    static final int WORKER_GC_ROOTS = 1_000;
     private static final String USAGE = "usage: B1HttpMain [--host=127.0.0.1] [--port=8080] [--threads=4] [--docroot=dir] "
             + "[--mode=fpm|worker] [--worker-script=path] [--budget=7500] [--gzip=true|false] [--server-name=name] "
             + "[--close-after=N] [-d name=value...]";
@@ -203,7 +211,8 @@ public final class B1HttpMain {
     }
 
     private final Config config;
-    private final B1CodeCache cache = new B1CodeCache();
+    /** Emitted classes are not linted again here unless -Db1.lint=true (B1CodeCache.server). */
+    private final B1CodeCache cache = B1CodeCache.server();
     private final B1Snapshot snapshot;
     private final ArrayBlockingQueue<Worker> idle;
     private final List<Worker> workers = new ArrayList<>();
@@ -265,6 +274,8 @@ public final class B1HttpMain {
             System.out.println(USAGE);
             return;
         }
+        // read once, when the JDK server's ServerConfig first loads: before start() creates the server
+        if (System.getProperty(NODELAY) == null) System.setProperty(NODELAY, "true");
         Config config;
         try { config = Config.parse(args); }
         catch (IllegalArgumentException ex) {
@@ -562,7 +573,13 @@ public final class B1HttpMain {
         ctx.beginHttpRequest(server, System.getenv(), body, null);
         Object handler = worker.handler;
         Object result = ctx.runRequest(() -> ctx.callHost(handler));
-        try { B1Object.release(ctx, result); }
+        try {
+            B1Object.release(ctx, result);
+            // the request's cycles go now, inside it (their destructors' output is its output, their throw its fatal),
+            // rather than ~10,000 roots later
+            if (ctx.gcRootCount() > WORKER_GC_ROOTS && !ctx.endedUncaught() && ctx.exitStatus() == 0)
+                ctx.runRequest(() -> { ctx.collectCycles(); return null; });
+        }
         finally { ctx.finishWorkerRequest(); }
         Response response = response(ctx, worker.out);
         logFatal(ctx, server);

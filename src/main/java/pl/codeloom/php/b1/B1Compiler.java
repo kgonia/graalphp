@@ -102,7 +102,7 @@ public final class B1Compiler {
         try {
             IrUnit unit = extended ? PhpIrLowerer.lowerB1Eval(path,source,ctx::hasFunction,ctx::hasClass,self != null)
                     : PhpIrLowerer.lowerEval(path,source,ctx::hasFunction,ctx::hasClass,self != null);
-            String key = (self != null ? "this:" : "") + new String(source,StandardCharsets.ISO_8859_1);
+            String key = ctx.codeCache() == null ? null : (self != null ? "this:" : "") + B1CodeCache.digest(source);
             return compile(unit,ctx,budget,true,extended,key,false).entry().invoke0(ctx,self);
         } catch (pl.codeloom.php.parser.zend.ZendCompileError ex) {
             throw ctx.compileError(ex.className(),ex.messageBytes(),ex.atExecutedLine() ? callerSpan.file() : path,
@@ -130,37 +130,49 @@ public final class B1Compiler {
 
     /** Links only the named top-level declarations of an unmodified file ({@link PhpIrLowerer#lowerB1Declarations}). */
     public static CompiledFile linkDeclarations(B1RequestContext ctx, Path file, Set<String> names, int budget) {
-        byte[] bytes;
-        String real;
-        try {
-            real = ctx.logicalPath(file.toRealPath().toString());
-            bytes = Files.readAllBytes(file);
-        } catch (IOException ex) { throw new UncheckedIOException(ex); }
-        String key = new java.util.TreeSet<>(names) + new String(bytes,StandardCharsets.ISO_8859_1);
         B1CodeCache cache = ctx.codeCache();
-        IrUnit unit = cache == null ? PhpIrLowerer.lowerB1Declarations(real,bytes,names)
-                : cache.unit(real,key,() -> PhpIrLowerer.lowerB1Declarations(real,bytes,names));
-        return compile(unit,ctx,budget,false,true,key,false);
+        try {
+            Path path = file.toRealPath();
+            String real = ctx.logicalPath(path.toString());
+            if (cache == null) return compile(PhpIrLowerer.lowerB1Declarations(real,Files.readAllBytes(path),names),ctx,budget,false,true,null,false);
+            B1CodeCache.Unit unit = cache.file("declarations " + new java.util.TreeSet<>(names) + '\0' + real + '\0' + path, path,
+                    bytes -> PhpIrLowerer.lowerB1Declarations(real,bytes,names));
+            return compile(unit.ir,ctx,budget,false,true,unit,false);
+        } catch (IOException ex) { throw new UncheckedIOException(ex); }
     }
 
     private static Object load(B1RequestContext ctx, Path file, int kind, int budget, boolean scoped,
                                pl.codeloom.php.b1.runtime.B1Object self) {
-        String real;
-        byte[] bytes;
-        try {
-            real = file.toRealPath().toString();
-            bytes = Files.readAllBytes(file);
-        } catch (IOException ex) { throw new UncheckedIOException(ex); }
+        Path path;
+        try { path = file.toRealPath(); }
+        catch (IOException ex) { throw new UncheckedIOException(ex); }
+        String real = path.toString();
+        // *_once looks the resolved path up before the file is opened (zend_include_or_eval)
         boolean once = kind == 4 || kind == 16;
         if (once && ctx.wasIncluded(real)) return Boolean.TRUE;
         B1CodeCache cache = ctx.codeCache();
-        String source = new String(bytes,StandardCharsets.ISO_8859_1);
         String name = ctx.logicalPath(real); // __FILE__ and diagnostics: the logical name of a file under the script's
-        IrUnit unit = lowerFile(ctx,cache,name,bytes,source);
+        IrUnit unit;
+        Object source;
+        try {
+            if (cache == null) {
+                unit = lowerFile(ctx,null,name,Files.readAllBytes(path));
+                source = null;
+            } else {
+                // read only when the cached unit is not the file's any more (its size or modification time changed)
+                B1CodeCache.Unit cached = lowered(ctx,name,() -> cache.file(name + '\0' + real,path,
+                        bytes -> PhpIrLowerer.lowerB1File(name,bytes,ignored -> false,ignored -> false)));
+                unit = cached.ir;
+                source = cached;
+            }
+        } catch (IOException ex) { throw new UncheckedIOException(ex); }
         ctx.markIncluded(real);
         B1Callable entry = compile(unit,ctx,budget,false,true,source,false).entry();
         return scoped ? ctx.executeScoped(entry, self) : ctx.execute(entry);
     }
+
+    /** What may throw an I/O error while it lowers. */
+    private interface Lowering<T> { T get() throws IOException; }
 
     /**
      * A file's source lowered (through the code cache when there is one). A syntax error is compile_file's ParseError
@@ -168,10 +180,14 @@ public final class B1Compiler {
      * an uncaught one is the request's fatal error. One php-src gives the running code's place (or that chains a
      * pending one) stays the parser's.
      */
-    private static IrUnit lowerFile(B1RequestContext ctx, B1CodeCache cache, String name, byte[] bytes, String source) {
+    private static IrUnit lowerFile(B1RequestContext ctx, B1CodeCache cache, String name, byte[] bytes) throws IOException {
+        return lowered(ctx,name,() -> cache == null ? PhpIrLowerer.lowerB1File(name,bytes,ctx::hasFunction,ctx::hasClass)
+                : cache.unit(name,B1CodeCache.digest(bytes),() -> PhpIrLowerer.lowerB1File(name,bytes,ignored -> false,ignored -> false)));
+    }
+    /** lowering's result, a syntax error in it thrown as {@link #lowerFile} says. */
+    private static <T> T lowered(B1RequestContext ctx, String name, Lowering<T> lowering) throws IOException {
         try {
-            return cache == null ? PhpIrLowerer.lowerB1File(name,bytes,ctx::hasFunction,ctx::hasClass)
-                    : cache.unit(name,source,() -> PhpIrLowerer.lowerB1File(name,bytes,ignored -> false,ignored -> false));
+            return lowering.get();
         } catch (pl.codeloom.php.parser.zend.ZendCompileError ex) {
             if (ex.atExecutedLine() || ex.previous() != null) throw ex;
             throw ctx.compileError(ex.className(),ex.messageBytes(),name,ex.line());
@@ -190,8 +206,10 @@ public final class B1Compiler {
             else {
                 ctx.markIncludedUrl(name);
                 byte[] bytes = B1RequestContext.readIncludedUrl(opened);
-                String source = new String(bytes,StandardCharsets.ISO_8859_1);
-                IrUnit unit = lowerFile(ctx,ctx.codeCache(),name,bytes,source);
+                IrUnit unit;
+                try { unit = lowerFile(ctx,ctx.codeCache(),name,bytes); }
+                catch (IOException ex) { throw new UncheckedIOException(ex); }
+                String source = ctx.codeCache() == null ? null : B1CodeCache.digest(bytes);
                 entry = compile(unit,ctx,budget,false,true,source,false).entry();
             }
         } catch (Throwable ex) {
@@ -221,17 +239,22 @@ public final class B1Compiler {
         } catch (InvalidPathException ex) { return null; }
     }
 
-    /** Links the unit (through the context's code cache when sourceKey names its source), lazily unless eager or
-     * the cache links eagerly (B1CodeCache.eager()), and installs it. */
+    /** Links the unit (through the context's code cache when sourceKey names its source: a cached file's
+     * B1CodeCache.Unit, or a digest), lazily unless eager or the cache links eagerly (B1CodeCache.eager()), and
+     * installs it. */
     private static CompiledFile compile(IrUnit unit, B1RequestContext ctx, int maxMethodBytes, boolean eval, boolean extended,
-                                        String sourceKey, boolean eager) {
+                                        Object sourceKey, boolean eager) {
         Set<Integer> statementBound = statementBound(unit, ctx);
         B1CodeCache cache = ctx.codeCache();
         B1Symbols symbols = ctx.symbols();
         boolean lazy = !eager && (cache == null || !cache.linksEagerly());
-        CompiledFile file = cache == null || sourceKey == null ? link(unit,statementBound,maxMethodBytes,eval,extended,false,symbols,lazy)
+        // a unit linked outside a cache (tests, the script a host compiles itself: B1Main's, B1BenchMain's) has every
+        // class linted and its method sizes kept
+        boolean uncached = cache == null || sourceKey == null;
+        boolean lint = uncached || cache.lintsEmitted(), sizes = uncached || eager || cache.recordsMethodSizes();
+        CompiledFile file = uncached ? link(unit,statementBound,maxMethodBytes,eval,extended,null,lint,sizes,symbols,lazy)
                 : cache.linked(new B1CodeCache.Key(unit.file(),sourceKey,maxMethodBytes,eval,extended,Set.copyOf(statementBound)),
-                        () -> link(unit,statementBound,maxMethodBytes,eval,extended,!eval,symbols,lazy));
+                        () -> link(unit,statementBound,maxMethodBytes,eval,extended,eval ? null : cache.definer(),lint,sizes,symbols,lazy));
         file.install(ctx);
         return file;
     }
@@ -315,8 +338,8 @@ public final class B1Compiler {
     }
 
     private static CompiledFile link(IrUnit unit, Set<Integer> statementBound, int maxMethodBytes, boolean eval, boolean extended,
-                                     boolean strong, B1Symbols symbols, boolean lazy) {
-        B1UnitCode code = new B1UnitCode(unit, statementBound, maxMethodBytes, eval, extended, strong, symbols);
+                                     MethodHandles.Lookup definer, boolean lint, boolean sizes, B1Symbols symbols, boolean lazy) {
+        B1UnitCode code = new B1UnitCode(unit, statementBound, maxMethodBytes, eval, extended, definer, lint, sizes, symbols);
         List<B1Callable> linked = code.callables(lazy);
         B1Callable[] siblings = linked.toArray(B1Callable[]::new);
         for (B1Callable callable : siblings) callable.siblings = siblings;
@@ -414,7 +437,8 @@ public final class B1Compiler {
         }
         List<B1ClassDecl.Prop> props = new ArrayList<>();
         for (IrUnit.PropertyDef prop : cls.properties()) {
-            Object initial = literalTree(prop.initial()) ? B1LiteralBlob.propertyDefault(prop.initial())
+            IrUnit.Expr folded = folded(prop.initial());
+            Object initial = literalTree(folded) ? B1LiteralBlob.propertyDefault(folded)
                     : new pl.codeloom.php.b1.runtime.B1Linkage.Deferred(prop.initial(), owner);
             props.add(new B1ClassDecl.Prop(prop.name(), prop.visibility(), prop.isStatic(), prop.type(), initial, prop.initialized(),
                     prop.attributes(), prop.isReadonly(), prop.access()));
@@ -423,7 +447,8 @@ public final class B1Compiler {
         Map<String, List<IrUnit.Attribute>> constantAttributes = new HashMap<>();
         for (IrUnit.ClassConst c : cls.constants()) {
             if (!c.attributes().isEmpty()) constantAttributes.put(c.name(), c.attributes());
-            Object value = literalTree(c.value()) ? B1LiteralBlob.propertyDefault(c.value())
+            IrUnit.Expr folded = folded(c.value());
+            Object value = literalTree(folded) ? B1LiteralBlob.propertyDefault(folded)
                     : pl.codeloom.php.b1.runtime.B1Linkage.UNEVALUATED;
             constants.add(new pl.codeloom.php.b1.runtime.B1Linkage.ConstDef(c.name(), owner, cls.name(), c.visibility(),
                     c.isFinal(), value, c.value(), c.type()));
@@ -464,7 +489,7 @@ public final class B1Compiler {
             for (IrUnit.EnumCase ec : cls.enumCases()) {
                 if (!ec.attributes().isEmpty()) constantAttributes.put(ec.name(), ec.attributes());
                 Object val = ec.value() == null ? null
-                        : literalTree(ec.value()) ? B1LiteralBlob.propertyDefault(ec.value())
+                        : literalTree(folded(ec.value())) ? B1LiteralBlob.propertyDefault(folded(ec.value()))
                         : pl.codeloom.php.b1.runtime.B1Linkage.UNEVALUATED;
                 casesList.add(new pl.codeloom.php.b1.runtime.B1Linkage.EnumCaseDef(ec.name(), val, ec.value(), ec.attributes()));
                 constants.add(new pl.codeloom.php.b1.runtime.B1Linkage.ConstDef(ec.name(), owner, cls.name(), 1, false,
@@ -486,12 +511,55 @@ public final class B1Compiler {
                 cls.backingType(), enumCases, cls.endLine(), promoted);
     }
 
+    /**
+     * e with its concatenations of literals folded, as zend_compile's zend_try_ct_eval_binary_op folds them: __DIR__ .
+     * '/x.php' (__DIR__ and __FILE__ are literals already), keys and values of an array (Composer's static $classMap).
+     * Strings, integers, booleans and null concatenate as PHP converts them; a float's string form depends on the
+     * precision setting, so a float operand is left to the request. e itself when nothing folds.
+     */
+    private static IrUnit.Expr folded(IrUnit.Expr e) {
+        return switch (e) {
+            case IrUnit.Binary(IrUnit.Operator op, IrUnit.Expr left, IrUnit.Expr right) when op == IrUnit.Operator.CONCAT -> {
+                IrUnit.Expr l = folded(left), r = folded(right);
+                byte[] a = l instanceof IrUnit.Literal(Object x) ? concatOperand(x) : null;
+                byte[] b = r instanceof IrUnit.Literal(Object y) ? concatOperand(y) : null;
+                if (a == null || b == null) yield e;
+                byte[] joined = java.util.Arrays.copyOf(a, a.length + b.length);
+                System.arraycopy(b, 0, joined, a.length, b.length);
+                yield new IrUnit.Literal(joined);
+            }
+            case IrUnit.ArrayValue a -> {
+                List<IrUnit.Item> items = new ArrayList<>(a.items().size());
+                boolean changed = false;
+                for (IrUnit.Item item : a.items()) {
+                    IrUnit.Expr key = item.key() == null ? null : folded(item.key()), value = folded(item.value());
+                    changed |= key != item.key() || value != item.value();
+                    items.add(key == item.key() && value == item.value() ? item : new IrUnit.Item(key, value, item.unpack()));
+                }
+                yield changed ? new IrUnit.ArrayValue(items) : a;
+            }
+            default -> e;
+        };
+    }
+    /** A concatenation operand's bytes, or null when folding it is left to the request. */
+    private static byte[] concatOperand(Object value) {
+        return switch (value) {
+            case null -> new byte[0];
+            case String s -> s.getBytes(StandardCharsets.UTF_8);
+            case byte[] bytes -> bytes;
+            case Long n -> Long.toString(n).getBytes(StandardCharsets.US_ASCII);
+            case Boolean b -> b ? new byte[]{'1'} : new byte[0];
+            default -> null;
+        };
+    }
+
     /** A literal value tree (scalars and arrays of them), which needs no request to evaluate. */
     private static boolean literalTree(IrUnit.Expr e) {
         return switch (e) {
             case IrUnit.Literal _ -> true;
-            case IrUnit.ArrayValue a -> a.items().stream().allMatch(i -> (i.key() == null || i.key() instanceof IrUnit.Literal)
-                    && literalTree(i.value()));
+            case IrUnit.ArrayValue a -> a.items().stream().allMatch(i -> !i.unpack()
+                    && (i.key() == null || i.key() instanceof IrUnit.Literal && B1LiteralBlob.exactKey(i.key()))
+                    && literalTree(i.value())) && B1LiteralBlob.validAppendKeys(a);
             default -> false;
         };
     }

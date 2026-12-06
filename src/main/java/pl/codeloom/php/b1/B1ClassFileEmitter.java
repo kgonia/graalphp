@@ -74,7 +74,13 @@ final class B1ClassFileEmitter {
 
     /** An outline region: the blocks first..end-1, emitted as method fragmentBlock{first}. */
     record Chunk(int first, int end) {}
-    record Emission(byte[] bytes, List<byte[]> blobs, int helpers, int maxCode) {}
+    /**
+     * An emitted class: its bytes and class data, its outline helper count and longest method, whether it has a
+     * leaf entry (runLeaf) and whether its run keeps CVs in JVM locals (fast), and its methods' names and code
+     * lengths (in class order), all read from the one parse that measured it.
+     */
+    record Emission(byte[] bytes, List<byte[]> blobs, int helpers, int maxCode, boolean hasLeaf, boolean fast,
+                    String[] methodNames, int[] methodLengths) {}
     /** See {@link B1CfgLayout#LEAF_INLINE_LIMIT}. */
     static final int LEAF_INLINE_LIMIT = B1CfgLayout.LEAF_INLINE_LIMIT;
 
@@ -83,7 +89,7 @@ final class B1ClassFileEmitter {
     }
     static byte[] emit(B1Cfg cfg, List<byte[]> blobs) {
         return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, false, 0, false, java.util.Map.of(),
-                B1CfgLayout.grain(7500), false, false);
+                B1CfgLayout.grain(7500), false, false, facts(cfg, null));
     }
 
     static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols(), false, java.util.Map.of()); }
@@ -91,10 +97,21 @@ final class B1ClassFileEmitter {
     static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis) {
         return measured(cfg, limit, symbols, plainThis, java.util.Map.of());
     }
-    /** The class with every method within limit bytes (B1-01), outlined as B1CfgLayout.outline partitions it. */
     static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
+        return measured(cfg, limit, symbols, plainThis, ownSlots, null);
+    }
+    /** The class with every method within limit bytes (B1-01), outlined as B1CfgLayout.outline partitions it. facts
+     * are B1Analysis.facts(cfg) when the caller has them (null: computed once, by the first build that needs them). */
+    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots,
+                             B1Analysis.Facts facts) {
+        java.util.function.Supplier<B1Analysis.Facts> known = facts(cfg, facts);
         return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
-                build(cfg, blobs, chunks, fragmented, symbols, false, noLeaf, noCold, leafPad, plainThis, ownSlots, grain, pooled, false));
+                build(cfg, blobs, chunks, fragmented, symbols, false, noLeaf, noCold, leafPad, plainThis, ownSlots, grain, pooled, false, known));
+    }
+    /** facts, or B1Analysis.facts(cfg) computed by the first call. */
+    private static java.util.function.Supplier<B1Analysis.Facts> facts(B1Cfg cfg, B1Analysis.Facts facts) {
+        B1Analysis.Facts[] memo = {facts};
+        return () -> memo[0] != null ? memo[0] : (memo[0] = B1Analysis.facts(cfg));
     }
 
     /**
@@ -105,7 +122,8 @@ final class B1ClassFileEmitter {
      */
     static Emission fiberBody(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
         return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
-                build(cfg, blobs, chunks, fragmented, symbols, true, true, noCold, 0, plainThis, ownSlots, grain, pooled, true));
+                build(cfg, blobs, chunks, fragmented, symbols, true, true, noCold, 0, plainThis, ownSlots, grain, pooled, true,
+                        () -> B1Analysis.Facts.NONE));
     }
 
     private static final AtomicInteger PROFILE_SEQ = new AtomicInteger();
@@ -129,7 +147,7 @@ final class B1ClassFileEmitter {
 
     private static byte[] build(B1Cfg cfg, List<byte[]> blobs, List<Chunk> chunks, Set<Integer> fragmented, B1Symbols symbols,
                                 boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis, java.util.Map<String, Integer> ownSlots,
-                                int grain, boolean pooled, boolean fiberBody) {
+                                int grain, boolean pooled, boolean fiberBody, java.util.function.Supplier<B1Analysis.Facts> known) {
         ClassDesc cls = ClassDesc.of(B1Compiler.PROFILE_CLASSES ? "pl.codeloom.php.b1.P" + PROFILE_SEQ.incrementAndGet() + "_"
                 + (cfg.function().owner() == null ? "" : cfg.function().owner() + "__") + cfg.function().name().replaceAll("[^A-Za-z0-9_]", "_")
                 : "pl.codeloom.php.b1.Compiled" + cfg.function().id());
@@ -148,7 +166,7 @@ final class B1ClassFileEmitter {
             MethodTypeDesc run = fast ? RUN3 : RUN;
             int fixedArgs = fast ? 3 : 2;
             boolean leaf = fast && !noLeaf && fragmented.isEmpty() && B1Analysis.leafEligible(cfg);
-            B1Analysis.Facts facts = fast ? B1Analysis.facts(cfg) : B1Analysis.Facts.NONE;
+            B1Analysis.Facts facts = fast ? known.get() : B1Analysis.Facts.NONE;
             int params = cfg.function().params().size();
             int required = cfg.function().requiredParams();
             cb.withMethodBody("invoke", sig(CD_Object, CTX, OBJ, ARGS), ACC_PUBLIC, c -> {

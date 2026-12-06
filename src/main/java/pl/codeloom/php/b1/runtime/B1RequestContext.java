@@ -174,7 +174,8 @@ public final class B1RequestContext {
         B1ArgFrame frame = argFrame;
         if (frame != null) B1Thrown.propagate(frame.pending());
     }
-    final ClassDef generatorClass;
+    /** The Generator class, one of {@link #builtinClasses}. */
+    ClassDef generatorClass;
     B1Fiber currentFiber;
     /** Inside a fiber: frames may be parked with it (fast functions then run their frame-based body). */
     public boolean inFiber() { return currentFiber != null; }
@@ -291,8 +292,35 @@ public final class B1RequestContext {
     }
 
     public B1RequestContext(OutputStream output) { this(output,true); }
-    /** The Throwable hierarchy (Exception, Error and SPL's), stdClass and the builtin interfaces. Built per request:
-     * a definition's method and property caches are keyed by the symbol ids of the request's registry. */
+
+    /**
+     * The built-in classes and interfaces a context starts with (Throwables, stdClass, Generator, Fiber, the internal
+     * classes builtins create, Reflection's, SPL's, ...). Their method and property caches are keyed by symbol ids, so
+     * one set serves the contexts of one symbol registry: a context links its own until it shares a code cache
+     * ({@link #shareCode}), whose set (B1CodeCache#builtinClasses) every context sharing it uses. Shared like the
+     * user classes those contexts link: immutable but for their thread-safe caches ({@link MethodSites}).
+     */
+    public static final class BuiltinClasses {
+        final Map<String, ClassDef> classes;
+        final ClassDef generator;
+        private BuiltinClasses(Map<String, ClassDef> classes, ClassDef generator) {
+            this.classes = classes;
+            this.generator = generator;
+        }
+        public static BuiltinClasses create() {
+            Map<String, ClassDef> all = new HashMap<>(builtinClasses());
+            ClassDef generator = B1CoroutineMethod.definition("Generator","current","key","valid","rewind","next","send","throw","getreturn");
+            all.put("generator",generator);
+            all.put("fiber",B1CoroutineMethod.definition("Fiber","__construct","start","resume","throw","getreturn","isstarted",
+                    "issuspended","isrunning","isterminated","suspend","getcurrent"));
+            // the internal classes builtins create (CurlHandle, mysqli, ...)
+            B1BuiltinRegistry.installClasses(all);
+            return new BuiltinClasses(Map.copyOf(all), generator);
+        }
+        /** The classes by folded name. */
+        public Map<String, ClassDef> classes() { return classes; }
+    }
+    /** The Throwable hierarchy (Exception, Error and SPL's), stdClass and the builtin interfaces. */
     private static Map<String, ClassDef> builtinClasses() {
         Map<String, B1Callable> methods = new HashMap<>();
         for (String method : List.of("__construct", "getMessage", "getLine", "getPrevious", "getFile", "getCode", "getTrace", "getTraceAsString", "__toString")) {
@@ -358,13 +386,7 @@ public final class B1RequestContext {
         this.displayErrors = displayErrors;
         this.output = output;
         // the builtin classes and interfaces (their definitions hold no request state beyond symbol-keyed caches)
-        classes.putAll(builtinClasses());
-        generatorClass = B1CoroutineMethod.definition("Generator","current","key","valid","rewind","next","send","throw","getreturn");
-        classes.put("generator",generatorClass);
-        classes.put("fiber",B1CoroutineMethod.definition("Fiber","__construct","start","resume","throw","getreturn","isstarted",
-                "issuspended","isrunning","isterminated","suspend","getcurrent"));
-        // the internal classes builtins create (CurlHandle, mysqli, ...), fresh for this request
-        B1BuiltinRegistry.installClasses(classes);
+        useBuiltinClasses(BuiltinClasses.create());
         // PHP forbids redeclaring a builtin: the request's function table starts as the registry's
         functions.putAll(B1BuiltinRegistry.table());
         initializeSuperglobals();
@@ -2330,10 +2352,20 @@ public final class B1RequestContext {
     // Host embedding: a benchmark or test drives linked PHP code without the CLI script lifecycle.
     private pl.codeloom.php.b1.B1CodeCache code;
     private final Set<String> included = new HashSet<>();
-    /** Contexts sharing a cache reuse each other's hidden classes for identical includes and evals. */
+    /** Contexts sharing a cache reuse each other's hidden classes for identical includes and evals, and its
+     * built-in classes (so the user classes extending them are linked once for all of them). */
     public void shareCode(pl.codeloom.php.b1.B1CodeCache cache) {
         if (ownSymbols != null) throw new IllegalStateException("share the code cache before linking code");
+        if (classes.size() != builtinCount) throw new IllegalStateException("share the code cache before declaring classes");
         code = cache;
+        useBuiltinClasses(cache.builtinClasses());
+    }
+    /** How many classes {@link #useBuiltinClasses} declared. */
+    private int builtinCount;
+    private void useBuiltinClasses(BuiltinClasses builtin) {
+        classes.putAll(builtin.classes);
+        generatorClass = builtin.generator;
+        builtinCount = classes.size();
     }
     private pl.codeloom.php.b1.B1Symbols ownSymbols;
     /** The registry of the symbol ids in this request's linked code: its code cache's, or its own. */

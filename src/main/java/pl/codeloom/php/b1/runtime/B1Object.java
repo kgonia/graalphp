@@ -1686,10 +1686,10 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private void drop(B1RequestContext ctx) {
         int remaining = --count;
         if (remaining == 0) dropZero(ctx);
-        else if (remaining < 0 || !inGcRoots) dropNonZero(ctx, remaining);
+        else if (remaining < 0 || gcState >= 0) dropNonZero(ctx, remaining);
     }
     private void dropZero(B1RequestContext ctx) {
-        if (!hasCounted && pins == 0 && !inGcRoots && getClass() == B1Object.class && !definition.magic(B1Linkage.MAGIC_DESTRUCT)) {
+        if (!hasCounted && pins == 0 && gcState >= 0 && getClass() == B1Object.class && !definition.magic(B1Linkage.MAGIC_DESTRUCT)) {
             ctx.releaseObjectId(id);
             return;
         }
@@ -1697,10 +1697,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     private void dropNonZero(B1RequestContext ctx, int remaining) {
         if (remaining < 0) throw new IllegalStateException("negative PHP refcount");
-        ctx.cycles.dropped(ctx, this, remaining);
+        // nothing counted in it (a WeakMap key's entry is an edge too): it can't be on a cycle
+        if (!hasCounted && !B1WeakClasses.mapKey(ctx, id)) ctx.cycles.scalarDropped(this);
+        else ctx.cycles.dropped(ctx, this, remaining);
     }
     private void dropSlow(B1RequestContext ctx) {
-        if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
+        if (gcState != 0) ctx.cycles.dropped(ctx,this,0);
         disposeIfUnheld(ctx);
     }
 
@@ -1802,7 +1804,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** The destructed object's properties released and its id given back. */
     private Throwable free(B1RequestContext ctx, Throwable pending) {
         try { clear(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        if (inGcRoots) ctx.cycles.dropped(ctx,this,0);
+        if (gcState != 0) ctx.cycles.dropped(ctx,this,0);
         if (this instanceof B1InternalObject internal) pending = internal.freeInternal(ctx, pending);
         // zend_objects_store_del: zend_weakrefs_notify frees the object's WeakMap values, whose destructors may
         // throw after the object's own did: the newer exception gets the earlier one as its previous

@@ -207,7 +207,7 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     void retain() { owners++; }
     void release(B1RequestContext ctx) {
         int remaining = --owners;
-        if (inGcRoots != (remaining > 0)) ctx.cycles.dropped(ctx,this,remaining);
+        if ((gcState < 0) != (remaining > 0)) ctx.cycles.dropped(ctx,this,remaining);
         if (remaining != 0) return;
         try { clear(ctx); } finally { ctx.releaseObjectId(id); }
     }

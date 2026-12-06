@@ -375,10 +375,10 @@ public final class B1Ref extends B1Counted implements B1GcNode {
     void bind() { bindings++; }
     void unbind(B1RequestContext ctx) {
         int remaining = --bindings;
-        if (remaining == 0 || !inGcRoots) unbindSlow(ctx, remaining);
+        if (remaining == 0 || gcState >= 0) unbindSlow(ctx, remaining);
     }
     private void unbindSlow(B1RequestContext ctx, int remaining) {
-        if (inGcRoots != (remaining > 0)) ctx.cycles.dropped(ctx,this,remaining);
+        if ((gcState < 0) != (remaining > 0)) ctx.cycles.dropped(ctx,this,remaining);
         if (remaining == 0) clear(ctx);
     }
 }

@@ -75,7 +75,7 @@ public final class B1LiteralBlob {
     }
     /** A float key converts silently only when it is integral and within zend_long; any other float key must reach
      * the runtime, which reports the precision loss. */
-    private static boolean exactKey(Expr key) {
+    static boolean exactKey(Expr key) {
         Expr k = key instanceof StoreTemp t ? t.value() : key;
         if (!(k instanceof Literal(Object value) && value instanceof Double d)) return true;
         double x = d;

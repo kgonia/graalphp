@@ -4,14 +4,11 @@ import java.util.function.Consumer;
 
 /** The shadow RC graph includes reference cells. Two bindings share one edge to their value. */
 sealed interface B1GcNode permits B1Array, B1Closure, B1Object, B1Ref {
-    static void markRoot(B1GcNode node, boolean inGcRoots) {
-        ((B1Counted) node).inGcRoots = inGcRoots;
+    static long state(B1GcNode node) {
+        return ((B1Counted) node).gcState;
     }
-    static int slot(B1GcNode node) {
-        return ((B1Counted) node).gcSlot;
-    }
-    static void slot(B1GcNode node, int slot) {
-        ((B1Counted) node).gcSlot = slot;
+    static void state(B1GcNode node, long state) {
+        ((B1Counted) node).gcState = state;
     }
     static int count(B1GcNode node) {
         if (node instanceof B1Array a) return a.gcCount();

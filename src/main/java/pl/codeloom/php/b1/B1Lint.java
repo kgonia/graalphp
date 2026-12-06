@@ -161,6 +161,16 @@ public final class B1Lint {
         }
     }
 
+    /**
+     * B1HttpMain's {@code main}: the java command's own process, configured before any server or request context
+     * exists (B1-14 is about state a context or a library user would leak into the JVM). Only it may set a system
+     * property: the JDK server's TCP_NODELAY default.
+     */
+    private static boolean launcherMain(Kind kind, String cls, MethodModel method) {
+        return kind != Kind.EMITTED && cls.equals("pl/codeloom/php/b1/B1HttpMain") && method.methodName().equalsString("main")
+                && method.flags().has(AccessFlag.STATIC) && method.methodType().equalsString("([Ljava/lang/String;)V");
+    }
+
     private static void checkMethod(ClassModel model, Kind kind, String cls, MethodModel method, List<String> errors) {
         String name = method.methodName().stringValue();
         String where = cls + "." + name;
@@ -205,6 +215,7 @@ public final class B1Lint {
             if (owner.equals("java/util/TimeZone") && target.equals("setDefault")
                     || owner.equals("java/util/Locale") && target.equals("setDefault")
                     || owner.equals("java/lang/System") && (target.equals("setProperty") || target.equals("clearProperty"))
+                    && !launcherMain(kind, cls, method)
                     || owner.equals("java/sql/DriverManager") && target.equals("setLoginTimeout"))
                 errors.add("B1-14 JVM-global state mutation forbidden in " + where + ": " + owner + "." + target);
             if (call.opcode() == Opcode.INVOKEINTERFACE && (owner.startsWith("pl/codeloom/php/b1/") || dispatchName(target)

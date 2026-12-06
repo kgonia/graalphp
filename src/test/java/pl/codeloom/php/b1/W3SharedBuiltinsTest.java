@@ -604,7 +604,9 @@ class W3SharedBuiltinsTest {
      * a shared array (the old copy's count drops, a possible root). A destructor it runs that drops the callback's
      * object finds that object pinned already: the calls still reach it (its $this, its scalars), and it is freed
      * once, so no object id is handed out twice. The loop's count that puts the collection's threshold at the
-     * separation is searched for (B1-specific: PHP's output can't be the oracle here).
+     * separation is searched for (B1-specific: PHP's output can't be the oracle here). Each kept object holds
+     * itself, so its drop is a possible root, and so does the separated array (an array or object holding nothing
+     * counted is not buffered, W5-5.2).
      */
     @Test void aCollectionInTheArraysSeparationFindsTheCallbacksObjectPinned() {
         String script = """
@@ -613,14 +615,15 @@ class W3SharedBuiltinsTest {
                 class Cmp {
                     public $name = 'c';
                     function cmp($a, $b) { echo $this->name; return $a > $b ? 1 : ($a < $b ? -1 : 0); }
-                    function walk(&$v, $k) { echo $this->name; $v *= 10; }
+                    function walk(&$v, $k) { echo $this->name; $v[0] *= 10; }
                     function __destruct() { echo "[Cmp]"; }
                 }
                 $obj = new Cmp;
                 $keep = [];
-                for ($i = 0; $i < %d; $i++) { $o = new stdClass; $keep[] = $o; }
+                for ($i = 0; $i < %d; $i++) { $o = new stdClass; $o->self = $o; $keep[] = $o; }
                 $d = new D; $d->self = $d; $d = null;
-                $arr = [3, 1, 2];
+                $three = 3;
+                $arr = [[$three], [1], [2]];
                 $copy = $arr;
                 echo "sorting ";
                 %s;
@@ -628,7 +631,7 @@ class W3SharedBuiltinsTest {
                 $a = new stdClass; $b = new stdClass; $c = new stdClass;
                 echo count(array_unique([spl_object_id($a), spl_object_id($b), spl_object_id($c)])), "/3\\n";
                 """;
-        for (var call : Map.of("usort($arr, [&$obj, 'cmp'])", "[1,2,3]", "array_walk($arr, [&$obj, 'walk'])", "[30,10,20]").entrySet()) {
+        for (var call : Map.of("usort($arr, [&$obj, 'cmp'])", "[[1],[2],[3]]", "array_walk($arr, [&$obj, 'walk'])", "[[30],[10],[20]]").entrySet()) {
             String inside = null;
             for (int n = 9_950; n < 10_050 && inside == null; n++) {
                 String out = run("/t/separation.php", script.formatted(n, call.getKey()));

@@ -510,6 +510,13 @@ final class B1WeakClasses {
         B1Thrown.propagate(pending);
     }
 
+    /** Whether object id is some WeakMap's key: its entries are edges of the cycle collector's graph (ephemerons). */
+    static boolean mapKey(B1RequestContext ctx, long id) {
+        if (ctx.weakObjects == null) return false;
+        WeakEntry entry = ctx.weakObjects.get(Long.valueOf(id));
+        return entry != null && entry.maps != null && !entry.maps.isEmpty();
+    }
+
     /** Whether any object is a WeakMap key or a WeakReference target in this request. */
     static boolean active(B1RequestContext ctx) {
         return ctx.weakObjects != null && !ctx.weakObjects.isEmpty();
