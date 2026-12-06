@@ -3,11 +3,13 @@ package pl.codeloom.php.b1.runtime;
 import java.util.Arrays;
 
 /** An insertion-ordered PHP array. Packed arrays (keys 0..size-1 in order) store neither keys nor hash slots;
- * hashed arrays index their dense entry list with an open-addressing table of entry positions. A hashed array
- * built from keys known to be distinct (get_object_vars) starts unindexed (keys, no hashes or table): a foreach
- * reads it by position, and the first lookup or structural change builds the index. */
+ * small associative arrays (size <= SMALL_HASH_LIMIT) and distinct-key arrays (get_object_vars) stay unindexed
+ * (keys only, scanned linearly without hashes or table); larger hashed arrays index their dense entry list with
+ * an open-addressing table of entry positions. */
 public final class B1Array extends B1Counted implements B1GcNode {
     static final String OCCUPIED = "Cannot add element to the array as the next element is already occupied";
+    /** Small associative arrays up to this size stay unindexed (linear key scan, zero hashes[]/table[] allocation). */
+    private static final int SMALL_HASH_LIMIT = 6;
     /** What {@link #getOrMissing} returns for an absent key; a present key can hold null. */
     public static final Object MISSING = new Object();
     private static final Object[] EMPTY = {};
@@ -75,12 +77,12 @@ public final class B1Array extends B1Counted implements B1GcNode {
         for (B1Array array : graph) { array.settle(); array.nextCursor = null; array.sharedValues = false; array.frozen = true; }
         return this;
     }
-    /** Before an array is frozen: a frozen array is read by concurrent requests and never changes again, so it
-     * must not still build its index lazily (an empty unindexed array becomes an empty packed one). */
+    /** Before an array is frozen: a frozen array is read by concurrent requests and never changes again, so arrays
+     * past the linear-scan limit must build their index now (small-hash arrays <= SMALL_HASH_LIMIT scan read-only). */
     private void settle() {
         if (keys == null || table != null) return;
         if (size == 0) keys = null;
-        else index();
+        else if (size > SMALL_HASH_LIMIT) index();
     }
 
     public B1Array(int capacity) { values = capacity == 0 ? EMPTY : new Object[capacity]; }
@@ -189,12 +191,15 @@ public final class B1Array extends B1Counted implements B1GcNode {
         if (copy.cursor < copy.size) copy.cursor++;
         return copy;
     }
-    /** An empty array sized for string keys: the hash layout is allocated once. */
+    /** An empty array sized for string keys: stays unindexed (linear scan) when capacity <= SMALL_HASH_LIMIT. */
     static B1Array hashed(int capacity) {
-        B1Array array = new B1Array(Math.max(capacity, 4));
-        array.keys = new Object[array.values.length];
-        array.hashes = new int[array.values.length];
-        array.table = new int[tableSize(array.values.length)];
+        int cap = capacity <= 0 ? 4 : capacity;
+        B1Array array = new B1Array(cap);
+        array.keys = new Object[cap];
+        if (cap > SMALL_HASH_LIMIT) {
+            array.hashes = new int[cap];
+            array.table = new int[tableSize(cap)];
+        }
         return array;
     }
     /** An empty unindexed array for {@code capacity} distinct canonical keys added with {@link #appendDistinct}. */
@@ -241,6 +246,15 @@ public final class B1Array extends B1Counted implements B1GcNode {
     public long longAt(int i) { return longValues[i]; }
     public double doubleAt(int i) { return doubleValues[i]; }
     public Object keyAt(int i) { return keys == null ? B1Frame.boxLong(i) : keys[i]; }
+    /** Compares keys at index i without boxing packed integer keys. */
+    boolean sameKeyAt(B1Array other, int i) {
+        if (keys == null) {
+            return other.keys == null || (other.keys[i] instanceof Long n && n.longValue() == i);
+        }
+        Object k = keys[i];
+        if (other.keys == null) return k instanceof Long n && n.longValue() == i;
+        return k == other.keys[i] || k.equals(other.keys[i]);
+    }
     /** Lean <= 35 B fast path (C2 MaxInlineSize). */
     public Object valueAt(int i) {
         if (values == EMPTY) return primitiveAt(i);
@@ -319,10 +333,36 @@ public final class B1Array extends B1Counted implements B1GcNode {
         if (key instanceof Long n) return position(n.longValue());
         if (table == null) {
             if (keys == null) return -1;
+            if (size <= SMALL_HASH_LIMIT) return key instanceof B1Bytes b ? scanBytes(b) : scanOther(key);
             index();
         }
         if (key instanceof B1Bytes b) return positionBytes(b);
         return positionOther(key);
+    }
+    private int scanBytes(B1Bytes b) {
+        Object[] ks = keys;
+        int n = size;
+        for (int i = 0; i < n; i++) {
+            Object ki = ks[i];
+            if (ki == b || (ki instanceof B1Bytes kb && b.equals(kb))) return i;
+        }
+        return -1;
+    }
+    private int scanLong(long k) {
+        Object[] ks = keys;
+        int n = size;
+        for (int i = 0; i < n; i++) {
+            if (ks[i] instanceof Long ln && ln.longValue() == k) return i;
+        }
+        return -1;
+    }
+    private int scanOther(Object key) {
+        Object[] ks = keys;
+        int n = size;
+        for (int i = 0; i < n; i++) {
+            if (key.equals(ks[i])) return i;
+        }
+        return -1;
     }
     private int positionBytes(B1Bytes b) {
         int[] tab = table;
@@ -465,6 +505,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     }
     private int positionBytesUnindexed(B1Bytes b) {
         if (keys == null) return -1;
+        if (size <= SMALL_HASH_LIMIT) return scanBytes(b);
         index();
         return positionBytes(b);
     }
@@ -475,16 +516,9 @@ public final class B1Array extends B1Counted implements B1GcNode {
     /** Fast dim read for a B1Bytes key: skips canonical instanceof dispatch when key is non-numeric. */
     Object getBytesOrMissing(B1Bytes b) {
         Object canonical = b.arrayKey();
-        int pos;
-        if (canonical == b) {
-            if (table == null) {
-                if (keys == null) return MISSING;
-                index();
-            }
-            pos = positionBytes(b);
-        } else {
-            pos = position(((Long) canonical).longValue());
-        }
+        int pos = canonical == b
+                ? (table != null ? positionBytes(b) : positionBytesUnindexed(b))
+                : position(((Long) canonical).longValue());
         return pos < 0 ? MISSING : valueAt(pos);
     }
     private int positionOther(Object key) {
@@ -503,7 +537,11 @@ public final class B1Array extends B1Counted implements B1GcNode {
     }
     private int positionHashedLong(long k) {
         int[] tab = table;
-        if (tab == null) { index(); tab = table; }
+        if (tab == null) {
+            if (size <= SMALL_HASH_LIMIT) return scanLong(k);
+            index();
+            tab = table;
+        }
         int h = hash(k), mask = tab.length - 1;
         int s = h & mask;
         int e = tab[s];
@@ -533,8 +571,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
             } else {
                 Object canonical = b.arrayKey();
                 if (canonical == b) {
-                    if (table == null) { if (keys == null) return MISSING; index(); }
-                    pos = positionBytes(b);
+                    pos = table != null ? positionBytes(b) : positionBytesUnindexed(b);
                 } else pos = position(((Long) canonical).longValue());
             }
         } else if (key instanceof Long n) {
@@ -714,16 +751,15 @@ public final class B1Array extends B1Counted implements B1GcNode {
         while (table[s] != 0) s = (s + 1) & mask;
         table[s] = i + 1;
     }
-    /** Converts a packed array to the hashed layout. */
+    /** Converts a packed array to the keyed layout (stays unindexed while size < SMALL_HASH_LIMIT). */
     private void hashed() {
         promoteToObjects();
-        int capacity = Math.max(values.length, 4);
+        int capacity = values.length > 0 ? values.length : 4;
         if (values.length < capacity || sharedValues) { values = Arrays.copyOf(values, capacity); sharedValues = false; }
         nextCursor = null;
         keys = new Object[capacity];
-        hashes = new int[capacity];
-        for (int i = 0; i < size; i++) { keys[i] = (long)i; hashes[i] = hash((long)i); }
-        rehash(capacity);
+        for (int i = 0; i < size; i++) keys[i] = B1Frame.boxLong(i);
+        if (size >= SMALL_HASH_LIMIT) index();
     }
 
     public B1Array put(B1RequestContext ctx, Object k, Object value) {
@@ -838,13 +874,23 @@ public final class B1Array extends B1Counted implements B1GcNode {
         version++;
         grow();
         boolean integer = canonical instanceof Long;
-        long n = integer ? (Long)canonical : 0;
+        long n = integer ? (Long) canonical : 0;
         if (keys == null && !(integer && n == size)) hashed();
         if (keys != null) {
-            if (table == null) index();
-            keys[size] = canonical;
-            hashes[size] = hash(canonical);
-            link(size);
+            if (table == null) {
+                if (size < SMALL_HASH_LIMIT) {
+                    keys[size] = canonical;
+                } else {
+                    index();
+                    keys[size] = canonical;
+                    hashes[size] = hash(canonical);
+                    link(size);
+                }
+            } else {
+                keys[size] = canonical;
+                hashes[size] = hash(canonical);
+                link(size);
+            }
         }
         if (integer && (!hasIntegerKey || n >= next)) {
             next = n == Long.MAX_VALUE ? n : n + 1;
@@ -858,12 +904,16 @@ public final class B1Array extends B1Counted implements B1GcNode {
     public B1Array unpack(B1RequestContext ctx, Object source) {
         if (frozen) throw new IllegalStateException("Write to frozen literal");
         if (source instanceof B1Array items) {
+            boolean packed = items.packed();
             for (int p = 0; p < items.size(); p++) {
-                Object key = items.keyAt(p);
                 Object raw = items.rawAt(p);
                 Object elem = raw instanceof B1Ref ref && ref.reference() && ref.shared() ? ref : items.valueAt(p);
-                if (key instanceof Long) append(ctx, elem);
-                else putInit(ctx, key, elem);
+                if (packed) append(ctx, elem);
+                else {
+                    Object key = items.keys[p];
+                    if (key instanceof Long) append(ctx, elem);
+                    else putInit(ctx, key, elem);
+                }
             }
             return this;
         }
@@ -1046,13 +1096,14 @@ public final class B1Array extends B1Counted implements B1GcNode {
         copy.cursor = cursor;
         copy.hasIntegerKey = hasIntegerKey;
         copy.hasCounted = hasCounted;
-        if (keys != null && table == null) copy.keys = Arrays.copyOf(keys, size);
-        else if (keys != null) {
+        if (size > 0 && keys != null) {
             copy.keys = Arrays.copyOf(keys, size);
-            copy.hashes = Arrays.copyOf(hashes, size);
-            if (table.length >= tableSize(size)) copy.table = table.clone();
-            else copy.rehash(size);
-            if (copy.table.length > tableSize(Math.max(size, 4)) * 2) copy.rehash(size);
+            if (table != null && size > SMALL_HASH_LIMIT) {
+                copy.hashes = Arrays.copyOf(hashes, size);
+                if (table.length >= tableSize(size)) copy.table = table.clone();
+                else copy.rehash(size);
+                if (copy.table.length > tableSize(Math.max(size, 4)) * 2) copy.rehash(size);
+            }
         }
         return copy;
     }
@@ -1186,9 +1237,14 @@ public final class B1Array extends B1Counted implements B1GcNode {
             if (!strings) { keys = null; hashes = null; table = null; }
             else {
                 keys = reorderedKeys;
-                hashes = new int[keys.length];
-                for (int i = 0; i < size; i++) hashes[i] = hash(keys[i]);
-                rehash(values.length);
+                if (size > SMALL_HASH_LIMIT) {
+                    hashes = new int[keys.length];
+                    for (int i = 0; i < size; i++) hashes[i] = hash(keys[i]);
+                    rehash(values.length);
+                } else {
+                    hashes = null;
+                    table = null;
+                }
             }
         }
         next = size;
@@ -1315,8 +1371,10 @@ public final class B1Array extends B1Counted implements B1GcNode {
         ownValues();
         Object old = values[pos];
         if (keys == null) {
-            if (pos != last) hashed();
-            else {
+            if (pos != last) {
+                hashed();
+                if (table == null) { removeUnindexed(ctx, pos); return; }
+            } else {
                 // A packed array stays packed when its tail goes; unset keeps the next free key.
                 values[last] = null;
                 size = last;
@@ -1490,7 +1548,8 @@ public final class B1Array extends B1Counted implements B1GcNode {
         for (int i = start; i < start + count; i++) {
             Object raw = rawAt(i);
             if (!preserve && (keys == null || keys[i] instanceof Long)) slice.append(ctx, raw);
-            else slice.put(ctx, keyAt(i), raw);
+            else if (keys == null) slice.put(ctx, (long) i, raw);
+            else slice.put(ctx, keys[i], raw);
         }
         return slice;
     }

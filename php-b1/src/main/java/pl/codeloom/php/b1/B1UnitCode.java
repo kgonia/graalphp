@@ -45,7 +45,6 @@ final class B1UnitCode {
     private final MethodHandles.Lookup definer;
     private final B1Symbols symbols;
     private final Set<Integer> plainFinalMethods;
-    private final Map<Integer, Map<String, Integer>> ownPropSlots;
     private final AtomicInteger classes = new AtomicInteger(), helpers = new AtomicInteger(), maxCode = new AtomicInteger();
     /** Every defined class's method sizes, in definition order, when recorded (recordSizes). Guarded by itself. */
     private final List<B1Compiler.MethodSize> sizes = new ArrayList<>();
@@ -67,7 +66,6 @@ final class B1UnitCode {
         this.recordSizes = recordSizes;
         this.symbols = symbols;
         this.plainFinalMethods = plainFinalMethods(unit);
-        this.ownPropSlots = ownPropSlots(unit);
     }
 
     int classes() { return classes.get(); }
@@ -155,12 +153,12 @@ final class B1UnitCode {
         synchronized void checkFiberBody() {
             if (!fast || function == null) return;
             B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
-            B1Lint.requireClean(B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis(), ownSlots()).bytes(), B1Lint.Kind.EMITTED);
+            B1Lint.requireClean(B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis()).bytes(), B1Lint.Kind.EMITTED);
         }
 
         @Override protected B1Callable linkFiberBody(B1RequestContext ctx) {
             B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
-            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis(), ownSlots());
+            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis());
             MethodHandles.Lookup lookup = define(ctx, emission);
             B1Callable body;
             try {
@@ -186,7 +184,7 @@ final class B1UnitCode {
             B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
             boolean plainThis = plainThis();
             B1Analysis.Facts facts = B1Analysis.facts(cfg);
-            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(cfg, budget, symbols, plainThis, ownSlots(), facts);
+            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(cfg, budget, symbols, plainThis, facts);
             MethodHandles.Lookup lookup = define(ctx, emission);
             fast = emission.fast();
             consumes = !(emission.hasLeaf() && B1Analysis.pureLeaf(cfg, facts, plainThis));
@@ -243,9 +241,6 @@ final class B1UnitCode {
         }
 
         private boolean plainThis() { return !function.closure() && plainFinalMethods.contains(function.id()); }
-        private Map<String, Integer> ownSlots() {
-            return !function.closure() ? ownPropSlots.getOrDefault(function.id(), Map.of()) : Map.of();
-        }
         private boolean[] byRef() {
             boolean[] refs = new boolean[function.params().size()];
             for (int i = 0; i < refs.length; i++) refs[i] = function.params().get(i).byRef();
@@ -296,26 +291,6 @@ final class B1UnitCode {
                 if ("__get".equalsIgnoreCase(unit.functions().get(id).name())) { hasGet = true; break; }
             }
             if (!hasGet) result.addAll(cls.methods());
-        }
-        return result;
-    }
-
-    /** For methods of a class with no parent and no traits: maps each declared instance property name to its slot index. */
-    private static Map<Integer, Map<String, Integer>> ownPropSlots(IrUnit unit) {
-        Map<Integer, Map<String, Integer>> result = new HashMap<>();
-        for (IrUnit.IrClass cls : unit.classes()) {
-            if (cls.parent() != null || !cls.traits().isEmpty()) continue;
-            Map<String, Integer> slots = new HashMap<>();
-            int idx = 0;
-            for (IrUnit.PropertyDef prop : cls.properties()) {
-                if (!prop.isStatic()) {
-                    if (prop.access() == null) slots.put(prop.name(), idx);
-                    idx++;
-                }
-            }
-            if (slots.isEmpty()) continue;
-            Map<String, Integer> map = Map.copyOf(slots);
-            for (int id : cls.methods()) result.put(id, map);
         }
         return result;
     }

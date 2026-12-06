@@ -72,6 +72,7 @@ public final class B1Bytes {
     }
     static B1Bytes single(byte b) { return SINGLE[b & 0xff]; }
     public static B1Bytes ofUtf8(String text) {
+        if (text.isEmpty()) return EMPTY;
         B1Bytes result = new B1Bytes(text.getBytes(StandardCharsets.UTF_8));
         result.name = text;
         return result;
@@ -173,6 +174,9 @@ public final class B1Bytes {
         return negative ? value : -value;
     }
     public int length() { return len; }
+    void copyTo(byte[] dest, int destPos) {
+        System.arraycopy(backing(), 0, dest, destPos, len);
+    }
     /** A copy of the bytes, for hosts. */
     public byte[] toByteArray() {
         Tail t = tail;

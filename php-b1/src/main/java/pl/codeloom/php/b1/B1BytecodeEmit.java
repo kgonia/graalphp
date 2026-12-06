@@ -136,10 +136,13 @@ final class B1BytecodeEmit {
     int ref() { return c.allocateLocal(TypeKind.REFERENCE); }
     /** The id of a folded symbol in the registry this unit is linked with. */
     int sym(String folded) { return fragments.symbols.of(folded); }
+    DynamicConstantDesc<?> methodSiteDesc(String name) { return fragments.methodSite(name, sym(lower(name))); }
+    DynamicConstantDesc<?> propSiteDesc(String name) { return fragments.propSite(name, sym("->" + name)); }
+    void methodSite(String name) { c.ldc(methodSiteDesc(name)); }
+    void propSite(String name) { c.ldc(propSiteDesc(name)); }
     /** The frame and the context: the receiver and first argument of B1Frame's instance helpers. */
     void frameCtx() { c.aload(frame).aload(0); }
     Frame frameSlots() { return (Frame) slots; }
-    String display() { return f.owner() == null ? f.name() : f.owner() + "::" + f.name(); }
 
     Label target(int id) {
         if (chunk != null && (id < chunk.first() || id >= chunk.end())) edges.add(id);
@@ -575,28 +578,22 @@ final class B1BytecodeEmit {
                     c.invokestatic(REF,"unsetElementOf",sig(CD_void,REF,CTX,CD_Object));
                 }
                 else if (root instanceof Property(This _, String name) && f.owner() != null) {
-                    Integer ownSlot = fragments.ownSlot(name);
-                    if (ownSlot != null) {
-                        if (!fragment && longCvs.pure(key)) {
-                            Label slow = c.newLabel(), done = c.newLabel();
-                            int lk = c.allocateLocal(TypeKind.LONG);
-                            emitPureLong(key, slow); c.lstore(lk);
-                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).lload(lk)
-                                    .invokevirtual(OBJ, "unsetPropertyDimSlotLong", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_long))
-                                    .goto_(done).labelBinding(slow);
-                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
-                            expr(key);
-                            c.invokevirtual(OBJ, "unsetPropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object));
-                            c.labelBinding(done);
-                        } else {
-                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
-                            expr(key);
-                            c.invokevirtual(OBJ, "unsetPropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object));
-                        }
-                    } else {
-                        c.aload(1).aload(0).ldc(name).loadConstant(sym("->" + name));
+                    DynamicConstantDesc<?> site = propSiteDesc(name);
+                    if (!fragment && longCvs.pure(key)) {
+                        Label slow = c.newLabel(), done = c.newLabel();
+                        int lk = c.allocateLocal(TypeKind.LONG);
+                        emitPureLong(key, slow); c.lstore(lk);
+                        c.ldc(site).aload(0).aload(1).lload(lk)
+                                .invokevirtual(PROP_SITE, "unsetDimLong", sig(CD_void, CTX, OBJ, CD_long))
+                                .goto_(done).labelBinding(slow);
+                        c.ldc(site).aload(0).aload(1);
                         expr(key);
-                        c.invokevirtual(OBJ, "unsetPropertyDim", sig(CD_void, CTX, CD_String, CD_int, CD_Object));
+                        c.invokevirtual(PROP_SITE, "unsetDim", sig(CD_void, CTX, OBJ, CD_Object));
+                        c.labelBinding(done);
+                    } else {
+                        c.ldc(site).aload(0).aload(1);
+                        expr(key);
+                        c.invokevirtual(PROP_SITE, "unsetDim", sig(CD_void, CTX, OBJ, CD_Object));
                     }
                 }
                 else if (root instanceof This) {
@@ -726,35 +723,26 @@ final class B1BytecodeEmit {
                     expr(dim.value()); int v = ref(); c.astore(v);
                     boolean evalKeyBefore = !append && !dim.early(0) && !B1Analysis.pure(key);
                     if (evalKeyBefore) { expr(key); k = ref(); c.astore(k); }
-                    Integer ownSlot = fragments.ownSlot(name);
-                    if (ownSlot != null) {
-                        if (!append && !dim.early(0) && !evalKeyBefore && !fragment && longCvs.pure(key)) {
-                            Label slow = c.newLabel(), done = c.newLabel();
-                            int lk = c.allocateLocal(TypeKind.LONG);
-                            emitPureLong(key, slow); c.lstore(lk);
-                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).lload(lk).aload(v)
-                                    .invokevirtual(OBJ, "writePropertyDimSlotLong", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_long, CD_Object))
-                                    .goto_(done).labelBinding(slow);
-                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
-                            expr(key);
-                            c.iconst_0().aload(v)
-                                    .invokevirtual(OBJ, "writePropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object, CD_boolean, CD_Object));
-                            c.labelBinding(done);
-                        } else {
-                            c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
-                            if (append) c.aconst_null();
-                            else if (dim.early(0) || evalKeyBefore) c.aload(k);
-                            else expr(key);
-                            c.loadConstant(append ? 1 : 0).aload(v)
-                                    .invokevirtual(OBJ, "writePropertyDimSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object, CD_boolean, CD_Object));
-                        }
+                    DynamicConstantDesc<?> site = propSiteDesc(name);
+                    if (!append && !dim.early(0) && !evalKeyBefore && !fragment && longCvs.pure(key)) {
+                        Label slow = c.newLabel(), done = c.newLabel();
+                        int lk = c.allocateLocal(TypeKind.LONG);
+                        emitPureLong(key, slow); c.lstore(lk);
+                        c.ldc(site).aload(0).aload(1).lload(lk).aload(v)
+                                .invokevirtual(PROP_SITE, "writeDimLong", sig(CD_void, CTX, OBJ, CD_long, CD_Object))
+                                .goto_(done).labelBinding(slow);
+                        c.ldc(site).aload(0).aload(1);
+                        expr(key);
+                        c.iconst_0().aload(v)
+                                .invokevirtual(PROP_SITE, "writeDim", sig(CD_void, CTX, OBJ, CD_Object, CD_boolean, CD_Object));
+                        c.labelBinding(done);
                     } else {
-                        c.aload(1).aload(0).ldc(name).loadConstant(sym("->" + name));
+                        c.ldc(site).aload(0).aload(1);
                         if (append) c.aconst_null();
                         else if (dim.early(0) || evalKeyBefore) c.aload(k);
                         else expr(key);
                         c.loadConstant(append ? 1 : 0).aload(v)
-                                .invokevirtual(OBJ, "writePropertyDim", sig(CD_void, CTX, CD_String, CD_int, CD_Object, CD_boolean, CD_Object));
+                                .invokevirtual(PROP_SITE, "writeDim", sig(CD_void, CTX, OBJ, CD_Object, CD_boolean, CD_Object));
                     }
                     break;
                 }
@@ -762,15 +750,8 @@ final class B1BytecodeEmit {
             }
             case WriteProperty(Expr recv, String name, Expr value) -> {
                 expr(value); int val = ref(); c.astore(val);
-                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
-                if (ownSlot != null) {
-                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).aload(val)
-                            .invokevirtual(OBJ, "writeThisSlot", sig(CD_void, CTX, CD_String, CD_String, CD_int, CD_Object));
-                } else {
-                    writeReceiver(recv); c.checkcast(OBJ).aload(0).ldc(name).aload(val)
-                            .loadConstant(sym("->" + name)).swap()
-                            .invokevirtual(OBJ,"writeAt",sig(CD_void,CTX,CD_String,CD_int,CD_Object));
-                }
+                propSite(name); c.aload(0); writeReceiver(recv); c.aload(val)
+                        .invokevirtual(PROP_SITE, "write", sig(CD_void, CTX, CD_Object, CD_Object));
             }
             case Return(Expr value) -> {
                 if (f.returnsByRef()) {
@@ -934,8 +915,8 @@ final class B1BytecodeEmit {
     void isset(Expr place) {
         if (place instanceof This) { c.aload(1).invokestatic(OBJECTS,"nonNull",sig(CD_boolean,CD_Object)); return; }
         if (place instanceof QuietProperty(Expr recv, String name)) {
-            expr(recv); c.aload(0).ldc(name).loadConstant(sym("->" + name))
-                    .invokestatic(CTX,"issetProperty",sig(CD_boolean,CD_Object,CTX,CD_String,CD_int));
+            propSite(name); c.aload(0); expr(recv);
+            c.invokevirtual(PROP_SITE, "isset", sig(CD_boolean, CTX, CD_Object));
         } else if (place instanceof NamedProperty(Expr recv, Expr name, boolean quiet)) {
             c.aload(0); expr(recv); expr(name); c.invokevirtual(CTX,"issetNamedProperty",sig(CD_boolean,CD_Object,CD_Object));
         } else if (place instanceof StaticProperty p) {
@@ -1574,19 +1555,14 @@ final class B1BytecodeEmit {
             }
             case Increment(int id, boolean up, boolean prefix) -> slots.incrementCv(id, up, prefix);
             case Cast(Expr value, boolean string) -> {
-                c.aload(0); expr(value); c.invokevirtual(CTX,string ? "string" : "castLong",sig(string ? CD_String : CD_Object,CD_Object));
+                c.aload(0); expr(value);
+                if (string) c.invokevirtual(CTX, "castString", sig(BYTES, CD_Object));
+                else c.invokevirtual(CTX, "castLong", sig(CD_Object, CD_Object));
             }
             case IncrementPlace(Property(Expr recv, String name), boolean up, boolean prefix) -> {
-                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
-                if (ownSlot != null) {
-                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue())
-                            .loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
-                            .invokevirtual(OBJ, "incrementThisSlot", sig(CD_Object, CTX, CD_String, CD_String, CD_int, CD_boolean, CD_boolean));
-                } else {
-                    expr(recv); c.checkcast(OBJ).aload(0).ldc(name).loadConstant(sym("->" + name))
-                            .loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
-                            .invokevirtual(OBJ,"incrementAt",sig(CD_Object,CTX,CD_String,CD_int,CD_boolean,CD_boolean));
-                }
+                propSite(name); c.aload(0); expr(recv);
+                c.loadConstant(up ? 1 : 0).loadConstant(prefix ? 1 : 0)
+                        .invokevirtual(PROP_SITE, "increment", sig(CD_Object, CTX, CD_Object, CD_boolean, CD_boolean));
             }
             case IncrementPlace(Dim(Expr base, Expr key, _), boolean up, boolean prefix) -> {
                 place(base); c.aload(0); expr(key);
@@ -1790,14 +1766,8 @@ final class B1BytecodeEmit {
                             .invokestatic(CTX, "readConstProperty", sig(CD_Object, CD_Object, CTX, CD_String, CD_boolean, CD_boolean));
                     break;
                 }
-                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
-                if (ownSlot != null) {
-                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue())
-                            .invokevirtual(OBJ, "quietThisSlot", sig(CD_Object, CTX, CD_String, CD_String, CD_int));
-                } else {
-                    expr(recv); c.aload(0).ldc(name).loadConstant(sym("->" + name))
-                            .invokestatic(CTX,"quietProperty",sig(CD_Object,CD_Object,CTX,CD_String,CD_int));
-                }
+                propSite(name); c.aload(0); expr(recv);
+                c.invokevirtual(PROP_SITE, "quiet", sig(CD_Object, CTX, CD_Object));
             }
             case Property(Expr recv, String name) -> {
                 if (inConstExpr) {
@@ -1806,14 +1776,8 @@ final class B1BytecodeEmit {
                             .invokestatic(CTX, "readConstProperty", sig(CD_Object, CD_Object, CTX, CD_String, CD_boolean, CD_boolean));
                     break;
                 }
-                Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
-                if (ownSlot != null) {
-                    c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue())
-                            .invokevirtual(OBJ, "readThisSlot", sig(CD_Object, CTX, CD_String, CD_String, CD_int));
-                } else {
-                    expr(recv); c.aload(0).ldc(name).loadConstant(sym("->" + name))
-                            .invokestatic(CTX,"readProperty",sig(CD_Object,CD_Object,CTX,CD_String,CD_int));
-                }
+                propSite(name); c.aload(0); expr(recv);
+                c.invokevirtual(PROP_SITE, "read", sig(CD_Object, CTX, CD_Object));
             }
             case Binary binary -> binary(binary);
             case StoreTemp(int id, Expr value) -> {
@@ -1987,8 +1951,8 @@ final class B1BytecodeEmit {
                         .invokevirtual(REF,"child",sig(REF,CTX,CD_Object,CD_boolean));
             }
             case Property prop -> {
-                c.aload(0); writeReceiver(prop.receiver()); c.ldc(prop.name()).loadConstant(sym("->" + prop.name()))
-                        .invokevirtual(CTX,"propertyPlace",sig(REF,CD_Object,CD_String,CD_int));
+                propSite(prop.name()); c.aload(0); writeReceiver(prop.receiver());
+                c.invokevirtual(PROP_SITE, "place", sig(REF, CTX, CD_Object));
             }
             case Yield _, Literal _, This _, ArrayValue _, LoadTemp _, QuietRead _, IsSet _, Not _, BitNot _, ConstNew _, Choose _, Update _,
                  Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _, Closure _, Forward _, Eval _,
@@ -2012,9 +1976,8 @@ final class B1BytecodeEmit {
                 writeReceiver(p.result());
             }
             case Property(Expr base, String name) -> {
-                writeReceiver(base);
-                c.aload(0).ldc(name).loadConstant(sym("->" + name))
-                        .invokestatic(CTX, "readPropertyForWrite", sig(CD_Object, CD_Object, CTX, CD_String, CD_int));
+                propSite(name); c.aload(0); writeReceiver(base);
+                c.invokevirtual(PROP_SITE, "readForWrite", sig(CD_Object, CTX, CD_Object));
             }
             case NamedProperty(Expr base, Expr name, boolean quiet) -> {
                 c.aload(0);
@@ -2025,9 +1988,8 @@ final class B1BytecodeEmit {
             case Dim(Expr base, Expr key, boolean quiet) -> {
                 c.aload(0);
                 if (base instanceof Property(Expr parent, String name)) {
-                    writeReceiver(parent);
-                    c.aload(0).ldc(name).loadConstant(sym("->" + name))
-                            .invokestatic(CTX, "readProperty", sig(CD_Object, CD_Object, CTX, CD_String, CD_int));
+                    propSite(name); c.aload(0); writeReceiver(parent);
+                    c.invokevirtual(PROP_SITE, "read", sig(CD_Object, CTX, CD_Object));
                 } else if (base instanceof NamedProperty(Expr parent, Expr name, boolean pq)) {
                     c.aload(0);
                     writeReceiver(parent);
@@ -2190,18 +2152,12 @@ final class B1BytecodeEmit {
                     int r = ref(), val = ref();
                     expr(recv); c.astore(r);
                     expr(value); c.astore(val);
-                    c.aload(0).aload(r).ldc(name).loadConstant(sym("->" + name)).aload(val)
-                            .invokevirtual(CTX, "writePropertyValue", sig(CD_Object, CD_Object, CD_String, CD_int, CD_Object));
+                    propSite(name); c.aload(0).aload(r).aload(val)
+                            .invokevirtual(PROP_SITE, "writeValue", sig(CD_Object, CTX, CD_Object, CD_Object));
                 } else {
                     expr(value); int val = ref(); c.astore(val);
-                    Integer ownSlot = recv instanceof This && f.owner() != null ? fragments.ownSlot(name) : null;
-                    if (ownSlot != null) {
-                        c.aload(1).aload(0).ldc(name).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).aload(val)
-                                .invokevirtual(OBJ, "writeThisSlotValue", sig(CD_Object, CTX, CD_String, CD_String, CD_int, CD_Object));
-                    } else {
-                        c.aload(0); expr(recv); c.ldc(name).loadConstant(sym("->" + name)).aload(val)
-                                .invokevirtual(CTX, "writePropertyValue", sig(CD_Object, CD_Object, CD_String, CD_int, CD_Object));
-                    }
+                    propSite(name); c.aload(0); expr(recv); c.aload(val)
+                            .invokevirtual(PROP_SITE, "writeValue", sig(CD_Object, CTX, CD_Object, CD_Object));
                 }
             }
             case WriteNamedProperty(Expr recv, Expr name, Expr value) -> {
@@ -2286,8 +2242,8 @@ final class B1BytecodeEmit {
         if (resultPlace >= 0) {
             c.aload(resultPlace);
         } else if (root instanceof Property prop && earlyRecv >= 0) {
-            c.aload(0).aload(earlyRecv).ldc(prop.name()).loadConstant(sym("->" + prop.name()))
-                    .invokevirtual(CTX, "propertyPlace", sig(REF, CD_Object, CD_String, CD_int));
+            propSite(prop.name()); c.aload(0).aload(earlyRecv)
+                    .invokevirtual(PROP_SITE, "place", sig(REF, CTX, CD_Object));
         } else if (root instanceof NamedProperty np && (earlyRecv >= 0 || earlyName >= 0)) {
             c.aload(0);
             if (earlyRecv >= 0) c.aload(earlyRecv); else expr(np.receiver());
@@ -2486,8 +2442,10 @@ final class B1BytecodeEmit {
                             .invokevirtual(CTX,"constructor",sig(CALLABLE,OBJ));
                 } else {
                     expr(t.receiver());
-                    c.astore(dynamic).aload(0).aload(dynamic).ldc(lower(t.name())).ldc(t.name()).loadConstant(sym(lower(t.name())))
-                            .invokevirtual(CTX,"resolveMethod",sig(CALLABLE,CD_Object,CD_String,CD_String,CD_int));
+                    c.astore(dynamic);
+                    methodSite(t.name());
+                    c.aload(0).aload(dynamic)
+                            .invokevirtual(METHOD_SITE, "resolve", sig(CALLABLE, CTX, CD_Object));
                     if (t.name().equalsIgnoreCase("__invoke") || t.name().equalsIgnoreCase("bindTo") || t.name().equalsIgnoreCase("call")) {
                         c.aload(0).aload(dynamic).invokevirtual(CTX,"dynamicMethodReceiver",sig(OBJ,CD_Object)).astore(receiver);
                     } else {
@@ -2516,29 +2474,23 @@ final class B1BytecodeEmit {
         line(call.at().line());
         if (name.equals("next") && args.getFirst().value() instanceof Dim(Expr base, Expr key, _)) {
             if (base instanceof Property(This _, String prop) && f.owner() != null) {
-                Integer ownSlot = fragments.ownSlot(prop);
-                if (ownSlot != null) {
-                    if (!fragment && longCvs.pure(key)) {
-                        Label slow = c.newLabel(), done = c.newLabel();
-                        int lk = c.allocateLocal(TypeKind.LONG);
-                        emitPureLong(key, slow); c.lstore(lk);
-                        c.aload(0).aload(1).ldc(prop).ldc(lower(f.owner())).loadConstant(ownSlot.intValue()).lload(lk)
-                                .invokestatic(BUILTINS, "nextPropertyDimSlotLong", sig(CD_Object, CTX, OBJ, CD_String, CD_String, CD_int, CD_long))
-                                .goto_(done).labelBinding(slow);
-                        c.aload(0).aload(1).ldc(prop).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
-                        expr(key);
-                        c.invokestatic(BUILTINS, "nextPropertyDimSlot", sig(CD_Object, CTX, OBJ, CD_String, CD_String, CD_int, CD_Object));
-                        c.labelBinding(done);
-                        return true;
-                    }
-                    c.aload(0).aload(1).ldc(prop).ldc(lower(f.owner())).loadConstant(ownSlot.intValue());
+                DynamicConstantDesc<?> site = propSiteDesc(prop);
+                if (!fragment && longCvs.pure(key)) {
+                    Label slow = c.newLabel(), done = c.newLabel();
+                    int lk = c.allocateLocal(TypeKind.LONG);
+                    emitPureLong(key, slow); c.lstore(lk);
+                    c.ldc(site).aload(0).aload(1).lload(lk)
+                            .invokevirtual(PROP_SITE, "nextDimLong", sig(CD_Object, CTX, OBJ, CD_long))
+                            .goto_(done).labelBinding(slow);
+                    c.ldc(site).aload(0).aload(1);
                     expr(key);
-                    c.invokestatic(BUILTINS, "nextPropertyDimSlot", sig(CD_Object, CTX, OBJ, CD_String, CD_String, CD_int, CD_Object));
+                    c.invokevirtual(PROP_SITE, "nextDim", sig(CD_Object, CTX, OBJ, CD_Object));
+                    c.labelBinding(done);
                     return true;
                 }
-                c.aload(0).aload(1).ldc(prop).loadConstant(sym("->" + prop));
+                c.ldc(site).aload(0).aload(1);
                 expr(key);
-                c.invokestatic(BUILTINS, "nextPropertyDim", sig(CD_Object, CTX, OBJ, CD_String, CD_int, CD_Object));
+                c.invokevirtual(PROP_SITE, "nextDim", sig(CD_Object, CTX, OBJ, CD_Object));
                 return true;
             }
             c.aload(0);
@@ -3392,9 +3344,9 @@ final class B1BytecodeEmit {
                 return true;
             }
             attributedEntry();
-            c.aload(0).aload(2).ldc(f.at().file()).ldc(display()).loadConstant(cfg.tempCount())
+            c.aload(0).aload(2).loadConstant(cfg.tempCount())
                     .loadConstant(f.fileBody() ? 1 : 0)
-                    .invokevirtual(CTX,"enter",sig(FRAME,CALLABLE,CD_String,CD_String,CD_int,CD_boolean)).astore(frame);
+                    .invokevirtual(CTX,"enter",sig(FRAME,CALLABLE,CD_int,CD_boolean)).astore(frame);
             if (B1Analysis.usesCalledClass(f)) c.aload(0).aload(frame).aload(1).invokevirtual(CTX,"takeCalled",sig(CD_void,FRAME,OBJ));
             else if (f.owner() != null && !f.isStatic()) c.aload(frame).aload(1).putfield(FRAME,"calledThis",OBJ);
             lines.active = true;
@@ -3642,8 +3594,8 @@ final class B1BytecodeEmit {
                     .invokevirtual(CALLABLE,"runInFiber",sig(CD_Object,CTX,OBJ,ARGS,CD_Object,CD_Object,CD_Object)).areturn();
             c.labelBinding(notFiber);
             attributedEntry();
-            c.aload(0).aload(2).ldc(f.at().file()).ldc(display())
-                    .invokevirtual(CTX,"enterFast",sig(FRAME,CALLABLE,CD_String,CD_String)).astore(frame);
+            c.aload(0).aload(2)
+                    .invokevirtual(CTX,"enterFast",sig(FRAME,CALLABLE)).astore(frame);
             if (B1Analysis.usesCalledClass(f)) c.aload(0).aload(frame).aload(1).invokevirtual(CTX,"takeCalled",sig(CD_void,FRAME,OBJ));
             else if (f.owner() != null && !f.isStatic()) c.aload(frame).aload(1).putfield(FRAME,"calledThis",OBJ);
             lines.active = true;
@@ -3706,9 +3658,11 @@ final class B1BytecodeEmit {
             } else if (nonVariadic == 1) {
                 c.aload(frame).aload(0).aload(2).iconst_0().aload(3).aload(4).aload(5).aload(6)
                         .invokevirtual(FRAME,"param",sig(CD_Object,CTX,CALLABLE,CD_int,ARGS,CD_Object,CD_Object,CD_Object)).astore(cvs[0]);
+                c.aload(frame).aload(0).invokevirtual(FRAME,"bound",sig(CD_void,CTX));
+            } else {
+                c.aload(frame).aload(0).invokevirtual(FRAME,"bound",sig(CD_void,CTX));
             }
             c.labelBinding(bound);
-            c.aload(frame).aload(0).invokevirtual(FRAME,"bound",sig(CD_void,CTX));
             int required = f.requiredParams();
             int fixedCount = f.params().size() - (hasVariadic ? 1 : 0);
             for (int i = 0; i < f.params().size(); i++) {
@@ -4405,8 +4359,6 @@ final class B1BytecodeEmit {
         final int leafPad;
         /** Methods of a final class with no parent, traits or __get: $this->prop never pushes to ctx.kept. */
         final boolean plainThis;
-        /** Declared instance property name -> slot index for classes with no parent and no traits. */
-        final Map<String, Integer> ownSlots;
         /** Disabled when the bytecode budget is too small for coldBranch outlining. */
         final boolean noCold;
         /** B1CfgLayout.FRAGMENT_GRAIN as the outline left it: the IR nodes of a value a fragmented block keeps
@@ -4414,9 +4366,11 @@ final class B1BytecodeEmit {
         final int grain;
         /** The class's pooled string literals, or null when each literal is its own condy. */
         final B1ClassFileEmitter.Texts texts;
+        int methodSiteCount, propSiteCount;
+        Map<String, DynamicConstantDesc<?>> pooledMethodSites, pooledPropSites;
 
         Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
-                  Map<String, Integer> ownSlots, boolean noCold, int grain, B1ClassFileEmitter.Texts texts) {
+                  boolean noCold, int grain, B1ClassFileEmitter.Texts texts) {
             this.grain = grain;
             this.texts = texts;
             this.cls = cls;
@@ -4424,10 +4378,24 @@ final class B1BytecodeEmit {
             this.symbols = symbols;
             this.leafPad = leafPad;
             this.plainThis = plainThis;
-            this.ownSlots = ownSlots;
             this.noCold = noCold;
         }
-        Integer ownSlot(String name) { return ownSlots.get(name); }
+        DynamicConstantDesc<?> methodSite(String name, int symbol) {
+            if (texts == null) {
+                return DynamicConstantDesc.ofNamed(METHOD_SITE_BOOTSTRAP, "m" + methodSiteCount++, METHOD_SITE, name, symbol);
+            }
+            if (pooledMethodSites == null) pooledMethodSites = new HashMap<>();
+            return pooledMethodSites.computeIfAbsent(name,
+                    k -> DynamicConstantDesc.ofNamed(METHOD_SITE_BOOTSTRAP, "m" + methodSiteCount++, METHOD_SITE, k, symbol));
+        }
+        DynamicConstantDesc<?> propSite(String name, int symbol) {
+            if (texts == null) {
+                return DynamicConstantDesc.ofNamed(PROP_SITE_BOOTSTRAP, "p" + propSiteCount++, PROP_SITE, name, symbol);
+            }
+            if (pooledPropSites == null) pooledPropSites = new HashMap<>();
+            return pooledPropSites.computeIfAbsent(name,
+                    k -> DynamicConstantDesc.ofNamed(PROP_SITE_BOOTSTRAP, "p" + propSiteCount++, PROP_SITE, k, symbol));
+        }
         String helper(MethodTypeDesc type, Consumer<B1BytecodeEmit> emit) {
             String name = "fragment" + methods.size();
             methods.add(new Helper(name,type,emit,null));

@@ -425,6 +425,34 @@ final class B1StringBuiltins extends B1Module {
      * is held, as php-src's frame holds it.
      */
     private static B1Bytes join(B1RequestContext ctx, byte[] sep, B1Array array) {
+        int n = array.size();
+        if (n == 0) return B1Bytes.EMPTY;
+        if (n == 1 && array.valueAt(0) instanceof B1Bytes b) return b;
+        long total = 0L;
+        boolean allBytes = true;
+        for (int i = 0; i < n; i++) {
+            Object value = array.valueAt(i);
+            if (value instanceof B1Bytes b) total += b.length();
+            else { allBytes = false; break; }
+        }
+        if (allBytes) {
+            int sepLen = sep.length;
+            long full = total + (long) sepLen * (n - 1);
+            if (full <= Integer.MAX_VALUE - 8) {
+                byte[] out = new byte[(int) full];
+                int pos = 0;
+                for (int i = 0; i < n; i++) {
+                    if (i > 0 && sepLen > 0) { System.arraycopy(sep, 0, out, pos, sepLen); pos += sepLen; }
+                    B1Bytes b = (B1Bytes) array.valueAt(i);
+                    int bl = b.length();
+                    if (bl > 0) { b.copyTo(out, pos); pos += bl; }
+                }
+                return B1Bytes.wrap(out);
+            }
+        }
+        return joinSlow(ctx, sep, array);
+    }
+    private static B1Bytes joinSlow(B1RequestContext ctx, byte[] sep, B1Array array) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         int i = 0;
         for (; i < array.size(); i++) {

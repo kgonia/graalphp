@@ -116,8 +116,15 @@ final class B1ArrayBuiltins extends B1Module {
                 return values;
             }
             case ARRAY_KEYS: {
-                B1Array array = arr(ctx, fn, a, 0), keys = new B1Array(array.size());
-                for (int i = 0; i < array.size(); i++) keys.append(ctx, array.keyAt(i));
+                B1Array array = arr(ctx, fn, a, 0);
+                int n = array.size();
+                if (array.packed()) {
+                    long[] out = new long[n];
+                    for (int i = 0; i < n; i++) out[i] = i;
+                    return B1Array.ofLongs(out);
+                }
+                B1Array keys = new B1Array(n);
+                for (int i = 0; i < n; i++) keys.append(ctx, array.keyAt(i));
                 return keys;
             }
             case CURRENT, POS: return out(arr(ctx, fn, a, 0).current());
@@ -337,6 +344,7 @@ final class B1ArrayBuiltins extends B1Module {
             case ARRAY_KEY_LAST: { B1Array array = arr(ctx, fn, a, 0); return array.size() == 0 ? null : array.keyAt(array.size() - 1); }
             case ARRAY_IS_LIST: {
                 B1Array array = arr(ctx, fn, a, 0);
+                if (array.packed()) return true;
                 for (int i = 0; i < array.size(); i++) if (!(array.keyAt(i) instanceof Long n && n == i)) return false;
                 return true;
             }
@@ -824,32 +832,41 @@ final class B1ArrayBuiltins extends B1Module {
         if (pending != null) throw abandon(ctx, result, pending);
         return result;
     }
+    private static B1Bytes asBytes(B1RequestContext ctx, Object value) {
+        return value instanceof B1Bytes b ? b : B1Bytes.of(ctx.stringBytes(value));
+    }
     private static B1Array diff(B1RequestContext ctx, Object[] args, boolean intersect, int kind, B1Array first,
                                 B1Array result) {
         java.util.List<java.util.Set<B1Bytes>> valueSets = new java.util.ArrayList<>();
         if (kind == 0) for (int k = 1; k < args.length; k++) {
             java.util.HashSet<B1Bytes> set = new java.util.HashSet<B1Bytes>();
             B1Array other = (B1Array) args[k];
-            for (int i = 0; i < other.size(); i++) set.add(B1Bytes.of(ctx.stringBytes(other.valueAt(i))));
+            for (int i = 0; i < other.size(); i++) set.add(asBytes(ctx, other.valueAt(i)));
             valueSets.add(set);
         }
+        boolean packed = first.packed();
         for (int i = 0; i < first.size(); i++) {
-            Object key = first.keyAt(i), value = first.valueAt(i);
-            B1Bytes text = kind != 1 ? B1Bytes.of(ctx.stringBytes(value)) : null;
+            Object value = first.valueAt(i);
+            Object key = packed ? null : first.keyAt(i);
+            B1Bytes text = kind != 1 ? asBytes(ctx, value) : null;
             boolean inAll = true, inAny = false;
             for (int k = 1; k < args.length; k++) {
                 B1Array other = (B1Array) args[k];
                 boolean found;
                 if (kind == 0) found = valueSets.get(k - 1).contains(text);
                 else {
-                    Object v = other.getOrMissing(key);
+                    Object v = packed ? other.getLongOrMissing(i) : other.getOrMissing(key);
                     if (v instanceof B1Ref ref) v = ref.get();
                     found = v != B1Array.MISSING && (kind == 1 || java.util.Arrays.equals(ctx.stringBytes(v), text.raw()));
                 }
                 inAll &= found;
                 inAny |= found;
             }
-            if (intersect ? inAll : !inAny) result.put(ctx, key, first.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value);
+            if (intersect ? inAll : !inAny) {
+                Object stored = first.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value;
+                if (packed) result.put(ctx, (long) i, stored);
+                else result.put(ctx, key, stored);
+            }
         }
         // php-src's array_intersect deletes from a duplicate of the first array, and array_diff of one element
         // returns it as is: the result's layout (array_rand) may keep the first's holes or have new ones
@@ -873,8 +890,13 @@ final class B1ArrayBuiltins extends B1Module {
     private static B1Array unique(B1RequestContext ctx, B1Array array, long flags, B1Array result) {
         if (flags == 2) {
             java.util.HashSet<B1Bytes> seen = new java.util.HashSet<B1Bytes>();
+            boolean packed = array.packed();
             for (int i = 0; i < array.size(); i++) {
-                if (seen.add(B1Bytes.of(ctx.stringBytes(array.valueAt(i))))) result.put(ctx, array.keyAt(i), array.valueAt(i));
+                Object value = array.valueAt(i);
+                if (seen.add(asBytes(ctx, value))) {
+                    if (packed) result.put(ctx, (long) i, value);
+                    else result.put(ctx, array.keyAt(i), value);
+                }
             }
             return result;
         }

@@ -121,9 +121,9 @@ final class B1ClassRuntime {
     }
     /** The prologue of a function that reads its called class. */
     void takeCalled(B1Frame frame, B1Object self) {
-        frame.called = self != null ? self.definition()
+        B1RequestContext.ClassDef c = self != null ? self.definition()
                 : nextCalled == null && frame.closure != null ? frame.closure.called : nextCalled;
-        frame.calledThis = self;
+        frame.setCalled(c, self);
         nextCalled = null;
     }
     /** Consumes the called class prepared for a builtin static method (usesCalled = true), or fallbackLower. */

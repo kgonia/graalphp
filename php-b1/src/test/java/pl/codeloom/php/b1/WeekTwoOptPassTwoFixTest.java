@@ -107,8 +107,8 @@ class WeekTwoOptPassTwoFixTest {
                 assertNull(pending.get(frame), "pending throw retained by a pooled frame");
                 assertNull(suspended.get(frame), "finally exits retained by a pooled frame");
                 assertNull(result.get(frame));
-                assertNull(frame.file);
-                assertNull(frame.function);
+                assertNull(frame.file());
+                assertNull(frame.function());
             }
             assertTrue(pooled >= 2, "f and g ran on pooled fast frames");
             ctx.shutdown();

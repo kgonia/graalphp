@@ -24,8 +24,6 @@ final class B1PdoRow extends B1Object {
         return null;
     }
 
-    @Override Object readAt(B1RequestContext ctx, String name, int symbol) { return column(name); }
-    @Override Object quietAt(B1RequestContext ctx, String name, int symbol) { return column(name); }
     @Override Object readSlow(B1RequestContext ctx, String name, boolean quiet) { return column(name); }
     @Override Object readVisible(B1RequestContext ctx, String name) { return column(name); }
     @Override boolean hasProperty(B1RequestContext ctx, String name, boolean empty) {

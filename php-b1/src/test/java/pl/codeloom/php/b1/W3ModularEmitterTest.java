@@ -141,7 +141,7 @@ class W3ModularEmitterTest {
         assertEquals(Set.of("run"), with("b1.noLeaf", () -> bodies(leaf)));
         assertEquals(Set.of("run"), with("b1.slow", () -> bodies(leaf)));
         assertEquals(Set.of("run"), bodies(B1CfgLowerer.lower(function(unit, "calls"))));
-        var fiber = methods(B1ClassFileEmitter.fiberBody(leaf, 7500, new B1Symbols(), false, Map.of()).bytes());
+        var fiber = methods(B1ClassFileEmitter.fiberBody(leaf, 7500, new B1Symbols(), false).bytes());
         assertTrue(fiber.keySet().containsAll(Set.of("run", "runAs")) && !fiber.containsKey("runLeaf"), fiber.keySet()::toString);
         assertEquals(B1ClassFileEmitter.RUN, fiber.get("run").methodTypeSymbol(), "the fiber body's run is a frame function's");
         assertEquals(Set.of("run"), bodies(B1CfgLowerer.lower(function(unit, "statics"))));

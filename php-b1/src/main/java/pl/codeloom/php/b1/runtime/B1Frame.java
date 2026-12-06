@@ -2,24 +2,39 @@ package pl.codeloom.php.b1.runtime;
 
 /** Logical PHP frame. Generated code names CVs and live ranges by stable index. */
 public final class B1Frame {
+    private static final class HostCallee extends B1Callable {
+        private static final boolean[] NO_REFS = {};
+        private static final String[] NO_LOCALS = {};
+        HostCallee(String file, String display, boolean strictTypes) {
+            super(NO_REFS, NO_LOCALS);
+            this.declaredFile = file;
+            this.display = display;
+            this.strictTypes = strictTypes;
+        }
+        @Override public Object invoke0(B1RequestContext ctx, B1Object self) { throw new UnsupportedOperationException(); }
+        @Override public Object invoke1(B1RequestContext ctx, B1Object self, Object a) { throw new UnsupportedOperationException(); }
+        @Override public Object invoke2(B1RequestContext ctx, B1Object self, Object a, Object b) { throw new UnsupportedOperationException(); }
+        @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) { throw new UnsupportedOperationException(); }
+    }
+    private static final B1Callable HOST_CALLEE = new HostCallee("[host]", "{host}", false);
+
     B1Frame caller;
-    public String file, function;
+    /** The callable running in this frame (always non-null on live frames; holds immutable file/display/scope/locals). */
+    B1Callable callee;
     public int line;
-    boolean staticCall;
-    String scope;
     /** The called class (late static binding) of a call whose code reads it; null: the scope's class or $this's. */
     B1RequestContext.ClassDef called;
     /** The active $this of a frame whose code reads its called class (for relative callables like 'self::inst'). */
     public B1Object calledThis;
-    private String[] names;
     private final B1Ref[] locals;
     /** The temporaries; after leave() an empty array (the left frame's own went back to its context). */
     private Object[] temps;
-    private static final Object[] NO_TEMPS = {};
+    static final Object[] NO_TEMPS = {};
     private static final int[] NO_SENDS = {};
     private int[] outgoing = NO_SENDS;
-    private final boolean top, eval;
-    boolean strictTypes, internalCall, returnRef;
+    final boolean top, eval;
+    boolean internalCall, returnRef;
+    private boolean slowState;
     private long globalVersion = -1;
     private java.util.LinkedHashMap<String, B1Ref> dynamic;
     private static final Object[] NO_EXTRAS = {};
@@ -35,7 +50,19 @@ public final class B1Frame {
      * the result, which the leave then releases in this CV's place (leaveDiscarded, unwindMoving). */
     public static final Object MOVED = new Object();
 
-    public void discardCallResult(B1Callable target) { discardedCall = target; }
+    public String file() { return callee == null ? null : callee.declaredFile; }
+    public String function() { return callee == null ? null : callee.evalBody ? "eval" : callee.display; }
+    String[] names() { return callee.locals; }
+    boolean staticCall() { return callee.isStatic; }
+    boolean strictTypes() { return callee.strictTypes; }
+    String scope() {
+        if (closure != null) return closure.scope;
+        return eval && caller != null ? caller.scope() : callee.scope;
+    }
+    void setClosure(B1Closure c) { closure = c; slowState = true; }
+    void setCalled(B1RequestContext.ClassDef c, B1Object self) { called = c; calledThis = self; slowState = true; }
+
+    public void discardCallResult(B1Callable target) { discardedCall = target; slowState = true; }
     /** A callee's entry takes the caller's discard request: true when it was made for that callee. */
     boolean takeDiscard(B1Callable fn) {
         B1Callable target = discardedCall;
@@ -77,52 +104,44 @@ public final class B1Frame {
         return result;
     }
 
-    B1Frame(B1Frame caller, String file, String function, String[] names, int ntemps, boolean top, boolean eval) {
-        this(caller, file, function, names, ntemps < 0 ? null : new Object[ntemps], top, eval);
-    }
     /** temps: the frame's temporaries (all null), or null for a fast frame. */
-    B1Frame(B1Frame caller, String file, String function, String[] names, Object[] temps, boolean top, boolean eval) {
+    B1Frame(B1Frame caller, B1Callable fn, Object[] temps, boolean top, boolean eval) {
         this.caller = caller;
-        this.file = file;
-        this.function = function;
-        this.names = names;
+        this.callee = fn;
         this.top = top;
         this.eval = eval;
         fast = temps == null;
-        locals = fast ? null : new B1Ref[names.length];
+        locals = fast ? null : new B1Ref[fn.locals.length];
         this.temps = temps;
     }
 
+    /** Synthetic frame for host/reflection calls. */
+    static B1Frame host(B1Frame caller, String file, String function, boolean strictTypes) {
+        B1Callable fn = !strictTypes && "[host]".equals(file) && "{host}".equals(function)
+                ? HOST_CALLEE : new HostCallee(file, function, strictTypes);
+        return new B1Frame(caller, fn, NO_TEMPS, false, false);
+    }
+
     /** A pooled fast frame: the request reuses it at the same depth of its fast-call stack. */
-    static B1Frame pooled() { return new B1Frame(null, null, null, null, -1, false, false); }
-    /** Re-enters a pooled fast frame. Every field a fast call reads was reset when it last left ({@link #retire}). */
-    B1Frame reenter(B1Frame caller, String file, String function, B1Callable fn) {
+    static B1Frame pooled() { return new B1Frame(null, null, null, false, false); }
+    /** Re-enters a pooled fast frame. Immutable per-callee metadata is read through callee on demand. */
+    B1Frame reenter(B1Frame caller, B1Callable fn) {
         this.caller = caller;
-        this.file = file;
-        this.function = function;
-        this.names = fn.locals;
-        callee = fn;
-        strictTypes = fn.strictTypes;
-        staticCall = fn.isStatic;
-        scope = fn.scope;
+        this.callee = fn;
         return this;
     }
     /** A fast frame left its call: drop what it borrowed or owned so the pool retains no PHP value. */
     void retire() {
         caller = null;
+        callee = null;
         calledThis = null;
         line = 0;
         m0 = m1 = m2 = m3 = null;
         result = null;
-        file = function = scope = null;
-        names = null;
-        if (hasExtra0 || extras != null || namedExtras != null || mirrors != null || closure != null || nextClosure != null
-                || discardedCall != null || discardReturn || slowOutgoing || internalCall || outgoing.length != 0
-                || pending != null || suspended != null || called != null) {
-            retireSlow();
-        }
+        if (slowState || nextClosure != null) retireSlow();
     }
     private void retireSlow() {
+        slowState = false;
         mirrors = null;
         extras = null;
         namedExtras = null;
@@ -137,7 +156,8 @@ public final class B1Frame {
         pending = null;
         suspended = null;
         called = null;
-        calledThis = null;
+        movedResult = null;
+        unchecked = null;
     }
 
     // ------------------------------------------------------------------ fast frames
@@ -170,7 +190,7 @@ public final class B1Frame {
         if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
         B1Frame from = caller;
         if (from != null && (!from.fast || from.discardedCall != null)) bindFastCallerFlags(fn, from);
-        if (args == null && !(first instanceof B1Callable.ShortNamed)) {
+        if (!slowOutgoing && args == null && !(first instanceof B1Callable.ShortNamed)) {
             int count = third != B1Callable.OMITTED ? 3 : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
             sent = count;
             if (count <= fn.arity() && fn.arity() <= 4) { passed = count; return true; }
@@ -182,7 +202,7 @@ public final class B1Frame {
         if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
         B1Frame from = caller;
         if (from != null && (!from.fast || from.discardedCall != null)) bindFastCallerFlags(fn, from);
-        if (args == null && !(first instanceof B1Callable.ShortNamed) && ctx.nextNamedExtras == null) {
+        if (!slowOutgoing && args == null && !(first instanceof B1Callable.ShortNamed) && ctx.nextNamedExtras == null) {
             int count = third != B1Callable.OMITTED ? 3 : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
             int arity = fn.arity() - (fn.variadic ? 1 : 0);
             sent = count;
@@ -193,10 +213,14 @@ public final class B1Frame {
         return false;
     }
     private void bindFastCallerFlags(B1Callable fn, B1Frame from) {
-        slowOutgoing = !moved && !from.fast && from.outgoing.length != 0;
+        if (!moved && !from.fast && from.outgoing.length != 0) {
+            slowOutgoing = true;
+            slowState = true;
+        }
         if (from.discardedCall != null) {
             discardReturn = from.discardedCall == fn;
             from.discardedCall = null;
+            if (discardReturn) slowState = true;
         }
     }
     private boolean bindVariadic1(int arity, Object first, Object second, Object third) {
@@ -205,12 +229,14 @@ public final class B1Frame {
         if (!moved) B1Object.retain(extra);
         extra0 = extra;
         hasExtra0 = true;
+        slowState = true;
         return true;
     }
-    /** Cold path of bindFast: binds all non-variadic parameters at once into an array so callers emit one call. */
+    /** Cold path of bindFast: binds all non-variadic parameters at once into an array and drains any old-mode sends. */
     public Object[] bindGeneral(B1RequestContext ctx, B1Callable fn, int count, Object[] args, Object first, Object second, Object third) {
         Object[] values = new Object[count];
         for (int i = 0; i < count; i++) values[i] = param(ctx, fn, i, args, first, second, third);
+        if (slowOutgoing) boundSlow(ctx);
         return values;
     }
     /** A passed positional argument becomes the CV's own value (moved, or counted again). */
@@ -231,6 +257,7 @@ public final class B1Frame {
     }
     public Object m0, m1, m2, m3;
     private void bindSlow(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
+        slowState = true;
         B1Callable.ShortNamed named = first instanceof B1Callable.ShortNamed values ? values : null;
         if (named != null) moved = false;
         int count = named != null ? named.count() : args != null ? args.length : third != B1Callable.OMITTED ? 3
@@ -318,7 +345,7 @@ public final class B1Frame {
     public Object variadicFastTyped(B1RequestContext ctx, int id, String type) {
         if (type == null || type.equals("mixed")) return variadicFast(ctx, id);
         if (namedExtras == null && !hasExtra0 && (extras == null || extras.length == 0)) return B1Array.EMPTY_FROZEN;
-        boolean strict = caller != null && !caller.internalCall && caller.strictTypes;
+        boolean strict = caller != null && !caller.internalCall && caller.strictTypes();
         int posCount = hasExtra0 ? 1 : (extras == null ? 0 : extras.length);
         B1Array args = new B1Array(posCount + (namedExtras == null ? 0 : namedExtras.size()) + 1);
         try {
@@ -364,10 +391,11 @@ public final class B1Frame {
 
     private Object checkVariadicElem(B1RequestContext ctx, Object elem, int argNum, String type, boolean strict) {
         Object val = elem instanceof B1Ref ref ? ref.get() : elem;
-        Object coerced = B1Types.accept(ctx, val, type, strict, scope);
+        String sc = scope();
+        Object coerced = B1Types.accept(ctx, val, type, strict, sc);
         if (coerced == B1Types.REJECT) {
-            throw ctx.error("TypeError", function + "(): Argument #" + argNum
-                    + " must be of type " + B1Types.display(ctx, type, scope) + ", " + ctx.typeName(val) + " given"
+            throw ctx.error("TypeError", function() + "(): Argument #" + argNum
+                    + " must be of type " + B1Types.display(ctx, type, sc) + ", " + ctx.typeName(val) + " given"
                     + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         }
         if (elem instanceof B1Ref ref) {
@@ -382,16 +410,17 @@ public final class B1Frame {
         Object value, coerced;
         try {
             if (local == UNDEF) {
-                if (passed > id) throw ctx.error("ArgumentCountError", function + "(): Argument #" + (id + 1)
-                        + " ($" + names[id] + ") not passed");
-                throw ctx.error("ArgumentCountError", "Too few arguments to function " + function
+                if (passed > id) throw ctx.error("ArgumentCountError", function() + "(): Argument #" + (id + 1)
+                        + " ($" + names()[id] + ") not passed");
+                throw ctx.error("ArgumentCountError", "Too few arguments to function " + function()
                         + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
             }
             if (type == null || type.equals("mixed")) return local;
             value = local instanceof B1Ref ref ? ref.get() : local;
-            coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes,scope);
-            if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function + "(): Argument #" + (id+1)
-                    + " ($" + names[id] + ") must be of type " + B1Types.display(ctx,type,scope) + ", " + ctx.typeName(value) + " given"
+            String sc = scope();
+            coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes(),sc);
+            if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function() + "(): Argument #" + (id+1)
+                    + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type,sc) + ", " + ctx.typeName(value) + " given"
                     + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         } catch (RuntimeException | Error ex) {
             holdUnchecked(id, local);
@@ -403,14 +432,9 @@ public final class B1Frame {
         drop(ctx, local, next);
         return next;
     }
-    /** The callable of a fast frame's call (B1RequestContext.enterFast). */
-    private B1Callable callee;
-    /** The callable of a frame-based call (B1RequestContext.enter), which only traces read. */
-    B1Callable frameCallee;
     /** This call's callable when it has #[\SensitiveParameter] parameters, else null. */
     B1Callable sensitiveCallee() {
-        B1Callable fn = fast ? callee : frameCallee;
-        return fn == null || fn.sensitiveParams == null ? null : fn;
+        return callee == null || callee.sensitiveParams == null ? null : callee;
     }
     /** The passed parameters' values, in CV order, after a parameter check failed: endLeaveSlow releases them. */
     private Object[] unchecked;
@@ -441,6 +465,7 @@ public final class B1Frame {
             mirror(i, UNDEF);
         }
         unchecked = held;
+        slowState = true;
     }
 
     /** A closure's captured zval for its CV: a binding is shared, a value counted again. */
@@ -516,7 +541,7 @@ public final class B1Frame {
     }
     private static Object undefined(B1RequestContext ctx, B1Frame frame, int id) {
         // A leaf call passes no frame: the diagnostic builds it, and it is then the current one.
-        ctx.diagnostic("Warning", "Undefined variable $" + (frame != null ? frame : ctx.frame()).names[id]);
+        ctx.diagnostic("Warning", "Undefined variable $" + (frame != null ? frame : ctx.frame()).names()[id]);
         return null;
     }
     /** isset/?? read of a fast CV. */
@@ -656,7 +681,7 @@ public final class B1Frame {
     }
     /** FETCH_DIM_RW / ASSIGN_OP container: an undefined CV warns, then exists. */
     public static B1Ref boxRW(B1RequestContext ctx, B1Ref ref, B1Frame frame, int id) {
-        if (!ref.defined()) ctx.diagnostic("Warning", "Undefined variable $" + frame.names[id]);
+        if (!ref.defined()) ctx.diagnostic("Warning", "Undefined variable $" + frame.names()[id]);
         return ref;
     }
     /** A by-reference send or capture of a boxed CV: the CV becomes a reference. */
@@ -669,13 +694,13 @@ public final class B1Frame {
         return cv instanceof B1Array a && a.uniqueScalar();
     }
     /** Owned values (CVs and temporaries): release, or chain into the pending exception while unwinding.
-     * Kept <= 24 B (C2 MaxInlineSize) with concrete final-class checks for scalars. */
+     * Kept <= 18 B (C2 MaxInlineSize): single primary-super check skips all scalars, UNDEF, MOVED, null. */
     public static void releaseOwned(B1RequestContext ctx, Object value) {
-        if (value == null || value instanceof B1Bytes || value instanceof Long) return;
-        B1Object.releaseOther(ctx, value);
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
+            B1Object.releaseOther(ctx, value);
     }
     public static Throwable unwindOwned(B1RequestContext ctx, Object value, Throwable pending) {
-        if (value != null && !(value instanceof B1Bytes) && !(value instanceof Long))
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             return unwindSlow(ctx, value, pending);
         return pending;
     }
@@ -826,6 +851,7 @@ public final class B1Frame {
         // as beginLeave: with an exception pending the result stays for endLeave
         result = pending == null ? null : returned;
         movedResult = pending == null ? returned : null;
+        if (movedResult != null) slowState = true;
         ctx.pop(this);
         return pending;
     }
@@ -995,6 +1021,7 @@ public final class B1Frame {
         suspended.push(new Exit(continuation, pending, result));
         pending = null;
         result = null;
+        slowState = true;
     }
     public int resume() {
         Exit exit = suspended.pop();
@@ -1010,11 +1037,13 @@ public final class B1Frame {
         catch (Throwable next) { B1Thrown.propagate(B1Thrown.chain(ctx, next, pending)); }
     }
     void attachEval(B1RequestContext ctx, B1Frame source) {
-        for (int i = 0; i < names.length; i++) locals[i] = source.symbol(ctx,names[i]);
+        String[] names = names();
+        for (int i = 0; i < names.length; i++) locals[i] = source.symbol(ctx, names[i]);
     }
     B1Ref findSymbol(B1RequestContext ctx, String name) {
         if (superglobal(name) || top && !eval) return ctx.findGlobal(name);
         if (eval) return caller.findSymbol(ctx, name);
+        String[] names = names();
         for (int i = 0; i < names.length; i++) if (name.equals(names[i])) return locals[i];
         return dynamic == null ? null : dynamic.get(name);
     }
@@ -1022,11 +1051,12 @@ public final class B1Frame {
     boolean declaresSymbol(B1RequestContext ctx, String name) {
         if (superglobal(name) || top && !eval) return ctx.declaresGlobal(name);
         if (eval) return caller.declaresSymbol(ctx, name);
-        for (String declared : names) if (name.equals(declared)) return true;
+        for (String declared : names()) if (name.equals(declared)) return true;
         return dynamic != null && dynamic.containsKey(name);
     }
     B1Ref symbol(B1RequestContext ctx, String name) {
         if (superglobal(name)) return ctx.global(name);
+        String[] names = names();
         for (int i = 0; i < names.length; i++) if (name.equals(names[i])) return slot(ctx,i);
         if (eval) return caller.symbol(ctx,name);
         if (top) return ctx.global(name);
@@ -1144,11 +1174,11 @@ public final class B1Frame {
     /** FETCH_DIM_RW / ASSIGN_OP container: an undefined CV warns, then exists. */
     public B1Ref placeRW(B1RequestContext ctx,int id) {
         B1Ref ref = slot(ctx,id);
-        if (!ref.defined()) ctx.diagnostic("Warning", "Undefined variable $" + names[id]);
+        if (!ref.defined()) ctx.diagnostic("Warning", "Undefined variable $" + names()[id]);
         return ref;
     }
     public void bind(B1RequestContext ctx,int id,B1Ref next) {
-        bindSymbol(ctx, names[id], next);
+        bindSymbol(ctx, names()[id], next);
     }
 
     void bindSymbol(B1RequestContext ctx, String name, B1Ref next) {
@@ -1170,6 +1200,7 @@ public final class B1Frame {
     private B1Ref replaceBinding(B1RequestContext ctx,String name,B1Ref next) {
         if (eval) return caller.replaceBinding(ctx,name,next);
         if (top) return ctx.bindGlobal(name,next);
+        String[] names = names();
         for (int i = 0; i < names.length; i++) if (name.equals(names[i])) {
             B1Ref old = locals[i]; locals[i] = next; return old;
         }
@@ -1178,8 +1209,9 @@ public final class B1Frame {
     }
 
     public void bindGlobal(B1RequestContext ctx,int id) {
-        B1Ref global = ctx.global(names[id]);
-        if (!superglobal(names[id])) global.markReference(ctx);
+        String name = names()[id];
+        B1Ref global = ctx.global(name);
+        if (!superglobal(name)) global.markReference(ctx);
         if (top && !eval) return;
         if (eval) { bind(ctx,id,global); return; }
         if (locals[id] == global) return;
@@ -1190,9 +1222,10 @@ public final class B1Frame {
     public boolean bindStatic(B1RequestContext ctx, int id, B1Callable fn) {
         // a closure's static variables are its own (zend_create_closure duplicates them for each closure object)
         java.util.Map<String, B1Ref> map = closure != null && B1Callable.same(closure.body, fn) ? closure.statics() : ctx.staticVariables(fn);
-        B1Ref slot = map.get(names[id]);
+        String name = names()[id];
+        B1Ref slot = map.get(name);
         boolean created = slot == null;
-        if (created) map.put(names[id], slot = new B1Ref());
+        if (created) map.put(name, slot = new B1Ref());
         slot.markReference(ctx);
         if (locals[id] == slot) return created;
         B1Ref old = locals[id]; slot.bind(); locals[id] = slot;
@@ -1214,12 +1247,14 @@ public final class B1Frame {
         return slot;
     }
     public void unset(B1RequestContext ctx, int id) {
-        if (eval && !names[id].startsWith("#")) { caller.unsetSymbol(ctx,names[id]); locals[id] = caller.symbol(ctx,names[id]); return; }
-        B1Ref old = top && !names[id].startsWith("#") ? ctx.removeGlobal(names[id]) : locals[id];
+        String name = names()[id];
+        if (eval && !name.startsWith("#")) { caller.unsetSymbol(ctx, name); locals[id] = caller.symbol(ctx, name); return; }
+        B1Ref old = top && !name.startsWith("#") ? ctx.removeGlobal(name) : locals[id];
         locals[id] = null;
         if (old != null) old.unbind(ctx);
     }
     void unsetSymbol(B1RequestContext ctx,String name) {
+        String[] names = names();
         for (int i = 0; i < names.length; i++) if (names[i].equals(name)) { unset(ctx,i); return; }
         B1Ref old = top ? ctx.removeGlobal(name) : dynamic == null ? null : dynamic.remove(name);
         if (old != null) old.unbind(ctx);
@@ -1234,10 +1269,11 @@ public final class B1Frame {
     }
 
     private B1Ref slot(B1RequestContext ctx, int id) {
-        if (eval && !names[id].startsWith("#")) return caller.symbol(ctx,names[id]);
-        if (top && !names[id].startsWith("#")) {
+        String name = names()[id];
+        if (eval && !name.startsWith("#")) return caller.symbol(ctx, name);
+        if (top && !name.startsWith("#")) {
             refreshGlobalCache(ctx);
-            if (locals[id] == null) locals[id] = ctx.global(names[id]);
+            if (locals[id] == null) locals[id] = ctx.global(name);
             return locals[id];
         }
         if (locals[id] == null) locals[id] = new B1Ref();
@@ -1245,18 +1281,20 @@ public final class B1Frame {
     }
     private void refreshGlobalCache(B1RequestContext ctx) {
         if (globalVersion != ctx.globalVersion) {
+            String[] names = names();
             for (int i = 0; i < locals.length; i++) if (!names[i].startsWith("#")) locals[i] = null;
             globalVersion = ctx.globalVersion;
         }
     }
     /** An arrow function's implicit capture of CV id: its borrowed value, or UNDEF when undefined (no warning). */
     public Object implicit(B1RequestContext ctx, int id) {
+        String name = names()[id];
         B1Ref ref;
-        if (top && !eval && !names[id].startsWith("#")) {
+        if (top && !eval && !name.startsWith("#")) {
             refreshGlobalCache(ctx);
-            if (locals[id] == null) locals[id] = ctx.findGlobal(names[id]);
+            if (locals[id] == null) locals[id] = ctx.findGlobal(name);
             ref = locals[id];
-        } else ref = eval && !names[id].startsWith("#") ? caller.symbol(ctx,names[id]) : locals[id];
+        } else ref = eval && !name.startsWith("#") ? caller.symbol(ctx, name) : locals[id];
         return ref == null || !ref.defined() ? UNDEF : ref.get();
     }
     /** {@link #implicit(B1RequestContext,int)} of a fast frame's CV local. */
@@ -1272,13 +1310,14 @@ public final class B1Frame {
         };
     }
     public Object read(B1RequestContext ctx, int id) {
+        String name = names()[id];
         B1Ref ref;
-        if (top && !eval && !names[id].startsWith("#")) {
+        if (top && !eval && !name.startsWith("#")) {
             refreshGlobalCache(ctx);
-            if (locals[id] == null) locals[id] = ctx.findGlobal(names[id]);
+            if (locals[id] == null) locals[id] = ctx.findGlobal(name);
             ref = locals[id];
-        } else ref = eval && !names[id].startsWith("#") ? caller.symbol(ctx,names[id]) : locals[id];
-        if (ref == null || !ref.defined()) { ctx.diagnostic("Warning", "Undefined variable $" + names[id]); return null; }
+        } else ref = eval && !name.startsWith("#") ? caller.symbol(ctx, name) : locals[id];
+        if (ref == null || !ref.defined()) { ctx.diagnostic("Warning", "Undefined variable $" + name); return null; }
         return ref.get();
     }
     public Object readDeferred(B1RequestContext ctx, int id) {
@@ -1300,7 +1339,7 @@ public final class B1Frame {
         return read(ctx, id);
     }
 
-    String callerLocation() { return caller == null ? "" : " in " + caller.file + " on line " + caller.line; }
+    String callerLocation() { return caller == null ? "" : " in " + caller.file() + " on line " + caller.line; }
 
     /** Fast guard for sendValue: skips the 76-byte helper when the callee has no by-ref parameters. */
     public Object checkSendValue(B1RequestContext ctx, B1Callable target, int index, Object value, boolean callResult) {
@@ -1325,6 +1364,7 @@ public final class B1Frame {
         if (target == null || target.display == null) return;
         if (index >= outgoing.length) outgoing = java.util.Arrays.copyOf(outgoing, Math.max(index + 1,outgoing.length * 2));
         outgoing[index] = slot + 1;
+        slowState = true;
     }
 
     /**
@@ -1412,7 +1452,7 @@ public final class B1Frame {
 
     public void bindVariadicTyped(B1RequestContext ctx, int id, String type) {
         if (type == null || type.equals("mixed")) { bindVariadic(ctx, id); return; }
-        boolean strict = caller != null && !caller.internalCall && caller.strictTypes;
+        boolean strict = caller != null && !caller.internalCall && caller.strictTypes();
         int posCount = extras == null ? 0 : extras.length;
         B1Array args = new B1Array(posCount + (namedExtras == null ? 0 : namedExtras.size()));
         try {
@@ -1449,16 +1489,17 @@ public final class B1Frame {
 
     public void checkParameter(B1RequestContext ctx, int id, int required, int total,String type) {
         if (!supplied(id)) {
-            if (passed > id) throw ctx.error("ArgumentCountError", function + "(): Argument #" + (id + 1)
-                    + " ($" + names[id] + ") not passed");
-            throw ctx.error("ArgumentCountError", "Too few arguments to function " + function
+            if (passed > id) throw ctx.error("ArgumentCountError", function() + "(): Argument #" + (id + 1)
+                    + " ($" + names()[id] + ") not passed");
+            throw ctx.error("ArgumentCountError", "Too few arguments to function " + function()
                     + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
         }
         Object value = locals[id].get();
         if (type == null || type.equals("mixed")) return;
-        Object coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes,scope);
-        if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function + "(): Argument #" + (id+1)
-                + " ($" + names[id] + ") must be of type " + B1Types.display(ctx,type,scope) + ", " + ctx.typeName(value) + " given"
+        String sc = scope();
+        Object coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes(),sc);
+        if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function() + "(): Argument #" + (id+1)
+                + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type,sc) + ", " + ctx.typeName(value) + " given"
                 + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         if (coerced != value) write(ctx,id,coerced);
     }
@@ -1473,14 +1514,15 @@ public final class B1Frame {
         return null;
     }
     public Object checkReturn(B1RequestContext ctx,String type,Object value,boolean missing) {
-        if (type.equals("never")) throw ctx.error("TypeError",function + "(): never-returning function must not implicitly return");
+        if (type.equals("never")) throw ctx.error("TypeError",function() + "(): never-returning function must not implicitly return");
+        String sc = scope();
         if (!missing) {
             if (type.equals("mixed")) return value;
             if (value == null && type.equals("?string")) return null;
-            Object accepted = B1Types.accept(ctx,value,type,strictTypes,scope);
+            Object accepted = B1Types.accept(ctx,value,type,strictTypes(),sc);
             if (accepted != B1Types.REJECT) return accepted;
         }
-        throw ctx.error("TypeError",function + "(): Return value must be of type " + B1Types.display(ctx,type,scope) + ", "
+        throw ctx.error("TypeError",function() + "(): Return value must be of type " + B1Types.display(ctx,type,sc) + ", "
                 + (missing ? "none" : ctx.typeName(value)) + " returned");
     }
 
@@ -1499,6 +1541,7 @@ public final class B1Frame {
     B1Array definedVariables(B1RequestContext ctx) {
         if (eval) return caller.definedVariables(ctx);
         if (top) return ctx.globalsArray();
+        String[] names = names();
         B1Array result = new B1Array(names.length);
         for (int i = 0; i < names.length; i++) {
             if (!names[i].startsWith("#") && locals[i] != null && locals[i].defined())
@@ -1645,6 +1688,7 @@ public final class B1Frame {
             try { ref.unbind(ctx); } catch (Throwable ex) { pending = ex; }
         }
         ctx.pop(this); // PHP unlinks the callee before destructing its CVs and extras.
+        String[] names = names();
         for (int i = 0; i < locals.length; i++) {
             if (top && !names[i].startsWith("#")) continue;
             B1Ref slot = locals[i];
@@ -1668,10 +1712,7 @@ public final class B1Frame {
             try { B1Object.release(ctx, returned); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
         B1Thrown.propagate(pending);
-        // every temporary is released and null: the next frame of this size reuses the array
-        Object[] spare = temps;
         temps = NO_TEMPS;
-        ctx.spareTemps(spare);
         return returned;
     }
 }

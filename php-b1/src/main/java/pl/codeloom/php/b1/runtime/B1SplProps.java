@@ -28,7 +28,7 @@ final class B1SplProps {
         if (st == null || obj.slot(name) >= 0 || obj.has(name)) return SKIP;
         B1SplArrayState r = st.root();
         if (r.backingObject != null) {
-            return quiet ? r.backingObject.quietAt(ctx, name, -1) : r.backingObject.readSlow(ctx, name, false);
+            return r.backingObject.readSlow(ctx, name, quiet);
         }
         return r.storage.dim(ctx, B1Bytes.ofUtf8(name), quiet);
     }

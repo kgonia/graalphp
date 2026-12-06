@@ -226,7 +226,9 @@ final class B1FileSystem implements PhpFileSystem {
             checked();
             LinkOption[] options = links(follow);
             if (POSIX) {
-                Map<String, Object> unix = Files.readAttributes(path, "unix:*", options);
+                // Request only numeric/timestamp fields so OpenJDK skips POSIX owner/group NSS lookups (getpwuid/getgrgid).
+                Map<String, Object> unix = Files.readAttributes(path,
+                        "unix:dev,ino,mode,nlink,uid,gid,rdev,size,lastAccessTime,lastModifiedTime,ctime", options);
                 long size = (Long) unix.get("size");
                 return new long[] {(Long) unix.get("dev"), (Long) unix.get("ino"), (Integer) unix.get("mode"),
                     (Integer) unix.get("nlink"), (Integer) unix.get("uid"), (Integer) unix.get("gid"),

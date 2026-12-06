@@ -148,8 +148,8 @@ class WeekTwoOptPassThreeTest {
         for (B1Frame frame : (B1Frame[]) poolField.get(ctx)) {
             if (frame == null) continue;
             pooled++;
-            assertNull(frame.file);
-            assertNull(frame.function);
+            assertNull(frame.file());
+            assertNull(frame.function());
             assertNull(frame.m0);
             assertNull(frame.m1);
         }

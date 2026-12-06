@@ -49,16 +49,6 @@ public final class B1InternalObject extends B1Object {
     /** Attaches the builtin's state during an internal class's constructor. */
     void setInternal(Object internal) { this.internal = internal; }
 
-    @Override Object readAt(B1RequestContext ctx, String name, int symbol) {
-        if (internal instanceof B1XmlState.XmlHandle) return B1Array.MISSING;
-        return super.readAt(ctx, name, symbol);
-    }
-
-    @Override Object quietAt(B1RequestContext ctx, String name, int symbol) {
-        if (internal instanceof B1XmlState.XmlHandle) return B1Array.MISSING;
-        return super.quietAt(ctx, name, symbol);
-    }
-
     @Override Object readVisible(B1RequestContext ctx, String name) {
         if (internal instanceof B1XmlState.XmlHandle) return B1Array.MISSING;
         return super.readVisible(ctx, name);
@@ -94,18 +84,6 @@ public final class B1InternalObject extends B1Object {
         return super.hasProperty(ctx, name, empty);
     }
 
-    @Override public void writeAt(B1RequestContext ctx, String name, int symbol, Object value) {
-        if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return;
-        if (internal instanceof B1XmlState.SxeHandle) {
-            B1SimpleXmlClasses.writeProperty(ctx, this, name, value);
-            return;
-        }
-        if (internal instanceof B1XmlState.XmlHandle && B1DomProps.writeProperty(ctx, this, name, value)) {
-            return;
-        }
-        super.writeAt(ctx, name, symbol, value);
-    }
-
     @Override public void write(B1RequestContext ctx, String name, Object value) {
         if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return;
         if (internal instanceof B1XmlState.SxeHandle) {
@@ -129,12 +107,14 @@ public final class B1InternalObject extends B1Object {
 
     @Override Object writeSlowValue(B1RequestContext ctx, String name, B1Bytes key, Object value) {
         if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return value;
+        if (internal instanceof B1XmlState.SxeHandle) {
+            B1SimpleXmlClasses.writeProperty(ctx, this, name, value);
+            return value;
+        }
+        if (internal instanceof B1XmlState.XmlHandle && B1DomProps.writeProperty(ctx, this, name, value)) {
+            return value;
+        }
         return super.writeSlowValue(ctx, name, key, value);
-    }
-
-    @Override public Object writeAtValue(B1RequestContext ctx, String name, int symbol, Object value) {
-        if (internal instanceof B1SplArrayState && B1SplProps.write(ctx, this, name, value)) return value;
-        return super.writeAtValue(ctx, name, symbol, value);
     }
 
     @Override void writeSlow(B1RequestContext ctx, String name, B1Bytes key, Object value) {
@@ -172,35 +152,11 @@ public final class B1InternalObject extends B1Object {
         return super.property(ctx, name);
     }
 
-    @Override public B1Ref propertyAt(B1RequestContext ctx, String name, int symbol) {
-        if (internal instanceof B1XmlState.SxeHandle) {
-            return B1SimpleXmlClasses.propertyPlace(ctx, this, name);
-        }
-        return super.propertyAt(ctx, name, symbol);
-    }
-
     @Override public B1Ref existingProperty(B1RequestContext ctx, String name) {
         if (internal instanceof B1XmlState.SxeHandle) {
             return B1SimpleXmlClasses.propertyPlace(ctx, this, name);
         }
         return super.existingProperty(ctx, name);
-    }
-
-    @Override public void writePropertyDim(B1RequestContext ctx, String name, int symbol, Object key, boolean append,
-            Object value) {
-        if (internal instanceof B1XmlState.SxeHandle) {
-            B1SimpleXmlClasses.propertyPlace(ctx, this, name).writeElement(ctx, key, append, value);
-            return;
-        }
-        super.writePropertyDim(ctx, name, symbol, key, append, value);
-    }
-
-    @Override public void unsetPropertyDim(B1RequestContext ctx, String name, int symbol, Object key) {
-        if (internal instanceof B1XmlState.SxeHandle) {
-            B1SimpleXmlClasses.propertyPlace(ctx, this, name).unsetElement(ctx, key);
-            return;
-        }
-        super.unsetPropertyDim(ctx, name, symbol, key);
     }
 
     @Override B1Array publicProperties(B1RequestContext ctx) {

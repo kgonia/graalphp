@@ -78,7 +78,7 @@ public final class B1RequestContext {
     private void materializeLeaf() {
         B1Callable fn = leaf;
         leaf = null;
-        B1Frame f = enterFast(fn, fn.declaredFile, fn.display);
+        B1Frame f = enterFast(fn);
         f.materialized(leafLine, leafArity, leafA0, leafA1, leafA2);
         leafA0 = leafA1 = leafA2 = null;
     }
@@ -249,7 +249,6 @@ public final class B1RequestContext {
             interfaces = Set.copyOf(interfaces);
             if (link == null) link = B1Linkage.plain(name, interfaces, methods);
             if (sites == null) sites = new MethodSites(props, visibility, properties);
-            if (sites.exactOwner == null && sites.allUnowned) sites.exactOwner = link.lower;
         }
         /** The folded name. */
         public String lower() { return link.lower; }
@@ -846,9 +845,9 @@ public final class B1RequestContext {
         B1Frame caller = frame();
         if (attribute != null || caller == null) {
             String file = attribute == null ? "[internal]" : attribute.file();
-            B1Frame host = new B1Frame(caller, file, "newInstance", new String[0], 0, false, false);
             B1Callable source = files.get(file);
-            host.strictTypes = attribute != null && source != null && source.strictTypes;
+            boolean strict = attribute != null && source != null && source.strictTypes;
+            B1Frame host = B1Frame.host(caller, file, "newInstance", strict);
             host.internalCall = attribute == null;
             host.line = attribute == null ? 0 : attribute.line();
             current = host;
@@ -1142,7 +1141,7 @@ public final class B1RequestContext {
         return allocate(name instanceof B1Bytes bytes ? bytes.symbolKey() : folded(cls), cls);
     }
     public Object eval(Object code,B1Object self,int budget,boolean extended) {
-        return pl.codeloom.php.b1.B1Compiler.eval(this, stringBytes(code), new pl.codeloom.php.ir.IrSourceSpan(frame().file, current.line),self,budget,extended);
+        return pl.codeloom.php.b1.B1Compiler.eval(this, stringBytes(code), new pl.codeloom.php.ir.IrSourceSpan(frame().file(), current.line),self,budget,extended);
     }
     public static boolean truth(Object value) {
         if (value instanceof Boolean flag) return flag;
@@ -1445,9 +1444,18 @@ public final class B1RequestContext {
         if (a instanceof String && b instanceof B1Bytes || a instanceof B1Bytes && b instanceof String)
             return Arrays.equals(B1Bytes.bytes(a),B1Bytes.bytes(b));
         if (a instanceof B1Array x && b instanceof B1Array y) {
-            if (x.size() != y.size()) return false;
-            for (int i = 0; i < x.size(); i++) {
-                if (!Objects.equals(x.keyAt(i),y.keyAt(i)) || !identical(x.valueAt(i),y.valueAt(i))) return false;
+            int n = x.size();
+            if (n != y.size()) return false;
+            if (x.packed() && y.packed()) {
+                if (x.hasLongs() && y.hasLongs()) {
+                    for (int i = 0; i < n; i++) if (x.longAt(i) != y.longAt(i)) return false;
+                    return true;
+                }
+                for (int i = 0; i < n; i++) if (!identical(x.valueAt(i), y.valueAt(i))) return false;
+                return true;
+            }
+            for (int i = 0; i < n; i++) {
+                if (!x.sameKeyAt(y, i) || !identical(x.valueAt(i), y.valueAt(i))) return false;
             }
             return true;
         }
@@ -1591,10 +1599,11 @@ public final class B1RequestContext {
         boolean markX = !x.isFrozen();
         if (markX) x.comparing++;
         try {
+            boolean packed = x.packed();
             for (int i = 0; i < x.size(); i++) {
-                Object key = x.keyAt(i);
-                if (!y.contains(key)) return 1;
-                int cmp = order(x.valueAt(i), y.get(key));
+                Object other = packed ? y.getLongOrMissing(i) : y.getOrMissing(x.keyAt(i));
+                if (other == B1Array.MISSING) return 1;
+                int cmp = order(x.valueAt(i), other);
                 if (cmp != 0) return cmp;
             }
             return 0;
@@ -2435,7 +2444,7 @@ public final class B1RequestContext {
             return includeFailed(name, kind, builtins.files.currentDirectory().path(), "Inappropriate ioctl for device");
         }
         return pl.codeloom.php.b1.B1Compiler.include(this, name, kind,
-                new pl.codeloom.php.ir.IrSourceSpan(frame().file, current.line), budget, self);
+                new pl.codeloom.php.ir.IrSourceSpan(frame().file(), current.line), budget, self);
     }
     /** The include path php-cli reports (the official image's default include_path). */
     private static final String INCLUDE_PATH = ".:/usr/local/lib/php";
@@ -2470,7 +2479,7 @@ public final class B1RequestContext {
         returnRef = false;
         B1Callable target = callable(value);
         B1Object self = receiver(value);
-        B1Frame host = new B1Frame(frame(), "[host]", "{host}", new String[0], 0, false, false);
+        B1Frame host = B1Frame.host(frame(), "[host]", "{host}", false);
         host.internalCall = true;
         current = host;
         try {
@@ -2512,14 +2521,14 @@ public final class B1RequestContext {
                 if (previous != null && !(previous instanceof B1Object obj && B1Thrown.throwable(obj)))
                     throw ctx.error("TypeError",owner + "::__construct(): Argument #3 ($previous) must be of type ?Throwable, "
                             + ctx.typeName(previous) + " given");
-                self.writeInternal(ctx,"message",message == null || message == OMITTED ? "" : ctx.string(message));
+                self.writeInternal(ctx,"message",message == null || message == OMITTED ? B1Bytes.EMPTY : ctx.castString(message));
                 if (count > 1 && code != OMITTED) self.writeInternal(ctx,"code",code);
                 if (count > 2) self.writeInternal(ctx,"previous",previous);
                 return null;
             }
             if (count != 0) throw ctx.error("ArgumentCountError",owner + "::" + name
                     + "() expects exactly 0 arguments, " + count + " given");
-            if (name.equals("getTraceAsString")) return B1Exception.traceString(ctx,(B1Array)self.read("trace"));
+            if (name.equals("getTraceAsString")) return B1Bytes.ofUtf8(B1Exception.traceString(ctx,(B1Array)self.read("trace")));
             if (name.equals("__toString")) return B1Exception.format(ctx, self);
             return B1Object.retain(self.read(pl.codeloom.php.ir.AsciiCase.lower(name.substring(3))));
         }
@@ -3023,12 +3032,8 @@ public final class B1RequestContext {
         }
         /** No two declared slots share a name (get_object_vars can skip the key lookups). */
         final boolean distinctNames;
-        /** True when every declared slot had owner == null (simple uninherited class layout). */
-        final boolean allUnowned;
         /** True when any declared slot is readonly (guards __clone() reinitable scans). */
         final boolean hasReadonly;
-        /** Non-null interned folded owner when every declared slot belongs to the exact same class (fast $this->prop). */
-        String exactOwner;
         /** The declared slots' B1Ref declarations, built on first use for the class whose layout this is;
          * published copy-on-write via volatile holder so concurrent workers sharing ClassDef observe full slots. */
         private record RefDecls(ClassDef owner, B1Ref.Decl[] decls) {}
@@ -3123,7 +3128,7 @@ public final class B1RequestContext {
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
             owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];
             inlineTyped = new boolean[n]; typeKind = new byte[n];
-            boolean ro = false, special = false;
+            boolean ro = false;
             for (int i = 0; i < n; i++) {
                 B1Linkage.Slot slot = slots.get(i);
                 String name = slot.name().intern();
@@ -3137,7 +3142,6 @@ public final class B1RequestContext {
                 roots[i] = slot.root() == null ? owners[i] : slot.root().intern();
                 access[i] = slot.visibility() | (slot.changed() ? 8 : 0)
                         | (slot.declaration() != null && slot.declaration().access() != null ? SPECIAL : 0);
-                if ((access[i] & SPECIAL) != 0) special = true;
                 Property d = slot.declaration();
                 inlineTyped[i] = d != null && d.type() != null && !d.isStatic() && !d.isReadonly() && d.access() == null;
                 typeKind[i] = inlineTyped[i] ? typeKind(d.type()) : TYPE_OTHER;
@@ -3146,15 +3150,6 @@ public final class B1RequestContext {
             hasReadonly = ro;
             distinctNames = index.size() == n;
             plainDefaults = plainDefaults(declarations, inlineTyped, typeKind);
-            String single = n > 0 ? owners[0] : null;
-            boolean unowned = n > 0;
-            for (int i = 0; i < n; i++) {
-                if (owners[i] != null) unowned = false;
-                if (single != null && owners[i] != single) single = null;
-            }
-            allUnowned = unowned;
-            // a hooked or asymmetric property never takes the $this->name slot paths (B1Object.matchesOwnSlot)
-            exactOwner = special ? null : single;
             byteSlots = new int[Math.max(4, Integer.highestOneBit(Math.max(1, n) * 2) * 2)];
             for (int i = 0; i < n; i++) {
                 int mask = byteSlots.length - 1, s = keys[i].hashCode() & mask;
@@ -3355,7 +3350,7 @@ public final class B1RequestContext {
         if (cls.link().throwable) {
             B1Frame at = frame();
             obj.writeInternal(this, "line", at == null ? 0L : (long) at.line);
-            obj.writeInternal(this, "file", at == null ? "" : at.file);
+            obj.writeInternal(this, "file", at == null ? B1Bytes.EMPTY : B1Bytes.ofUtf8(at.file()));
             if (obj.read("code") == null) obj.writeInternal(this, "code", 0L);
             B1Array trace = B1Exception.trace(this,at);
             obj.writeInternal(this, "trace",trace);
@@ -3554,7 +3549,7 @@ public final class B1RequestContext {
     private B1Frame[] fastFrames = new B1Frame[32];
     private int fastDepth;
     /** A fast frame: CVs and temporaries live in the generated method. */
-    public B1Frame enterFast(B1Callable fn, String file, String name) {
+    public B1Frame enterFast(B1Callable fn) {
         // First: reading the caller can build a deferred leaf call's frame, which takes the pool slot below ours.
         B1Frame caller = leaf == null ? current : frame();
         B1Frame[] pool = fastFrames;
@@ -3562,7 +3557,7 @@ public final class B1RequestContext {
         B1Frame f;
         if (depth < pool.length && (f = pool[depth]) != null) fastDepth = depth + 1;
         else f = allocFastFrame(depth);
-        f.reenter(caller, file, name, fn);
+        f.reenter(caller, fn);
         returnRef = false;
         discardNextCall = false;
         if (caller != null) {
@@ -3570,10 +3565,9 @@ public final class B1RequestContext {
             if (next != null) {
                 caller.nextClosure = null;
                 // A builtin a closure wraps leaves nextClosure behind: only the closure's own body adopts it.
-                if (next.enters(fn)) f.closure = next;
+                if (next.enters(fn)) f.setClosure(next);
             }
         } else enterFastOrphan(f);
-        if (f.closure != null) f.scope = f.closure.scope;
         current = f;
         return f;
     }
@@ -3586,51 +3580,33 @@ public final class B1RequestContext {
         return f;
     }
     private void enterFastOrphan(B1Frame f) {
-        if (currentFiber != null) f.closure = currentFiber.entryClosure();
-        else if (orphanClosure != null) { f.closure = orphanClosure; orphanClosure = null; }
+        if (currentFiber != null) {
+            B1Closure c = currentFiber.entryClosure();
+            if (c != null) f.setClosure(c);
+        } else if (orphanClosure != null) { f.setClosure(orphanClosure); orphanClosure = null; }
     }
-    public B1Frame enter(B1Callable fn, String file, String name, int temps, boolean top) {
+    public B1Frame enter(B1Callable fn, int temps, boolean top) {
         // a file body included inside a function shares the caller's variables, as an eval'd body does
         boolean scoped = top && scopedEntry;
         scopedEntry = false;
         // like an eval'd body's frame it stays top (leave() does not unbind the caller's slots it borrowed)
-        if (top && !fn.evalBody && !scoped) for (String var : fn.locals) globals.putIfAbsent(var, null);
+        if (top && !fn.evalBody && !scoped) for (String name : fn.locals) globals.putIfAbsent(name, null);
         boolean eval = fn.evalBody || scoped;
-        B1Frame frame = new B1Frame(frame(), file, fn.evalBody ? "eval" : name, fn.locals, temps(temps), top, eval);
+        B1Frame frame = new B1Frame(frame(), fn, temps == 0 ? B1Frame.NO_TEMPS : new Object[temps], top, eval);
         current = frame;
-        frame.frameCallee = fn;
-        frame.strictTypes = fn.strictTypes;
-        frame.staticCall = fn.isStatic;
         frame.returnRef = takeReturnRef() && fn.returnsByRef;
         discardNextCall = false;
-        frame.scope = eval && frame.caller != null ? frame.caller.scope : fn.scope;
         if (frame.caller != null) {
             B1Closure next = frame.caller.nextClosure;
             frame.caller.nextClosure = null;
-            if (next != null && next.enters(fn)) frame.closure = next;
+            if (next != null && next.enters(fn)) frame.setClosure(next);
             if (eval) frame.attachEval(this, frame.caller);
         }
-        if (frame.caller == null && currentFiber != null) frame.closure = currentFiber.entryClosure();
-        else if (frame.caller == null && orphanClosure != null) { frame.closure = orphanClosure; orphanClosure = null; }
-        if (frame.closure != null) frame.scope = frame.closure.scope;
+        if (frame.caller == null && currentFiber != null) {
+            B1Closure c = currentFiber.entryClosure();
+            if (c != null) frame.setClosure(c);
+        } else if (frame.caller == null && orphanClosure != null) { frame.setClosure(orphanClosure); orphanClosure = null; }
         return frame;
-    }
-    /** Temporaries arrays of left frames, one per length below 256: all null (leave() released them). */
-    private final Object[][] spareTemps = new Object[256][];
-    /** A frame's temporaries: a left frame's array of that length, else a new one. */
-    private Object[] temps(int n) {
-        if (n > 0 && n < spareTemps.length) {
-            Object[] spare = spareTemps[n];
-            if (spare != null) {
-                spareTemps[n] = null;
-                return spare;
-            }
-        }
-        return new Object[n];
-    }
-    void spareTemps(Object[] temps) {
-        int n = temps.length;
-        if (n > 0 && n < spareTemps.length) spareTemps[n] = temps;
     }
     void pop(B1Frame f) {
         if (current != f || leaf != null) throw new IllegalStateException("unbalanced PHP frame");
@@ -4150,7 +4126,7 @@ public final class B1RequestContext {
         B1Frame at = frame();
         B1Array trace = new B1Array(4);
         B1Array row = new B1Array(4);
-        row.put(this, "file", at == null ? "Unknown" : at.file);
+        row.put(this, "file", at == null ? "Unknown" : at.file());
         row.put(this, "line", at == null ? 0L : (long) at.line);
         row.put(this, "function", function);
         B1Array passed = new B1Array(args.length);
@@ -4525,7 +4501,7 @@ public final class B1RequestContext {
     }
     boolean strict() {
         if (leaf != null) return leaf.strictTypes;
-        return current != null && !current.internalCall && current.strictTypes;
+        return current != null && !current.internalCall && current.callee.strictTypes;
     }
 
     /** Per-stack owned results of magic handlers (php-src's TMP_VARs), released at the end of the consuming expression/statement. */
@@ -4550,8 +4526,7 @@ public final class B1RequestContext {
     }
     /** Records a magic handler's owned result so the consuming expression/statement releases it via {@link #drainKept}. */
     <T> T keep(T owned) {
-        if (owned == null || owned instanceof Long || owned instanceof B1Bytes || owned instanceof Boolean
-                || owned instanceof Double || owned instanceof String) return owned;
+        if (!(owned instanceof B1Counted || owned instanceof pl.codeloom.php.core.PhpResource)) return owned;
         if (kept == null) kept = new KeptStack();
         kept.push(owned);
         keptSize = kept.size;
@@ -4614,7 +4589,10 @@ public final class B1RequestContext {
     }
     String scope() {
         if (leaf != null) return leaf.scope;
-        return current == null ? null : current.scope;
+        B1Frame f = current;
+        if (f == null) return null;
+        if (f.closure != null) return f.closure.scope;
+        return f.eval ? f.scope() : f.callee.scope;
     }
 
     public void echo(Object value) {
@@ -4632,7 +4610,7 @@ public final class B1RequestContext {
     private void startOutput() {
         outputStarted = true;
         B1Frame at = frame();
-        outputStartFile = at == null ? null : at.file;
+        outputStartFile = at == null ? null : at.file();
         outputStartLine = at == null ? 0 : at.line;
         sendHttpHeaders();
     }
@@ -4843,15 +4821,15 @@ public final class B1RequestContext {
     public B1Thrown compileError(String type,byte[] message,String file,int line) {
         B1Thrown result = error(type,"");
         result.exception.write(this,"message",B1Bytes.of(message));
-        result.exception.write(this,"file",file);
+        result.exception.write(this,"file",B1Bytes.ofUtf8(file));
         result.exception.write(this,"line",(long)line);
         return result;
     }
     B1Thrown error(String type, String message) {
-        var obj = allocate(pl.codeloom.php.ir.AsciiCase.lower(type), type);
+        B1Object obj = allocate(pl.codeloom.php.ir.AsciiCase.lower(type), type);
         obj.constructing = false;
-        obj.writeInternal(this, "message", message);
-        var thrown = new B1Thrown(obj);
+        obj.writeInternal(this, "message", B1Bytes.ofUtf8(message));
+        B1Thrown thrown = new B1Thrown(obj);
         B1Object.release(this, obj);
         return thrown;
     }
@@ -4860,7 +4838,7 @@ public final class B1RequestContext {
     B1Thrown errorWithBuiltinFrame(String type, String message, String function, Object[] args) {
         B1Object obj = allocate(pl.codeloom.php.ir.AsciiCase.lower(type), type);
         obj.constructing = false;
-        obj.write(this, "message", message);
+        obj.write(this, "message", B1Bytes.ofUtf8(message));
         B1Array trace = internalTraceArray(function, args);
         obj.writeInternal(this, "trace", trace);
         B1Object.release(this, trace);
@@ -4873,9 +4851,9 @@ public final class B1RequestContext {
         B1Frame at = frame();
         B1Array trace = new B1Array(4);
         B1Array row = new B1Array(4);
-        row.put(this, "file", at == null ? "Unknown" : at.file);
+        row.put(this, "file", B1Bytes.ofUtf8(at == null ? "Unknown" : at.file()));
         row.put(this, "line", at == null ? 0L : (long) at.line);
-        row.put(this, "function", function);
+        row.put(this, "function", B1Bytes.ofUtf8(function));
         B1Array passed = new B1Array(args.length);
         for (Object arg : args) passed.append(this, arg);
         row.put(this, "args", passed);
@@ -4967,7 +4945,7 @@ public final class B1RequestContext {
     boolean diagnostic(int type, String level, String message, String trace) {
         B1Frame at = frame();
         // no PHP code runs (the request's shutdown, a restore): php_error_cb's "Unknown" and line 0
-        String file = at == null ? "Unknown" : at.file;
+        String file = at == null ? "Unknown" : at.file();
         int line = at == null ? 0 : at.line;
         // zend_error_impl: a user handler sees every error of its levels, whatever error_reporting (and @) say
         if (errorHandler != null && (HANDLEABLE & type) == type && (errorHandlerLevels & type) != 0
@@ -4983,29 +4961,6 @@ public final class B1RequestContext {
         return false;
     }
 
-    /** isset/?? on $recv->name at a call site. */
-    public static Object quietProperty(Object receiver,B1RequestContext ctx,String name,int symbol) {
-        if (receiver instanceof B1Object obj) {
-            Object visible = obj.quietAt(ctx, name, symbol);
-            if (visible != B1Array.MISSING) return visible;
-        }
-        return quietProperty(receiver, ctx, name);
-    }
-    /** $recv->name at a call site. */
-    public static Object readProperty(Object receiver, B1RequestContext ctx, String name, int symbol) {
-        if (receiver instanceof B1Object obj) {
-            Object visible = obj.readAt(ctx, name, symbol);
-            if (visible != B1Array.MISSING) return visible;
-        }
-        return readPropertySlow(receiver, ctx, name);
-    }
-    /** Property fetch as the intermediate receiver of a nested write ({@code $x->a->b = v}): auto-creates SimpleXML placeholders. */
-    public static Object readPropertyForWrite(Object receiver, B1RequestContext ctx, String name, int symbol) {
-        if (receiver instanceof B1InternalObject in && in.internal() instanceof B1XmlState.SxeHandle) {
-            return B1SimpleXmlClasses.readPropertyForWrite(ctx, in, name);
-        }
-        return readProperty(receiver, ctx, name, symbol);
-    }
     public static Object quietProperty(Object receiver,B1RequestContext ctx,String name) {
         return receiver instanceof B1Object obj ? obj.readSlow(ctx, name, true) : null;
     }
@@ -5040,13 +4995,6 @@ public final class B1RequestContext {
         if (receiver instanceof B1Object obj) return obj.readSlow(ctx, name, false);
         ctx.diagnostic("Warning", "Attempt to read property \"" + name + "\" on " + ctx.typeName(receiver));
         return null;
-    }
-    /** isset($recv->name) at a call site (ZEND_ISSET_ISEMPTY_PROP_OBJ). */
-    public static boolean issetProperty(Object receiver, B1RequestContext ctx, String name, int symbol) {
-        if (!(receiver instanceof B1Object obj)) return false;
-        Object visible = obj.readAt(ctx, name, symbol);
-        if (visible != B1Array.MISSING) return visible != null;
-        return obj.hasProperty(ctx, name, false);
     }
     /** A property name given as a value ($obj->$name): its string. */
     private String propertyName(Object name) {
@@ -5083,21 +5031,11 @@ public final class B1RequestContext {
         Object visible = obj.readVisible(this, key);
         return visible != B1Array.MISSING ? visible != null : obj.hasProperty(this, key, false);
     }
-    /** $recv->name as a place (FETCH_OBJ_W). */
-    public B1Ref propertyPlace(Object receiver, String name, int symbol) {
-        if (receiver instanceof B1Object obj) return obj.propertyAt(this, name, symbol);
-        throw error("Error", "Attempt to modify property \"" + name + "\" on " + typeName(receiver));
-    }
     /** $recv->$name as a place (FETCH_OBJ_W). */
     public B1Ref namedPropertyPlace(Object receiver, Object name) {
         String key = propertyName(name);
         if (receiver instanceof B1Object obj) return obj.property(this, key);
         throw error("Error", "Attempt to modify property \"" + key + "\" on " + typeName(receiver));
-    }
-    /** $recv->name = value as an expression: returns the assigned (or coerced) value. */
-    public Object writePropertyValue(Object receiver, String name, int symbol, Object value) {
-        if (receiver instanceof B1Object obj) return obj.writeAtValue(this, name, symbol, value);
-        throw error("Error", "Attempt to assign property \"" + name + "\" on " + typeName(receiver));
     }
     /** $recv->$name = value as an expression: returns the assigned (or coerced) value. */
     public Object writeNamedPropertyValue(Object receiver, Object nameValue, Object value) {
@@ -5272,6 +5210,23 @@ public final class B1RequestContext {
                 + typeName(result) + " returned"); }
         finally { B1Object.release(this,result); }
     }
+    /** (string) cast returning B1Bytes: zero-alloc & binary-safe when already B1Bytes (avoids UTF-16 re-encoding). */
+    public B1Bytes castString(Object value) {
+        if (value instanceof B1Bytes b) return b;
+        return castStringSlow(value);
+    }
+    private B1Bytes castStringSlow(Object value) {
+        if (value == null) return B1Bytes.EMPTY;
+        if (value instanceof Long n) return B1Bytes.ofLong(n.longValue());
+        if (value instanceof Boolean flag) return flag ? B1Bytes.single((byte) '1') : B1Bytes.EMPTY;
+        if (value instanceof B1Object obj) {
+            Object result = convertObject(obj);
+            try { return result instanceof B1Bytes b ? b : castStringSlow(result); }
+            finally { B1Object.release(this, result); }
+        }
+        return B1Bytes.ofUtf8(string(value));
+    }
+
     public String string(Object value) {
         if (value instanceof B1Object obj) {
             Object result = convertObject(obj);

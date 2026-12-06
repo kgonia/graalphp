@@ -14,17 +14,18 @@ final class B1Exception {
     static B1Array trace(B1RequestContext ctx, B1Frame frame, long options, long limit) {
         B1Array trace = new B1Array(4);
         for (B1Frame f = frame; f != null && !f.isTop() && (limit <= 0 || trace.size() < limit); f = f.caller) {
-            var row = new B1Array(6);
+            B1Array row = new B1Array(6);
             if (f.caller != null) {
-                row.put(ctx,"file", f.caller.file);
-                row.put(ctx,"line", (long) f.caller.line);
+                row.put(ctx, "file", B1Bytes.ofUtf8(f.caller.file()));
+                row.put(ctx, "line", (long) f.caller.line);
             }
-            int scope = f.function.startsWith("{closure:") ? -1 : f.function.indexOf("::");
-            row.put(ctx,"function", f.function.substring(scope < 0 ? 0 : scope + 2));
+            String fn = f.function();
+            int scope = fn.startsWith("{closure:") ? -1 : fn.indexOf("::");
+            row.put(ctx, "function", B1Bytes.ofUtf8(fn.substring(scope < 0 ? 0 : scope + 2)));
             if (scope >= 0) {
-                row.put(ctx,"class", f.function.substring(0, scope));
-                if ((options & 1) != 0 && f.calledThis != null) row.put(ctx,"object", f.calledThis);
-                row.put(ctx,"type", f.staticCall ? "::" : "->");
+                row.put(ctx, "class", B1Bytes.ofUtf8(fn.substring(0, scope)));
+                if ((options & 1) != 0 && f.calledThis != null) row.put(ctx, "object", f.calledThis);
+                row.put(ctx, "type", B1Bytes.ofUtf8(f.staticCall() ? "::" : "->"));
             }
             if ((options & 2) == 0) {
                 B1Array args = f.traceArguments(ctx, true);

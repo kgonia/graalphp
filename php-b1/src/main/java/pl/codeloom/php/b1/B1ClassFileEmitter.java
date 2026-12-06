@@ -31,6 +31,7 @@ final class B1ClassFileEmitter {
     static final ClassDesc CALLABLE = runtime("B1Callable"), CTX = runtime("B1RequestContext");
     static final ClassDesc FRAME = runtime("B1Frame"), OBJ = runtime("B1Object"), THROWN = runtime("B1Thrown"), EXIT = runtime("B1Exit");
     static final ClassDesc ARRAY = runtime("B1Array"), CLOSURE = runtime("B1Closure"), REF = runtime("B1Ref"), BYTES = runtime("B1Bytes");
+    static final ClassDesc METHOD_SITE = runtime("B1MethodSite"), PROP_SITE = runtime("B1PropSite");
     static ClassDesc simpleTypeDesc(String type) {
         return switch (type) {
             case "int" -> CD_Long;
@@ -49,6 +50,10 @@ final class B1ClassFileEmitter {
             ClassDesc.of(B1LiteralBlob.class.getName()), "texts", CD_Object, CD_int);
     static final DirectMethodHandleDesc INDICES_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "indices", CD_Object, CD_int);
+    static final DirectMethodHandleDesc METHOD_SITE_BOOTSTRAP = ofConstantBootstrap(
+            METHOD_SITE, "bootstrap", METHOD_SITE, CD_String, CD_int);
+    static final DirectMethodHandleDesc PROP_SITE_BOOTSTRAP = ofConstantBootstrap(
+            PROP_SITE, "bootstrap", PROP_SITE, CD_String, CD_int);
     static final ClassDesc INTS = CD_int.arrayType();
     static final ClassDesc ARGS = CD_Object.arrayType(), BOOLS = CD_boolean.arrayType(), NAMES = CD_String.arrayType();
     /** run(ctx, self, callable, argv, arg0, arg1): the body of every call. */
@@ -88,25 +93,21 @@ final class B1ClassFileEmitter {
         return emit(cfg, new ArrayList<>());
     }
     static byte[] emit(B1Cfg cfg, List<byte[]> blobs) {
-        return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, false, 0, false, java.util.Map.of(),
+        return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, false, 0, false,
                 B1CfgLayout.grain(7500), false, false, facts(cfg, null));
     }
 
-    static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols(), false, java.util.Map.of()); }
-    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols) { return measured(cfg, limit, symbols, false, java.util.Map.of()); }
+    static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols(), false); }
+    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols) { return measured(cfg, limit, symbols, false); }
     static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis) {
-        return measured(cfg, limit, symbols, plainThis, java.util.Map.of());
-    }
-    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
-        return measured(cfg, limit, symbols, plainThis, ownSlots, null);
+        return measured(cfg, limit, symbols, plainThis, null);
     }
     /** The class with every method within limit bytes (B1-01), outlined as B1CfgLayout.outline partitions it. facts
      * are B1Analysis.facts(cfg) when the caller has them (null: computed once, by the first build that needs them). */
-    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots,
-                             B1Analysis.Facts facts) {
+    static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, B1Analysis.Facts facts) {
         java.util.function.Supplier<B1Analysis.Facts> known = facts(cfg, facts);
         return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
-                build(cfg, blobs, chunks, fragmented, symbols, false, noLeaf, noCold, leafPad, plainThis, ownSlots, grain, pooled, false, known));
+                build(cfg, blobs, chunks, fragmented, symbols, false, noLeaf, noCold, leafPad, plainThis, grain, pooled, false, known));
     }
     /** facts, or B1Analysis.facts(cfg) computed by the first call. */
     private static java.util.function.Supplier<B1Analysis.Facts> facts(B1Cfg cfg, B1Analysis.Facts facts) {
@@ -120,9 +121,9 @@ final class B1ClassFileEmitter {
      * call's frame, whose CVs and temporaries the cycle collector must see (B1Callable.runInFiber); only the calls
      * made inside a fiber need it, so it is a class of its own, linked when the first such call runs.
      */
-    static Emission fiberBody(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
+    static Emission fiberBody(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis) {
         return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
-                build(cfg, blobs, chunks, fragmented, symbols, true, true, noCold, 0, plainThis, ownSlots, grain, pooled, true,
+                build(cfg, blobs, chunks, fragmented, symbols, true, true, noCold, 0, plainThis, grain, pooled, true,
                         () -> B1Analysis.Facts.NONE));
     }
 
@@ -146,7 +147,7 @@ final class B1ClassFileEmitter {
     }
 
     private static byte[] build(B1Cfg cfg, List<byte[]> blobs, List<Chunk> chunks, Set<Integer> fragmented, B1Symbols symbols,
-                                boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis, java.util.Map<String, Integer> ownSlots,
+                                boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis,
                                 int grain, boolean pooled, boolean fiberBody, java.util.function.Supplier<B1Analysis.Facts> known) {
         ClassDesc cls = ClassDesc.of(B1Compiler.PROFILE_CLASSES ? "pl.codeloom.php.b1.P" + PROFILE_SEQ.incrementAndGet() + "_"
                 + (cfg.function().owner() == null ? "" : cfg.function().owner() + "__") + cfg.function().name().replaceAll("[^A-Za-z0-9_]", "_")
@@ -156,7 +157,7 @@ final class B1ClassFileEmitter {
             texts = new Texts(blobs.size());
             blobs.add(null); // filled once every method is emitted
         }
-        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis, ownSlots, noCold, grain, texts);
+        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis, noCold, grain, texts);
         byte[] bytes = ClassFile.of().build(cls, cb -> {
             cb.withFlags(ACC_FINAL | ACC_SUPER).withSuperclass(CALLABLE);
             cb.withMethodBody("<init>", CTOR, ACC_PUBLIC, c ->

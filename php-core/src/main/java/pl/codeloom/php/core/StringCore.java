@@ -305,17 +305,55 @@ public final class StringCore {
         return count;
     }
 
-    /** strspn (accept) and strcspn (reject). */
+    /** strspn (accept) and strcspn (reject). Zero-alloc: direct scan for tiny masks, 4-long 256-bit mask otherwise. */
     public static long span(byte[] b, byte[] mask, long offset, Long length, boolean accept) {
-        boolean[] set = new boolean[256];
-        for (byte m : mask) {
-            set[m & 0xFF] = true;
-        }
         int n = b.length;
-        long start = offset < 0 ? Math.max(0, n + offset) : Math.min(offset, n);
-        long end = length == null ? n : length < 0 ? Math.max(start, n + length) : Math.min(n, start + length);
-        int i = (int) start;
-        while (i < end && set[b[i] & 0xFF] == accept) {
+        int start = offset < 0 ? (int) Math.max(0L, n + offset) : (int) Math.min(offset, (long) n);
+        int end = length == null ? n : length < 0 ? (int) Math.max((long) start, n + length)
+                : length >= n - start ? n : start + (int) length.longValue();
+        if (start >= end) {
+            return 0L;
+        }
+        int mlen = mask.length;
+        if (mlen == 0) {
+            return accept ? 0L : end - start;
+        }
+        int i = start;
+        if (mlen == 1) {
+            byte t0 = mask[0];
+            if (accept) {
+                while (i < end && b[i] == t0) i++;
+            } else {
+                while (i < end && b[i] != t0) i++;
+            }
+            return i - start;
+        }
+        if (mlen == 2) {
+            byte t0 = mask[0];
+            byte t1 = mask[1];
+            if (accept) {
+                while (i < end && (b[i] == t0 || b[i] == t1)) i++;
+            } else {
+                while (i < end && b[i] != t0 && b[i] != t1) i++;
+            }
+            return i - start;
+        }
+        long m0 = 0L, m1 = 0L, m2 = 0L, m3 = 0L;
+        for (int k = 0; k < mlen; k++) {
+            int c = mask[k] & 0xFF;
+            if (c < 128) {
+                if (c < 64) m0 |= 1L << c; else m1 |= 1L << c;
+            } else {
+                if (c < 192) m2 |= 1L << c; else m3 |= 1L << c;
+            }
+        }
+        if (!accept) {
+            m0 = ~m0; m1 = ~m1; m2 = ~m2; m3 = ~m3;
+        }
+        while (i < end) {
+            int c = b[i] & 0xFF;
+            long word = c < 128 ? (c < 64 ? m0 : m1) : (c < 192 ? m2 : m3);
+            if ((word & (1L << c)) == 0L) break;
             i++;
         }
         return i - start;
