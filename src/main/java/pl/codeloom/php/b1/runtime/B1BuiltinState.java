@@ -20,7 +20,8 @@ public final class B1BuiltinState implements AutoCloseable {
 
     public int openPdoConnectionCount() { return pdoConnections.size(); }
 
-    private void closePdoConnections() {
+    /** Closes every PDO connection still open (the request's end; a snapshot restore). */
+    void closePdoConnections() {
         for (pl.codeloom.php.core.PdoConnection connection : pdoConnections) {
             try { connection.close(); } catch (java.sql.SQLException ignored) { }
         }
@@ -42,6 +43,8 @@ public final class B1BuiltinState implements AutoCloseable {
     long responseCode;
     /** Whether a header('HTTP/...') status line is set (SG(sapi_headers).http_status_line). */
     boolean statusLine;
+    /** That status line without its trailing spaces, or null: a web SAPI answers with its code. */
+    byte[] statusLineText;
     /**
      * The id of the request's next resource (B1CoreHost#newResource). php-cli's STDIN, STDOUT and STDERR are 1-3; the
      * default stream context a script's first fopen() makes (FG(default_context)) is 4, so that stream is resource(5).
@@ -78,6 +81,33 @@ public final class B1BuiltinState implements AutoCloseable {
     // W4 filter
     B1Array filterGet, filterPost, filterCookie, filterServer, filterEnv;
     boolean cgiInput;
+
+    // W5 user stream wrappers (B1UserWrappers)
+    /** A stream_wrapper_register() registration: the class (as declared) and the flags. */
+    record UserWrapper(String className, long flags) {}
+    /** url_stream_wrappers_hash's user entries, by protocol as registered, in registration order. */
+    final java.util.LinkedHashMap<String, UserWrapper> userWrappers = new java.util.LinkedHashMap<>();
+    /** stream_set_chunk_size()'s sizes (php_stream's chunk_size; 8192 when absent), by stream; weak, as closed
+     * streams go with their resources. */
+    final java.util.WeakHashMap<pl.codeloom.php.core.PhpStream, Long> chunkSizes = new java.util.WeakHashMap<>();
+
+    // W5 http
+    /**
+     * The host is a web SAPI (B1HttpMain): header() keeps its lines for the response, as php-fpm's and php -S's
+     * do; php-cli's header handler drops each one, so headers_list() is empty there. Set by the host, kept for the
+     * context's life.
+     */
+    boolean httpSapi;
+    /** SG(sapi_headers).headers: the response's header lines, in the order header() left them. */
+    final ArrayList<byte[]> responseHeaders = new ArrayList<>();
+    /** SG(sapi_headers).send_default_content_type: no Content-Type header was set, so the SAPI sends its default. */
+    boolean sendDefaultContentType = true;
+    /** SG(request_info).request_method: null under the CLI. */
+    String requestMethod;
+    /** SG(request_info).proto_num: 0 under the CLI; php -S gives HTTP/1.1 as 101 (major * 100 + minor). */
+    int protocolNumber;
+    /** php://input: the request body (empty under the CLI). */
+    byte[] requestBody = new byte[0];
 
     B1Array filterInput(B1RequestContext ctx, int type) {
         return switch (type) {
@@ -150,6 +180,14 @@ public final class B1BuiltinState implements AutoCloseable {
          * is written passes on to the level below.
          */
         boolean disabled;
+        /** PHP_OUTPUT_HANDLER_PROCESSED: the handler ran and didn't fail. */
+        boolean processed;
+        /**
+         * handler->buffer.size, for ob_get_status()'s buffer_size: the allocation php-src's buffer would have, from
+         * PHP_OUTPUT_HANDLER_INITBUF_SIZE(chunk size), grown as php_output_handler_append grows it, 0 once the
+         * handler failed (its buffer went down with the output). The bytes are in {@link #data}.
+         */
+        long size;
 
         OutputBuffer(Object callback, B1Callable target, B1Object self, String name, long chunkSize, int flags) {
             this.callback = callback;
@@ -158,6 +196,19 @@ public final class B1BuiltinState implements AutoCloseable {
             this.name = name;
             this.chunkSize = chunkSize;
             this.flags = flags;
+            this.size = initialSize(chunkSize);
+        }
+
+        /** PHP_OUTPUT_HANDLER_INITBUF_SIZE: rounded up to a 4 KB multiple (ZEND_MM_ALIGNED_SIZE_EX), 16 KB for none. */
+        static long initialSize(long size) {
+            return size > 0 ? (size + 0xFFFL) & ~0xFFFL : 0x4000;
+        }
+
+        /** php_output_handler_append's growth before n bytes go in: by the larger of the chunk's initial size and
+         * the shortfall's. */
+        void grow(long n) {
+            long free = size - data.size();
+            if (free <= n) size += Math.max(initialSize(chunkSize), initialSize(n - free));
         }
     }
 
@@ -165,14 +216,19 @@ public final class B1BuiltinState implements AutoCloseable {
      * What a script set here, as a snapshot keeps it (B1Snapshot): error_reporting(), http_response_code() and the
      * core's settings. A request restored from the snapshot starts from them.
      */
-    record Baseline(long errorReporting, long responseCode, boolean statusLine, CoreState.Settings core) {
+    record Baseline(long errorReporting, long responseCode, boolean statusLine, byte[] statusLineText, java.util.List<byte[]> headers,
+                    boolean sendDefaultContentType, java.util.Map<String, UserWrapper> userWrappers, CoreState.Settings core) {
     }
 
     /** This request's settings; an idle request's (no output buffer open). */
     Baseline baseline() {
         if (!buffers.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open output buffers");
         if (core.holdsHandles() || !pdoConnections.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open OS or native handles");
-        return new Baseline(errorReporting, responseCode, statusLine, core.settings());
+        ArrayList<byte[]> headers = new ArrayList<>(responseHeaders.size());
+        for (byte[] line : responseHeaders) headers.add(line.clone());
+        return new Baseline(errorReporting, responseCode, statusLine, statusLineText == null ? null : statusLineText.clone(),
+                java.util.List.copyOf(headers), sendDefaultContentType, new java.util.LinkedHashMap<>(userWrappers),
+                core.settings());
     }
 
     /** Starts over from a baseline: what a script set before is gone (the compiled patterns stay). Buffers are closed. */
@@ -181,6 +237,16 @@ public final class B1BuiltinState implements AutoCloseable {
         errorReporting = iniErrorReporting = baseline.errorReporting();
         responseCode = baseline.responseCode();
         statusLine = baseline.statusLine();
+        statusLineText = baseline.statusLineText() == null ? null : baseline.statusLineText().clone();
+        responseHeaders.clear();
+        for (byte[] line : baseline.headers()) responseHeaders.add(line.clone());
+        sendDefaultContentType = baseline.sendDefaultContentType();
+        userWrappers.clear();
+        userWrappers.putAll(baseline.userWrappers());
+        chunkSizes.clear();
+        requestMethod = null;
+        protocolNumber = 0;
+        requestBody = new byte[0];
         clearLastError();
         core.restore(baseline.core());
         closePdoConnections();

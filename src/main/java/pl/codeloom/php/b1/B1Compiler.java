@@ -76,6 +76,8 @@ public final class B1Compiler {
      * cannot be opened warns; include then returns false, require throws. */
     public static Object include(B1RequestContext ctx, String path, int kind, IrSourceSpan caller, int budget,
                                  pl.codeloom.php.b1.runtime.B1Object self) {
+        Object url = ctx.openUrlForInclude(path, kind);
+        if (url != null) return url instanceof Boolean ? url : loadUrl(ctx, url, kind, budget, !ctx.atTopLevel(), self);
         Path file = resolve(ctx.realIncludePath(path), new IrSourceSpan(ctx.realIncludePath(caller.file()), caller.line()));
         if (file == null) return ctx.includeFailed(path, kind);
         return load(ctx, file, kind, budget, !ctx.atTopLevel(), self);
@@ -115,10 +117,51 @@ public final class B1Compiler {
         B1CodeCache cache = ctx.codeCache();
         String source = new String(bytes,StandardCharsets.ISO_8859_1);
         String name = ctx.logicalPath(real); // __FILE__ and diagnostics: the logical name of a file under the script's
-        IrUnit unit = cache == null ? PhpIrLowerer.lowerB1File(name,bytes,ctx::hasFunction,ctx::hasClass)
-                : cache.unit(name,source,() -> PhpIrLowerer.lowerB1File(name,bytes,ignored -> false,ignored -> false));
+        IrUnit unit = lowerFile(ctx,cache,name,bytes,source);
         ctx.markIncluded(real);
         B1Callable entry = compile(unit,ctx,budget,false,true,source).entry();
+        return scoped ? ctx.executeScoped(entry, self) : ctx.execute(entry);
+    }
+
+    /**
+     * A file's source lowered (through the code cache when there is one). A syntax error is compile_file's ParseError
+     * (or CompileError), thrown where the file is loaded with the file's name and line, so a script can catch it and
+     * an uncaught one is the request's fatal error. One php-src gives the running code's place (or that chains a
+     * pending one) stays the parser's.
+     */
+    private static IrUnit lowerFile(B1RequestContext ctx, B1CodeCache cache, String name, byte[] bytes, String source) {
+        try {
+            return cache == null ? PhpIrLowerer.lowerB1File(name,bytes,ctx::hasFunction,ctx::hasClass)
+                    : cache.unit(name,source,() -> PhpIrLowerer.lowerB1File(name,bytes,ignored -> false,ignored -> false));
+        } catch (pl.codeloom.php.parser.zend.ZendCompileError ex) {
+            if (ex.atExecutedLine() || ex.previous() != null) throw ex;
+            throw ctx.compileError(ex.className(),ex.messageBytes(),name,ex.line());
+        }
+    }
+
+    /** A user wrapper's stream for include (zend_include_or_eval with a path php_resolve_path can't resolve): *_once
+     * looks the opened name up only now, closing the stream if it was included already; else the source is read
+     * (zend_stream_fixup) and compiled, and the stream closed before the file runs. */
+    private static Object loadUrl(B1RequestContext ctx, Object opened, int kind, int budget, boolean scoped,
+                                  pl.codeloom.php.b1.runtime.B1Object self) {
+        String name = B1RequestContext.includedUrlName(opened);
+        B1Callable entry;
+        try {
+            if ((kind == 4 || kind == 16) && ctx.wasIncludedUrl(name)) entry = null;
+            else {
+                ctx.markIncludedUrl(name);
+                byte[] bytes = B1RequestContext.readIncludedUrl(opened);
+                String source = new String(bytes,StandardCharsets.ISO_8859_1);
+                IrUnit unit = lowerFile(ctx,ctx.codeCache(),name,bytes,source);
+                entry = compile(unit,ctx,budget,false,true,source).entry();
+            }
+        } catch (Throwable ex) {
+            // a read or compile failure leaves its exception pending: the stream goes without stream_close()
+            B1RequestContext.abandonIncludedUrl(opened, ex);
+            throw ex;
+        }
+        B1RequestContext.closeIncludedUrl(opened);
+        if (entry == null) return Boolean.TRUE;
         return scoped ? ctx.executeScoped(entry, self) : ctx.execute(entry);
     }
 

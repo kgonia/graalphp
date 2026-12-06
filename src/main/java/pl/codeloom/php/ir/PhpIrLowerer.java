@@ -1420,6 +1420,8 @@ public final class PhpIrLowerer {
         Object engine = pl.codeloom.php.core.CoreConstants.value(constant);
         if (engine != null) {
             if (extended && pl.codeloom.php.core.CoreConstants.deprecation(constant) != null) return new Constant(constant);
+            // the SAPI's name is the running host's (php -S's "cli-server" under B1HttpMain), not one fixed at lowering
+            if (extended && constant.equals("PHP_SAPI")) return new Constant(constant);
             return new Literal(engine);
         }
         if (extended && standardStream(constant)) return new Constant(constant);
@@ -3142,7 +3144,8 @@ public final class PhpIrLowerer {
             }
             // A first-class callable (f(...)) has AST_CALLABLE_CONVERT arguments.
             if (arguments == null || !arguments.is("AST_ARG_LIST")) throw arguments == null ? unsupported(n) : unsupported(arguments);
-            if (target.kind() == Dispatch.FUNCTION && target.name().equalsIgnoreCase("set_exception_handler"))
+            // B1 (extended) takes any callable, as php-src does; the legacy frontend a declared function's name only
+            if (!extended && target.kind() == Dispatch.FUNCTION && target.name().equalsIgnoreCase("set_exception_handler"))
                 check(arguments.size() == 1 && arguments.child(0) instanceof String callback
                         && functionNames.contains(AsciiCase.lower(callback)), n, "set_exception_handler callback");
             List<Argument> args = new ArrayList<>();

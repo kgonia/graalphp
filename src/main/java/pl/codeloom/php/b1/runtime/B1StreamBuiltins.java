@@ -40,6 +40,8 @@ final class B1StreamBuiltins extends B1Module {
     }
 
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        if (args.length > 0 && (fn.id == FOPEN || fn.id == FILE_GET_CONTENTS || fn.id == FILE_PUT_CONTENTS
+                || fn.id == FILE || fn.id == READFILE)) args = B1UserWrappers.decline(ctx, fn, args, 0);
         Object[] held = hold(args.clone());
         Object result = null;
         Throwable pending = null;
@@ -143,7 +145,7 @@ final class B1StreamBuiltins extends B1Module {
                 return StreamCore.setTimeout(host, args[0], seconds, has(args, 2) ? (Long) lng(ctx, fn, args[2], 2) : null);
             }
             case STREAM_IS_LOCAL: return StreamCore.isLocal(host, args[0]);
-            case STREAM_GET_WRAPPERS: return StreamCore.wrappers(host);
+            case STREAM_GET_WRAPPERS: return B1UserWrappers.wrappers(ctx);
             case FPRINTF: {
                 PhpStream stream = StreamCore.stream(host, args[0], fn.name);
                 byte[] format = B1FileBuiltins.path(ctx, fn, args, held, 1);

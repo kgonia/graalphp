@@ -15,7 +15,7 @@ final class B1CoreBuiltins extends B1Module {
             INI_GET = 25, INI_SET = 26, SET_TIME_LIMIT = 27, HEADER = 28, HEADERS_SENT = 29, HTTP_RESPONSE_CODE = 30,
             GC_ENABLED = 31, IGNORE_USER_ABORT = 32, HEADERS_LIST = 33, HEADER_REMOVE = 34,
             EXIT = 35, SET_ERROR_HANDLER = 36, RESTORE_ERROR_HANDLER = 37, TRIGGER_ERROR = 38, REGISTER_SHUTDOWN_FUNCTION = 39,
-            CALL_USER_FUNC = 40, GET_CFG_VAR = 41, PDO_DRIVERS = 42;
+            CALL_USER_FUNC = 40, GET_CFG_VAR = 41, PDO_DRIVERS = 42, RESTORE_EXCEPTION_HANDLER = 43;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1CoreBuiltins m = new B1CoreBuiltins();
@@ -51,6 +51,7 @@ final class B1CoreBuiltins extends B1Module {
         b.add("die", m, EXIT);
         b.add("set_error_handler", m, SET_ERROR_HANDLER);
         b.add("restore_error_handler", m, RESTORE_ERROR_HANDLER);
+        b.add("restore_exception_handler", m, RESTORE_EXCEPTION_HANDLER);
         b.add("trigger_error", m, TRIGGER_ERROR);
         b.add("user_error", m, TRIGGER_ERROR);
         b.add("register_shutdown_function", m, REGISTER_SHUTDOWN_FUNCTION);
@@ -120,9 +121,9 @@ final class B1CoreBuiltins extends B1Module {
             case IS_CALLABLE -> ctx.isCallableAtFrame(a);
             case DEFINED -> ctx.defined(B1Bytes.of(str(ctx, fn, a, 0)).toString());
             case SET_EXCEPTION_HANDLER -> {
-                Object previous = ctx.exceptionHandler();
-                ctx.exceptionHandler(a == null ? null : a.toString());
-                yield previous;
+                // Z_PARAM_FUNC_OR_NULL: zend_is_callable's reason in the TypeError
+                if (a != null) B1ArrayBuiltins.callback(ctx, fn, a, 0, true);
+                yield ctx.setExceptionHandler(a);
             }
             default -> run(ctx, fn, new Object[] {a});
         };
@@ -175,7 +176,7 @@ final class B1CoreBuiltins extends B1Module {
                 }
                 yield ascii(CoreConstants.PHP_VERSION);
             }
-            case PHP_SAPI_NAME -> ascii("cli");
+            case PHP_SAPI_NAME -> ascii(ctx.sapiName());
             case ZEND_VERSION -> ascii("4.5.12");
             case EXTENSION_LOADED -> loaded(ctx, fn, B1Bytes.of(str(ctx, fn, args[0], 0)).toString());
             case ERROR_REPORTING -> {
@@ -199,9 +200,9 @@ final class B1CoreBuiltins extends B1Module {
             case SET_TIME_LIMIT -> { lng(ctx, fn, args[0], 0); yield Boolean.TRUE; }
             case HEADER -> {
                 byte[] line = str(ctx, fn, args[0], 0);
-                if (has(args, 1)) bool(ctx, fn, args[1], 1);
+                boolean replace = !has(args, 1) || bool(ctx, fn, args[1], 1);
                 long code = has(args, 2) ? lng(ctx, fn, args[2], 2) : 0L;
-                header(ctx, line, (int) code);
+                header(ctx, line, replace, (int) code);
                 yield null;
             }
             case HEADERS_SENT -> {
@@ -218,7 +219,13 @@ final class B1CoreBuiltins extends B1Module {
                 }
                 yield Boolean.valueOf(sent);
             }
-            case HEADERS_LIST -> new B1Array(0);
+            case HEADERS_LIST -> {
+                // SG(sapi_headers).headers: a web SAPI's lines; php-cli's header handler keeps none
+                java.util.ArrayList<byte[]> lines = state(ctx).responseHeaders;
+                B1Array list = new B1Array(lines.size());
+                for (byte[] line : lines) list.append(ctx, B1Bytes.wrap(line.clone()));
+                yield list;
+            }
             case HEADER_REMOVE -> {
                 byte[] line = has(args, 0) && args[0] != null ? str(ctx, fn, args[0], 0) : null;
                 headerRemove(ctx, line);
@@ -264,6 +271,7 @@ final class B1CoreBuiltins extends B1Module {
                 yield ctx.setErrorHandler(callback, levels);
             }
             case RESTORE_ERROR_HANDLER -> { ctx.restoreErrorHandler(); yield Boolean.TRUE; }
+            case RESTORE_EXCEPTION_HANDLER -> { ctx.restoreExceptionHandler(); yield Boolean.TRUE; }
             case TRIGGER_ERROR -> {
                 String message = B1Bytes.of(str(ctx, fn, args[0], 0)).toString();
                 long level = has(args, 1) ? lng(ctx, fn, args[1], 1) : pl.codeloom.php.core.ErrorLevels.E_USER_NOTICE;
@@ -330,10 +338,11 @@ final class B1CoreBuiltins extends B1Module {
     }
 
     /**
-     * sapi_header_op for header(): php-cli keeps no header list (its header handler drops each line), so what is
-     * observable is the response code, the status line and the diagnostics.
+     * sapi_header_op for header() (SAPI_HEADER_REPLACE, or SAPI_HEADER_ADD when $replace is false). php-cli's header
+     * handler drops every line, so there only the response code, the status line and the diagnostics are observable;
+     * a web SAPI ({@link B1BuiltinState#httpSapi}) keeps the lines for the response and headers_list().
      */
-    private static void header(B1RequestContext ctx, byte[] raw, int responseCode) {
+    private static void header(B1RequestContext ctx, byte[] raw, boolean replace, int responseCode) {
         if (headersSent(ctx) || raw.length == 0) return;
         int length = trimmedLength(raw);
         for (int i = 0; i < length; i++) {
@@ -350,33 +359,119 @@ final class B1CoreBuiltins extends B1Module {
         if (length >= 5 && regionMatches(raw, 0, "HTTP/")) {
             updateResponseCode(state, extractResponseCode(raw, length));
             state.statusLine = true;
+            state.statusLineText = java.util.Arrays.copyOf(raw, length);
             return;
         }
+        byte[] line = java.util.Arrays.copyOf(raw, length);
         int colon = -1;
         for (int i = 0; i < length && colon < 0; i++) if (raw[i] == ':') colon = i;
         if (colon >= 0) {
-            if (colon == 8 && regionMatches(raw, 0, "Location")) {
+            if (colon == 12 && regionMatches(raw, 0, "Content-Type")) {
+                // the mime type after the colon's spaces; a text/ type without a charset gets default_charset's
+                int at = colon + 1;
+                while (at < length && raw[at] == ' ') at++;
+                byte[] mimetype = java.util.Arrays.copyOfRange(raw, at, length);
+                byte[] charset = defaultCharset(ctx, mimetype);
+                if (charset != null) line = concat(CONTENT_TYPE_PREFIX, mimetype, CHARSET_PARAMETER, charset);
+                state.sendDefaultContentType = false;
+            } else if (colon == 8 && regionMatches(raw, 0, "Location")) {
                 long code = state.responseCode;
-                // CLI requests have no method: a Found redirect, unless the script set a redirect code or 201
-                if ((code < 300 || code > 399) && code != 201) updateResponseCode(state, responseCode != 0 ? responseCode : 302);
+                // a Found redirect, unless the script set a redirect code or 201; See Other for a request past
+                // HTTP/1.0 (proto_num > 1000) that is neither GET nor HEAD (php-cli's requests have no method)
+                if ((code < 300 || code > 399) && code != 201) {
+                    String method = state.requestMethod;
+                    updateResponseCode(state, responseCode != 0 ? responseCode
+                            : state.protocolNumber > 1000 && method != null && !method.equals("HEAD")
+                                    && !method.equals("GET") ? 303 : 302);
+                }
             } else if (colon == 16 && regionMatches(raw, 0, "WWW-Authenticate")) {
                 updateResponseCode(state, 401);
             }
         }
         if (responseCode != 0) updateResponseCode(state, responseCode);
+        if (!state.httpSapi) return;
+        // sapi_header_add_op: a replacing line first removes every line of its name (up to its colon)
+        if (replace) {
+            int nameEnd = indexOf(line, (byte) ':');
+            if (nameEnd >= 0) removeHeaders(state, line, nameEnd);
+        }
+        state.responseHeaders.add(line);
     }
 
-    /** sapi_header_op for header_remove(): null removes every header. */
-    private static void headerRemove(B1RequestContext ctx, byte[] raw) {
-        if (headersSent(ctx) || raw == null || raw.length == 0) return;
-        int length = trimmedLength(raw);
+    /** sapi_header_op(SAPI_HEADER_REPLACE) from the engine (php_error_cb's 500 status line). */
+    static void sapiHeader(B1RequestContext ctx, byte[] line) { header(ctx, line, true, 0); }
+
+    /** "Content-type: ", the prefix sapi_header_op gives a Content-Type line it rewrites. */
+    private static final byte[] CONTENT_TYPE_PREFIX = "Content-type: ".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    private static final byte[] CHARSET_PARAMETER = ";charset=".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+    /**
+     * sapi_apply_default_charset: default_charset for a text/ mime type that names no charset, or null (the line
+     * stays as given).
+     */
+    private static byte[] defaultCharset(B1RequestContext ctx, byte[] mimetype) {
+        byte[] charset = ctx.iniValue("default_charset").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        if (charset.length == 0 || mimetype.length < 5) return null;
+        for (int i = 0; i < 5; i++) if (mimetype[i] != "text/".charAt(i)) return null;
+        byte[] marker = "charset=".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        for (int i = 0; i + marker.length <= mimetype.length; i++) {
+            if (java.util.Arrays.equals(mimetype, i, i + marker.length, marker, 0, marker.length)) return null;
+        }
+        return charset;
+    }
+
+    private static byte[] concat(byte[]... parts) {
+        int length = 0;
+        for (byte[] part : parts) length += part.length;
+        byte[] result = new byte[length];
+        int at = 0;
+        for (byte[] part : parts) {
+            System.arraycopy(part, 0, result, at, part.length);
+            at += part.length;
+        }
+        return result;
+    }
+
+    private static int indexOf(byte[] bytes, byte b) {
+        for (int i = 0; i < bytes.length; i++) if (bytes[i] == b) return i;
+        return -1;
+    }
+
+    /** sapi_remove_header: every line whose name (the bytes before its colon) is name's first length bytes, any case. */
+    private static void removeHeaders(B1BuiltinState state, byte[] name, int length) {
+        state.responseHeaders.removeIf(header -> header.length > length && header[length] == ':'
+                && equalsIgnoreAsciiCase(header, name, length));
+    }
+
+    /** strncasecmp(a, b, length) == 0 for the bytes of two header lines. */
+    private static boolean equalsIgnoreAsciiCase(byte[] a, byte[] b, int length) {
         for (int i = 0; i < length; i++) {
-            if (raw[i] == 0) break;
+            int x = a[i] & 0xFF, y = b[i] & 0xFF;
+            if (x >= 'A' && x <= 'Z') x += 32;
+            if (y >= 'A' && y <= 'Z') y += 32;
+            if (x != y) return false;
+        }
+        return true;
+    }
+
+    /** sapi_header_op for header_remove(): null removes every header (SAPI_HEADER_DELETE_ALL), a name its lines. */
+    private static void headerRemove(B1RequestContext ctx, byte[] raw) {
+        if (headersSent(ctx)) return;
+        B1BuiltinState state = state(ctx);
+        if (raw == null) {
+            state.responseHeaders.clear();
+            return;
+        }
+        if (raw.length == 0) return;
+        int length = trimmedLength(raw);
+        // strchr on the C string looks for the colon up to a NUL; the removal compares all length bytes
+        for (int i = 0; i < length && raw[i] != 0; i++) {
             if (raw[i] == ':') {
                 ctx.diagnostic("Warning", "Header to delete may not contain colon.");
                 return;
             }
         }
+        removeHeaders(state, raw, length);
     }
 
     /** sapi_header_op's first check: no header changes once the output started (sapi_error, no function prefix). */
@@ -409,6 +504,7 @@ final class B1CoreBuiltins extends B1Module {
     private static void updateResponseCode(B1BuiltinState state, int code) {
         if (state.responseCode == code) return;
         state.statusLine = false;
+        state.statusLineText = null;
         state.responseCode = code;
     }
 

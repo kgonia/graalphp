@@ -51,6 +51,10 @@ final class B1FileBuiltins extends B1Module {
     }
 
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        // the functions whose first parameter is a path (clearstatcache's is a bool, the dir functions' a handle)
+        if (args.length > 0 && fn.id != CLEARSTATCACHE && fn.id != READDIR && fn.id != CLOSEDIR && fn.id != REWINDDIR)
+            args = B1UserWrappers.decline(ctx, fn, args, 0);
+        if (args.length > 1 && (fn.id == RENAME || fn.id == COPY)) args = B1UserWrappers.decline(ctx, fn, args, 1);
         Object[] held = hold(args.clone());
         Object result = null;
         Throwable pending = null;

@@ -134,6 +134,7 @@ public final class B1BuiltinRegistry {
         // W3-3b files
         B1FileBuiltins.register(builder);
         B1StreamBuiltins.register(builder);
+        B1UserWrappers.register(builder);
 
         // W3-3b mysqli
         B1MysqliBuiltins.register(builder);
@@ -149,6 +150,7 @@ public final class B1BuiltinRegistry {
 
         // W3-3b random
         B1RandomBuiltins.register(builder);
+        B1Random.register(builder);
         B1ArrayExtraBuiltins.register(builder);
         B1SystemBuiltins.register(builder);
 

@@ -14,11 +14,14 @@ import java.nio.charset.StandardCharsets;
 final class B1OutputBuiltins extends B1Module {
     private static final int OB_START = 0, OB_GET_CONTENTS = 1, OB_GET_CLEAN = 2, OB_END_CLEAN = 3, OB_END_FLUSH = 4,
             OB_FLUSH = 5, OB_CLEAN = 6, OB_GET_LENGTH = 7, OB_GET_LEVEL = 8, OB_LIST_HANDLERS = 9, OB_GET_FLUSH = 10,
-            FLUSH = 11, PRINTF = 12, VPRINTF = 13, PRINT_R = 14, VAR_EXPORT = 15, OB_IMPLICIT_FLUSH = 16;
+            FLUSH = 11, PRINTF = 12, VPRINTF = 13, PRINT_R = 14, VAR_EXPORT = 15, OB_IMPLICIT_FLUSH = 16,
+            OB_GET_STATUS = 17;
 
     // php_output_handler_status flags (main/php_output.h)
     private static final int START = 1, CLEAN = 2, FLUSHED = 4, FINAL = 8;
     private static final int CLEANABLE = 0x10, FLUSHABLE = 0x20, REMOVABLE = 0x40;
+    // a handler's own flags in ob_get_status(): PHP_OUTPUT_HANDLER_USER, _STARTED, _DISABLED, _PROCESSED
+    private static final int USER = 0x1, STARTED = 0x1000, DISABLED = 0x2000, PROCESSED = 0x4000;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1OutputBuiltins m = new B1OutputBuiltins();
@@ -34,6 +37,7 @@ final class B1OutputBuiltins extends B1Module {
         b.add("ob_list_handlers", m, OB_LIST_HANDLERS);
         b.add("ob_get_flush", m, OB_GET_FLUSH);
         b.add("ob_implicit_flush", m, OB_IMPLICIT_FLUSH);
+        b.add("ob_get_status", m, OB_GET_STATUS);
         b.add("flush", m, FLUSH);
         b.add("printf", m, PRINTF);
         b.add("vprintf", m, VPRINTF);
@@ -65,6 +69,7 @@ final class B1OutputBuiltins extends B1Module {
         while (target >= 0 && buffers.get(target).disabled) target--;
         if (target < 0) { ctx.write(bytes); return; }
         B1BuiltinState.OutputBuffer lower = buffers.get(target);
+        lower.grow(bytes.length);
         lower.data.writeBytes(bytes);
         if (lower.chunkSize > 0 && lower.data.size() >= lower.chunkSize) pass(ctx, target, 0);
     }
@@ -91,13 +96,17 @@ final class B1OutputBuiltins extends B1Module {
         if (buffer.disabled) return Processed.NONE;
         byte[] input = buffer.data.toByteArray();
         buffer.data.reset();
-        if (buffer.callback == null) return new Processed(input, null);
+        if (buffer.callback == null) {
+            // php_output_handler_default_func passes the buffer on
+            buffer.started = buffer.processed = true;
+            return new Processed(input, null);
+        }
         int flags = mode | (buffer.started ? 0 : START);
         buffer.started = true;
         if (host(ctx).exceptionPending()) {
             // zend_call_function calls nothing while an exception is pending (an argument's destructor or a builtin's
             // held throw): the call failed
-            buffer.disabled = true;
+            failed(buffer);
             return new Processed(input, null);
         }
         state.running = buffer;
@@ -107,22 +116,48 @@ final class B1OutputBuiltins extends B1Module {
                 result = ctx.callChecked(buffer.target, buffer.self, buffer.callback,
                         new Object[] {B1Bytes.wrap(input), (long) flags});
             } catch (B1Exit exit) {
-                buffer.disabled = true;
+                failed(buffer);
                 return new Processed(shutdown ? null : input, exit);
             } catch (Throwable thrown) {
-                buffer.disabled = true;
-                return new Processed(input, thrown);
+                failed(buffer);
+                // at the request's end no PHP frame runs: the throw is zend_exception_error's at once and bails out
+                // of php_output_end_all before the bytes pass on (as unwind_exit does)
+                return new Processed(shutdown ? null : input, thrown);
             }
             byte[] out = null;
             Throwable pending = null;
             try {
                 if (Boolean.FALSE.equals(result)) {
-                    buffer.disabled = true;
+                    failed(buffer);
                     out = input;
-                } else if (!Boolean.TRUE.equals(result)) out = ctx.stringBytes(result);
+                } else {
+                    buffer.processed = true;
+                    if (!Boolean.TRUE.equals(result)) out = ctx.stringBytes(result);
+                }
             } catch (Throwable thrown) { pending = thrown; }
             return new Processed(out, B1Thrown.released(ctx, result, pending));
         } finally { state.running = null; }
+    }
+
+    /** PHP_OUTPUT_HANDLER_FAILURE: the handler is disabled and its buffer goes with the output (size 0). */
+    private static void failed(B1BuiltinState.OutputBuffer buffer) {
+        buffer.disabled = true;
+        buffer.size = 0;
+    }
+
+    /** php_output_handler_status: one level's entry in ob_get_status(). */
+    private static B1Array status(B1RequestContext ctx, B1BuiltinState.OutputBuffer buffer, int level) {
+        long flags = buffer.flags & 0xf0 | (buffer.callback == null ? 0 : USER) | (buffer.started ? STARTED : 0)
+                | (buffer.disabled ? DISABLED : 0) | (buffer.processed ? PROCESSED : 0);
+        B1Array status = new B1Array(7);
+        status.put(ctx, "name", B1Bytes.ofUtf8(buffer.name));
+        status.put(ctx, "type", buffer.callback == null ? 0L : (long) USER);
+        status.put(ctx, "flags", flags);
+        status.put(ctx, "level", (long) level);
+        status.put(ctx, "chunk_size", buffer.chunkSize);
+        status.put(ctx, "buffer_size", buffer.size);
+        status.put(ctx, "buffer_used", (long) buffer.data.size());
+        return status;
     }
 
     /** Passes the buffer at index through its handler down one level (ob_flush, a full chunk), then raises its throw. */
@@ -167,9 +202,10 @@ final class B1OutputBuiltins extends B1Module {
         Throwable pending = null;
         while (!state(ctx).buffers.isEmpty()) {
             try { end(ctx, true, true); }
-            catch (B1Exit exit) {
-                pending = ctx.shutdownFailure(exit, pending);
-                // unwind_exit aborts php_output_end_all: remaining handlers are freed without being called.
+            catch (B1Exit | B1Thrown bail) {
+                pending = bail instanceof B1Exit ? ctx.shutdownFailure(bail, pending) : B1Thrown.chain(ctx, bail, pending);
+                // unwind_exit, or a handler's throw (reported at once with no frame running, then zend_bailout),
+                // aborts php_output_end_all: remaining handlers are freed without being called.
                 while (!state(ctx).buffers.isEmpty()) {
                     state(ctx).buffers.getLast().disabled = true;
                     try { end(ctx, false, true); }
@@ -199,7 +235,12 @@ final class B1OutputBuiltins extends B1Module {
     /** The handler's name in ob_list_handlers(): "default output handler", a function's name, Class::method. */
     private static String handlerName(B1RequestContext ctx, Object callback) {
         if (callback == null) return "default output handler";
-        if (callback instanceof B1Closure) return "Closure::__invoke";
+        if (callback instanceof B1Closure closure) {
+            // zend_get_callable_name: a closure's function name ({closure:file:line}), a fake closure's as created
+            String display = closure.body.display == null ? "" : closure.body.display;
+            int at = display.indexOf("{closure:");
+            return closure.fake || at < 0 ? display : display.substring(at);
+        }
         if (callback instanceof B1Bytes || callback instanceof String) return callback.toString();
         if (callback instanceof B1Array pair && pair.size() == 2) {
             Object target = pair.get(0L), method = pair.get(1L);
@@ -278,6 +319,19 @@ final class B1OutputBuiltins extends B1Module {
                 return names;
             }
             case OB_IMPLICIT_FLUSH: { if (has(args, 0)) bool(ctx, fn, args[0], 0); return null; }
+            case OB_GET_STATUS: {
+                // the current level's status, or with full_status every level's from the outermost; [] without any
+                boolean full = bool(ctx, fn, args, 0, false);
+                if (buffers.isEmpty()) return new B1Array(0);
+                if (!full) return status(ctx, buffers.getLast(), buffers.size() - 1);
+                B1Array levels = new B1Array(buffers.size());
+                for (int i = 0; i < buffers.size(); i++) {
+                    B1Array level = status(ctx, buffers.get(i), i);
+                    levels.append(ctx, level);
+                    level.release(ctx);
+                }
+                return levels;
+            }
             case FLUSH: return null;
             case PRINTF: {
                 byte[] format = str(ctx, fn, args[0], 0);

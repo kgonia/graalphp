@@ -196,7 +196,10 @@ public final class B1RequestContext {
     void attach(B1Frame resumed) { resumed.caller = frame(); current = resumed; }
     <T extends B1Object> T track(T object) { destructibles.add(object); return object; }
 
-    private String exceptionHandler;
+    /** EG(user_exception_handler): the installed handler (an owned callable), or null. */
+    private Object exceptionHandler;
+    /** EG(user_exception_handlers): the handlers set_exception_handler() replaced (owned; null for none). */
+    private final ArrayList<Object> exceptionHandlers = new ArrayList<>();
 
     /**
      * A declared property. owner: the folded name of the declaring class (null: the class itself, for the classes
@@ -383,8 +386,20 @@ public final class B1RequestContext {
     /** The shared builtin core's view of this request. */
     public pl.codeloom.php.core.PhpHost coreHost() { return builtins.host; }
 
-    String exceptionHandler() { return exceptionHandler; }
-    void exceptionHandler(String handler) { exceptionHandler = handler; }
+    /** set_exception_handler(): the previous handler (owned) is returned and pushed; callback (null: none) is
+     * installed. */
+    Object setExceptionHandler(Object callback) {
+        Object previous = B1Object.retain(exceptionHandler);
+        exceptionHandlers.add(exceptionHandler);
+        exceptionHandler = B1Object.retain(callback);
+        return previous;
+    }
+    /** restore_exception_handler(): the replaced handler is released, the last pushed one comes back. */
+    void restoreExceptionHandler() {
+        Object old = exceptionHandler;
+        exceptionHandler = exceptionHandlers.isEmpty() ? null : exceptionHandlers.remove(exceptionHandlers.size() - 1);
+        B1Object.release(this, old);
+    }
 
     /** The interfaces PHP declares that B1 models (instanceof, interface_exists). */
     static final Set<String> BUILTIN_INTERFACES = Set.of("traversable", "iterator", "iteratoraggregate", "arrayaccess",
@@ -467,6 +482,7 @@ public final class B1RequestContext {
     private static Map<String, String> iniDefaults() {
         HashMap<String, String> defaults = new HashMap<>();
         defaults.put("display_errors", "1");
+        defaults.put("expose_php", "1");
         defaults.put("memory_limit", "128M");
         defaults.put("max_execution_time", "0");
         defaults.put("default_charset", "UTF-8");
@@ -2236,9 +2252,12 @@ public final class B1RequestContext {
                     new pl.codeloom.php.core.PhpStreams.Standard(builtins.host, fd, fd == 0 ? "rb" : "wb", "php://" + folded(name)));
             return standardStreams[fd];
         }
+        if (name.equals("PHP_SAPI")) return B1Bytes.ofUtf8(sapiName());
         Object value = pl.codeloom.php.core.CoreConstants.value(name);
         return value instanceof String text ? B1Bytes.ofUtf8(text) : value;
     }
+    /** PHP_SAPI and php_sapi_name(): php -S's "cli-server" under a web SAPI host (B1HttpMain), else php-cli's. */
+    String sapiName() { return builtins.httpSapi ? "cli-server" : "cli"; }
     /** constant(): a user constant, a predefined one, or the Error PHP throws for an undefined name. */
     Object constantByName(String name) {
         int separator = name.indexOf("::");
@@ -2330,6 +2349,19 @@ public final class B1RequestContext {
         return realDirectory + path.substring(logicalDirectory.length());
     }
     public boolean wasIncluded(String realPath) { return included.contains(B1FileSystem.phpPath(realPath)); }
+    /** include of a URL: null if a plain file include goes on; else what the include returns (a failure's false, or
+     * {@link B1UserWrappers.Opened}, a user wrapper's stream for the file). */
+    public Object openUrlForInclude(String path, int kind) { return B1UserWrappers.openForInclude(this, path, kind); }
+    /** A user wrapper's included stream, by its name as given (included_files keeps it as it is). */
+    public static String includedUrlName(Object opened) { return ((B1UserWrappers.Opened) opened).name; }
+    public static byte[] readIncludedUrl(Object opened) { return ((B1UserWrappers.Opened) opened).readAll(); }
+    public static void closeIncludedUrl(Object opened) { ((B1UserWrappers.Opened) opened).close(); }
+    /** Closes the stream after the failure pending (no stream_close() runs then) and throws what that leaves. */
+    public static void abandonIncludedUrl(Object opened, Throwable pending) {
+        B1Thrown.propagate(((B1UserWrappers.Opened) opened).closeAfter(pending));
+    }
+    public boolean markIncludedUrl(String name) { return included.add(name); }
+    public boolean wasIncludedUrl(String name) { return included.contains(name); }
     /** Global scope: every frame up the chain is a file top level (a class file an autoloader included is not). */
     public boolean atTopLevel() {
         B1Frame top = frame();
@@ -2353,7 +2385,7 @@ public final class B1RequestContext {
     public Object includeFailed(String path, int kind) {
         return includeFailed(path, kind, path, "No such file or directory");
     }
-    private Object includeFailed(String path, int kind, String opened, String reason) {
+    Object includeFailed(String path, int kind, String opened, String reason) {
         String fn = switch (kind) { case 2 -> "include"; case 4 -> "include_once"; case 8 -> "require"; default -> "require_once"; };
         diagnostic("Warning", fn + "(" + opened + "): Failed to open stream: " + reason);
         if (kind == 8 || kind == 16)
@@ -2658,12 +2690,13 @@ public final class B1RequestContext {
                         new pl.codeloom.php.ir.IrSourceSpan(path,next.declaredLine));
             }
         }
+        boolean requestOwned = current != null || leaf != null || requestLinks;
         for (B1ClassDecl type : types) {
             declare(type);
-            if (current != null || leaf != null) runtimeClasses.add(type.lower);
+            if (requestOwned) runtimeClasses.add(type.lower);
         }
         functions.putAll(declarations);
-        if (current != null || leaf != null) runtimeFunctions.addAll(declarations.keySet());
+        if (requestOwned) runtimeFunctions.addAll(declarations.keySet());
         for (B1ClassDecl late : entry.statementClasses.values())
             if (late.lower.contains("@anonymous")) anonymousClasses.putIfAbsent(late.lower, late);
         files.put(path, entry);
@@ -2683,6 +2716,7 @@ public final class B1RequestContext {
             pl.codeloom.php.ir.PhpCompileFatal fatal = new pl.codeloom.php.ir.PhpCompileFatal(message,at,B1Exception.traceString(this,trace));
             // Embedded hosts own compile-fatal reporting; php-cli reports the runtime fatal before shutdown.
             if (current == null && leaf == null || !cli) return fatal;
+            fatalErrorStatus();
             if (displaysErrors()) echo(fatal.diagnostic());
             abortDestructors = true;
             uncaughtFatal = true;
@@ -2690,6 +2724,11 @@ public final class B1RequestContext {
             return new B1Exit(255);
         } finally { trace.release(this); }
     }
+    /**
+     * A web request runs (beginHttpRequest): what the host links for it (its script, at no PHP frame) is the request's
+     * too, and {@link #restoreFrom} removes it, so one script's functions and classes never reach another request.
+     */
+    private boolean requestLinks;
     /** The anonymous classes of the installed units, declared by their first new (ZEND_DECLARE_ANON_CLASS). */
     private final Map<String, B1ClassDecl> anonymousClasses = new HashMap<>();
     private ClassDef declareAnonymous(String lower) {
@@ -3381,36 +3420,24 @@ public final class B1RequestContext {
                 builtins.host, queryString.getBytes(StandardCharsets.UTF_8), warnings);
         String contentType = pl.codeloom.php.ir.AsciiCase.lower(serverVars.getOrDefault("CONTENT_TYPE", ""));
         byte[] postBytes = body == null ? new byte[0] : body;
-        B1Array post = contentType.startsWith("application/x-www-form-urlencoded")
+        // sapi_activate reads form data only for a POST (SG(request_info).request_method)
+        boolean postForm = "POST".equals(serverVars.get("REQUEST_METHOD")) && contentType.startsWith("application/x-www-form-urlencoded");
+        B1Array post = postForm
                 ? (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(builtins.host, postBytes, warnings)
                 : new B1Array(0);
         String cookieHeader = serverVars.getOrDefault("HTTP_COOKIE", "");
-        B1Array cookies = new B1Array(0);
-        for (String cookie : cookieHeader.split(";")) {
-            int eq = cookie.indexOf('=');
-            if (eq > 0) {
-                String rawName = cookie.substring(0, eq).trim();
-                if (!rawName.isEmpty()) {
-                    B1Bytes nameBytes = B1Bytes.wrap(pl.codeloom.php.core.StringCore.urldecode(
-                            rawName.getBytes(StandardCharsets.UTF_8), false));
-                    Object key = arrayKey(nameBytes);
-                    if (!cookies.contains(key)) {
-                        B1Bytes valBytes = B1Bytes.wrap(pl.codeloom.php.core.StringCore.urldecode(
-                                cookie.substring(eq + 1).trim().getBytes(StandardCharsets.UTF_8), false));
-                        cookies.put(this, key, valBytes);
-                    }
-                }
-            }
-        }
-        B1Array request = new B1Array(get.size() + post.size());
-        for (int i = 0; i < get.size(); i++) request.put(this, get.keyAt(i), get.valueAt(i));
-        for (int i = 0; i < post.size(); i++) request.put(this, post.keyAt(i), post.valueAt(i));
+        B1Array cookies = parseCookies(cookieHeader.getBytes(StandardCharsets.UTF_8), warnings);
+        // php_auto_globals_create_request: variables_order "EGPCS" (request_order unset) merges GET, POST, COOKIE
+        B1Array request = new B1Array(get.size() + post.size() + cookies.size());
+        mergeRequestInput(request, get);
+        mergeRequestInput(request, post);
+        mergeRequestInput(request, cookies);
         try { global("_REQUEST").set(this, request); } finally { request.release(this); }
         global("_GET").set(this, get);
         if (anyCgiFiltered(queryString, false)) builtins.filterGet = get;
         else get.release(this);
         global("_POST").set(this, post);
-        if (postBytes.length > 0 && contentType.startsWith("application/x-www-form-urlencoded")) builtins.filterPost = post;
+        if (postBytes.length > 0 && postForm) builtins.filterPost = post;
         else post.release(this);
         global("_COOKIE").set(this, cookies);
         if (anyCgiFiltered(cookieHeader, true)) builtins.filterCookie = cookies;
@@ -3439,6 +3466,80 @@ public final class B1RequestContext {
         server.put(this, B1Bytes.ofUtf8("REQUEST_TIME"), now / 1000);
         try { global("_SERVER").set(this, server); } finally { server.release(this); }
         builtins.filterServer = filterServer;
+    }
+    /**
+     * php_default_treat_data(PARSE_COOKIE): the header split at ';', each name's leading spaces skipped (an empty name
+     * is no cookie), the name kept as sent and the value raw-url-decoded, then registered as php_register_variable_ex
+     * registers a query's ("a[b]" nests, ' ' and '.' become '_'), except that a plain top-level cookie never replaces
+     * an earlier one of its name. A new array (owned).
+     */
+    private B1Array parseCookies(byte[] header, List<String> warnings) {
+        java.io.ByteArrayOutputStream query = new java.io.ByteArrayOutputStream(header.length * 3);
+        B1Array seen = new B1Array(0);
+        try {
+            int at = 0;
+            while (at <= header.length) {
+                int end = at;
+                while (end < header.length && header[end] != ';') end++;
+                int name = at;
+                while (name < end && (header[name] == ' ' || header[name] >= 9 && header[name] <= 13)) name++;
+                int eq = name;
+                while (eq < end && header[eq] != '=') eq++;
+                if (name < end && eq != name) {
+                    byte[] value = eq < end ? pl.codeloom.php.core.StringCore.urldecode(
+                            Arrays.copyOfRange(header, eq + 1, end), false) : new byte[0];
+                    byte[] token = cookieToken(Arrays.copyOfRange(header, name, eq), value);
+                    // the cookie's top-level key and whether it is plain, from its registration alone
+                    B1Array alone = (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(builtins.host, token, new ArrayList<>());
+                    try {
+                        boolean keep = true;
+                        if (alone.size() == 1) {
+                            Object key = alone.keyAt(0);
+                            keep = alone.valueAt(0) instanceof B1Array || !seen.contains(key);
+                            seen.put(this, key, Boolean.TRUE);
+                        }
+                        if (keep) {
+                            if (query.size() > 0) query.write('&');
+                            query.writeBytes(token);
+                        }
+                    } finally { alone.release(this); }
+                }
+                at = end + 1;
+            }
+        } finally { seen.release(this); }
+        return (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(builtins.host, query.toByteArray(), warnings);
+    }
+    /** name=value with every byte percent-encoded, so parseQuery's url-decoding gives the bytes back. */
+    private static byte[] cookieToken(byte[] name, byte[] value) {
+        byte[] token = new byte[(name.length + value.length) * 3 + 1];
+        int at = percentEncode(name, token, 0);
+        token[at++] = '=';
+        at = percentEncode(value, token, at);
+        return Arrays.copyOf(token, at);
+    }
+    private static int percentEncode(byte[] bytes, byte[] into, int at) {
+        for (byte b : bytes) {
+            into[at++] = '%';
+            into[at++] = (byte) Character.forDigit((b >> 4) & 0xF, 16);
+            into[at++] = (byte) Character.forDigit(b & 0xF, 16);
+        }
+        return at;
+    }
+    /** php_autoglobal_merge: src's entries into dest; where both hold an array, merged into dest's separated copy. */
+    private void mergeRequestInput(B1Array dest, B1Array src) {
+        for (int i = 0; i < src.size(); i++) {
+            Object key = src.keyAt(i);
+            Object value = src.valueAt(i);
+            if (value instanceof B1Array nested && dest.get(key) instanceof B1Array existing) {
+                B1Array merged = existing.mutableCopy();
+                try {
+                    mergeRequestInput(merged, nested);
+                    dest.put(this, key, merged);
+                } finally { merged.release(this); }
+            } else {
+                dest.put(this, key, value);
+            }
+        }
     }
     private static boolean anyCgiFiltered(String input, boolean cookie) {
         for (String token : input.split(cookie ? ";" : "&")) {
@@ -3661,14 +3762,29 @@ public final class B1RequestContext {
     }
     /** Releases every installed error handler (shutdown_executor, a snapshot restore). */
     private Throwable dropErrorHandlers(Throwable pending) {
+        // zend_shutdown_executor_values' order: the error handler, the exception handler, then each one's stack
         List<Object> held = new ArrayList<>();
         if (errorHandler != null) held.add(errorHandler);
+        if (exceptionHandler != null) held.add(exceptionHandler);
         for (ErrorHandler h : errorHandlers) if (h.callback() != null) held.add(h.callback());
+        for (int i = exceptionHandlers.size() - 1; i >= 0; i--) if (exceptionHandlers.get(i) != null) held.add(exceptionHandlers.get(i));
+        exceptionHandler = null;
+        exceptionHandlers.clear();
         errorHandler = null;
         errorHandlerLevels = ErrorLevels.E_ALL;
         errorHandlers.clear();
         errorHandlerEpoch++;
         updateDiagnosticsRunCode();
+        for (Object callback : held) pending = B1Thrown.released(this, callback, pending);
+        return pending;
+    }
+    /** Releases the exception handler and its stack (a snapshot restore after the request ended: normally none). */
+    private Throwable dropExceptionHandlers(Throwable pending) {
+        List<Object> held = new ArrayList<>();
+        if (exceptionHandler != null) held.add(exceptionHandler);
+        for (int i = exceptionHandlers.size() - 1; i >= 0; i--) if (exceptionHandlers.get(i) != null) held.add(exceptionHandlers.get(i));
+        exceptionHandler = null;
+        exceptionHandlers.clear();
         for (Object callback : held) pending = B1Thrown.released(this, callback, pending);
         return pending;
     }
@@ -4004,7 +4120,10 @@ public final class B1RequestContext {
      */
     public B1Snapshot freezePureData() {
         Map<String,String> iniValues = ini == null ? Map.of() : Map.copyOf(ini);
-        B1Snapshot.Settings settings = new B1Snapshot.Settings(builtins.baseline(), iniValues, exceptionHandler);
+        if (!exceptionHandlers.isEmpty() || exceptionHandler != null && !(exceptionHandler instanceof B1Bytes))
+            throw new IllegalArgumentException("Snapshot of a request with an exception handler other than a function's name");
+        B1Snapshot.Settings settings = new B1Snapshot.Settings(builtins.baseline(), iniValues,
+                exceptionHandler == null ? null : exceptionHandler.toString());
         // the image holds every static property's value: the defaults still pending are evaluated now
         for (String lower : List.copyOf(pendingStatics.keySet())) {
             ClassDef cls = classes.get(lower);
@@ -4028,6 +4147,7 @@ public final class B1RequestContext {
         abortDestructors = false;
         exitStatus = 0;
         uncaughtFatal = false;
+        requestLinks = false;
         clearDiagnostic();
         for (String name : runtimeFunctions) functions.remove(name);
         for (String name : runtimeClasses) classes.remove(name);
@@ -4054,7 +4174,8 @@ public final class B1RequestContext {
         builtins.restore(settings.builtins());
         ini = settings.ini().isEmpty() ? null : new HashMap<>(settings.ini());
         iniStart = settings.ini();
-        exceptionHandler = settings.exceptionHandler();
+        B1Thrown.propagate(dropExceptionHandlers(null));
+        exceptionHandler = settings.exceptionHandler() == null ? null : B1Bytes.ofUtf8(settings.exceptionHandler());
         outputStarted = false;
         outputStartFile = null;
         outputStartLine = 0;
@@ -4171,6 +4292,192 @@ public final class B1RequestContext {
         B1Frame at = frame();
         outputStartFile = at == null ? null : at.file;
         outputStartLine = at == null ? 0 : at.line;
+        sendHttpHeaders();
+    }
+    /**
+     * sapi_send_headers under a web SAPI, at the first output or the request's end: the default Content-type joins
+     * the header lines unless the script set one (SG(sapi_headers).send_default_content_type).
+     */
+    private void sendHttpHeaders() {
+        if (!builtins.httpSapi || !builtins.sendDefaultContentType) return;
+        builtins.sendDefaultContentType = false;
+        // get_default_content_type: default_mimetype (text/html, which B1 does not let a script change) and
+        // default_charset
+        String charset = iniValue("default_charset");
+        builtins.responseHeaders.add(("Content-type: text/html" + (charset.isEmpty() ? "" : "; charset=" + charset))
+                .getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    // ------------------------------------------------------------------ web SAPI (B1HttpMain)
+
+    /**
+     * Makes this context a web SAPI's for its whole life (php-fpm's, php -S's): header() keeps its lines for the
+     * response and headers_list(), a request starts with response code 200, and an uncaught fatal error with
+     * display_errors off answers 500. Call it before the first request.
+     */
+    public void useHttpSapi() { builtins.httpSapi = true; }
+
+    /** SG(request_info).proto_num as php -S sets it: HTTP/major.minor is major * 100 + minor (0 when unknown). */
+    private static int protocolNumber(String protocol) {
+        if (protocol == null || protocol.length() != 8 || !protocol.startsWith("HTTP/") || protocol.charAt(6) != '.'
+                || protocol.charAt(5) < '0' || protocol.charAt(5) > '9' || protocol.charAt(7) < '0' || protocol.charAt(7) > '9')
+            return 0;
+        return (protocol.charAt(5) - '0') * 100 + (protocol.charAt(7) - '0');
+    }
+    /** zend_ini_parse_bool of a setting: "on", "yes" and "true" (any case), else a non-zero number. */
+    private boolean iniFlag(String name) {
+        String value = iniValue(name).trim();
+        return value.equalsIgnoreCase("on") || value.equalsIgnoreCase("yes") || value.equalsIgnoreCase("true")
+                || iniBytes(value) != 0;
+    }
+    /** A host-level php.ini setting (php -d name=value) of this context: a restored request starts from it. */
+    public void setIni(String name, String value) {
+        if (ini == null) ini = new HashMap<>();
+        ini.put(name, value);
+        Map<String, String> start = new HashMap<>(iniStart);
+        start.put(name, value);
+        iniStart = Map.copyOf(start);
+    }
+
+    /**
+     * php_request_startup of a web SAPI request on this idle context: the SAPI state of the request before is gone
+     * (its header lines, response code, status line, the output start that sent its headers), the response starts as
+     * 200 with X-Powered-By (expose_php), and the request's superglobals and php://input are installed
+     * ({@link #installCgiRequest}). A worker (B1HttpMain --mode=worker) calls it between the requests one booted
+     * context serves; a php-fpm style host after {@link #restoreFrom}. workingDirectory is the script's directory,
+     * which php_execute_script makes the request's (VCWD_CHDIR_FILE), or null to keep the current one.
+     */
+    public void beginHttpRequest(Map<String, String> serverVars, Map<String, String> envVars, byte[] body,
+                                 String workingDirectory) {
+        if (current != null || leaf != null) throw new IllegalStateException("Cannot begin a request during PHP execution");
+        if (!builtins.buffers.isEmpty()) throw new IllegalStateException("output buffers are open");
+        useHttpSapi();
+        // php_execute_script reports an uncaught exception as PHP's fatal error instead of throwing to the host
+        cli = true;
+        requestLinks = true;
+        exitStatus = 0;
+        uncaughtFatal = false;
+        outputStarted = false;
+        outputStartFile = null;
+        outputStartLine = 0;
+        builtins.responseHeaders.clear();
+        builtins.sendDefaultContentType = true;
+        builtins.statusLine = false;
+        builtins.statusLineText = null;
+        builtins.responseCode = 200;
+        builtins.requestMethod = serverVars.get("REQUEST_METHOD");
+        builtins.protocolNumber = protocolNumber(serverVars.get("SERVER_PROTOCOL"));
+        builtins.requestBody = body == null ? new byte[0] : body.clone();
+        if (workingDirectory != null) builtins.core.files.currentDirectory = B1FileSystem.phpPath(workingDirectory);
+        if (iniFlag("expose_php"))
+            builtins.responseHeaders.add(("X-Powered-By: PHP/" + pl.codeloom.php.core.CoreConstants.PHP_VERSION)
+                    .getBytes(StandardCharsets.ISO_8859_1));
+        installCgiRequest(serverVars, envVars, body);
+    }
+
+    /**
+     * Runs a request's code as php_execute_script runs the script: an exception no handler catches is PHP's
+     * "Uncaught" fatal error and exit() ends it ({@link #exitStatus}), neither reaching the host. Returns the
+     * code's owned result, or null when it ended that way. The request is not shut down ({@link #finishRequest}).
+     */
+    public Object runRequest(java.util.function.Supplier<Object> code) {
+        if (current != null || leaf != null) throw new IllegalStateException("Cannot run a request during PHP execution");
+        try { return code.get(); }
+        catch (B1Thrown thrown) { resetSilence(); handleUncaught(thrown); return null; }
+        catch (B1Exit exit) { exited(exit); return null; }
+        catch (pl.codeloom.php.ir.PhpCompileFatal fatal) {
+            // a compile-time fatal error linking the script (redeclare(), linkFatal()) before any of it ran: php_error_cb's
+            // E_COMPILE_ERROR, then the request's shutdown. One from inside running code is the host's.
+            if (current != null || leaf != null) throw fatal;
+            resetSilence();
+            builtins.lastErrorLevel = "Fatal error";
+            fatalErrorStatus();
+            String where = " in " + fatal.location.file() + " on line " + fatal.location.line();
+            if (errorLog != null) errorLog.accept("PHP Fatal error:  " + fatal.getMessage() + where + "\nStack trace:\n" + fatal.trace);
+            if (displaysErrors()) echo(fatal.diagnostic());
+            abortDestructors = true;
+            uncaughtFatal = true;
+            exitStatus = 255;
+            return null;
+        }
+    }
+
+    /**
+     * php_request_shutdown of a web SAPI request, short of freeing the context: shutdown functions, destructors,
+     * output buffers flushed to the SAPI, then the request's globals, statics and constants freed and its cycles
+     * collected. The context stays usable: the next request starts with {@link #restoreFrom}.
+     */
+    public void finishRequest() {
+        if (current != null || leaf != null) throw new IllegalStateException("Cannot finish a request during PHP execution");
+        scriptEnded();
+        Throwable pending = endRequest();
+        sendHttpHeaders();
+        B1Thrown.propagate(pending);
+    }
+
+    /**
+     * The end of one request a persistent worker serves (FrankenPHP's worker request shutdown): its output buffers
+     * are flushed to the SAPI and its headers sent; the worker's globals, objects and shutdown functions stay.
+     */
+    public void finishWorkerRequest() {
+        if (current != null || leaf != null) throw new IllegalStateException("Cannot finish a request during PHP execution");
+        scriptEnded();
+        try { B1OutputBuiltins.endAll(this); }
+        catch (Throwable ex) { B1Thrown.propagate(outputEndFailure(ex, null, false)); }
+        finally { sendHttpHeaders(); }
+    }
+
+    /**
+     * php_cli_server_dispatch's step between the script and php_request_shutdown: a 304 gets no default
+     * Content-type (headers the script's output already sent stay sent).
+     */
+    private void scriptEnded() {
+        if (builtins.httpSapi && responseStatus() == 304) builtins.sendDefaultContentType = false;
+    }
+
+    /**
+     * The response status a web SAPI answers with: the code of a header('HTTP/...') status line the script left
+     * (sent as given), else http_response_code().
+     */
+    public int responseStatus() {
+        byte[] line = builtins.statusLineText;
+        if (builtins.statusLine && line != null) {
+            for (int i = 0; i < line.length; i++) {
+                if (line[i] == ' ') {
+                    int code = 0, at = i + 1;
+                    while (at < line.length && line[at] >= '0' && line[at] <= '9' && code < 1000) code = code * 10 + line[at++] - '0';
+                    return code;
+                }
+            }
+        }
+        return (int) builtins.responseCode;
+    }
+
+    /** The response's header lines as the SAPI sends them (each "Name: value", in order); headers are sent. */
+    public List<byte[]> responseHeaderLines() {
+        sendHttpHeaders();
+        List<byte[]> lines = new ArrayList<>(builtins.responseHeaders.size());
+        for (byte[] line : builtins.responseHeaders) lines.add(line.clone());
+        return lines;
+    }
+
+    /** log_errors' destination for the host (php -S logs to its console): uncaught fatal errors, or null. */
+    private java.util.function.Consumer<String> errorLog;
+    public void setErrorLog(java.util.function.Consumer<String> log) { errorLog = log; }
+    private static String ctxString(Object value) {
+        return value instanceof B1Bytes bytes ? bytes.toString() : String.valueOf(value);
+    }
+
+    /** PDO connections this request has open (0 once its PDO objects are freed). */
+    public int openPdoConnectionCount() { return builtins.openPdoConnectionCount(); }
+
+    /**
+     * php_error_cb for a fatal error under a web SAPI: with display_errors off and nothing sent, a 200 response
+     * becomes "HTTP/1.0 500 Internal Server Error" (SAPI_HEADER_REPLACE).
+     */
+    private void fatalErrorStatus() {
+        if (builtins.httpSapi && !displaysErrors() && !outputStarted && builtins.responseCode == 200)
+            B1CoreBuiltins.sapiHeader(this, "HTTP/1.0 500 Internal Server Error".getBytes(StandardCharsets.ISO_8859_1));
     }
     private boolean outputStarted;
     /** php_output_get_start_filename / _lineno: null and 0 when the output started with no PHP code running. */
@@ -4511,7 +4818,7 @@ public final class B1RequestContext {
             }
             return copy;
         }
-        if (obj.getClass() != B1Object.class || cls.link().throwable || cls.isEnum())
+        if (obj.getClass() != B1Object.class || cls.link().throwable || cls.isEnum() || B1Random.uncloneable(cls.lower()))
             throw error("Error", "Trying to clone an uncloneable object of class " + cls.name());
         B1Callable clone = obj.method(this, "__clone");
         if (clone != null && !callableFromScope(clone)) {
@@ -4790,21 +5097,24 @@ public final class B1RequestContext {
 
     /** Handles an uncaught exception via the installed user handler or PHP's fatal error. Returns true if it ended uncaught. */
     private boolean handleUncaught(B1Thrown thrown) {
-        String installed = exceptionHandler;
+        Object installed = exceptionHandler;
         if (installed == null) {
             if (!cli) throw thrown;
             uncaught(thrown);
             return true;
         }
+        // zend_user_exception_handler: the handler is pushed and uninstalled while it runs; unless it installed
+        // another one, the top of the stack comes back after
+        exceptionHandlers.add(installed);
         exceptionHandler = null;
         B1Thrown fromHandler = null;
         try {
-            B1Callable handler = function(this, pl.codeloom.php.ir.AsciiCase.lower(installed));
-            B1Object.release(this, handler.invoke1(this, null, thrown.exception));
-            if (exceptionHandler == null) exceptionHandler = installed;
+            B1Object.release(this, callInternal(installed, new Object[] {thrown.exception}));
         } catch (B1Thrown ex) {
             fromHandler = ex;
         } finally {
+            if (exceptionHandler == null && !exceptionHandlers.isEmpty())
+                exceptionHandler = exceptionHandlers.remove(exceptionHandlers.size() - 1);
             try { B1Object.release(this, thrown.exception); }
             catch (B1Thrown releasing) {
                 if (fromHandler == null) fromHandler = releasing;
@@ -4827,9 +5137,21 @@ public final class B1RequestContext {
             B1Object ex = next.exception;
             next = null;
             try {
-                byte[] text = B1Bytes.bytes(B1Exception.format(this, ex));
                 Object file = ex.read("file"), line = ex.read("line");
+                String lower = ex.definition().lower();
+                if (lower.equals("parseerror") || lower.equals("compileerror")) {
+                    // zend_exception_error: a ParseError (E_PARSE) or CompileError (E_COMPILE_ERROR) of its exact
+                    // class is reported as that error, its message alone
+                    compileErrorReport(lower.equals("parseerror") ? "Parse error" : "Fatal error", ex.read("message"), file, line);
+                    continue;
+                }
+                byte[] text = B1Bytes.bytes(B1Exception.format(this, ex));
                 builtins.lastErrorLevel = "Fatal error";
+                fatalErrorStatus();
+                if (errorLog != null) {
+                    errorLog.accept("PHP Fatal error:  Uncaught " + new String(text, StandardCharsets.UTF_8) + "\n  thrown in "
+                            + (file == null ? "" : ctxString(file)) + " on line " + (line == null ? 0L : line));
+                }
                 if (displaysErrors()) {
                     echo("\nFatal error: Uncaught ");
                     echo(B1Bytes.of(text));
@@ -4848,6 +5170,18 @@ public final class B1RequestContext {
                     else B1Object.release(this, releasing.exception);
                 }
             }
+        }
+    }
+    /** php_error_cb of a fatal E_PARSE or E_COMPILE_ERROR: the 500, the log line, the display. */
+    private void compileErrorReport(String level, Object message, Object file, Object line) {
+        String where = " in " + (file == null ? "" : ctxString(file)) + " on line " + (line == null ? 0L : line);
+        builtins.lastErrorLevel = level;
+        fatalErrorStatus();
+        if (errorLog != null) errorLog.accept("PHP " + level + ":  " + ctxString(message) + where);
+        if (displaysErrors()) {
+            echo("\n" + level + ": ");
+            echo(message == null ? "" : message);
+            echo(where + "\n");
         }
     }
     private boolean uncaughtFatal, cli;
@@ -4877,6 +5211,20 @@ public final class B1RequestContext {
             exited(exit);
             abortDestructors = true;
         }
+    }
+
+    /**
+     * An output handler's throw in php_output_end_all at a web request's end. No PHP frame runs then, so
+     * zend_call_function's zend_throw_exception_internal reports it at once as the "Uncaught" fatal error
+     * (zend_exception_error, no user handler: a 500 when nothing was sent) and bails out of the request's shutdown
+     * (no more destructors when bail). Other failures, and any under the CLI, go on as {@link #shutdownFailure}.
+     */
+    private Throwable outputEndFailure(Throwable failure, Throwable pending, boolean bail) {
+        if (!builtins.httpSapi || !(failure instanceof B1Thrown thrown)) return shutdownFailure(failure, pending);
+        resetSilence();
+        uncaught(thrown);
+        if (bail) abortDestructors = true;
+        return pending;
     }
 
     /** PHP unwind_exit terminates PHP callbacks, but never escapes request teardown to its host. */
@@ -4925,7 +5273,7 @@ public final class B1RequestContext {
         // php_request_shutdown: zend_call_destructors above, then php_output_end_all while the globals, statics and
         // constants are still there. An object a handler makes and leaves in one of them is never destructed:
         // zend_deactivate frees it with the executor off (EG(active)), so no PHP code runs for it.
-        try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
+        try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = outputEndFailure(ex, pending, true); }
         pending = abandonDestructors(pending);
         while (!globals.isEmpty()) {
             B1Ref slot = globals.pollLastEntry().getValue();
@@ -4950,6 +5298,9 @@ public final class B1RequestContext {
         while (!destructibles.isEmpty()) {
             try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         }
+        // zend_deactivate frees every object still there (zend_objects_store_free_object_storage, no destructors):
+        // a PDO object's free closes its connection, so none outlives the request
+        builtins.closePdoConnections();
         weakObjects = null;
         return pending instanceof B1Exit ? shutdownFailure(pending, null) : pending;
     }

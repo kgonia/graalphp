@@ -781,6 +781,14 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     boolean allowDynamicProperties() { return !definition.isReadonly() && !definition.isEnum(); }
 
     /** Initializes synthetic readonly properties ($name, and $value for backed enums) on a fresh enum case object. */
+    /** An internal constructor's zend_update_property of a readonly property in its class's scope: false if it
+     * is initialized already. */
+    boolean initializeReadonly(B1RequestContext ctx, String name, Object value) {
+        B1Ref ref = (B1Ref) slots[slot(name)];
+        if (ref.defined()) return false;
+        ref.setSerializedProperty(ctx, value);
+        return true;
+    }
     void initEnumCase(B1RequestContext ctx, B1Bytes caseName, Object backingValue) {
         constructing = false;
         ((B1Ref) slots[0]).setSerializedProperty(ctx, caseName);

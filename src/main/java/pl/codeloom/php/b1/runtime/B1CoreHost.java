@@ -224,7 +224,7 @@ public final class B1CoreHost implements PhpHost {
         String lower = ctx.folded(def.name());
         if (lower.equals("closure") || lower.equals("generator") || lower.equals("fiber")
                 || lower.equals("sensitiveparametervalue") || B1Reflection.internalLayout(def.link().ancestors)
-                || lower.equals("weakmap") || lower.equals("weakreference")
+                || lower.equals("weakmap") || lower.equals("weakreference") || lower.equals("random\\engine\\secure")
                 || lower.equals("pdorow") || def.isA("pdo") || def.isA("pdostatement"))
             return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         if (lower.equals("hashcontext"))
@@ -373,8 +373,8 @@ public final class B1CoreHost implements PhpHost {
         try { return Math.max(System.in.read(into, offset, length), 0); }
         catch (java.io.IOException e) { return -1; }
     }
-    /** The CLI has no request body. */
-    @Override public byte[] requestBody() { return new byte[0]; }
+    /** php://input: the web SAPI request's body (B1RequestContext#beginHttpRequest); the CLI has none. */
+    @Override public byte[] requestBody() { return ctx.builtins().requestBody; }
     /** LC_CTYPE as setlocale() left it: php-cli starts in C.UTF-8, and only "C" is single-byte. */
     @Override public boolean multibyteCtype() { return !state.system.locale(0).equals("C"); }
     @Override public void await(Object monitor) {

@@ -138,7 +138,8 @@ public final class B1Linkage {
     /** The builtin interfaces' parents (folded). */
     static final Map<String, List<String>> BUILTIN_INTERFACE_PARENTS = Map.of(
             "iterator", List.of("traversable"), "iteratoraggregate", List.of("traversable"),
-            "throwable", List.of("stringable"), "backedenum", List.of("unitenum"));
+            "throwable", List.of("stringable"), "backedenum", List.of("unitenum"),
+            "random\\cryptosafeengine", List.of("random\\engine"));
     /** The builtin classes' declared names, by folded name (exceptions and interfaces). */
     static final Map<String, String> BUILTIN_NAMES;
     static {
@@ -173,7 +174,8 @@ public final class B1Linkage {
         }
         for (String iface : List.of("Traversable", "Iterator", "IteratorAggregate", "ArrayAccess", "Countable",
                 "Stringable", "Throwable", "JsonSerializable", "UnitEnum", "BackedEnum", "Serializable",
-                "DateTimeInterface"))
+                "DateTimeInterface", "SessionHandlerInterface", "SessionIdInterface",
+                "SessionUpdateTimestampHandlerInterface", "Random\\Engine", "Random\\CryptoSafeEngine"))
             names.put(AsciiCase.lower(iface), iface);
         BUILTIN_PARENTS = Collections.unmodifiableMap(map);
         BUILTIN_NAMES = Collections.unmodifiableMap(names);
@@ -226,7 +228,8 @@ public final class B1Linkage {
         for (String m : methods.keySet()) methodNames.put(m, m);
         int flags = BUILTIN_NAMES.containsKey(lower) && !BUILTIN_PARENTS.containsKey(lower) ? INTERFACE
                 : lower.equals("sensitiveparametervalue") || lower.equals("hashcontext")
-                || lower.equals("internaliterator") ? FINAL : 0;
+                || lower.equals("internaliterator") || lower.equals("random\\randomizer")
+                || lower.equals("random\\engine\\secure") ? FINAL : 0;
         return new B1Linkage(parent, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), constants,
                 magicOf(methods.keySet(), ancestors), throwable, methodNames, Map.of(), List.of(), false);
     }
@@ -452,8 +455,25 @@ public final class B1Linkage {
                                 "format", new IrUnit.Param("format", false, "string", false, null, null),
                                 "targetObject", new IrUnit.Param("targetObject", false, "DateTimeInterface", false, null, null),
                                 "absolute", new IrUnit.Param("absolute", false, "bool", false, new IrUnit.Literal(false), null),
-                                "data", new IrUnit.Param("data", false, "array", false, null, null))));
+                                "data", new IrUnit.Param("data", false, "array", false, null, null))),
+                // ext/session's (php-cli has it built in): the interfaces only, user handlers implement them
+                builtinInterface("SessionHandlerInterface", new String[][]{{"open", "bool", "path", "name"},
+                        {"close", "bool"}, {"read", "string|false", "id"}, {"write", "bool", "id", "data"},
+                        {"destroy", "bool", "id"}, {"gc", "int|false", "max_lifetime"}}, Map.of(), SESSION_PARAMS),
+                builtinInterface("SessionIdInterface", new String[][]{{"create_sid", "string"}}),
+                builtinInterface("SessionUpdateTimestampHandlerInterface", new String[][]{{"validateId", "bool", "id"},
+                        {"updateTimestamp", "bool", "id", "data"}}, Map.of(), SESSION_PARAMS),
+                // ext/random's engine interfaces (Random\Randomizer and Random\Engine\Secure: B1Random)
+                builtinInterface("Random\\Engine", new String[][]{{"generate", "string"}}),
+                builtinInterface("Random\\CryptoSafeEngine", new String[0][]));
     }
+    /** ext/session's interface parameters (session.stub.php). */
+    private static final Map<String, IrUnit.Param> SESSION_PARAMS = Map.of(
+            "path", new IrUnit.Param("path", false, "string", false, null, null),
+            "name", new IrUnit.Param("name", false, "string", false, null, null),
+            "id", new IrUnit.Param("id", false, "string", false, null, null),
+            "data", new IrUnit.Param("data", false, "string", false, null, null),
+            "max_lifetime", new IrUnit.Param("max_lifetime", false, "int", false, null, null));
 
     /** Builtin enum interfaces (UnitEnum / BackedEnum) with public static methods and typed params. */
     private static B1RequestContext.ClassDef builtinEnumInterface(String name, String[][] methods) {
