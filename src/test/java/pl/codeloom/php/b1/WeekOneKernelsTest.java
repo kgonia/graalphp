@@ -49,7 +49,7 @@ class WeekOneKernelsTest {
                 var emission = B1ClassFileEmitter.measured(B1CfgLowerer.lower(fn),budget);
                 assertEquals(budget == 220,emission.helpers() > 0);
             }
-            var compiled = B1Compiler.compile(unit,ctx,budget);
+            var compiled = B1Compiler.compileEager(unit,ctx,budget);
             assertEquals(unit.functions().size(), compiled.lintedClasses());
             assertTrue(compiled.maxMethodBytes() <= budget);
             if (budget == 220) assertTrue(compiled.outlinedHelperCount() >= 2);
@@ -133,7 +133,7 @@ class WeekOneKernelsTest {
         var unit = PhpIrLowerer.lowerFile("wide.php",source.getBytes(StandardCharsets.UTF_8));
         var out = new ByteArrayOutputStream();
         var ctx = new B1RequestContext(out);
-        var compiled = B1Compiler.compile(unit,ctx);
+        var compiled = B1Compiler.compileEager(unit,ctx,7500);
         assertTrue(compiled.outlinedHelperCount() >= 2);
         assertTrue(compiled.maxMethodBytes() <= 7500);
         ctx.runScript(compiled.entry());

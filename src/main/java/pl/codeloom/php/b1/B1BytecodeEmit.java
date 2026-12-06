@@ -38,8 +38,8 @@ import static pl.codeloom.php.ir.IrUnit.*;
  * operation is emitted here once, for every kind of body; where its CVs and temporaries live (frame slots, JVM
  * locals, or JVM locals of a call entered without a frame) is the body's {@link SlotStrategy}. */
 final class B1BytecodeEmit {
-    /** The slot strategy of a method: FRAME for a frame function's run, a fast function's runFiber, a generator's
-     * resume body and every outlined region and fragment; JVM_LOCAL for a fast function's run; LEAF for runLeaf;
+    /** The slot strategy of a method: FRAME for a frame function's run (a fast function's fiber body's too), a
+     * generator's resume body and every outlined region and fragment; JVM_LOCAL for a fast function's run; LEAF for runLeaf;
      * COLD for an outlined cold branch of a JVM_LOCAL method. */
     enum Mode { FRAME, JVM_LOCAL, LEAF, COLD }
 
@@ -68,7 +68,7 @@ final class B1BytecodeEmit {
     /** The blocks outside this chunk that it jumps to: each returns its pc to the region dispatcher. */
     final Set<Integer> edges = new TreeSet<>();
     /** The current block (or helper) is fragmented: its expression trees are emitted as helper methods. */
-    boolean fragment, fiberThreeArgs;
+    boolean fragment;
     boolean diagnosticBoundary, deferredCv;
     Expr assignedOperand;
     /** Top-level Call of the current Execute block (if any), and current block label, for dead-CV move. */
@@ -3364,8 +3364,8 @@ final class B1BytecodeEmit {
         abstract void constructed(int receiverTemp);
     }
 
-    /** CVs and temporaries in the B1Frame's slots, addressed by index. A frame function's run, a fast function's
-     * runFiber, a generator's resume body, and the outlined regions and fragments (which get the frame passed). */
+    /** CVs and temporaries in the B1Frame's slots, addressed by index. A frame function's run (a fast function's
+     * fiber body's too), a generator's resume body, and the outlined regions and fragments (which get the frame passed). */
     final class Frame extends SlotStrategy {
         @Override boolean prologue(ClassDesc cls, String dispatcher) {
             if (chunk != null) {
@@ -3417,13 +3417,8 @@ final class B1BytecodeEmit {
         @Override void bind() {
             line(f.at().line());
             frameCtx();
-            if (fiberThreeArgs) {
-                c.aload(2).aload(3).aload(4).aload(5).aload(6).invokevirtual(FRAME,"bindArguments",
-                        sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object,CD_Object));
-            } else {
-                c.aload(2).aload(3).aload(4).aload(5).invokevirtual(FRAME,"bindArguments",
-                        sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object));
-            }
+            c.aload(2).aload(3).aload(4).aload(5).invokevirtual(FRAME,"bindArguments",
+                    sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object));
             int required = f.requiredParams();
             // A fragment's helpers are frame bodies too.
             if (fragment) range(CALLABLE,2,0,f.params().size(),1,(body,i,ignored) -> body.frameSlots().parameter(i,required));
@@ -3622,11 +3617,11 @@ final class B1BytecodeEmit {
 
         @Override boolean prologue(ClassDesc cls, String dispatcher) {
             // Inside a fiber a frame can be parked with the fiber: the cycle collector must see its CVs and
-            // temporaries, so the frame-based body (runFiber) runs there.
+            // temporaries, so the function's frame-based body (its fiber body, linked on demand) runs there.
             Label notFiber = c.newLabel();
             c.aload(0).invokevirtual(CTX,"inFiber",sig(CD_boolean)).ifeq(notFiber);
-            for (int i = 0; i < 7; i++) c.aload(i);
-            c.invokestatic(cls,"runFiber",RUN3).areturn();
+            c.aload(2).aload(0).aload(1).aload(3).aload(4).aload(5).aload(6)
+                    .invokevirtual(CALLABLE,"runInFiber",sig(CD_Object,CTX,OBJ,ARGS,CD_Object,CD_Object,CD_Object)).areturn();
             c.labelBinding(notFiber);
             attributedEntry();
             c.aload(0).aload(2).ldc(f.at().file()).ldc(display())

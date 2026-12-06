@@ -1,0 +1,17 @@
+3 1-2-3 20
+7 x-y-z 30 9
+y=2
+string(4) "deep"
+level 2 / level 1 / resumed with one
+string(6) "second"
+resumed with two
+string(12) "fiber result"
+late in
+string(14) "late suspended"
+back
+late out
+string(6) "parked"
+collected while parked
+string(10) "cycle done"
+destruct cycle
+done

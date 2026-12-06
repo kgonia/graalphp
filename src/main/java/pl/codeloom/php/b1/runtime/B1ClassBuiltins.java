@@ -422,7 +422,7 @@ final class B1ClassBuiltins extends B1Module {
     private static boolean sameLoader(B1RequestContext ctx, Object a, Object b) {
         if (a instanceof B1Closure || b instanceof B1Closure) return a == b;
         B1Callable fa = ctx.callable(a), fb = ctx.callable(b);
-        return unwrapped(fa) == unwrapped(fb) && ctx.receiver(a) == ctx.receiver(b);
+        return B1Callable.same(unwrapped(fa), unwrapped(fb)) && ctx.receiver(a) == ctx.receiver(b);
     }
     private static B1Callable unwrapped(B1Callable fn) { return fn instanceof B1CalledCallable c ? c.target() : fn; }
     /** spl_autoload_functions' entry: a closure, [object or class, method] for a method, else the function name. */

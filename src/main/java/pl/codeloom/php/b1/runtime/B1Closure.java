@@ -32,7 +32,8 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     final boolean fake;
     private int owners = 1;
     public B1Closure(B1RequestContext ctx, B1Callable body, int count) { this(ctx,body,count,null); }
-    public B1Closure(B1RequestContext ctx, B1Callable body, int count, B1Object self) {
+    public B1Closure(B1RequestContext ctx, B1Callable function, int count, B1Object self) {
+        B1Callable body = function.canonical();
         this.fake = false;
         this.self = body.isStatic ? null : (B1Object)B1Object.retain(self);
         this.body = body;
@@ -43,7 +44,8 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         captures = new Object[count];
     }
     /** First-class callable fake closure wrapping a resolved function, method, static method or magic handler. */
-    public B1Closure(B1RequestContext ctx, B1Callable body, B1Object self, B1RequestContext.ClassDef called, boolean fake) {
+    public B1Closure(B1RequestContext ctx, B1Callable function, B1Object self, B1RequestContext.ClassDef called, boolean fake) {
+        B1Callable body = function.canonical();
         this.fake = fake;
         this.self = body.isStatic ? null : (B1Object) B1Object.retain(self);
         this.body = called != null && this.self == null ? B1CalledCallable.of(body, called) : body;
@@ -184,15 +186,15 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     boolean hasCaptures() { return captures.length != 0; }
     /** Whether a frame entered for fn runs this closure's body (directly, or under its called-class or magic wrapper). */
     boolean enters(B1Callable fn) {
-        return body == fn || body instanceof B1CalledCallable cc && cc.target() == fn
-                || body instanceof B1MagicCall magic && magic.handler() == fn;
+        return B1Callable.same(body, fn) || body instanceof B1CalledCallable cc && B1Callable.same(cc.target(), fn)
+                || body instanceof B1MagicCall magic && B1Callable.same(magic.handler(), fn);
     }
     /** zend_closure_compare: two fake closures are equal when wrapping the same callable, $this, and called scope. */
     boolean fakeEquals(B1Closure other) {
         if (!fake || !other.fake || self != other.self || called != other.called) return false;
         B1Callable a = body instanceof B1CalledCallable cc ? cc.target() : body;
         B1Callable b = other.body instanceof B1CalledCallable cc ? cc.target() : other.body;
-        if (a == b) return true;
+        if (B1Callable.same(a, b)) return true;
         return a instanceof B1MagicCall ma && b instanceof B1MagicCall mb && ma.sameAs(mb);
     }
     public int gcCount() { return owners; }

@@ -34,7 +34,7 @@ class WeekTwoPartBTest {
             var out = new ByteArrayOutputStream();
             var ctx = new B1RequestContext(out);
             var unit = PhpIrLowerer.lowerFile(path.toString(),Files.readAllBytes(path));
-            var compiled = B1Compiler.compile(unit,ctx,budget);
+            var compiled = B1Compiler.compileEager(unit,ctx,budget);
             var fragments = compiled.methods().stream().filter(m -> m.function().equals("operands")
                     && m.method().startsWith("fragmentBlock")).count();
             assertTrue(budget == 220 ? fragments > 1 : fragments == 0);
@@ -159,7 +159,7 @@ class WeekTwoPartBTest {
         var unit = probe(sqlOptions);
         for (int limit : new int[]{7500,220}) {
             var ctx = new B1RequestContext(new ByteArrayOutputStream());
-            var file = B1Compiler.compile(unit,ctx,limit);
+            var file = B1Compiler.compileEager(unit,ctx,limit);
             assertTrue(file.maxMethodBytes() <= limit);
             if (limit == 220) assertTrue(file.outlinedHelperCount() > 1);
             ctx.shutdown();

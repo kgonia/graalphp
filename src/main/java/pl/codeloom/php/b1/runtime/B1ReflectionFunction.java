@@ -21,7 +21,7 @@ final class B1ReflectionFunction extends B1Reflection {
         super(name, owner);
         this.lookup = lookup;
         this.closure = closure;
-        this.body = body;
+        this.body = body == null ? null : body.canonical();
         this.signature = sig;
         B1ReflectionSignature internal = body != null && body.declaredFile != null || sig != null && sig.at() != null
                 ? null : B1ReflectionSignature.find((owner == null ? "" : owner.name() + "::") + name);

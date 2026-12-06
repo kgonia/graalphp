@@ -64,7 +64,7 @@ class WeekTwoOptFixTest {
         var ctx = new B1RequestContext(java.io.OutputStream.nullOutputStream());
         String source = NAMED_WRITES.formatted(nonce);
         var unit = PhpIrLowerer.lowerB1File("reload.php", source.getBytes(StandardCharsets.UTF_8), ctx::hasFunction, ctx::hasClass);
-        var file = B1Compiler.compileB1(unit, ctx, 7500);
+        var file = B1Compiler.compileB1Eager(unit, ctx, 7500);
         Object result = file.entry().invoke0(ctx, null);
         for (var fn : file.entry().siblings) {
             assertTrue(fn.getClass().isHidden());

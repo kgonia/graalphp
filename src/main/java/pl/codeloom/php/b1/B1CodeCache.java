@@ -19,6 +19,14 @@ public final class B1CodeCache {
     private final ConcurrentHashMap<Key, B1Compiler.CompiledFile> linked = new ConcurrentHashMap<>();
     private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong();
     private final B1Symbols symbols = new B1Symbols();
+    private final boolean eager;
+
+    /** A cache whose units link lazily: a function's hidden class is defined by its first call. */
+    public B1CodeCache() { this(false); }
+    private B1CodeCache(boolean eager) { this.eager = eager; }
+    /** A cache whose units define every function's hidden class when they link (method-size reports, B1BenchMain). */
+    public static B1CodeCache eager() { return new B1CodeCache(true); }
+    boolean linksEagerly() { return eager; }
     /** Host-wide XML backend selected once per engine/cache ({@code -Db1.xml.backend}). */
     private final XmlBackend xmlBackend = XmlBackend.select();
     /** The symbol registry of every unit linked through this cache. */
@@ -44,6 +52,6 @@ public final class B1CodeCache {
     public long size() { return linked.size(); }
     public long hits() { return hits.get(); }
     public long misses() { return misses.get(); }
-    /** Hidden classes defined through this cache. */
+    /** Hidden classes defined through this cache so far. */
     public long hiddenClasses() { return linked.values().stream().mapToLong(B1Compiler.CompiledFile::lintedClasses).sum(); }
 }

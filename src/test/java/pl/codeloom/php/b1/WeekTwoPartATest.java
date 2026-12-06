@@ -47,7 +47,7 @@ class WeekTwoPartATest {
         byte[] expected = Files.readAllBytes(ORACLES.resolve("large-function.stdout"));
         var out = new ByteArrayOutputStream();
         var ctx = new B1RequestContext(out);
-        var file = B1Compiler.compile(LARGE,ctx);
+        var file = B1Compiler.compileEager(PhpIrLowerer.lowerFile(LARGE.toString(),Files.readAllBytes(LARGE)),ctx,7500);
         long helpers = file.methods().stream().filter(m -> m.function().equals("Query::sql") && m.method().startsWith("fragment")).count();
         assertTrue(helpers > 0);
         assertEquals(helpers,file.outlinedHelperCount());
@@ -236,7 +236,8 @@ class WeekTwoPartATest {
 
     private static void retire(List<WeakReference<Class<?>>> retired) {
         var ctx = new B1RequestContext(java.io.OutputStream.nullOutputStream());
-        var plugin = compile("plugin.php",PLUGIN,ctx);
+        var plugin = B1Compiler.compileEager(PhpIrLowerer.lowerFile("plugin.php",PLUGIN.getBytes(StandardCharsets.UTF_8),
+                ctx::hasFunction,ctx::hasClass),ctx,7500);
         ctx.runScript(plugin.entry());
         for (var fn : plugin.entry().siblings) {
             assertTrue(fn.getClass().isHidden());

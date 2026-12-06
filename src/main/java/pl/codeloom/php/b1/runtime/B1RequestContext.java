@@ -274,7 +274,7 @@ public final class B1RequestContext {
                 B1Callable fn = table[symbol];
                 if (fn != null) return fn;
             }
-            return sites.link(methods, name.symbolKey(), symbol);
+            return sites.link(ctx, methods, name.symbolKey(), symbol);
         }
         @HotPath
         B1Callable methodAt(B1RequestContext ctx, String lower, int symbol) {
@@ -283,7 +283,7 @@ public final class B1RequestContext {
                 B1Callable fn = table[symbol];
                 if (fn != null) return fn;
             }
-            return sites.link(methods, lower, symbol);
+            return sites.link(ctx, methods, lower, symbol);
         }
         boolean magicAccess() { return (link.magic & (B1Linkage.MAGIC_GET | B1Linkage.MAGIC_ISSET)) != 0; }
         @HotPath(lookup = true)
@@ -424,7 +424,7 @@ public final class B1RequestContext {
     }
     Object callInternal(B1Callable fn, B1Object self, Object[] args) { return callInternal(fn, self, args, null); }
     /** Calls a closure from a builtin (Closure::call) with its $this, scope, captures and statics. */
-    Object callClosure(B1Closure closure, Object[] args) { return callInternal(closure.body, closure.self, args, closure); }
+    Object callClosure(B1Closure closure, Object[] args) { return callInternal(closure.body.linked(this), closure.self, args, closure); }
     /** The closure a call made with no PHP frame (an output handler at the request's shutdown) binds. */
     private B1Closure orphanClosure;
     private Object callInternal(B1Callable fn, B1Object self, Object[] args, B1Closure closure) {
@@ -640,7 +640,7 @@ public final class B1RequestContext {
                 return functionBytes(name).callSlice(this, null, args, start, count);
             if (value instanceof B1Closure closure) {
                 if (closure.hasCaptures() || closure.called != null) frame().nextClosure = closure;
-                return closure.body.callSlice(this, closure.self, args, start, count);
+                return closure.body.linked(this).callSlice(this, closure.self, args, start, count);
             }
             if (value instanceof B1Array pair && pair.size() == 2) {
                 boolean packed = pair.packed();
@@ -1058,9 +1058,11 @@ public final class B1RequestContext {
     }
     /** A callable string naming a method ('Class::method'). */
     static boolean scopedName(B1Bytes name) { return name.isScoped(); }
+    /** The callable a value names, ready to call: a lazily linked function comes back linked (see B1LazyCallable), so
+     * a closure's or a callback's warm call does not pass through its stub. */
     public B1Callable callable(Object value) {
         if (value instanceof B1Object obj) return resolve(obj,"__invoke","__invoke");
-        if (value instanceof B1Closure closure) return closure.body;
+        if (value instanceof B1Closure closure) return closure.body.linked(this);
         if (value instanceof B1Bytes name && scopedName(name)) {
             int separator = name.toString().indexOf("::");
             if (separator > 0) {
@@ -1072,16 +1074,16 @@ public final class B1RequestContext {
         }
         if (value instanceof B1Bytes name) {
             String key = name.symbolKey();
-            return key.startsWith("\\") ? function(this, key.substring(1)) : function(this, key, name.symbol(this));
+            return key.startsWith("\\") ? function(this, key.substring(1)).linked(this) : function(this, key, name.symbol(this));
         }
         if (value instanceof String name) {
             String key = folded(name);
-            return function(this, key.startsWith("\\") ? key.substring(1) : key);
+            return function(this, key.startsWith("\\") ? key.substring(1) : key).linked(this);
         }
         if (value instanceof B1Array pair && pair.size() == 2 && pair.get(1L) instanceof B1Bytes name) {
             Object receiver = pair.get(0L);
             if (receiver instanceof B1Closure closure) {
-                if (name.symbolKey().equals("__invoke")) return closure.body;
+                if (name.symbolKey().equals("__invoke")) return closure.body.linked(this);
                 B1Callable method = B1Reflection.closureMethod(this, closure, name.symbolKey());
                 if (method != null) return method;
             }
@@ -1779,7 +1781,7 @@ public final class B1RequestContext {
             throw error("Error", "Method name must be a string");
         String name = nameValue.toString();
         if (rawRecv instanceof B1Closure closure) {
-            if (name.equalsIgnoreCase("__invoke")) return closure.body;
+            if (name.equalsIgnoreCase("__invoke")) return closure.body.linked(this);
             B1Callable method = B1Reflection.closureMethod(this, closure, folded(name));
             if (method != null) return method;
             throw error("Error", "Call to undefined method Closure::" + name + "()");
@@ -1798,7 +1800,7 @@ public final class B1RequestContext {
     public B1Callable resolveMethod(Object rawRecv, String lowerName, String name, int symbol) {
         if (rawRecv instanceof B1Object obj) return resolve(obj, lowerName, name, symbol);
         if (rawRecv instanceof B1Closure closure) {
-            if (lowerName.equals("__invoke")) return closure.body;
+            if (lowerName.equals("__invoke")) return closure.body.linked(this);
             B1Callable method = B1Reflection.closureMethod(this, closure, lowerName);
             if (method != null) return method;
             throw error("Error", "Call to undefined method Closure::" + name + "()");
@@ -2132,12 +2134,16 @@ public final class B1RequestContext {
     private final IdentityHashMap<B1Callable,LinkedHashMap<String,B1Ref>> staticVariables = new IdentityHashMap<>();
     /** Restored function statics ({@link B1Snapshot#staticKey}) whose function has not run in this request yet. */
     private Map<String,Map<String,Object>> unboundStatics = new HashMap<>();
-    Map<String,B1Ref> liveStaticVariables(B1Callable fn) {
+    /** A function's static variables are keyed by the callable PHP sees ({@link B1Callable#canonical}): a lazily
+     * linked function's frames run its linked callable, Reflection holds its stub. */
+    Map<String,B1Ref> liveStaticVariables(B1Callable callable) {
+        B1Callable fn = callable.canonical();
         LinkedHashMap<String,B1Ref> slots = staticVariables.get(fn);
         if (slots != null) return slots;
         return !unboundStatics.isEmpty() && unboundStatics.containsKey(B1Snapshot.staticKey(fn)) ? staticVariables(fn) : null;
     }
-    Map<String,B1Ref> staticVariables(B1Callable fn) {
+    Map<String,B1Ref> staticVariables(B1Callable callable) {
+        B1Callable fn = callable.canonical();
         LinkedHashMap<String,B1Ref> slots = staticVariables.get(fn);
         if (slots != null) return slots;
         LinkedHashMap<String,B1Ref> created = new LinkedHashMap<>();
@@ -2786,8 +2792,9 @@ public final class B1RequestContext {
         }
         return ctx.linkFunction(lower, symbol);
     }
+    /** Caches the function's linked callable (B1LazyCallable): a warm call runs it without passing through the stub. */
     private B1Callable linkFunction(String lower, int symbol) {
-        B1Callable fn = function(this, lower);
+        B1Callable fn = function(this, lower).linked(this);
         if (symbol >= functionSites.length) functionSites = Arrays.copyOf(functionSites, Math.max(symbol + 1, functionSites.length * 2));
         functionSites[symbol] = fn;
         return fn;
@@ -2805,6 +2812,7 @@ public final class B1RequestContext {
     private B1Callable linkQualifiedFunction(String lower, String name, int symbol) {
         B1Callable fn = functions.get(lower);
         if (fn == null) throw undefinedFunction(name);
+        fn = fn.linked(this);
         if (symbol >= functionSites.length) functionSites = Arrays.copyOf(functionSites, Math.max(symbol + 1, functionSites.length * 2));
         functionSites[symbol] = fn;
         return fn;
@@ -2845,7 +2853,7 @@ public final class B1RequestContext {
         return ctx.linkNamespaced(lower, fallback, name, symbol);
     }
     private B1Callable linkNamespaced(String lower, String fallback, String name, int symbol) {
-        B1Callable fn = namespacedFunction(this, lower, fallback, name);
+        B1Callable fn = namespacedFunction(this, lower, fallback, name).linked(this);
         if (symbol >= namespacedSites.length) {
             int size = Math.max(symbol + 1, namespacedSites.length * 2);
             namespacedSites = Arrays.copyOf(namespacedSites, size);
@@ -3042,9 +3050,12 @@ public final class B1RequestContext {
                 if (key == name || key.equals(name)) return e - 1;
             }
         }
-        synchronized B1Callable link(Map<String,B1Callable> methods, String lower, int symbol) {
+        /** Caches the method's linked callable (B1LazyCallable): a warm call runs it without passing through the stub. */
+        B1Callable link(B1RequestContext ctx, Map<String,B1Callable> methods, String lower, int symbol) {
             B1Callable fn = methods.get(lower);
-            if (fn == null) return null;
+            return fn == null ? null : store(fn.linked(ctx), symbol);
+        }
+        private synchronized B1Callable store(B1Callable fn, int symbol) {
             B1Callable[] current = table;
             B1Callable[] next = symbol < current.length ? current.clone() : Arrays.copyOf(current, Math.max(symbol + 1, current.length * 2));
             next[symbol] = fn;
@@ -3119,7 +3130,7 @@ public final class B1RequestContext {
         B1Callable ctor = recv.method(this,"__construct");
         if (ctor != null && !callableFromScope(ctor))
             throw error("Error","Call to " + (ctor.visibility == 2 ? "protected" : "private") + " " + ctor.display + "() from " + scopeName());
-        return ctor;
+        return ctor == null ? null : ctor.linked(this);
     }
 
     /** Fast-path new Class at a static site using the per-request classSites cache. */
@@ -3355,6 +3366,13 @@ public final class B1RequestContext {
     /** Whether a direct call_user_func() forwarding into a target discards its result (#[\NoDiscard]). */
     boolean discardNextCall;
     public void directCall(B1Callable fn) { directCall = fn; }
+    /** A forwarding callable (B1LazyCallable) passes its call on to to: the caller's move and discard requests, made
+     * for from, follow it (the caller is the current frame: a leaf's frame has not taken any). */
+    void handOff(B1Callable from, B1Callable to) {
+        if (moved == from) moved = to;
+        B1Frame caller = current;
+        if (caller != null) caller.transferDiscarded(from, to);
+    }
     /** The entry of a function declared #[\Deprecated] (suffix deprecated) or #[\NoDiscard] (suffix noDiscard), in
      * the caller's frame: E_DEPRECATED for the call, then E_WARNING when the caller discards its result. */
     public void attributedCall(B1Callable fn, String deprecated, String noDiscard) {

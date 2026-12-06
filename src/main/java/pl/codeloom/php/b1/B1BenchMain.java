@@ -56,7 +56,7 @@ public final class B1BenchMain {
 
     private final Path root;
     private final int budget;
-    private final B1CodeCache cache = new B1CodeCache();
+    private final B1CodeCache cache = B1CodeCache.eager();
     private final List<B1RequestContext> contexts = new ArrayList<>();
     private final Map<B1RequestContext, ByteArrayOutputStream> outputs = new LinkedHashMap<>();
 

@@ -61,7 +61,7 @@ class W3ModularEmitterTest {
     }
     private static Set<String> bodies(B1Cfg cfg) {
         var names = new TreeSet<>(methods(B1ClassFileEmitter.measured(cfg, 7500).bytes()).keySet());
-        names.retainAll(Set.of("run", "runFiber", "runLeaf", "resumeBody"));
+        names.retainAll(Set.of("run", "runAs", "runLeaf", "resumeBody"));
         return names;
     }
     private static <T> T with(String property, java.util.function.Supplier<T> body) {
@@ -111,8 +111,9 @@ class W3ModularEmitterTest {
             function gen() { yield 1; }
             """;
 
-    /** Which bodies a function's class gets: a leaf (runLeaf beside the JVM-local run and its fiber body runFiber),
-     * JVM locals (run and runFiber), or frames only (run, or a generator's resumeBody). */
+    /** Which bodies a function's class gets: a leaf (runLeaf beside the JVM-local run), JVM locals (run), or frames
+     * only (run, or a generator's resumeBody). A fast function's fiber body is a class of its own: its frame-based
+     * run and runAs. */
     @Test void eligibilityPicksTheSlotStrategy() {
         IrUnit unit = unit(STRATEGIES);
         Map<String, List<Boolean>> expected = new HashMap<>();
@@ -141,10 +142,13 @@ class W3ModularEmitterTest {
         assertFalse(B1Analysis.fastEligible(B1CfgLowerer.lower(unit.functions().getFirst())), "a file body uses frames");
 
         B1Cfg leaf = B1CfgLowerer.lower(function(unit, "leaf_sum"));
-        assertEquals(Set.of("run", "runFiber", "runLeaf"), bodies(leaf));
-        assertEquals(Set.of("run", "runFiber"), with("b1.noLeaf", () -> bodies(leaf)));
+        assertEquals(Set.of("run", "runLeaf"), bodies(leaf));
+        assertEquals(Set.of("run"), with("b1.noLeaf", () -> bodies(leaf)));
         assertEquals(Set.of("run"), with("b1.slow", () -> bodies(leaf)));
-        assertEquals(Set.of("run", "runFiber"), bodies(B1CfgLowerer.lower(function(unit, "calls"))));
+        assertEquals(Set.of("run"), bodies(B1CfgLowerer.lower(function(unit, "calls"))));
+        var fiber = methods(B1ClassFileEmitter.fiberBody(leaf, 7500, new B1Symbols(), false, Map.of()).bytes());
+        assertTrue(fiber.keySet().containsAll(Set.of("run", "runAs")) && !fiber.containsKey("runLeaf"), fiber.keySet()::toString);
+        assertEquals(B1ClassFileEmitter.RUN, fiber.get("run").methodTypeSymbol(), "the fiber body's run is a frame function's");
         assertEquals(Set.of("run"), bodies(B1CfgLowerer.lower(function(unit, "statics"))));
         assertEquals(Set.of("resumeBody", "run"), bodies(B1CfgLowerer.lower(function(unit, "gen"))));
         // A leaf body shorter than C2's inlining limit is padded to it, so it compiles as its own unit.

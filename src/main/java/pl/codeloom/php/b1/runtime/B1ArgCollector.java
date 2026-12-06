@@ -370,7 +370,7 @@ public final class B1ArgCollector extends B1Counted {
             pending = B1Thrown.released(ctx, leftover, pending);
         }
         if (canMove) {
-            if (ctx.moved == callee) {
+            if (B1Callable.same(ctx.moved, callee)) {
                 ctx.moved = null;
                 pending = releaseValues(ctx, pending);
             } else {

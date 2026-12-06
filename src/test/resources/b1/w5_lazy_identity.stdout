@@ -1,0 +1,51 @@
+array(1) {
+  ["n"]=>
+  int(0)
+}
+bool(true)
+12
+bool(true)
+bool(true)
+array(1) {
+  ["n"]=>
+  int(2)
+}
+3
+4
+array(1) {
+  ["n"]=>
+  int(4)
+}
+take string-call
+destruct string-call
+take cuf
+destruct cuf
+take direct
+destruct direct
+take a1 a2
+destruct a1
+destruct a2
+take t1 t2 t3
+destruct t1
+destruct t2
+destruct t3
+take map
+destruct map
+x=3
+
+Warning: The return value of function keep() should either be used or intentionally ignored by casting it as (void) in /fixtures/w5_lazy_identity.php on line 73
+
+Warning: The return value of function keep() should either be used or intentionally ignored by casting it as (void) in /fixtures/w5_lazy_identity.php on line 75
+leaf 3 7
+121
+3
+bool(true)
+bool(false)
+C C C
+C
+121
+array(1) {
+  ["c"]=>
+  int(2)
+}
+done

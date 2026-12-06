@@ -252,38 +252,36 @@ final class B1CfgLayout {
     // A first-pass method above the classfile u2 limit has no parsable Code attribute.
     // JDK 25 reports the measured length and the failing method while writing Code.
     private static final Pattern CODE_OVERFLOW = Pattern.compile(
-            "^Code length ([0-9]+) is outside the allowed range in (runFiber|runLeaf|run|resumeBody|fragmentBlock([0-9]+)|fragment[0-9]+)\\(");
+            "^Code length ([0-9]+) is outside the allowed range in (runLeaf|run|resumeBody|fragmentBlock([0-9]+)|fragment[0-9]+)\\(");
 
     /** Builds the class for one partition: the chunks outlined as fragmentBlock methods, the blocks fragmented
-     * at value boundaries, whether run may use JVM locals (fast) and the leaf entry, the leaf's padding, the items
+     * at value boundaries, whether the leaf entry is given up, the leaf's padding, the items
      * per array range helper, and whether string literals are pooled. */
     interface Build {
-        byte[] build(List<Chunk> chunks, Set<Integer> fragmented, boolean noFast, boolean noLeaf, boolean noCold, int leafPad,
+        byte[] build(List<Chunk> chunks, Set<Integer> fragmented, boolean noLeaf, boolean noCold, int leafPad,
                      int grain, boolean pooled, List<byte[]> blobs);
     }
 
     /** Builds the class, measures every method and repartitions until each fits the budget: run (or a
      * generator's resumeBody) becomes one region, an oversized region is halved, a single oversized block is
      * fragmented at value boundaries (an oversized helper there, or a fragmented block that still does not fit,
-     * halves the grain once per build), and a fast function whose fiber or leaf body does not fit gives that body up. A leaf body shorter than LEAF_INLINE_LIMIT is padded to
+     * halves the grain once per build), and a fast function whose leaf body does not fit gives it up. A leaf body shorter than LEAF_INLINE_LIMIT is padded to
      * it. A class past TEXT_POOL_CP constants is built again with its string literals pooled. */
     static Emission outline(B1Cfg cfg, int limit, Build build) {
         if (limit <= 0 || limit > 7500) throw new IllegalArgumentException("Invalid bytecode budget " + limit);
         List<Chunk> chunks = new ArrayList<>();
         Set<Integer> fragmented = new HashSet<>();
-        boolean noFast = false, noLeaf = false, noCold = limit <= LEAF_INLINE_LIMIT;
+        boolean noLeaf = false, noCold = limit <= LEAF_INLINE_LIMIT;
         int leafPad = 0, grain = grain(limit);
         boolean pooled = false;
         while (true) {
             List<byte[]> blobs = new ArrayList<>();
             byte[] bytes;
-            try { bytes = build.build(chunks, fragmented, noFast, noLeaf, noCold, leafPad, grain, pooled, blobs); }
+            try { bytes = build.build(chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs); }
             catch (IllegalArgumentException ex) {
                 Matcher match = CODE_OVERFLOW.matcher(String.valueOf(ex.getMessage()));
                 if (!match.find()) throw ex;
-                // A fast function whose frame body (for fibers) does not fit stays on frames altogether.
-                if (match.group(2).equals("runFiber")) noFast = true;
-                else if (match.group(2).equals("runLeaf")) noLeaf = true;
+                if (match.group(2).equals("runLeaf")) noLeaf = true;
                 else if (match.group(2).startsWith("coldBranch")) noCold = true;
                 else if (chunks.isEmpty()) chunks.add(new Chunk(1,cfg.blocks().size()));
                 else if (match.group(3) != null && split(chunks, fragmented, Integer.parseInt(match.group(3)))) continue;
@@ -307,8 +305,7 @@ final class B1CfgLayout {
                 max = Math.max(max,length);
                 if (length <= limit) continue;
                 String name = method.methodName().stringValue();
-                if (name.equals("runFiber")) { noFast = true; retry = true; }
-                else if (name.equals("runLeaf")) { noLeaf = true; retry = true; }
+                if (name.equals("runLeaf")) { noLeaf = true; retry = true; }
                 else if (name.startsWith("coldBranch")) { noCold = true; retry = true; }
                 else if (chunks.isEmpty() && (name.equals("run") || name.equals("resumeBody"))) next.add(new Chunk(1,cfg.blocks().size()));
                 else if (name.startsWith("fragmentBlock")) {

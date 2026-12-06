@@ -1189,7 +1189,7 @@ public final class B1Frame {
     /** ZEND_BIND_STATIC: the CV becomes a reference to the request's static slot. True when it was just created. */
     public boolean bindStatic(B1RequestContext ctx, int id, B1Callable fn) {
         // a closure's static variables are its own (zend_create_closure duplicates them for each closure object)
-        java.util.Map<String, B1Ref> map = closure != null && closure.body == fn ? closure.statics() : ctx.staticVariables(fn);
+        java.util.Map<String, B1Ref> map = closure != null && B1Callable.same(closure.body, fn) ? closure.statics() : ctx.staticVariables(fn);
         B1Ref slot = map.get(names[id]);
         boolean created = slot == null;
         if (created) map.put(names[id], slot = new B1Ref());
@@ -1340,11 +1340,6 @@ public final class B1Frame {
         if (discardedCall == from) discardedCall = to;
     }
 
-    /** Transfer every passed zval before RECV can raise (3-fixed-arg fast-function fiber entry). */
-    public void bindArguments(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
-        if (args == null && third != B1Callable.OMITTED) bindArguments(ctx, fn, new Object[]{first, second, third}, null, null);
-        else bindArguments(ctx, fn, args, first, second);
-    }
     /** Transfer every passed zval before RECV can raise. Traces include later parameters and extras. */
     public void bindArguments(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second) {
         boolean moved = ctx.moved == fn && !(first instanceof B1Callable.ShortNamed);

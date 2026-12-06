@@ -83,7 +83,7 @@ final class B1ClassFileEmitter {
     }
     static byte[] emit(B1Cfg cfg, List<byte[]> blobs) {
         return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, false, 0, false, java.util.Map.of(),
-                B1CfgLayout.grain(7500), false);
+                B1CfgLayout.grain(7500), false, false);
     }
 
     static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols(), false, java.util.Map.of()); }
@@ -93,8 +93,19 @@ final class B1ClassFileEmitter {
     }
     /** The class with every method within limit bytes (B1-01), outlined as B1CfgLayout.outline partitions it. */
     static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
-        return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noFast, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
-                build(cfg, blobs, chunks, fragmented, symbols, noFast, noLeaf, noCold, leafPad, plainThis, ownSlots, grain, pooled));
+        return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
+                build(cfg, blobs, chunks, fragmented, symbols, false, noLeaf, noCold, leafPad, plainThis, ownSlots, grain, pooled, false));
+    }
+
+    /**
+     * A fast function's fiber body: the function built on frames (no fast run, no leaf), outlined like any frame
+     * function, with runAs, which runs that body for the fast function's own callable. A parked fiber holds the
+     * call's frame, whose CVs and temporaries the cycle collector must see (B1Callable.runInFiber); only the calls
+     * made inside a fiber need it, so it is a class of its own, linked when the first such call runs.
+     */
+    static Emission fiberBody(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
+        return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
+                build(cfg, blobs, chunks, fragmented, symbols, true, true, noCold, 0, plainThis, ownSlots, grain, pooled, true));
     }
 
     private static final AtomicInteger PROFILE_SEQ = new AtomicInteger();
@@ -118,7 +129,7 @@ final class B1ClassFileEmitter {
 
     private static byte[] build(B1Cfg cfg, List<byte[]> blobs, List<Chunk> chunks, Set<Integer> fragmented, B1Symbols symbols,
                                 boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis, java.util.Map<String, Integer> ownSlots,
-                                int grain, boolean pooled) {
+                                int grain, boolean pooled, boolean fiberBody) {
         ClassDesc cls = ClassDesc.of(B1Compiler.PROFILE_CLASSES ? "pl.codeloom.php.b1.P" + PROFILE_SEQ.incrementAndGet() + "_"
                 + (cfg.function().owner() == null ? "" : cfg.function().owner() + "__") + cfg.function().name().replaceAll("[^A-Za-z0-9_]", "_")
                 : "pl.codeloom.php.b1.Compiled" + cfg.function().id());
@@ -178,10 +189,10 @@ final class B1ClassFileEmitter {
             }
             cb.withMethodBody("run", run, ACC_PRIVATE | ACC_STATIC, c -> body(c,cls,cfg,blobs,null,fragments,
                     fast ? Mode.JVM_LOCAL : Mode.FRAME,facts,b -> b.emit(cls,dispatch)));
-            // A fiber can park a frame: the cycle collector must see its CVs and temporaries, so a fast function
-            // runs its frame-based body (runFiber) inside a fiber.
-            if (fast) cb.withMethodBody("runFiber", RUN3, ACC_PRIVATE | ACC_STATIC, c -> body(c,cls,cfg,blobs,null,fragments,
-                    Mode.FRAME,B1Analysis.Facts.NONE,b -> { b.fiberThreeArgs = true; b.emit(cls,null); }));
+            // A fast function's calls inside a fiber run its fiber body (fiberBody), a class of its own: its runAs
+            // runs this class's frame-based run for the fast function's callable.
+            if (fiberBody) cb.withMethodBody("runAs", sig(CD_Object, CTX, OBJ, CALLABLE, ARGS, CD_Object, CD_Object), ACC_PUBLIC,
+                    c -> c.aload(1).aload(2).aload(3).aload(4).aload(5).aload(6).invokestatic(cls, "run", RUN).areturn());
             if (leaf) cb.withMethodBody("runLeaf", RUN3, ACC_PRIVATE | ACC_STATIC, c -> body(c,cls,cfg,blobs,null,fragments,
                     Mode.LEAF,facts,b -> b.emit(cls,null)));
             for (Chunk chunk : chunks) cb.withMethodBody("fragmentBlock" + chunk.first(), STEP, ACC_PRIVATE | ACC_STATIC,

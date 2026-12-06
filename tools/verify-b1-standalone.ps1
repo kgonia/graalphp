@@ -91,6 +91,9 @@ $extended += @(Get-ChildItem $fixtures -Filter 'w3_4b_*.php' | Sort-Object Name 
 $extended += @(Get-ChildItem $fixtures -Filter 'w4_1_*.php' | Sort-Object Name | ForEach-Object BaseName)
 # Krok B's WordPress gaps (user constants beside the engine's, ob_start flags, RegexIterator).
 $extended += @(Get-ChildItem $fixtures -Filter 'w5_krokb_*.php' | Sort-Object Name | ForEach-Object BaseName)
+# W5-5.1's lazy linking: one function before and after its first call (statics, callables, Reflection, argument
+# hand-over), fiber bodies linked by a function's first call inside a fiber.
+$extended += @(Get-ChildItem $fixtures -Filter 'w5_lazy_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += $extended
 $cases += @(Get-ChildItem $fixtures -Filter 'w2_audit_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += @(Get-ChildItem (Join-Path $fixtures 'audit_d35') -Filter '*.php' | Sort-Object Name | ForEach-Object { 'audit_d35/' + $_.BaseName })

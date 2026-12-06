@@ -37,7 +37,7 @@ import java.util.stream.Stream;
  * directory, by relative path; a .phpt corpus is a tests/phpt/extract.py tree, its cases/cases.txt in manifest order
  * minus the cases expected/results.txt marks skip. Each unit is lowered with {@link PhpIrLowerer#lowerB1File}; a
  * declined unit counts once, under the category of its first {@link PhpIrLowerer.UnsupportedIr}. A lowered unit is
- * also compiled ({@link B1Compiler#compileB1} into a context of its own: its hidden classes are defined, so the JVM
+ * also compiled ({@link B1Compiler#compileB1Eager} into a context of its own: its hidden classes are defined, so the JVM
  * verifies them, and nothing runs). A PHP compile-time fatal error is the unit's outcome whether the lowering raises
  * it or the compilation does while declaring (Cannot redeclare function strlen()). {@link PhpIrLowerer#lowerFile},
  * the Truffle-level subset, is counted alongside.
@@ -291,7 +291,7 @@ public final class B1CoverageScanMain {
         boolean compiled = false;
         if (lowered != null) {
             try {
-                B1Compiler.compileB1(lowered, new B1RequestContext(OutputStream.nullOutputStream(), false), 7500);
+                B1Compiler.compileB1Eager(lowered, new B1RequestContext(OutputStream.nullOutputStream(), false), 7500);
                 compiled = true;
                 corpus.compiled++;
             } catch (PhpCompileFatal fatal) {

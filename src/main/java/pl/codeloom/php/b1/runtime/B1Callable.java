@@ -53,6 +53,63 @@ public abstract class B1Callable implements Cloneable {
     /** The #[\SensitiveParameter] parameters (null: none): a trace shows their arguments as SensitiveParameterValue;
      * past the declared parameters, the variadic one's. */
     public java.util.BitSet sensitiveParams;
+    /** The function's generated code (B1Compiler): its class when it is linked lazily, its fiber body. Null for
+     * builtins and wrappers. Shared by copies. */
+    public B1Code functionCode;
+    /** For the callable a lazily linked function's stub linked: that stub, which PHP sees. Null otherwise. */
+    B1Callable origin;
+    /** The callable PHP sees for this one: a lazily linked function's stub ({@link B1LazyCallable}) for the callable
+     * it linked, else this. Tables, closures and Reflection hold it. */
+    public final B1Callable canonical() {
+        B1Callable stub = origin;
+        return stub != null ? stub : this;
+    }
+    /** Whether a and b are one function as PHP sees it: a frame runs a lazily linked function's linked callable,
+     * while tables, closures and Reflection hold its stub. */
+    static boolean same(B1Callable a, B1Callable b) {
+        return a == b || a != null && b != null && a.canonical() == b.canonical();
+    }
+    /** The callable whose code runs for this one: itself, or a lazily linked function's callable (linked now when
+     * it is not yet). A call site that caches its resolution keeps this. */
+    public B1Callable linked(B1RequestContext ctx) { return this; }
+    /** The linked callable, or null while a lazily linked function is not linked. */
+    B1Callable linkedOrNull() { return this; }
+    /** Takes from's metadata: every field but the parameter layout (the constructor's), what linking computes
+     * ({@link #consumes}, {@link #unreleasedParams}) and {@link #origin}. A lazily linked function's callable takes
+     * its stub's this way (B1Compiler). */
+    public final void adopt(B1Callable from) {
+        strictTypes = from.strictTypes;
+        isStatic = from.isStatic;
+        evalBody = from.evalBody;
+        variadic = from.variadic;
+        returnsByRef = from.returnsByRef;
+        hasByRef = from.hasByRef;
+        methodBudget = from.methodBudget;
+        requiredParams = from.requiredParams;
+        visibility = from.visibility;
+        access = from.access;
+        extendedLanguage = from.extendedLanguage;
+        declaredFile = from.declaredFile;
+        scope = from.scope;
+        root = from.root;
+        declaredLine = from.declaredLine;
+        endLine = from.endLine;
+        parameters = from.parameters;
+        returnType = from.returnType;
+        generator = from.generator;
+        siblings = from.siblings;
+        statementClasses = from.statementClasses;
+        display = from.display;
+        takesOwned = from.takesOwned;
+        usesCalled = from.usesCalled;
+        usesThis = from.usesThis;
+        attributes = from.attributes;
+        paramAttributes = from.paramAttributes;
+        staticDecls = from.staticDecls;
+        sensitiveParams = from.sensitiveParams;
+        refTail = from.refTail;
+        functionCode = from.functionCode;
+    }
 
     @HotPath
     public final Object callSlice(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {
@@ -184,6 +241,19 @@ public abstract class B1Callable implements Cloneable {
 
     public int resumeFrame(B1RequestContext ctx,B1Object self,B1Frame frame) { throw new IllegalStateException("Not a generator"); }
 
+    /** A fast function's call inside a fiber (its fast run's prologue): a parked fiber holds the call's frame, whose
+     * CVs and temporaries the cycle collector must see, so the call runs the function's frame-based body, a class of
+     * its own linked by the first such call ({@link B1Code#fiberBody}). Three fixed arguments go as an array. */
+    public final Object runInFiber(B1RequestContext ctx, B1Object self, Object[] argv, Object a, Object b, Object c) {
+        B1Callable body = functionCode.fiberBody(ctx);
+        if (argv == null && c != OMITTED) return body.runAs(ctx, self, this, new Object[]{a, b, c}, null, null);
+        return body.runAs(ctx, self, this, argv, a, b);
+    }
+    /** A fiber body's frame-based run for callable (B1ClassFileEmitter.fiberBody). */
+    public Object runAs(B1RequestContext ctx, B1Object self, B1Callable callable, Object[] argv, Object a, Object b) {
+        throw new IllegalStateException("Not a fiber body");
+    }
+
     /** A trait method bound into a class: the same code with the using class as its scope (zend_add_trait_method). */
     public B1Callable copyFor(String scope, String display, int visibility, boolean isStatic) {
         try {
@@ -194,6 +264,7 @@ public abstract class B1Callable implements Cloneable {
             copy.visibility = visibility;
             copy.access = visibility;
             copy.isStatic = isStatic;
+            copy.origin = null;
             return copy;
         } catch (CloneNotSupportedException e) {
             throw new IllegalStateException(e);
@@ -206,6 +277,7 @@ public abstract class B1Callable implements Cloneable {
             B1Callable copy = (B1Callable) super.clone();
             copy.access = access;
             copy.root = root;
+            copy.origin = null;
             return copy;
         } catch (CloneNotSupportedException e) {
             throw new IllegalStateException(e);

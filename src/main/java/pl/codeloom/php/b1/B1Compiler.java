@@ -10,7 +10,6 @@ import pl.codeloom.php.ir.PhpIrLowerer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -27,15 +26,45 @@ import static pl.codeloom.php.ir.AsciiCase.lower;
 /** Only the named vtable, its CV names and signature survive linking. */
 public final class B1Compiler {
     private B1Compiler() {}
-    /** A linked unit. It holds no request state, so several requests can install the same hidden classes. */
-    public record CompiledFile(B1Callable entry, int lintedClasses, int outlinedHelperCount, int maxMethodBytes,
-                               java.util.List<MethodSize> methods, String path, java.util.Map<String,B1Callable> functions,
-                               java.util.List<B1ClassDecl> classes, B1Symbols symbols,
-                               java.util.List<IrUnit.Diagnostic> diagnostics) {
+    /** A linked unit. It holds no request state, so several requests can install the same hidden classes. Its
+     * functions' classes are defined when it is linked (eager) or by each function's first call (lazy), so the
+     * statistics count the classes defined so far. */
+    public static final class CompiledFile {
+        private final B1Callable entry;
+        private final B1UnitCode code;
+        private final String path;
+        private final Map<String,B1Callable> functions;
+        private final List<B1ClassDecl> classes;
+        private final B1Symbols symbols;
+        private final List<IrUnit.Diagnostic> diagnostics;
+        CompiledFile(B1Callable entry, B1UnitCode code, String path, Map<String,B1Callable> functions,
+                     List<B1ClassDecl> classes, B1Symbols symbols, List<IrUnit.Diagnostic> diagnostics) {
+            this.entry = entry;
+            this.code = code;
+            this.path = path;
+            this.functions = functions;
+            this.classes = classes;
+            this.symbols = symbols;
+            this.diagnostics = diagnostics;
+        }
+        public B1Callable entry() { return entry; }
+        public String path() { return path; }
+        public Map<String,B1Callable> functions() { return functions; }
+        public List<B1ClassDecl> classes() { return classes; }
+        public B1Symbols symbols() { return symbols; }
+        public List<IrUnit.Diagnostic> diagnostics() { return diagnostics; }
+        /** Hidden classes defined (each linted first) for the unit so far. */
+        public int lintedClasses() { return code.classes(); }
+        public int outlinedHelperCount() { return code.helpers(); }
+        public int maxMethodBytes() { return code.maxCode(); }
+        /** The defined classes' method sizes, in definition order. */
+        public List<MethodSize> methods() { return code.sizes(); }
+        /** Whether the unit's classes are defined strong (a cached unit's, not an eval()'s). */
+        boolean strong() { return code.strong(); }
         public void install(B1RequestContext ctx) {
             ctx.useSymbols(symbols);
             ctx.install(path,entry,functions,classes,diagnostics);
-            ctx.linked(lintedClasses,outlinedHelperCount,maxMethodBytes);
+            ctx.linked(code.classes(),code.helpers(),code.maxCode());
         }
     }
     public record MethodSize(String function, String hiddenClass, String method, int bytes) {}
@@ -47,12 +76,22 @@ public final class B1Compiler {
     public static CompiledFile compile(IrUnit unit, B1RequestContext ctx) {
         return compile(unit, ctx, 7500);
     }
+    /** Links the unit lazily: a function's class is defined by its first call (the file body's now). */
     public static CompiledFile compile(IrUnit unit, B1RequestContext ctx, int maxMethodBytes) {
-        return compile(unit,ctx,maxMethodBytes,false,false,null);
+        return compile(unit,ctx,maxMethodBytes,false,false,null,false);
     }
     /** A unit lowered at the B1 language level ({@link PhpIrLowerer#lowerB1File}); its evals keep that level. */
     public static CompiledFile compileB1(IrUnit unit, B1RequestContext ctx, int maxMethodBytes) {
-        return compile(unit,ctx,maxMethodBytes,false,true,null);
+        return compile(unit,ctx,maxMethodBytes,false,true,null,false);
+    }
+    /** {@link #compile(IrUnit, B1RequestContext, int)} with every function's class emitted, linted and defined
+     * now (diagnostics: compile cleanliness, method sizes). Files it includes link as the context's cache does. */
+    public static CompiledFile compileEager(IrUnit unit, B1RequestContext ctx, int maxMethodBytes) {
+        return compile(unit,ctx,maxMethodBytes,false,false,null,true);
+    }
+    /** {@link #compileB1} with every function's class emitted, linted and defined now. */
+    public static CompiledFile compileB1Eager(IrUnit unit, B1RequestContext ctx, int maxMethodBytes) {
+        return compile(unit,ctx,maxMethodBytes,false,true,null,true);
     }
 
     public static Object eval(B1RequestContext ctx, byte[] code, IrSourceSpan callerSpan,
@@ -64,7 +103,7 @@ public final class B1Compiler {
             IrUnit unit = extended ? PhpIrLowerer.lowerB1Eval(path,source,ctx::hasFunction,ctx::hasClass,self != null)
                     : PhpIrLowerer.lowerEval(path,source,ctx::hasFunction,ctx::hasClass,self != null);
             String key = (self != null ? "this:" : "") + new String(source,StandardCharsets.ISO_8859_1);
-            return compile(unit,ctx,budget,true,extended,key).entry().invoke0(ctx,self);
+            return compile(unit,ctx,budget,true,extended,key,false).entry().invoke0(ctx,self);
         } catch (pl.codeloom.php.parser.zend.ZendCompileError ex) {
             throw ctx.compileError(ex.className(),ex.messageBytes(),ex.atExecutedLine() ? callerSpan.file() : path,
                     ex.atExecutedLine() ? callerSpan.line() : ex.line());
@@ -101,7 +140,7 @@ public final class B1Compiler {
         B1CodeCache cache = ctx.codeCache();
         IrUnit unit = cache == null ? PhpIrLowerer.lowerB1Declarations(real,bytes,names)
                 : cache.unit(real,key,() -> PhpIrLowerer.lowerB1Declarations(real,bytes,names));
-        return compile(unit,ctx,budget,false,true,key);
+        return compile(unit,ctx,budget,false,true,key,false);
     }
 
     private static Object load(B1RequestContext ctx, Path file, int kind, int budget, boolean scoped,
@@ -119,7 +158,7 @@ public final class B1Compiler {
         String name = ctx.logicalPath(real); // __FILE__ and diagnostics: the logical name of a file under the script's
         IrUnit unit = lowerFile(ctx,cache,name,bytes,source);
         ctx.markIncluded(real);
-        B1Callable entry = compile(unit,ctx,budget,false,true,source).entry();
+        B1Callable entry = compile(unit,ctx,budget,false,true,source,false).entry();
         return scoped ? ctx.executeScoped(entry, self) : ctx.execute(entry);
     }
 
@@ -153,7 +192,7 @@ public final class B1Compiler {
                 byte[] bytes = B1RequestContext.readIncludedUrl(opened);
                 String source = new String(bytes,StandardCharsets.ISO_8859_1);
                 IrUnit unit = lowerFile(ctx,ctx.codeCache(),name,bytes,source);
-                entry = compile(unit,ctx,budget,false,true,source).entry();
+                entry = compile(unit,ctx,budget,false,true,source,false).entry();
             }
         } catch (Throwable ex) {
             // a read or compile failure leaves its exception pending: the stream goes without stream_close()
@@ -182,14 +221,17 @@ public final class B1Compiler {
         } catch (InvalidPathException ex) { return null; }
     }
 
+    /** Links the unit (through the context's code cache when sourceKey names its source), lazily unless eager or
+     * the cache links eagerly (B1CodeCache.eager()), and installs it. */
     private static CompiledFile compile(IrUnit unit, B1RequestContext ctx, int maxMethodBytes, boolean eval, boolean extended,
-                                        String sourceKey) {
+                                        String sourceKey, boolean eager) {
         Set<Integer> statementBound = statementBound(unit, ctx);
         B1CodeCache cache = ctx.codeCache();
         B1Symbols symbols = ctx.symbols();
-        CompiledFile file = cache == null || sourceKey == null ? link(unit,statementBound,maxMethodBytes,eval,extended,symbols)
+        boolean lazy = !eager && (cache == null || !cache.linksEagerly());
+        CompiledFile file = cache == null || sourceKey == null ? link(unit,statementBound,maxMethodBytes,eval,extended,false,symbols,lazy)
                 : cache.linked(new B1CodeCache.Key(unit.file(),sourceKey,maxMethodBytes,eval,extended,Set.copyOf(statementBound)),
-                        () -> link(unit,statementBound,maxMethodBytes,eval,extended,symbols));
+                        () -> link(unit,statementBound,maxMethodBytes,eval,extended,!eval,symbols,lazy));
         file.install(ctx);
         return file;
     }
@@ -263,7 +305,7 @@ public final class B1Compiler {
     /** -Db1.profileClasses=true (profiling only): generated classes become ordinary classes named after their PHP
      * function, each in its own loader, so profilers that skip hidden frames (JFR) attribute samples to them. */
     static final boolean PROFILE_CLASSES = Boolean.getBoolean("b1.profileClasses");
-    private static MethodHandles.Lookup profileClass(byte[] bytes, List<byte[]> blobs) throws IllegalAccessException {
+    static MethodHandles.Lookup profileClass(byte[] bytes, List<byte[]> blobs) throws IllegalAccessException {
         var loader = new ClassLoader(B1Compiler.class.getClassLoader()) {
             Class<?> define() { return defineClass(null, bytes, 0, bytes.length); }
         };
@@ -272,135 +314,35 @@ public final class B1Compiler {
         return MethodHandles.privateLookupIn(cls, MethodHandles.lookup());
     }
 
-    /** Method IDs of final classes in this unit with no parent, traits, or __get: $this->prop in them cannot trigger __get. */
-    private static Set<Integer> plainFinalMethods(IrUnit unit) {
-        Set<Integer> result = new HashSet<>();
-        for (IrUnit.IrClass cls : unit.classes()) {
-            if ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) == 0 || cls.parent() != null || !cls.traits().isEmpty()) continue;
-            boolean hasGet = cls.properties().stream().anyMatch(prop -> prop.access() != null);
-            for (int id : cls.methods()) {
-                if ("__get".equalsIgnoreCase(unit.functions().get(id).name())) { hasGet = true; break; }
-            }
-            if (!hasGet) result.addAll(cls.methods());
-        }
-        return result;
-    }
-
-    /** For methods of a class with no parent and no traits: maps each declared instance property name to its slot index. */
-    private static Map<Integer, Map<String, Integer>> ownPropSlots(IrUnit unit) {
-        Map<Integer, Map<String, Integer>> result = new HashMap<>();
-        for (IrUnit.IrClass cls : unit.classes()) {
-            if (cls.parent() != null || !cls.traits().isEmpty()) continue;
-            Map<String, Integer> slots = new HashMap<>();
-            int idx = 0;
-            for (IrUnit.PropertyDef prop : cls.properties()) {
-                if (!prop.isStatic()) {
-                    if (prop.access() == null) slots.put(prop.name(), idx);
-                    idx++;
-                }
-            }
-            if (slots.isEmpty()) continue;
-            Map<String, Integer> map = Map.copyOf(slots);
-            for (int id : cls.methods()) result.put(id, map);
-        }
-        return result;
-    }
-
     private static CompiledFile link(IrUnit unit, Set<Integer> statementBound, int maxMethodBytes, boolean eval, boolean extended,
-                                     B1Symbols symbols) {
-        Set<Integer> plainFinalMethods = plainFinalMethods(unit);
-        Map<Integer, Map<String, Integer>> ownPropSlots = ownPropSlots(unit);
-        int helpers = 0, max = 0;
-        List<B1Callable> linked = new ArrayList<>();
-        List<MethodSize> sizes = new ArrayList<>();
-        for (IrUnit.IrFunction function : unit.functions()) {
-            boolean plainThis = !function.closure() && plainFinalMethods.contains(function.id());
-            Map<String, Integer> ownSlots = !function.closure() ? ownPropSlots.getOrDefault(function.id(), Map.of()) : Map.of();
-            B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
-            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(
-                    cfg, maxMethodBytes, symbols, plainThis, ownSlots);
-            helpers += emission.helpers();
-            max = Math.max(max,emission.maxCode());
-            byte[] bytes = emission.bytes();
-            B1Lint.requireClean(bytes, B1Lint.Kind.EMITTED);
-            String dump = System.getProperty("b1.dump");
-            if (dump != null && function.name().matches(dump)) {
-                try { Files.write(Path.of(System.getProperty("java.io.tmpdir"), "b1dump-" + function.name().replaceAll("[^A-Za-z0-9_]","_") + ".class"), bytes); }
-                catch (IOException ex) { throw new UncheckedIOException(ex); }
-            }
-            try {
-                var lookup = PROFILE_CLASSES ? profileClass(bytes, emission.blobs())
-                        : emission.blobs().isEmpty() ? MethodHandles.lookup().defineHiddenClass(bytes, false)
-                        : MethodHandles.lookup().defineHiddenClassWithClassData(bytes, java.util.List.copyOf(emission.blobs()), false);
-                var ctor = lookup.findConstructor(lookup.lookupClass(),
-                        MethodType.methodType(void.class, boolean[].class, String[].class));
-                boolean[] refs = new boolean[function.params().size()];
-                for (int i = 0; i < refs.length; i++) refs[i] = function.params().get(i).byRef();
-                B1Callable callable = (B1Callable)ctor.invoke(refs, cfg.function().locals().toArray(String[]::new));
-                callable.requiredParams = function.requiredParams();
-                callable.parameters = function.params();
-                callable.returnType = function.returnType();
-                callable.endLine = function.endLine();
-                callable.generator = function.generator();
-                callable.display = function.owner() == null ? function.name() : function.owner() + "::" + function.name();
-                callable.evalBody = eval && function.fileBody();
-                // Interned: a private member's visibility test then succeeds on String identity.
-                callable.scope = function.owner() == null ? null : lower(function.owner()).intern();
-                callable.declaredFile = function.at().file();
-                callable.declaredLine = function.at().line();
-                callable.methodBudget = maxMethodBytes;
-                callable.variadic = !function.params().isEmpty() && function.params().getLast().variadic();
-                callable.refTail = callable.variadic && function.params().getLast().byRef();
-                callable.strictTypes = unit.strictTypes();
-                callable.isStatic = function.isStatic();
-                callable.returnsByRef = function.returnsByRef();
-                callable.usesCalled = B1Analysis.usesCalledClass(function);
-                callable.usesThis = B1Analysis.usesThis(function);
-                callable.visibility = function.visibility();
-                callable.access = function.visibility();
-                callable.extendedLanguage = extended;
-                attributes(callable, function);
-                boolean hasLeaf = false;
-                for (var method : java.lang.classfile.ClassFile.of().parse(bytes).methods()) {
-                    String mname = method.methodName().stringValue();
-                    if (mname.equals("runLeaf")) hasLeaf = true;
-                    sizes.add(new MethodSize(callable.display, callable.getClass().getName(), mname,
-                            method.findAttribute(java.lang.classfile.Attributes.code()).orElseThrow().codeLength()));
-                }
-                B1Analysis.Facts facts = B1Analysis.facts(cfg);
-                callable.consumes = !(hasLeaf && B1Analysis.pureLeaf(cfg, facts, plainThis));
-                callable.takesOwned = true;
-                java.util.BitSet unreleased = B1Analysis.unreleasedParams(cfg, facts);
-                callable.unreleasedParams = unreleased.isEmpty() ? null : unreleased;
-                linked.add(callable);
-            } catch (RuntimeException | Error ex) { throw ex; }
-            catch (Throwable ex) { throw new IllegalStateException("linking " + function.name(), ex); }
-        }
-        var siblings = linked.toArray(B1Callable[]::new);
-        for (var callable : siblings) callable.siblings = siblings;
-        var functions = new HashMap<String, B1Callable>();
+                                     boolean strong, B1Symbols symbols, boolean lazy) {
+        B1UnitCode code = new B1UnitCode(unit, statementBound, maxMethodBytes, eval, extended, strong, symbols);
+        List<B1Callable> linked = code.callables(lazy);
+        B1Callable[] siblings = linked.toArray(B1Callable[]::new);
+        for (B1Callable callable : siblings) callable.siblings = siblings;
+        Map<String, B1Callable> functions = new HashMap<>();
         // a function declared by a statement (in a block or a function body) is declared when that statement runs
         Set<Integer> declaredLater = nestedDeclarations(unit, false);
-        for (var f : unit.functions()) {
+        for (IrUnit.IrFunction f : unit.functions()) {
             if (!f.fileBody() && !f.closure() && f.owner() == null && !declaredLater.contains(f.id()))
                 functions.put(lower(f.name()).intern(), linked.get(f.id()));
         }
         List<B1ClassDecl> classes = new ArrayList<>();
         Map<Integer, B1ClassDecl> lateClasses = new HashMap<>();
-        for (var cls : unit.classes()) {
+        for (IrUnit.IrClass cls : unit.classes()) {
             B1ClassDecl template = template(unit, cls, linked);
             if (statementBound.contains(cls.id())) lateClasses.put(cls.id(), template);
             else classes.add(template);
         }
         // every body of the unit can declare one of its classes (a nested declaration in a function body)
-        java.util.Map<Integer,B1ClassDecl> late = java.util.Map.copyOf(lateClasses);
+        Map<Integer,B1ClassDecl> late = Map.copyOf(lateClasses);
         for (B1Callable callable : siblings) callable.statementClasses = late;
-        return new CompiledFile(linked.getFirst(), linked.size(), helpers, max, java.util.List.copyOf(sizes),
-                unit.file(), java.util.Map.copyOf(functions), java.util.List.copyOf(classes), symbols, unit.diagnostics());
+        return new CompiledFile(linked.getFirst(), code, unit.file(), Map.copyOf(functions), List.copyOf(classes), symbols,
+                unit.diagnostics());
     }
 
     /** A function's attributes, parameter attributes and static variable declarations (descriptor metadata). */
-    private static void attributes(B1Callable callable, IrUnit.IrFunction function) {
+    static void attributes(B1Callable callable, IrUnit.IrFunction function) {
         callable.attributes = function.attributes();
         List<B1Callable.StaticDecl> statics = new ArrayList<>();
         collectStatics(function.body(), function.locals(), statics);

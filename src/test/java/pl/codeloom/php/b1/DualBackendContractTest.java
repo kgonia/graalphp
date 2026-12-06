@@ -162,7 +162,8 @@ class DualBackendContractTest {
     private static byte[] b1(Path file, int classes, String... integerResults) throws Exception {
         var b1 = new ByteArrayOutputStream();
         var ctx = new B1RequestContext(b1);
-        var compiled = B1Compiler.compile(file, ctx);
+        // eager: every function's class is linted and defined before the file runs
+        var compiled = B1Compiler.compileEager(PhpIrLowerer.lowerFile(file.toString(), java.nio.file.Files.readAllBytes(file)), ctx, 7500);
         assertEquals(classes, compiled.lintedClasses(), "each file, function and method must pass pre-definition lint");
         assertTrue(compiled.entry().getClass().isHidden());
         assertSame(compiled.entry(), ctx.file(file.toString()));
