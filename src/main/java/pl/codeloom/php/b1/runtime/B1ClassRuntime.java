@@ -26,8 +26,20 @@ final class B1ClassRuntime {
     /** Classes being autoloaded (spl_autoload_call does not recurse into the same name). */
     private final Set<String> autoloading = new HashSet<>();
 
+    /** Classes found by name as code wrote it (any case, a leading backslash): a class, once declared, stays for the
+     * request, so a found name keeps its class until the request's class table is restored ({@link #forgetNames}). */
+    private final java.util.HashMap<String, B1RequestContext.ClassDef> byName = new java.util.HashMap<>();
+    void forgetNames() { byName.clear(); }
+
     /** zend_lookup_class: a declared class, else (autoload) the class the autoloaders declare for it, else null. */
     B1RequestContext.ClassDef lookup(String name, boolean autoload) {
+        B1RequestContext.ClassDef def = byName.get(name);
+        if (def != null) return def;
+        def = lookupSlow(name, autoload);
+        if (def != null) byName.put(name, def);
+        return def;
+    }
+    private B1RequestContext.ClassDef lookupSlow(String name, boolean autoload) {
         String lower = AsciiCase.lower(name.startsWith("\\") ? name.substring(1) : name);
         B1RequestContext.ClassDef def = ctx.classDefinition(lower);
         if (def != null || !autoload || autoloaders.isEmpty()) return def;

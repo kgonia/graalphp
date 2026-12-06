@@ -104,6 +104,7 @@ final class B1Types {
      * The value as the type accepts it (coerced in weak mode), or {@link #REJECT}. scope is the folded class self
      * names (null outside a class); static is the running call's called class.
      */
+    @HotPath
     static Object accept(B1RequestContext ctx, Object value, String type, boolean strict, String scope) {
         switch (type) {
             case "mixed": return value;
@@ -113,19 +114,15 @@ final class B1Types {
             }
             default: break;
         }
-        boolean nullable = type.startsWith("?");
-        String body = nullable ? type.substring(1) : type;
-        String[] parts = body.indexOf('|') >= 0 ? body.split("\\|") : new String[]{body};
-        if (value == null) {
-            if (nullable) return null;
-            for (String p : parts) if (p.equals("null") || p.equals("mixed")) return null;
-            return REJECT;
+        Parsed parsed = ctx.parsedType(type);
+        if (value == null) return parsed.acceptsNull ? null : REJECT;
+        String[] parts = parsed.parts, classes = parsed.classes;
+        for (int i = 0; i < parts.length; i++) {
+            String lower = classes[i];
+            if (lower == null ? matches(ctx, value, parts[i], scope)
+                    : value instanceof B1Closure ? lower.equals("closure") : ctx.instanceOf(value, lower)) return value;
         }
-        int mask = 0;
-        for (String p : parts) {
-            if (matches(ctx, value, p, scope)) return value;
-            mask |= scalarBit(p);
-        }
+        int mask = parsed.mask;
         if (mask == 0 || !(value instanceof Long || value instanceof Double || value instanceof Boolean
                 || value instanceof B1Bytes || value instanceof String || value instanceof B1Object)) return REJECT;
         // int to float is allowed in strict mode too
@@ -134,7 +131,49 @@ final class B1Types {
         return weak(ctx, value, mask);
     }
 
+    /** An intersection type (A&B, or (A&B) inside a DNF union): the value is of every member. */
+    private static boolean matchesIntersection(B1RequestContext ctx, Object value, String part, String scope) {
+        String intersection = part.startsWith("(") ? part.substring(1, part.length() - 1) : part;
+        for (String member : intersection.split("&")) if (!matches(ctx, value, member, scope)) return false;
+        return true;
+    }
+
     private static final int INT = 1, FLOAT = 2, STRING = 4, BOOL = 8;
+
+    /**
+     * A declared type parsed once (a context keeps one per type text, {@link B1RequestContext#parsedType}): its union
+     * members as written, each plain class member's folded name (null for a keyword or an intersection, which
+     * {@link #matches} reads), whether it accepts null, and its scalar members' coercion bits.
+     */
+    static final class Parsed {
+        final String[] parts;
+        final String[] classes;
+        final boolean acceptsNull;
+        final int mask;
+        Parsed(String type) {
+            boolean nullable = type.startsWith("?");
+            String body = nullable ? type.substring(1) : type;
+            parts = body.indexOf('|') >= 0 ? body.split("\\|") : new String[]{body};
+            classes = new String[parts.length];
+            int bits = 0;
+            for (int i = 0; i < parts.length; i++) {
+                String p = parts[i];
+                if (p.equals("null") || p.equals("mixed")) nullable = true;
+                bits |= scalarBit(p);
+                if (p.indexOf('&') < 0 && !keyword(p)) classes[i] = AsciiCase.lower(p.startsWith("\\") ? p.substring(1) : p);
+            }
+            acceptsNull = nullable;
+            mask = bits;
+        }
+        /** The members {@link #matches} decides by name (every other one names a class). */
+        private static boolean keyword(String part) {
+            return switch (part) {
+                case "int", "float", "string", "bool", "false", "true", "array", "callable", "iterable", "object",
+                     "mixed", "null", "void", "self", "parent", "static" -> true;
+                default -> false;
+            };
+        }
+    }
     private static int scalarBit(String part) {
         return switch (part) {
             case "int" -> INT;
@@ -175,12 +214,9 @@ final class B1Types {
     }
 
     /** Whether the value is of the type part as it is (no coercion). */
+    @HotPath
     private static boolean matches(B1RequestContext ctx, Object value, String part, String scope) {
-        if (part.indexOf('&') >= 0) {
-            String intersection = part.startsWith("(") ? part.substring(1, part.length() - 1) : part;
-            for (String member : intersection.split("&")) if (!matches(ctx, value, member, scope)) return false;
-            return true;
-        }
+        if (part.indexOf('&') >= 0) return matchesIntersection(ctx, value, part, scope);
         switch (part) {
             case "int": return value instanceof Long;
             case "float": return value instanceof Double;

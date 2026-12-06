@@ -69,6 +69,11 @@ foreach ($dir in 'b1/runtime','core','ffi') {
     & $java -cp $classPath pl.codeloom.php.b1.B1Lint (Join-Path $classes "pl/codeloom/php/$dir")
     if ($LASTEXITCODE -ne 0) { throw "Lint of $dir failed" }
 }
+# The HTTP server's classes (B1HttpMain and its nested classes) sit beside the compiler in b1/: lint them by file.
+$httpClasses = @(Get-ChildItem (Join-Path $classes 'pl/codeloom/php/b1') -File -Filter 'B1HttpMain*.class' | ForEach-Object { $_.FullName })
+if ($httpClasses.Count -eq 0) { throw 'No B1HttpMain classes to lint' }
+& $java -cp $classPath pl.codeloom.php.b1.B1Lint @httpClasses
+if ($LASTEXITCODE -ne 0) { throw 'Lint of B1HttpMain failed' }
 
 $cases = @('contract_d17','w1d35_aget','w1d35_hooks','w1d35_post','w1d35_eval_mega','w1d35_sideblob','w1d35_outline','w2_bound_closure','w2_gc','w2b_generators','w2b_fibers','d17_fixture','large-function')
 # W3-3's shared builtins run at B1's language level (B1Main -Db1.extended=true, as B1BatchMain --extended).

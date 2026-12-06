@@ -2431,10 +2431,12 @@ final class B1BytecodeEmit {
                 c.aconst_null().astore(receiver).aload(0).ldc(lower(t.name()));
                 // an unqualified call in a namespace: the namespaced function, else the global fallback
                 if (t.receiver() instanceof Literal(Object fallback)) c.ldc(lower((String) fallback)).ldc(t.name())
-                        .invokestatic(CTX,"namespacedFunction",sig(CALLABLE,CTX,CD_String,CD_String,CD_String));
-                // a namespaced name: the Error names it as written
-                else if (t.name().indexOf('\\') >= 0) c.ldc(lower(t.name())).ldc(t.name())
-                        .invokestatic(CTX,"namespacedFunction",sig(CALLABLE,CTX,CD_String,CD_String,CD_String));
+                        .loadConstant(sym(lower(t.name())))
+                        .invokestatic(CTX,"namespacedFunction",sig(CALLABLE,CTX,CD_String,CD_String,CD_String,CD_int));
+                // a namespaced name: the Error names it as written; no global fallback (separate from namespacedSites)
+                else if (t.name().indexOf('\\') >= 0) c.ldc(t.name())
+                        .loadConstant(sym(lower(t.name())))
+                        .invokestatic(CTX,"qualifiedFunction",sig(CALLABLE,CTX,CD_String,CD_String,CD_int));
                 else c.loadConstant(sym(lower(t.name()))).invokestatic(CTX,"function",sig(CALLABLE,CTX,CD_String,CD_int));
             }
             case METHOD, CONSTRUCTOR -> {
@@ -2698,9 +2700,11 @@ final class B1BytecodeEmit {
             case FUNCTION -> {
                 c.aload(0).aload(0).ldc(lower(t.name()));
                 if (t.receiver() instanceof Literal(Object fallback)) c.ldc(lower((String) fallback)).ldc(t.name())
-                        .invokestatic(CTX, "namespacedFunction", sig(CALLABLE, CTX, CD_String, CD_String, CD_String));
-                else if (t.name().indexOf('\\') >= 0) c.ldc(lower(t.name())).ldc(t.name())
-                        .invokestatic(CTX, "namespacedFunction", sig(CALLABLE, CTX, CD_String, CD_String, CD_String));
+                        .loadConstant(sym(lower(t.name())))
+                        .invokestatic(CTX, "namespacedFunction", sig(CALLABLE, CTX, CD_String, CD_String, CD_String, CD_int));
+                else if (t.name().indexOf('\\') >= 0) c.ldc(t.name())
+                        .loadConstant(sym(lower(t.name())))
+                        .invokestatic(CTX, "qualifiedFunction", sig(CALLABLE, CTX, CD_String, CD_String, CD_int));
                 else c.loadConstant(sym(lower(t.name()))).invokestatic(CTX, "function", sig(CALLABLE, CTX, CD_String, CD_int));
                 c.invokevirtual(CTX, "callableConvertFunction", sig(CLOSURE, CALLABLE));
             }

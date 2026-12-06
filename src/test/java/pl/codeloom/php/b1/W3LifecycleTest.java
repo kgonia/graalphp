@@ -277,6 +277,43 @@ class W3LifecycleTest {
         assertEquals(0, ctx.gcRootCount());
     }
 
+    /** W5-3 Neon review F-1: unqualified namespace fallback must not poison qualified calls or FCCs on the same symbol. */
+    @Test void qualifiedCallDoesNotReuseUnqualifiedFallbackCache() {
+        var out = new ByteArrayOutputStream();
+        var ctx = new B1RequestContext(out);
+        B1Callable entry = script(ctx, "ns-fallback-cache.php", """
+                <?php
+                namespace Ns {
+                    function callUnqualified() { return strlen("abc"); }
+                    function callQualified() { return \\Ns\\strlen("abc"); }
+                    function callableUnqualified() { $f = strlen(...); return $f("abcd"); }
+                    function callableQualified() { $f = \\Ns\\strlen(...); return $f("abcd"); }
+                    function callUserUnq() { return myGlobalFn("a"); }
+                    function callUserQual() { return \\Ns\\myGlobalFn("a"); }
+                }
+                namespace {
+                    function myGlobalFn($x) { return "global:$x"; }
+                    echo "1: " . Ns\\callUnqualified() . "\\n";
+                    try { echo "2: " . Ns\\callQualified() . "\\n"; }
+                    catch (\\Error $e) { echo "2-ERR: " . $e->getMessage() . "\\n"; }
+                    echo "3: " . Ns\\callableUnqualified() . "\\n";
+                    try { echo "4: " . Ns\\callableQualified() . "\\n"; }
+                    catch (\\Error $e) { echo "4-ERR: " . $e->getMessage() . "\\n"; }
+                    echo "5: " . Ns\\callUserUnq() . "\\n";
+                    try { echo "6: " . Ns\\callUserQual() . "\\n"; }
+                    catch (\\Error $e) { echo "6-ERR: " . $e->getMessage() . "\\n"; }
+                }
+                """);
+        runEntry(ctx, entry);
+        ctx.shutdown();
+        assertEquals("1: 3\n2-ERR: Call to undefined function Ns\\strlen()\n"
+                + "3: 4\n4-ERR: Call to undefined function Ns\\strlen()\n"
+                + "5: global:a\n6-ERR: Call to undefined function Ns\\myGlobalFn()\n",
+                out.toString(StandardCharsets.UTF_8));
+        assertEquals(0, ctx.liveDestructibleCount());
+        assertEquals(0, ctx.gcRootCount());
+    }
+
     // ---------------------------------------------------------------- Gate 1
 
     /** PHP 8.5.13's checksum of each kernel's result (bench/gate1/run.php all N, the reference container). */

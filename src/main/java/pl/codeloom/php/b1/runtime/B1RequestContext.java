@@ -1606,8 +1606,18 @@ public final class B1RequestContext {
         if (obj instanceof B1Generator) return lower.equals("iterator") || lower.equals("traversable");
         if (lower.equals("self") || lower.equals("parent") || lower.equals("static"))
             return obj.definition().isA(classRuntime.reference(lower, false));
+        ClassDef def = obj.definition();
+        // an ancestor's own name needs no class table probe; an alias (class_alias) is found through the table
+        if (def.isA(lower)) return true;
         ClassDef target = classDefinition(lower);
-        return target != null && obj.definition().isA(target);
+        return target != null && def.isA(target);
+    }
+    /** Declared types parsed by their text: pure functions of it, kept for the context's life. */
+    private final HashMap<String, B1Types.Parsed> parsedTypes = new HashMap<>();
+    B1Types.Parsed parsedType(String type) {
+        B1Types.Parsed parsed = parsedTypes.get(type);
+        if (parsed == null) parsedTypes.put(type, parsed = new B1Types.Parsed(type));
+        return parsed;
     }
     /** $value instanceof $class: the class an object or a name string. */
     public boolean instanceOfDynamic(Object value, Object cls) {
@@ -2696,6 +2706,7 @@ public final class B1RequestContext {
             if (requestOwned) runtimeClasses.add(type.lower);
         }
         functions.putAll(declarations);
+        if (!declarations.isEmpty()) functionsVersion++;
         if (requestOwned) runtimeFunctions.addAll(declarations.keySet());
         for (B1ClassDecl late : entry.statementClasses.values())
             if (late.lower.contains("@anonymous")) anonymousClasses.putIfAbsent(late.lower, late);
@@ -2764,11 +2775,31 @@ public final class B1RequestContext {
         functionSites[symbol] = fn;
         return fn;
     }
+    /** An explicitly qualified namespaced function call (no global fallback; Error names it as written). */
+    @HotPath
+    public static B1Callable qualifiedFunction(B1RequestContext ctx, String lower, String name, int symbol) {
+        B1Callable[] sites = ctx.functionSites;
+        if (symbol < sites.length) {
+            B1Callable fn = sites[symbol];
+            if (fn != null) return fn;
+        }
+        return ctx.linkQualifiedFunction(lower, name, symbol);
+    }
+    private B1Callable linkQualifiedFunction(String lower, String name, int symbol) {
+        B1Callable fn = functions.get(lower);
+        if (fn == null) throw undefinedFunction(name);
+        if (symbol >= functionSites.length) functionSites = Arrays.copyOf(functionSites, Math.max(symbol + 1, functionSites.length * 2));
+        functionSites[symbol] = fn;
+        return fn;
+    }
     @HotPath(lookup = true)
     public static B1Callable function(B1RequestContext ctx, String lower) {
         var fn = ctx.functions.get(lower);
-        if (fn == null) throw ctx.error("Error","Call to undefined function " + lower + "()");
+        if (fn == null) throw ctx.undefinedFunction(lower);
         return fn;
+    }
+    private B1Thrown undefinedFunction(String name) {
+        return error("Error","Call to undefined function " + name + "()");
     }
     /** INIT_NS_FCALL_BY_NAME: an unqualified call in a namespace, the namespaced function else the global one (a
      * namespaced name passes itself as the fallback, one probe). The Error names the function as written. Not a
@@ -2777,6 +2808,34 @@ public final class B1RequestContext {
         B1Callable fn = ctx.functions.get(lower);
         if (fn == null && !fallback.equals(lower)) fn = ctx.functions.get(fallback);
         if (fn == null) throw ctx.error("Error","Call to undefined function " + name + "()");
+        return fn;
+    }
+    /** Bumped whenever the function table changes: a resolution {@link #namespacedSites} holds is current while
+     * its version is. */
+    private int functionsVersion;
+    /** Namespaced calls' resolutions by the symbol id of the namespaced name, with the table version each was made at
+     * (the namespaced function, or the global fallback while no function has been declared since). */
+    private B1Callable[] namespacedSites = new B1Callable[64];
+    private int[] namespacedVersions = new int[64];
+    /** namespacedFunction at a call site that names its symbol: an array load while the function table is unchanged. */
+    @HotPath
+    public static B1Callable namespacedFunction(B1RequestContext ctx, String lower, String fallback, String name, int symbol) {
+        B1Callable[] sites = ctx.namespacedSites;
+        if (symbol < sites.length) {
+            B1Callable fn = sites[symbol];
+            if (fn != null && ctx.namespacedVersions[symbol] == ctx.functionsVersion) return fn;
+        }
+        return ctx.linkNamespaced(lower, fallback, name, symbol);
+    }
+    private B1Callable linkNamespaced(String lower, String fallback, String name, int symbol) {
+        B1Callable fn = namespacedFunction(this, lower, fallback, name);
+        if (symbol >= namespacedSites.length) {
+            int size = Math.max(symbol + 1, namespacedSites.length * 2);
+            namespacedSites = Arrays.copyOf(namespacedSites, size);
+            namespacedVersions = Arrays.copyOf(namespacedVersions, size);
+        }
+        namespacedSites[symbol] = fn;
+        namespacedVersions[symbol] = functionsVersion;
         return fn;
     }
     @HotPath(lookup = true)
@@ -2838,6 +2897,27 @@ public final class B1RequestContext {
         final boolean hasReadonly;
         /** Non-null interned folded owner when every declared slot belongs to the exact same class (fast $this->prop). */
         String exactOwner;
+        /** The declared slots' B1Ref declarations, built on first use for the class whose layout this is;
+         * published copy-on-write via volatile holder so concurrent workers sharing ClassDef observe full slots. */
+        private record RefDecls(ClassDef owner, B1Ref.Decl[] decls) {}
+        private volatile RefDecls refDecls;
+        B1Ref.Decl refDecl(int slot, ClassDef def) {
+            RefDecls r = refDecls;
+            return r != null && r.owner == def ? r.decls[slot] : null;
+        }
+        synchronized B1Ref.Decl keepRefDecl(int slot, ClassDef def, B1Ref.Decl decl) {
+            RefDecls r = refDecls;
+            if (r == null) {
+                B1Ref.Decl[] next = new B1Ref.Decl[names.length];
+                next[slot] = decl;
+                refDecls = new RefDecls(def, next);
+            } else if (r.owner == def && r.decls[slot] == null) {
+                B1Ref.Decl[] next = r.decls.clone();
+                next[slot] = decl;
+                refDecls = new RefDecls(def, next);
+            }
+            return decl;
+        }
         /** Declared slot by property-name symbol: 0 unknown, 1 not declared, slot + 2. */
         private volatile int[] slotTable = new int[0];
         int slotAt(String name, int symbol) {
@@ -2955,10 +3035,35 @@ public final class B1RequestContext {
             return fn;
         }
     }
+    @HotPath
     public B1Callable resolve(B1Object recv, String lowerName, String name, int symbol) {
-        B1Callable target = recv.definition().methodAt(this, lowerName, symbol);
-        if (target == null || target.access != 1) return methodAccess(recv, target, lowerName, name);
+        ClassDef def = recv.definition();
+        B1Callable target = def.methodAt(this, lowerName, symbol);
+        if (target == null || target.access != 1) return scopedMethod(recv, def, target, lowerName, name, symbol);
         return target;
+    }
+    /** A method zend_std_get_method resolved through its slow path for a receiver's class, a method symbol and a
+     * calling scope; magic: fn is the __call handler the call goes through (its stand-in names the method as each
+     * call wrote it, so each call builds its own). */
+    private record ScopedMethod(ClassDef cls, int symbol, String scope, B1Callable fn, boolean magic) {}
+    /** The slow path's resolutions, direct-mapped by receiver class (identity) and method symbol: a result depends
+     * only on those, the scope and the request's class hierarchy, which stays for the request (restoreFrom clears
+     * the table; class definitions are shared by the contexts of a code cache, so the table is the context's). An
+     * internal object's forwarded method is not kept. */
+    private final ScopedMethod[] scopedMethods = new ScopedMethod[1 << 12];
+    private B1Callable scopedMethod(B1Object recv, ClassDef def, B1Callable target, String lowerName, String name, int symbol) {
+        String scope = scope();
+        int index = (System.identityHashCode(def) * 0x9E3779B1 + symbol * 0x7FEB352D) >>> 20;
+        if (scope != null) {
+            ScopedMethod hit = scopedMethods[index];
+            if (hit != null && hit.cls() == def && hit.symbol() == symbol && scope.equals(hit.scope()))
+                return hit.magic() ? new B1MagicCall(hit.fn(), name, false) : hit.fn();
+        }
+        B1Callable fn = methodAccess(recv, target, lowerName, name);
+        if (scope != null && !(target == null && recv instanceof B1InternalObject))
+            scopedMethods[index] = fn instanceof B1MagicCall magic ? new ScopedMethod(def, symbol, scope, magic.handler(), true)
+                    : new ScopedMethod(def, symbol, scope, fn, false);
+        return fn;
     }
     private B1Callable resolveBytes(B1Object recv, B1Bytes name) {
         B1Callable target = recv.definition().methodAtBytes(this, name, name.symbol(this));
@@ -3005,7 +3110,7 @@ public final class B1RequestContext {
         ClassDef[] sites = classSites;
         if (symbol < sites.length) {
             ClassDef cls = sites[symbol];
-            if (cls != null && cls.link().fastNew && pendingStatics.isEmpty())
+            if (cls != null && cls.link().fastNew && (pendingStatics.isEmpty() || staticsReady.contains(cls)))
                 return new B1Object(this, acquireObjectId(), cls.lower(), cls);
         }
         return allocateAtSlow(lower, name, symbol);
@@ -3305,7 +3410,7 @@ public final class B1RequestContext {
         // like an eval'd body's frame it stays top (leave() does not unbind the caller's slots it borrowed)
         if (top && !fn.evalBody && !scoped) for (String var : fn.locals) globals.putIfAbsent(var, null);
         boolean eval = fn.evalBody || scoped;
-        B1Frame frame = new B1Frame(frame(), file, fn.evalBody ? "eval" : name, fn.locals, temps, top, eval);
+        B1Frame frame = new B1Frame(frame(), file, fn.evalBody ? "eval" : name, fn.locals, temps(temps), top, eval);
         current = frame;
         frame.frameCallee = fn;
         frame.strictTypes = fn.strictTypes;
@@ -3323,6 +3428,23 @@ public final class B1RequestContext {
         else if (frame.caller == null && orphanClosure != null) { frame.closure = orphanClosure; orphanClosure = null; }
         if (frame.closure != null) frame.scope = frame.closure.scope;
         return frame;
+    }
+    /** Temporaries arrays of left frames, one per length below 256: all null (leave() released them). */
+    private final Object[][] spareTemps = new Object[256][];
+    /** A frame's temporaries: a left frame's array of that length, else a new one. */
+    private Object[] temps(int n) {
+        if (n > 0 && n < spareTemps.length) {
+            Object[] spare = spareTemps[n];
+            if (spare != null) {
+                spareTemps[n] = null;
+                return spare;
+            }
+        }
+        return new Object[n];
+    }
+    void spareTemps(Object[] temps) {
+        int n = temps.length;
+        if (n > 0 && n < spareTemps.length) spareTemps[n] = temps;
     }
     void pop(B1Frame f) {
         if (current != f || leaf != null) throw new IllegalStateException("unbalanced PHP frame");
@@ -3909,6 +4031,7 @@ public final class B1RequestContext {
                 old.declaredFile == null ? null : new pl.codeloom.php.ir.IrSourceSpan(old.declaredFile, old.declaredLine),
                 new pl.codeloom.php.ir.IrSourceSpan(fn.declaredFile, fn.declaredLine));
         functions.put(lower, fn);
+        functionsVersion++;
         runtimeFunctions.add(lower);
     }
     /** A namespaced constant read unqualified: the namespaced one, else the global fallback. */
@@ -3942,20 +4065,37 @@ public final class B1RequestContext {
     /** zend_update_class_constants' static members: the pending defaults of the class and its parents, the root
      * first. A default whose evaluation throws stays pending (PHP retries it on the next access). */
     void updateStatics(ClassDef cls) {
-        if (pendingStatics.isEmpty()) return;
-        List<ClassDef> chain = new ArrayList<>();
-        for (ClassDef c = cls; c != null; c = c.parent()) chain.add(c);
-        for (int i = chain.size() - 1; i >= 0; i--) {
-            ClassDef c = chain.get(i);
-            List<String> names = pendingStatics.get(c.lower());
-            if (names == null) continue;
-            for (String name : names) {
-                B1Ref slot = staticProperties.get(c.lower() + "::$" + name);
-                if (slot != null && !slot.defined())
-                    slot.setProperty(this, classRuntime.propertyDefault(c.properties().get(name).initial()));
-            }
-            pendingStatics.remove(c.lower());
+        if (pendingStatics.isEmpty() || staticsReady.contains(cls)) return;
+        updateChain(cls);
+        staticsReady.add(cls);
+    }
+    /** Classes whose chain has no pending static default left (a class declared later is no ancestor of theirs),
+     * until the request's statics are replaced. */
+    private final Set<ClassDef> staticsReady = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** updateStatics for a class and its parents, the root first. */
+    private void updateChain(ClassDef c) {
+        ClassDef parent = c.parent();
+        if (parent != null) updateChain(parent);
+        List<String> names = pendingStatics.get(c.lower());
+        if (names == null) return;
+        for (String name : names) {
+            B1Ref slot = staticProperties.get(c.lower() + "::$" + name);
+            if (slot != null && !slot.defined())
+                slot.setProperty(this, classRuntime.propertyDefault(c.properties().get(name).initial()));
         }
+        pendingStatics.remove(c.lower());
+    }
+    /** Static property slots by their declaration (one with its declaring class set names one owner::$name slot):
+     * the slot staticProperties holds for it, dropped when a slot is rebound (=&) or the table is replaced. */
+    private final IdentityHashMap<Property, B1Ref> staticSlots = new IdentityHashMap<>();
+    private B1Ref staticSlot(Property declaration, String declaring, String name) {
+        if (declaration.owner() == null) return staticProperties.get(declaring + "::$" + name);
+        B1Ref slot = staticSlots.get(declaration);
+        if (slot == null) {
+            slot = staticProperties.get(declaring + "::$" + name);
+            if (slot != null) staticSlots.put(declaration, slot);
+        }
+        return slot;
     }
     /** Class::$name (owner a class name, or self, parent, static): the declaring class's slot. */
     public B1Ref staticProperty(String owner,String name) {
@@ -3967,19 +4107,25 @@ public final class B1RequestContext {
         String name = nameVal instanceof String s ? s : propertyName(nameVal);
         return staticPropertyOf(cls, name);
     }
+    @HotPath
     private B1Ref staticPropertyOf(ClassDef cls, String name) {
         Property declaration = cls.properties().get(name);
-        if (declaration == null || !declaration.isStatic())
-            throw error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
+        if (declaration == null || !declaration.isStatic()) throw undeclaredStatic(cls, name);
         String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
         if (declaration.visibility() != 1 && !(declaring.equals(scope())
                 || declaration.visibility() == 2 && classRuntime.visibleFrom(2, declaring, scope())))
-            throw error("Error","Cannot access " + (declaration.visibility() == 2 ? "protected" : "private")
-                    + " property " + cls.name() + "::$" + name);
-        B1Ref slot = staticProperties.get(declaring + "::$" + name);
-        if (slot == null) throw error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
+            throw inaccessibleStatic(cls, declaration, name);
+        B1Ref slot = staticSlot(declaration, declaring, name);
+        if (slot == null) throw undeclaredStatic(cls, name);
         updateStatics(cls);
         return slot;
+    }
+    private B1Thrown undeclaredStatic(ClassDef cls, String name) {
+        return error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
+    }
+    private B1Thrown inaccessibleStatic(ClassDef cls, Property declaration, String name) {
+        return error("Error","Cannot access " + (declaration.visibility() == 2 ? "protected" : "private")
+                + " property " + cls.name() + "::$" + name);
     }
     B1Ref reflectedStatic(ClassDef owner, String name) {
         updateStatics(owner);
@@ -4000,7 +4146,7 @@ public final class B1RequestContext {
         String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
         if (declaration.visibility() != 1 && !(declaring.equals(scope())
                 || declaration.visibility() == 2 && classRuntime.visibleFrom(2, declaring, scope()))) return null;
-        B1Ref slot = staticProperties.get(declaring + "::$" + name);
+        B1Ref slot = staticSlot(declaration, declaring, name);
         if (slot == null) return null;
         updateStatics(cls);
         return slot.defined() ? slot.get() : null;
@@ -4020,7 +4166,7 @@ public final class B1RequestContext {
         String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
         if (declaration.visibility() != 1 && !(declaring.equals(scope())
                 || declaration.visibility() == 2 && classRuntime.visibleFrom(2, declaring, scope()))) return false;
-        B1Ref slot = staticProperties.get(declaring + "::$" + name);
+        B1Ref slot = staticSlot(declaration, declaring, name);
         if (slot == null) return false;
         updateStatics(cls);
         return slot.get() != null;
@@ -4086,6 +4232,7 @@ public final class B1RequestContext {
             ref.markReference(this);
             ref.bind();
             staticProperties.put(key, ref);
+            staticSlots.clear();
             old.unbind(this);
             return ref.get();
         }
@@ -4150,11 +4297,18 @@ public final class B1RequestContext {
         requestLinks = false;
         clearDiagnostic();
         for (String name : runtimeFunctions) functions.remove(name);
+        functionsVersion++;
         for (String name : runtimeClasses) classes.remove(name);
         runtimeFunctions.clear();
         runtimeClasses.clear();
         Arrays.fill(functionSites, null);
         Arrays.fill(classSites, null);
+        Arrays.fill(namespacedSites, null);
+        Arrays.fill(scopedMethods, null);
+        classRuntime.forgetNames();
+        staticsReady.clear();
+        staticSlots.clear();
+        if (parsedTypes.size() > 4096) parsedTypes.clear();
         globalSitesOff = false;
         LinkedHashMap<String,B1Ref> nextGlobals = new LinkedHashMap<>();
         LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();
@@ -5287,6 +5441,8 @@ public final class B1RequestContext {
         pending = builtins.xml.releaseHeld(this, pending);
         staticProperties.clear();
         pendingStatics.clear();
+        staticSlots.clear();
+        staticsReady.clear();
         pending = unwindKept(0, pending);
         pending = classRuntime.release(pending);
         pending = dropStaticVariables(pending);

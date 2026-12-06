@@ -13,7 +13,9 @@ public final class B1Frame {
     public B1Object calledThis;
     private String[] names;
     private final B1Ref[] locals;
-    private final Object[] temps;
+    /** The temporaries; after leave() an empty array (the left frame's own went back to its context). */
+    private Object[] temps;
+    private static final Object[] NO_TEMPS = {};
     private static final int[] NO_SENDS = {};
     private int[] outgoing = NO_SENDS;
     private final boolean top, eval;
@@ -76,15 +78,19 @@ public final class B1Frame {
     }
 
     B1Frame(B1Frame caller, String file, String function, String[] names, int ntemps, boolean top, boolean eval) {
+        this(caller, file, function, names, ntemps < 0 ? null : new Object[ntemps], top, eval);
+    }
+    /** temps: the frame's temporaries (all null), or null for a fast frame. */
+    B1Frame(B1Frame caller, String file, String function, String[] names, Object[] temps, boolean top, boolean eval) {
         this.caller = caller;
         this.file = file;
         this.function = function;
         this.names = names;
         this.top = top;
         this.eval = eval;
-        fast = ntemps < 0;
+        fast = temps == null;
         locals = fast ? null : new B1Ref[names.length];
-        temps = fast ? null : new Object[ntemps];
+        this.temps = temps;
     }
 
     /** A pooled fast frame: the request reuses it at the same depth of its fast-call stack. */
@@ -1653,6 +1659,10 @@ public final class B1Frame {
             try { B1Object.release(ctx, returned); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
         B1Thrown.propagate(pending);
+        // every temporary is released and null: the next frame of this size reuses the array
+        Object[] spare = temps;
+        temps = NO_TEMPS;
+        ctx.spareTemps(spare);
         return returned;
     }
 }

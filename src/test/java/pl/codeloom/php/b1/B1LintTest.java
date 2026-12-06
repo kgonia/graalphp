@@ -227,4 +227,88 @@ class B1LintTest {
                         .invokevirtual(polyglot, "close", MethodTypeDesc.of(CD_void)).return_()));
         assertTrue(B1Lint.inspect(graalRef, B1Lint.Kind.EMITTED).stream().anyMatch(f -> f.startsWith("B1-08")));
     }
+
+    static final class CaseMapping {
+        static String lower(String s) { return s.toLowerCase(); }
+        static String upper(String s) { return s.toUpperCase(); }
+        static String rooted(String s) { return s.toLowerCase(java.util.Locale.ROOT) + s.toUpperCase(java.util.Locale.ROOT); }
+    }
+
+    @Test void rejectsDefaultLocaleCaseMappingEverywhere() throws Exception {
+        byte[] bytes = classBytes(CaseMapping.class);
+        for (var kind : B1Lint.Kind.values()) {
+            var findings = B1Lint.inspect(bytes, kind);
+            assertTrue(findings.stream().anyMatch(f -> f.startsWith("B1-05") && f.contains(".lower") && f.endsWith("toLowerCase()")));
+            assertTrue(findings.stream().anyMatch(f -> f.startsWith("B1-05") && f.contains(".upper") && f.endsWith("toUpperCase()")));
+            assertFalse(findings.stream().anyMatch(f -> f.startsWith("B1-05") && f.contains(".rooted")));
+        }
+    }
+
+    static final class HotStrings {
+        @HotPath
+        static String concat(B1RequestContext ctx, String a, String b) { return a + "::" + b; }
+        @HotPath
+        static String[] split(B1RequestContext ctx, String a) { return a.split("\\|"); }
+        @HotPath
+        static char[] chars(B1RequestContext ctx, String a) { return a.toCharArray(); }
+        @HotPath
+        static Object collections(B1RequestContext ctx) {
+            return new Object[]{new java.util.ArrayList<>(), new java.util.HashMap<>(), new java.util.HashSet<>()};
+        }
+        static Object cold(String a, String b) {
+            return new java.util.ArrayList<>(java.util.List.of((a + b).split(","), a.toCharArray()));
+        }
+    }
+
+    @Test void rejectsConcatenationSplitAndCollectionsOnHotPathsOnly() throws Exception {
+        var findings = B1Lint.inspect(classBytes(HotStrings.class), B1Lint.Kind.RUNTIME);
+        assertTrue(findings.stream().anyMatch(f -> f.startsWith("B1-05 string concatenation") && f.endsWith(".concat")));
+        assertTrue(findings.stream().anyMatch(f -> f.startsWith("B1-05 String.split") && f.endsWith(".split")));
+        assertTrue(findings.stream().anyMatch(f -> f.startsWith("B1-05 String.toCharArray") && f.endsWith(".chars")));
+        assertEquals(Set.of("java/util/ArrayList", "java/util/HashMap", "java/util/HashSet"), findings.stream()
+                .filter(f -> f.startsWith("B1-15 collection allocation") && f.contains(".collections:"))
+                .map(f -> f.substring(f.lastIndexOf(' ') + 1)).collect(Collectors.toSet()));
+        assertFalse(findings.stream().anyMatch(f -> f.contains(".cold")));
+        assertFalse(findings.stream().anyMatch(f -> f.startsWith("B1-02")));
+    }
+
+    static final class FoldingLookup {
+        @HotPath(lookup = true)
+        static Object find(B1RequestContext ctx, java.util.Map<String, Object> table, String name) {
+            return table.get(pl.codeloom.php.ir.AsciiCase.lower(name));
+        }
+    }
+
+    @Test void rejectsCaseFoldingInsideLookups() throws Exception {
+        var findings = B1Lint.inspect(classBytes(FoldingLookup.class), B1Lint.Kind.RUNTIME);
+        assertTrue(findings.stream().anyMatch(f -> f.startsWith("B1-07 uncached name") && f.endsWith(".find")));
+    }
+
+    /** The real runtime, shared core, FFM layer and HTTP server, as verify-b1-standalone.ps1 lints them. */
+    @Test void realRuntimeCoreFfiAndHttpServerClassesAreClean() throws Exception {
+        var root = java.nio.file.Path.of(B1RequestContext.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                .resolve("pl/codeloom/php");
+        var files = new java.util.ArrayList<java.nio.file.Path>();
+        for (var dir : java.util.List.of("b1/runtime", "core", "ffi")) {
+            try (var walk = java.nio.file.Files.walk(root.resolve(dir))) {
+                walk.filter(p -> p.toString().endsWith(".class")).forEach(files::add);
+            }
+        }
+        int classes = files.size();
+        try (var http = java.nio.file.Files.newDirectoryStream(root.resolve("b1"), "B1HttpMain*.class")) {
+            http.forEach(files::add);
+        }
+        assertTrue(files.size() > classes, "no B1HttpMain classes");
+        var findings = new java.util.ArrayList<String>();
+        for (var file : files) findings.addAll(B1Lint.inspect(java.nio.file.Files.readAllBytes(file), B1Lint.Kind.RUNTIME));
+        assertEquals(java.util.List.of(), findings);
+    }
+
+    private static byte[] classBytes(Class<?> type) throws java.io.IOException {
+        String name = type.getName();
+        try (var in = type.getResourceAsStream(name.substring(name.lastIndexOf('.') + 1) + ".class")) {
+            assertNotNull(in);
+            return in.readAllBytes();
+        }
+    }
 }

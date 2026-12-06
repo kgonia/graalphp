@@ -43,6 +43,12 @@ public final class B1Lint {
             "java/lang/StringBuilder", "java/lang/StringBuffer"
     );
 
+    /** Collections a {@code @HotPath} method must not build itself: a miss builds them in a separate cold helper. */
+    private static final Set<String> HOT_COLLECTIONS = Set.of(
+            "java/util/ArrayList", "java/util/LinkedList", "java/util/ArrayDeque",
+            "java/util/HashMap", "java/util/LinkedHashMap", "java/util/IdentityHashMap", "java/util/TreeMap",
+            "java/util/HashSet", "java/util/LinkedHashSet", "java/util/TreeSet");
+
     public static List<String> inspect(byte[] bytes, Kind kind) {
         ClassModel model = ClassFile.of().parse(bytes);
         String cls = model.thisClass().asInternalName();
@@ -163,8 +169,11 @@ public final class B1Lint {
         var hot = method.findAttribute(Attributes.runtimeInvisibleAnnotations()).stream()
                 .flatMap(a -> a.annotations().stream()).filter(a -> a.classSymbol().equals(ClassDesc.of(HotPath.class.getName())))
                 .findFirst();
+        // An instance method of the context itself has it as its receiver, slot 0.
+        boolean contextFirst = method.methodType().stringValue().startsWith("(" + CTX)
+                || cls.equals(CTX.substring(1, CTX.length() - 1)) && !method.flags().has(AccessFlag.STATIC);
         if ((kind == Kind.EMITTED && !name.startsWith("<") || dispatchName(name) || hot.isPresent())
-                && !method.methodType().stringValue().startsWith("(" + CTX)) errors.add("B1-04 context parameter 0: " + where);
+                && !contextFirst) errors.add("B1-04 context parameter 0: " + where);
         var code = method.findAttribute(Attributes.code()).orElse(null);
         if (code == null) return;
         attributes(code, kind, cls, errors);
@@ -178,6 +187,9 @@ public final class B1Lint {
             if (op instanceof InvokeDynamicInstruction indy && (kind == Kind.EMITTED || hotCode
                     && !indy.bootstrapMethod().owner().descriptorString().equals("Ljava/lang/invoke/StringConcatFactory;")))
                 errors.add("B1-02 invokedynamic in " + where);
+            if (op instanceof InvokeDynamicInstruction indy && hot.isPresent()
+                    && indy.bootstrapMethod().owner().descriptorString().equals("Ljava/lang/invoke/StringConcatFactory;"))
+                errors.add("B1-05 string concatenation in " + where);
             if (op instanceof NewReferenceArrayInstruction array && (hot.isPresent() || fixed)
                     && array.componentType().asInternalName().equals("java/lang/Object")) errors.add("B1-06 array in " + where);
             if (!(op instanceof InvokeInstruction call)) continue;
@@ -213,6 +225,13 @@ public final class B1Lint {
                     && call.type().stringValue().endsWith(")Ljava/lang/Object;")
                     && !(kind == Kind.EMITTED && owner.equals(cls) && (target.equals("run") || target.equals("runFiber") || target.equals("runLeaf") || target.startsWith("fragment"))))
                 errors.add("B1-03 static callable dispatch in " + where);
+            if (owner.equals("java/lang/String") && (target.equals("toLowerCase") || target.equals("toUpperCase"))
+                    && call.type().stringValue().equals("()Ljava/lang/String;"))
+                errors.add("B1-05 default-locale case mapping in " + where + ": String." + target + "()");
+            if (hot.isPresent() && owner.equals("java/lang/String") && (target.equals("split") || target.equals("toCharArray")))
+                errors.add("B1-05 String." + target + " in " + where);
+            if (hot.isPresent() && target.equals("<init>") && HOT_COLLECTIONS.contains(owner))
+                errors.add("B1-15 collection allocation in " + where + ": " + owner);
             if (!hotCode) continue;
             if (owner.equals("java/lang/StringBuilder") || owner.equals("java/lang/String") &&
                     (target.equals("getBytes") || target.equals("<init>") && call.type().stringValue().startsWith("([B")))
@@ -333,12 +352,16 @@ public final class B1Lint {
         if (!errors.isEmpty()) throw new IllegalStateException(String.join("\n", errors));
     }
 
+    /** Lints every class file under each argument, a directory or a single class file. */
     public static void main(String[] args) throws IOException {
-        try (var files = Files.walk(Path.of(args[0]))) {
-            var classes = files.filter(p -> p.toString().endsWith(".class")).toList();
-            if (classes.isEmpty()) throw new IllegalArgumentException("no runtime classes");
-            for (var file : classes) requireClean(Files.readAllBytes(file), Kind.RUNTIME);
-            System.out.println("B1Lint: " + classes.size() + " runtime classes, 0 violations");
+        List<Path> classes = new ArrayList<>();
+        for (String arg : args) {
+            try (java.util.stream.Stream<Path> files = Files.walk(Path.of(arg))) {
+                files.filter(p -> p.toString().endsWith(".class")).forEach(classes::add);
+            }
         }
+        if (classes.isEmpty()) throw new IllegalArgumentException("no runtime classes");
+        for (Path file : classes) requireClean(Files.readAllBytes(file), Kind.RUNTIME);
+        System.out.println("B1Lint: " + classes.size() + " runtime classes, 0 violations");
     }
 }

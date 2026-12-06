@@ -56,7 +56,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             else if (prop == null) slots[i] = null; // an internal class's property: null until its builtin writes it
             else {
                 B1Ref slot = new B1Ref();
-                if (prop != null) slot.declare(ctx, ownerName(i), layout.names[i], root(i), prop);
+                B1Ref.Decl decl = layout.refDecl(i, definition);
+                if (decl == null) decl = layout.keepRefDecl(i, definition, B1Ref.Decl.of(ownerName(i), layout.names[i], root(i), prop));
+                slot.declare(ctx, decl, prop);
                 slots[i] = slot;
             }
         }
