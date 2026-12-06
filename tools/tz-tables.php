@@ -2,7 +2,7 @@
 // Writes PHP's timezone data (timelib's) for the shared builtin core's core/DateZones.java: timelib's abbreviation
 // table, the identifiers of its database with their flags, and every identifier's local time types, transitions and
 // the rule its transitions follow after the last one listed. Run in the reference container:
-//   php tools/tz-tables.php src/main/resources/pl/codeloom/php/core/tz-tables.txt
+//   php tools/tz-tables.php php-core/src/main/resources/pl/codeloom/php/core/tz-tables.txt
 // Output lines:
 //   version <timezone_version_get()>
 //   abbr <lower-case abbreviation> <dst 0|1> <offset seconds> <identifier or ->

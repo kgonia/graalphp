@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derives the Java grammar (src/main/grammar/zend_language_parser.y) from php-src's Zend/zend_language_parser.y.
+"""Derives the Java grammar (php-core/src/main/grammar/zend_language_parser.y) from php-src's Zend/zend_language_parser.y.
 
 The rules, tokens, precedences and the shape of every action stay php-src's. What changes:
 - the C prologue becomes Bison's Java declarations (the parser extends the hand-written ZendParserBase, which has

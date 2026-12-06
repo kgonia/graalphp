@@ -4,7 +4,7 @@
 #   ENGINE     php        PHP 8.5.12, OPcache and its tracing JIT on in CLI (the image's default)
 #              php-noopc  PHP 8.5.12 with -d opcache.enable_cli=0
 #              truffle    Truffle PHP on GraalVM 25.4, from CLASSES / LIB (relative to the repo; default the
-#                         checkout's target/classes and target/lib, copied first so a rebuild can't change a run);
+#                         checkout's php-truffle/target/classes and php-truffle/target/lib, copied first so a rebuild can't change a run);
 #                         JAVA_OPTS reaches every JVM (e.g. JAVA_OPTS=-Dphp.rc.destructors=true), WP_PHPUNIT_XMX
 #                         sets the main JVM's heap (default 3g)
 #   SELECTION  none: the whole suite (phpunit.xml.dist's groups excluded, as in WordPress's CI); one bare word: that
@@ -90,10 +90,10 @@ case $engine in
     junit=()
     rt=$base/runtime/$run
     rm -rf "$rt" && mkdir -p "$rt"
-    cp -r "${CLASSES:-target/classes}" "$rt/classes"
-    cp -r "${LIB:-target/lib}" "$rt/lib"
-    { echo "runtime: ${CLASSES:-target/classes} at $(git log -1 --format=%h), copied to $rt"
-      git status --short -- src; } > "$out/runtime.txt"
+    cp -r "${CLASSES:-php-truffle/target/classes}" "$rt/classes"
+    cp -r "${LIB:-php-truffle/target/lib}" "$rt/lib"
+    { echo "runtime: ${CLASSES:-php-truffle/target/classes} at $(git log -1 --format=%h), copied to $rt"
+      git status --short -- php-core php-b1 php-truffle; } > "$out/runtime.txt"
     docker_args+=(-v "$root/tests/wp-phpunit/truffle-php.sh:/usr/local/bin/php:ro"
       -e WP_PHPUNIT_CLASSES="/w/$rt/classes" -e WP_PHPUNIT_LIB="/w/$rt/lib" ${JAVA_OPTS:+-e JAVA_OPTS="$JAVA_OPTS"}
       ${WP_PHPUNIT_XMX:+-e WP_PHPUNIT_XMX="$WP_PHPUNIT_XMX"}) ;;

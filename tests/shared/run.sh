@@ -19,7 +19,7 @@ sep=":"; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sep=";";; esac
 run() {
   local heap=$1 main=$2
   shift 2
-  "$java" "$heap" --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow     -cp "target/classes${sep}target/lib/*" "$main" "$@"
+  "$java" "$heap" --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow     -cp "php-truffle/target/classes${sep}php-truffle/target/lib/*" "$main" "$@"
 }
 shared() {
   run -Xmx2g tests/shared/SharedContexts.java "$@"

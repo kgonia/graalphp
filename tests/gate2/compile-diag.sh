@@ -20,7 +20,7 @@
 #   tests/gate2/compile_report.py, which --check turns into a pass or fail. DIAG_OUT writes elsewhere, PORT (default
 #   8190) serves elsewhere: with another WPN_NAME, two runs go side by side.
 # Usage: tests/gate2/compile-diag.sh setup | run [TARGET-ENGINE...] | report [--check] | build-native | clean
-#   setup: native.sh db and volume under this prefix (rerun volume after mvn package: it copies target/classes)
+#   setup: native.sh db and volume under this prefix (rerun volume after mvn package: it copies php-truffle/target/classes)
 #   run: the given runs, default kernels-jvm wp-jvm kernels-native wp-native, then the report
 #   build-native: the diagnosis build (about 16 GB: take a memory-lock reservation first); NATIVE_DIAG runs another
 #   one (a name under target/native/)

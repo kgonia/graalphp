@@ -91,7 +91,7 @@ volume() {
   MSYS_NO_PATHCONV=1 docker run --rm --cpuset-cpus ${WPN_AUX_CPUS:-0-5} -v $P-site:/srv -v "$root:/w:ro" alpine:3 sh -c '
     rm -rf /srv/target && mkdir -p /srv/target/gate2 /srv/target/ast/target /srv/target/native
     cp -r /w/target/gate2/wordpress /srv/target/gate2/ && cp -r /w/target/ast/target/gate2 /srv/target/ast/target/
-    cp -r /w/target/classes /srv/target/classes && cp -r /w/target/lib /srv/target/lib
+    cp -r /w/php-truffle/target/classes /srv/target/classes && cp -r /w/php-truffle/target/lib /srv/target/lib
     for f in /w/target/native/wp-http*; do [ ! -f "$f" ] || cp "$f" /srv/target/native/; done
     for d in classes-main classes-s2; do [ ! -d /w/target/$d ] || cp -r /w/target/$d /srv/target/$d; done
     cp /w/bench/native/check.php /srv/target/gate2/wordpress/wpn-check.php

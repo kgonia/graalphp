@@ -11,7 +11,7 @@ MSYS_NO_PATHCONV=1 docker run -d --rm --name http-php-$$ --cpuset-cpus ${CPUSET:
 java="${GRAALVM_HOME:-$HOME/.jdks/graalvm-25.4.4.1.1+1.1}/bin/java"
 sep=":"; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sep=";";; esac
 "$java" --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Dpolyglot.php.Parser=java \
-  -Dpolyglot.engine.WarnInterpreterOnly=false -cp "target/classes${sep}target/lib/*" pl.codeloom.php.launcher.HttpMain \
+  -Dpolyglot.engine.WarnInterpreterOnly=false -cp "php-truffle/target/classes${sep}php-truffle/target/lib/*" pl.codeloom.php.launcher.HttpMain \
   --port=18472 --docroot=tests/http -ddisplay_errors=1 -dhtml_errors=0 > target/http/server.log 2>&1 &
 truffle=$!
 for _ in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:18472/ && curl -s -o /dev/null http://127.0.0.1:18471/ && break; sleep 0.2; done

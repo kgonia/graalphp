@@ -31,7 +31,7 @@ for server in "${servers[@]}"; do
       && cp -r /w/target/ast /srv/target/ && cp -r /w/target/gate2/wordpress /srv/target/gate2/ && cd /srv \
       && exec $GRAALVM_HOME/bin/java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow \
       $JAVA_OPTS_BASE $JAVA_OPTS -Djava.net.preferIPv6Addresses=system -Dpolyglot.engine.WarnInterpreterOnly=false \
-      -cp "/w/target/classes:/w/target/lib/*" pl.codeloom.php.launcher.HttpMain --port=8080 --threads=4 \
+      -cp "/w/php-truffle/target/classes:/w/php-truffle/target/lib/*" pl.codeloom.php.launcher.HttpMain --port=8080 --threads=4 \
       --docroot=target/gate2/wordpress --ast-root=target/ast --server-name=0.0.0.0 --host=0.0.0.0' > /dev/null
     port=8080
   else

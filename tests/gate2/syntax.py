@@ -34,7 +34,7 @@ if sys.argv[1:] == ["driver"]:
     (OUT / "translate-all.php").write_text("\n".join(driver) + "\n", encoding="utf-8")
     sys.exit(0)
 
-translator = (ROOT / "src/main/java/pl/codeloom/php/parser/Translator.java").read_text(encoding="utf-8")
+translator = (ROOT / "php-truffle/src/main/java/pl/codeloom/php/parser/Translator.java").read_text(encoding="utf-8")
 handled = set(re.findall(r'"(AST_[A-Z_]+)"', translator))
 kinds = collections.Counter()
 first = {}

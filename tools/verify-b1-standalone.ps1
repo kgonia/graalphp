@@ -9,8 +9,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$src = Join-Path $root 'src/main/java/pl/codeloom/php'
-$fixtures = Join-Path $root 'src/test/resources/b1'
+# php-core and php-b1 are the Truffle-free modules: all of their sources compile on a stock JDK.
+$moduleSources = @((Join-Path $root 'php-core/src/main/java'), (Join-Path $root 'php-b1/src/main/java'))
+$fixtures = Join-Path $root 'php-b1/src/test/resources/b1'
 $work = Join-Path $root ('target/b1-standalone/' + [guid]::NewGuid().ToString('N'))
 $classes = (New-Item -ItemType Directory -Force -Path (Join-Path $work 'classes')).FullName
 $javac = Join-Path $Jdk 'bin/javac.exe'
@@ -45,15 +46,11 @@ if ($LASTEXITCODE -ne 0 -or $version -notmatch '^javac 25\.0\.4$') { throw "Unex
 $phpVersion = & docker run --rm --cpuset-cpus $Cpus $PhpImage php -v
 if ($LASTEXITCODE -ne 0 -or $phpVersion[0] -notmatch '^PHP 8\.5\.13 ') { throw "Unexpected PHP image: $phpVersion" }
 Write-Host "$version / $($phpVersion[0])"
-# The shared builtin core (pl.codeloom.php.core) and its FFM infrastructure are Truffle-free too; only the
-# native-image Feature (ffi/NativeCallsFeature) needs the GraalVM SDK.
+# The parser, the IR, the shared builtin core (pl.codeloom.php.core) and its FFM infrastructure (php-core) and B1
+# (php-b1); the native-image Feature (ffi/NativeCallsFeature), which needs the GraalVM SDK, is php-truffle's.
 $sources = @(
-    foreach ($dir in 'parser/zend','ir','b1','core','ffi') {
-        Get-ChildItem (Join-Path $src $dir) -Recurse -Filter '*.java' | Where-Object Name -ne 'NativeCallsFeature.java' |
-            ForEach-Object FullName
-    }
-    foreach ($name in 'parser/Ast.java','parser/AstBody.java','parser/JumpChecks.java','parser/Names.java','runtime/Phases.java') {
-        Join-Path $src $name
+    foreach ($dir in $moduleSources) {
+        Get-ChildItem $dir -Recurse -Filter '*.java' | ForEach-Object FullName
     }
 )
 $argfile = Join-Path $work 'sources.txt'
@@ -62,7 +59,7 @@ $argfile = Join-Path $work 'sources.txt'
 & $javac --release 25 -encoding UTF-8 -proc:none --class-path $classPath --source-path $classes -d $classes "@$argfile"
 if ($LASTEXITCODE -ne 0) { throw 'Truffle-free compilation failed' }
 # The core's php-src tables (arity.txt, params.txt, ...) are resources next to its classes.
-$resources = Join-Path $root 'src/main/resources/pl/codeloom/php/core'
+$resources = Join-Path $root 'php-core/src/main/resources/pl/codeloom/php/core'
 $coreClasses = Join-Path $classes 'pl/codeloom/php/core'
 Get-ChildItem $resources -File | Copy-Item -Destination $coreClasses
 foreach ($dir in 'b1/runtime','core','ffi') {
@@ -109,7 +106,7 @@ foreach ($name in $cases) {
     $dir = switch -Wildcard ($name) {
         'audit/*' { Join-Path $fixtures 'audit' }
         'd17_fixture'    { Join-Path $root 'bench/b1-precheck/probe-b/php-ref' }
-        'large-function' { Join-Path $root 'src/test/resources/compile' }
+        'large-function' { Join-Path $root 'php-b1/src/test/resources/compile' }
         'mysqli/*'       { Join-Path $fixtures 'mysqli' }
         default          { $fixtures }
     }
@@ -207,7 +204,7 @@ Capture $java "--enable-native-access=ALL-UNNAMED -cp ""$classPath"" pl.codeloom
 if ([IO.File]::ReadAllText($repeatOut) -cne ([IO.File]::ReadAllText((Join-Path $work 'w2_audit_repeat.php.stdout')) * 3)) { throw 'Repeated request output differs from PHP' }
 
 # Each request calls Query::sql 600 times. Keep compilation events separate from the PHP bytes.
-$script = Join-Path $root 'src/test/resources/compile/large-function.php'
+$script = Join-Path $root 'php-b1/src/test/resources/compile/large-function.php'
 $compilation = Join-Path $work 'large-function.c2.log'
 $methods = Join-Path $work 'large-function.methods'
 $warmOutput = Join-Path $work 'large-function.c2.stdout'

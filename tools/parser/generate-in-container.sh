@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs in the truffle-php-parsergen image (tools/parser/Dockerfile): makes the parser's derived and generated
-# sources from php-src's and php-ast's files, under the directory given (the repository, or a copy to check).
+# sources from php-src's and php-ast's files, under the directory given (the php-core module, or a copy to check).
 # Paths stay relative to that directory, as Bison writes the grammar's path into its output.
 # Usage: generate-in-container.sh <root>
 set -eu

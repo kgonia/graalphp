@@ -3,7 +3,7 @@
 // line-based resource Truffle PHP's builtins/HtmlTables.java loads. Run in the reference container, on the header
 // of the PHP version the runtime follows:
 //   tar -xJf /usr/src/php.tar.xz --strip-components=3 -C /tmp '*/ext/standard/html_tables.h'
-//   php tools/html-tables.php /tmp/html_tables.h src/main/resources/pl/codeloom/php/core/html-tables.txt
+//   php tools/html-tables.php /tmp/html_tables.h php-core/src/main/resources/pl/codeloom/php/core/html-tables.txt
 // Output lines (numbers in hex):
 //   charset <name> <index>            charset_map, index = enum entity_charset value
 //   e2u <index> <cp>*256              enc_to_uni_index: a single-byte charset's code points (FFFF: unmapped)

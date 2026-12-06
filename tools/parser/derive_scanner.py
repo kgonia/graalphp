@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derives the Java re2c scanner (src/main/grammar/zend_language_scanner.re) from php-src's
+"""Derives the Java re2c scanner (php-core/src/main/grammar/zend_language_scanner.re) from php-src's
 Zend/zend_language_scanner.l.
 
 php-src's re2c block stays as it is: its definitions, its rules (conditions and regular expressions) in their order,

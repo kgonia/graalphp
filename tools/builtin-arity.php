@@ -3,7 +3,7 @@
 // gives it) into the resource Truffle PHP's builtins/Registry.java loads. Run on the reference PHP with mysqli, the
 // extensions the runtime implements being those listed below:
 //   docker run --rm -v "$PWD:/w" -w /w bootshare-php:8.5 php -d auto_prepend_file= tools/builtin-arity.php \
-//     > src/main/resources/pl/codeloom/php/core/arity.txt
+//     > php-core/src/main/resources/pl/codeloom/php/core/arity.txt
 // Output lines: <function or Class::method> <required> <maximum, -1 for variadic> [<Class::method declaring it>]
 $extensions = ['Core', 'standard', 'date', 'pcre', 'ctype', 'curl', 'json', 'filter', 'hash', 'SPL', 'mbstring',
     'random', 'Reflection', 'mysqli'];
