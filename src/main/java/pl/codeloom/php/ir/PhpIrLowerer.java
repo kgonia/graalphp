@@ -1415,8 +1415,11 @@ public final class PhpIrLowerer {
         if (folded.equals("true") || folded.equals("false")) return new Literal(folded.equals("true"));
         if (folded.equals("null")) return new Literal(null);
         if (fallback != null) return new Constant(constant, fallback); // folded when it runs; an Error names it as written
-        // folded when it runs; undefined is an Error (no engine constant is namespaced)
-        if (constant.indexOf('\\') >= 0) return new Constant(constant);
+        // folded when it runs; undefined is an Error (except unmodeled namespaced engine constants such as dom\*)
+        if (constant.indexOf('\\') >= 0) {
+            if (builtinConstant(foldNamespace(constant))) throw unsupported(n, "engine constant", constant);
+            return new Constant(constant);
+        }
         Object engine = pl.codeloom.php.core.CoreConstants.value(constant);
         if (engine != null) {
             if (extended && pl.codeloom.php.core.CoreConstants.deprecation(constant) != null) return new Constant(constant);
@@ -3585,16 +3588,11 @@ public final class PhpIrLowerer {
         };
     }
 
-    /** PHP's own constants are not modelled at the B1 level; a unit using one is declined, and the runtime stops
-     * a request that asks about one (defined(), define()) instead of answering for an engine it does not model. */
+    /** A constant PHP predefines that the B1 level has no value for ({@link UnmodeledConstants}): a unit using one
+     * is declined, and the runtime stops a request that asks about one (defined(), define()) instead of answering
+     * for an engine it does not model. Other names are not predefined: a script may define them. */
     public static boolean builtinConstant(String name) {
-        for (String prefix : List.of("E_", "PHP_", "M_", "SORT_", "COUNT_", "JSON_", "PREG_", "ENT_", "LC_", "STR_",
-                "INI_", "DATE_", "FILTER_", "PATHINFO_", "SEEK_", "LOCK_", "FILE_", "GLOB_", "MB_", "ZEND_", "UPLOAD_", "CURL",
-                "PASSWORD_", "OPENSSL_", "LIBXML_", "XML_", "IMAGETYPE_", "IMG_", "CRYPT_", "HTML_", "DEBUG_", "CASE_",
-                "EXTR_", "PREG", "MT_RAND", "PHP", "DNS_", "LOG_", "STREAM_", "SQLITE", "MYSQLI_", "ICONV_"))
-            if (name.startsWith(prefix)) return true;
-        return List.of("DIRECTORY_SEPARATOR", "PATH_SEPARATOR", "DEFAULT_INCLUDE_PATH", "PEAR_INSTALL_DIR", "PEAR_EXTENSION_DIR",
-                "STDIN", "STDOUT", "STDERR", "NAN", "INF", "UPLOAD_ERR_OK", "SID", "NULL", "TRUE", "FALSE").contains(name);
+        return UnmodeledConstants.contains(name);
     }
 
     /** zend_dirname of a file name, as __DIR__ reports it. */

@@ -1,0 +1,17 @@
+int(1048576)
+bool(true)
+int(19)
+int(18)
+int(112)
+int(16)
+int(8)
+int(4294967295)
+bool(false)
+bool(true)
+int(32)
+int(32)
+Error: Undefined constant "NOT_DEFINED_ANYWHERE"
+Error: Undefined constant "ALSO_NOT_DEFINED"
+
+Warning: Constant IMAGETYPE_AVIF already defined, this will be an error in PHP 9 in /fixtures/w5_krokb_constants.php on line 11
+bool(false)

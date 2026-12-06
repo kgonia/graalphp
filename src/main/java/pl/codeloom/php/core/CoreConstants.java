@@ -25,7 +25,7 @@ public final class CoreConstants {
 
     /** The table, built in parts: each method stays under B1Lint's size limits (B1-01). */
     private static Object[][] table() {
-        Object[][][] parts = {table0(), table1(), mysqliTable(), filterTable()};
+        Object[][][] parts = {table0(), table1(), mysqliTable(), filterTable(), outputImageTable()};
         int length = 0;
         for (Object[][] part : parts) {
             length += part.length;
@@ -180,6 +180,58 @@ public final class CoreConstants {
         };
     }
 
+    /** main/output's handler status constants and ext/standard's IMAGETYPE_* (image.c), INFO_* and CREDITS_* (info.c),
+     * in php-src's order. */
+    private static Object[][] outputImageTable() {
+        return new Object[][]{
+                {"PHP_OUTPUT_HANDLER_START", 1L}, {"PHP_OUTPUT_HANDLER_WRITE", 0L}, {"PHP_OUTPUT_HANDLER_FLUSH", 4L},
+                {"PHP_OUTPUT_HANDLER_CLEAN", 2L}, {"PHP_OUTPUT_HANDLER_FINAL", 8L}, {"PHP_OUTPUT_HANDLER_CONT", 0L},
+                {"PHP_OUTPUT_HANDLER_END", 8L}, {"PHP_OUTPUT_HANDLER_STARTED", 4096L},
+                {"PHP_OUTPUT_HANDLER_DISABLED", 8192L}, {"PHP_OUTPUT_HANDLER_PROCESSED", 16384L},
+                {"IMAGETYPE_GIF", 1L}, {"IMAGETYPE_JPEG", 2L}, {"IMAGETYPE_PNG", 3L}, {"IMAGETYPE_SWF", 4L},
+                {"IMAGETYPE_PSD", 5L}, {"IMAGETYPE_BMP", 6L}, {"IMAGETYPE_TIFF_II", 7L}, {"IMAGETYPE_TIFF_MM", 8L},
+                {"IMAGETYPE_JPC", 9L}, {"IMAGETYPE_JP2", 10L}, {"IMAGETYPE_JPX", 11L}, {"IMAGETYPE_JB2", 12L},
+                {"IMAGETYPE_SWC", 13L}, {"IMAGETYPE_IFF", 14L}, {"IMAGETYPE_WBMP", 15L}, {"IMAGETYPE_JPEG2000", 9L},
+                {"IMAGETYPE_XBM", 16L}, {"IMAGETYPE_ICO", 17L}, {"IMAGETYPE_WEBP", 18L}, {"IMAGETYPE_AVIF", 19L},
+                {"IMAGETYPE_HEIF", 20L}, {"IMAGETYPE_UNKNOWN", 0L}, {"IMAGETYPE_COUNT", 22L}, {"IMAGETYPE_SVG", 21L},
+                {"INFO_GENERAL", 1L}, {"INFO_CREDITS", 2L}, {"INFO_CONFIGURATION", 4L}, {"INFO_MODULES", 8L},
+                {"INFO_ENVIRONMENT", 16L}, {"INFO_VARIABLES", 32L}, {"INFO_LICENSE", 64L}, {"INFO_ALL", 4294967295L},
+                {"CREDITS_GROUP", 1L}, {"CREDITS_GENERAL", 2L}, {"CREDITS_SAPI", 4L}, {"CREDITS_MODULES", 8L},
+                {"CREDITS_DOCS", 16L}, {"CREDITS_FULLPAGE", 32L}, {"CREDITS_QA", 64L}, {"CREDITS_ALL", 4294967295L},
+        };
+    }
+
+    /**
+     * ext/standard's stream socket constants (streamsfuncs.c): STREAM_CLIENT_*, STREAM_CRYPTO_*, STREAM_SHUT_*,
+     * STREAM_PF_*, STREAM_IPPROTO_*, STREAM_SOCK_*, STREAM_PEEK, STREAM_OOB and STREAM_SERVER_*. Not in
+     * {@link #base()}: Truffle registers them after ext/curl's ({@link #socketConstants}).
+     */
+    private static Object[][] socketTable() {
+        return new Object[][]{
+                {"STREAM_CLIENT_PERSISTENT", 1L}, {"STREAM_CLIENT_ASYNC_CONNECT", 2L},
+                {"STREAM_CLIENT_CONNECT", 4L},
+                {"STREAM_CRYPTO_METHOD_ANY_CLIENT", 127L}, {"STREAM_CRYPTO_METHOD_SSLv2_CLIENT", 3L},
+                {"STREAM_CRYPTO_METHOD_SSLv3_CLIENT", 5L}, {"STREAM_CRYPTO_METHOD_SSLv23_CLIENT", 57L},
+                {"STREAM_CRYPTO_METHOD_TLS_CLIENT", 121L}, {"STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT", 9L},
+                {"STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT", 17L}, {"STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT", 33L},
+                {"STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT", 65L}, {"STREAM_CRYPTO_METHOD_ANY_SERVER", 126L},
+                {"STREAM_CRYPTO_METHOD_SSLv2_SERVER", 2L}, {"STREAM_CRYPTO_METHOD_SSLv3_SERVER", 4L},
+                {"STREAM_CRYPTO_METHOD_SSLv23_SERVER", 120L}, {"STREAM_CRYPTO_METHOD_TLS_SERVER", 120L},
+                {"STREAM_CRYPTO_METHOD_TLSv1_0_SERVER", 8L}, {"STREAM_CRYPTO_METHOD_TLSv1_1_SERVER", 16L},
+                {"STREAM_CRYPTO_METHOD_TLSv1_2_SERVER", 32L}, {"STREAM_CRYPTO_METHOD_TLSv1_3_SERVER", 64L},
+                {"STREAM_CRYPTO_PROTO_SSLv3", 4L}, {"STREAM_CRYPTO_PROTO_TLSv1_0", 8L},
+                {"STREAM_CRYPTO_PROTO_TLSv1_1", 16L}, {"STREAM_CRYPTO_PROTO_TLSv1_2", 32L},
+                {"STREAM_CRYPTO_PROTO_TLSv1_3", 64L},
+                {"STREAM_SHUT_RD", 0L}, {"STREAM_SHUT_WR", 1L}, {"STREAM_SHUT_RDWR", 2L},
+                {"STREAM_PF_INET", 2L}, {"STREAM_PF_INET6", 10L}, {"STREAM_PF_UNIX", 1L},
+                {"STREAM_IPPROTO_IP", 0L}, {"STREAM_IPPROTO_TCP", 6L}, {"STREAM_IPPROTO_UDP", 17L},
+                {"STREAM_IPPROTO_ICMP", 1L}, {"STREAM_IPPROTO_RAW", 255L},
+                {"STREAM_SOCK_STREAM", 1L}, {"STREAM_SOCK_DGRAM", 2L}, {"STREAM_SOCK_RAW", 3L},
+                {"STREAM_SOCK_SEQPACKET", 5L}, {"STREAM_SOCK_RDM", 4L},
+                {"STREAM_PEEK", 2L}, {"STREAM_OOB", 1L}, {"STREAM_SERVER_BIND", 4L}, {"STREAM_SERVER_LISTEN", 8L},
+        };
+    }
+
     /** ext/filter's INPUT_* and FILTER_* constants, in php-src's registration order. */
     private static Object[][] filterTable() {
         return new Object[][]{
@@ -237,11 +289,12 @@ public final class CoreConstants {
         };
     }
 
-    private static final Map<String, Object> BASE = build();
+    private static final Map<String, Object> BASE = build(TABLE);
+    private static final Map<String, Object> SOCKET = build(socketTable());
 
-    private static Map<String, Object> build() {
+    private static Map<String, Object> build(Object[][] table) {
         Map<String, Object> constants = new LinkedHashMap<>();
-        for (Object[] entry : TABLE) {
+        for (Object[] entry : table) {
             constants.put((String) entry[0], entry[1]);
         }
         return Collections.unmodifiableMap(constants);
@@ -252,9 +305,15 @@ public final class CoreConstants {
         return BASE;
     }
 
+    /** The stream socket constants in php-src's order (Long values), into {@code constants}. */
+    public static void socketConstants(Map<String, Object> constants) {
+        constants.putAll(SOCKET);
+    }
+
     /**
      * A predefined constant's value: the core table's, else ext/curl's ({@link CurlConstants}, which Truffle PHP
-     * registers beside the table), else ext/libxml and ext/dom's constants; null when unknown (names are case-sensitive).
+     * registers beside the table), else the stream socket ones, else ext/libxml and ext/dom's constants; null when
+     * unknown (names are case-sensitive).
      */
     public static Object value(String name) {
         Object value = BASE.get(name);
@@ -262,6 +321,10 @@ public final class CoreConstants {
             return value;
         }
         value = CurlConstants.VALUES.get(name);
+        if (value != null) {
+            return value;
+        }
+        value = SOCKET.get(name);
         return value != null ? value : xmlConstant(name);
     }
 

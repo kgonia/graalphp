@@ -166,7 +166,7 @@ class W4AttributesTest {
     @Test void argumentFormsB1DoesNotLowerStayUnevaluated() {
         IrUnit unit = lower("""
                 <?php
-                #[Meta(PHP_INT_MAX, STREAM_CRYPTO_METHOD_TLS_CLIENT, a: [1, 2], b: new Foo(self::X), c: -1, d: ~1)]
+                #[Meta(PHP_INT_MAX, PCRE_VERSION, a: [1, 2], b: new Foo(self::X), c: -1, d: ~1)]
                 class C { const X = 1; }
                 """);
         List<IrUnit.AttributeArg> args = unit.classes().getFirst().attributes().getFirst().args();

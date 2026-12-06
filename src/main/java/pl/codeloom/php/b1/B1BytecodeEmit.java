@@ -892,6 +892,10 @@ final class B1BytecodeEmit {
         else if (value instanceof Boolean b) c.getstatic(CD_Boolean,b ? "TRUE" : "FALSE",CD_Boolean);
         else if (value instanceof Double d) c.loadConstant(d).invokestatic(CD_Double,"valueOf",sig(CD_Double,CD_double));
         else if (value instanceof byte[] || value instanceof String text && text.getBytes(StandardCharsets.UTF_8).length > B1LiteralBlob.BYTE_THRESHOLD) blob(new Literal(value),CD_Object);
+        else if (fragments.texts != null) {
+            c.ldc(DynamicConstantDesc.ofNamed(TEXTS_BOOTSTRAP,"texts",BYTES.arrayType(),fragments.texts.blob))
+                    .loadConstant(fragments.texts.of((String) value)).aaload();
+        }
         else c.ldc(DynamicConstantDesc.ofNamed(TEXT_BOOTSTRAP,"text",BYTES,(String)value));
     }
     /** The index of a blob in this class; an identical blob (the same literal in the fiber body) is shared. */
@@ -1446,9 +1450,9 @@ final class B1BytecodeEmit {
         }
         c.new_(ARRAY).dup().loadConstant(a.items().size()).invokespecial(ARRAY,"<init>",sig(CD_void,CD_int));
         if (slot >= 0) slots.holdArray(slot);
-        if (fragment && a.items().size() > 4) {
+        if (fragment && a.items().size() > 4 && !light(a)) {
             int array = ref(); c.astore(array);
-            range(ARRAY,array,0,a.items().size(),2,(body,i,carrier) -> {
+            range(ARRAY,array,0,a.items().size(),Math.max(2, fragments.grain),(body,i,carrier) -> {
                 body.c.aload(carrier);
                 body.item(a.items().get(i));
                 body.c.pop();
@@ -1497,10 +1501,23 @@ final class B1BytecodeEmit {
         boolean assigned = assignedOperand != null && !B1Analysis.walk(value, new B1Analysis.Visitor() {
             @Override public boolean expr(Expr e) { return e != assignedOperand; }
         });
-        if (fragment && !assigned && !(value instanceof Read || value instanceof Literal || value instanceof This || value instanceof LoadTemp)) {
+        if (fragment && !assigned && !(value instanceof Read || value instanceof Literal || value instanceof This || value instanceof LoadTemp)
+                && !light(value)) {
             for (int i = 0; i < 6; i++) c.aload(i);
             c.aload(frame).invokestatic(fragments.cls,fragments.value(value, inConstExpr),VALUE);
         } else inline(value);
+    }
+
+    /** A value small enough (at most Fragments.grain IR nodes; an all-literal array is one) for a fragmented block
+     * to emit inline rather than as helpers. */
+    boolean light(Expr value) {
+        if (value instanceof ArrayValue a && B1LiteralBlob.useBlob(a)) return true;
+        int[] nodes = {0};
+        B1Analysis.walk(value, new B1Analysis.Visitor() {
+            @Override public boolean expr(Expr e) { return ++nodes[0] <= fragments.grain; }
+            @Override public boolean argument(Argument a) { return ++nodes[0] <= fragments.grain; }
+        });
+        return nodes[0] <= fragments.grain;
     }
 
     void inline(Expr expr) {
@@ -2770,7 +2787,7 @@ final class B1BytecodeEmit {
         resolve(call.target(),receiver,dynamic);
         c.astore(callee);
         int[] sent = call.args().stream().mapToInt(Argument::slot).toArray();
-        if (fragment && sent.length > 2) {
+        if (fragment && sent.length > 2 && !light(call)) {
             range(CALLABLE,callee,0,sent.length,1,(body,i,target) -> body.send(call.args().get(i),i,target));
         } else {
             boolean topCall = call == blockCall && liveOut != null && currentBlock >= 0 && slots instanceof JvmLocal;
@@ -4360,9 +4377,16 @@ final class B1BytecodeEmit {
         final Map<String, Integer> ownSlots;
         /** Disabled when the bytecode budget is too small for coldBranch outlining. */
         final boolean noCold;
+        /** B1CfgLayout.FRAGMENT_GRAIN as the outline left it: the IR nodes of a value a fragmented block keeps
+         * inline, and the items of an array literal one range helper adds. */
+        final int grain;
+        /** The class's pooled string literals, or null when each literal is its own condy. */
+        final B1ClassFileEmitter.Texts texts;
 
         Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
-                  Map<String, Integer> ownSlots, boolean noCold) {
+                  Map<String, Integer> ownSlots, boolean noCold, int grain, B1ClassFileEmitter.Texts texts) {
+            this.grain = grain;
+            this.texts = texts;
             this.cls = cls;
             this.blocks = blocks;
             this.symbols = symbols;

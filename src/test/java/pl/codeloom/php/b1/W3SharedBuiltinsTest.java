@@ -239,12 +239,15 @@ class W3SharedBuiltinsTest {
         assertEquals("Array", run("masked.php", "<?php error_reporting(30717); ob_start('str_split'); echo 'data';"));
     }
 
-    /** The reference's extensions B1 registers nothing of: PHP's answer (true) would send the script into them. */
-    @Test void unmodeledExtensionsAreDeclined() {
-        for (String name : List.of("iconv", "Zend OPcache")) {
-            assertTrue(declined("ext.php", "<?php var_dump(extension_loaded('" + name + "'));").contains(name));
-            assertTrue(declined("ext.php", "<?php var_dump(phpversion('" + name + "'));").contains(name));
+    /** B1 is a php-cli built without the reference's extensions it registers nothing of: not loaded, as there. */
+    @Test void unmodeledExtensionsAreNotLoaded() {
+        for (String name : List.of("iconv", "Zend OPcache", "fileinfo", "openssl", "session", "zlib", "gd")) {
+            assertEquals("bool(false)\nbool(false)\n", run("ext.php",
+                    "<?php var_dump(extension_loaded('" + name + "'), phpversion('" + name + "'));"), name);
         }
+        // mysqli's driver is mysqlnd (mysqli_get_client_info() names it), whose version is its client info
+        assertEquals("bool(true)\nbool(true)\n", run("mysqlnd.php",
+                "<?php var_dump(extension_loaded('MySQLnd'), phpversion('mysqlnd') === mysqli_get_client_info());"));
     }
 
     /** implode()'s frameless entry under strict_types names "string"; join() (no frameless entry) names array|string. */

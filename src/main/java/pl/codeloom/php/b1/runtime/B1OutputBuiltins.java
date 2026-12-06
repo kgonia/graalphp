@@ -223,6 +223,18 @@ final class B1OutputBuiltins extends B1Module {
     }
 
     /**
+     * The innermost level's flags lack the ability (PHP_OUTPUT_HANDLER_CLEANABLE, _FLUSHABLE, _REMOVABLE; 0: none
+     * asked): php-src's notice "Failed to VERB buffer of NAME (LEVEL)", nothing done; false when it has it.
+     */
+    private static boolean refused(B1RequestContext ctx, B1Builtin fn, int ability, String verb) {
+        java.util.ArrayList<B1BuiltinState.OutputBuffer> buffers = state(ctx).buffers;
+        B1BuiltinState.OutputBuffer buffer = buffers.getLast();
+        if (ability != 0 && (buffer.flags & ability) != 0) return false;
+        ctx.diagnostic("Notice", fn.name + "(): Failed to " + verb + " buffer of " + buffer.name + " (" + (buffers.size() - 1) + ")");
+        return true;
+    }
+
+    /**
      * php_output_lock_error: starting, flushing, cleaning or ending a buffer while a handler runs is a fatal error
      * in php-src ("Cannot use output buffering in output buffering display handlers", every buffer discarded). B1
      * has no fatal errors: it stops.
@@ -276,38 +288,43 @@ final class B1OutputBuiltins extends B1Module {
             case OB_GET_LEVEL: return (long) buffers.size();
             case OB_GET_CLEAN: {
                 if (buffers.isEmpty()) return Boolean.FALSE;
-                unlocked(ctx, fn);
                 byte[] contents = buffers.getLast().data.toByteArray();
-                end(ctx, false);
+                // php_output_discard of a level ob_start() made unremovable: the contents, the level stays
+                if (refused(ctx, fn, REMOVABLE, "discard")) refused(ctx, fn, 0, "delete");
+                else { unlocked(ctx, fn); end(ctx, false); }
                 return B1Bytes.wrap(contents);
             }
             case OB_GET_FLUSH: {
                 if (none(ctx, "ob_get_flush(): Failed to delete and flush buffer. No buffer to delete or flush")) return Boolean.FALSE;
-                unlocked(ctx, fn);
                 byte[] contents = buffers.getLast().data.toByteArray();
-                end(ctx, true);
+                if (refused(ctx, fn, REMOVABLE, "send")) refused(ctx, fn, 0, "delete");
+                else { unlocked(ctx, fn); end(ctx, true); }
                 return B1Bytes.wrap(contents);
             }
             case OB_END_CLEAN: {
                 if (none(ctx, "ob_end_clean(): Failed to delete buffer. No buffer to delete")) return Boolean.FALSE;
+                if (refused(ctx, fn, REMOVABLE, "discard")) return Boolean.FALSE;
                 unlocked(ctx, fn);
                 end(ctx, false);
                 return Boolean.TRUE;
             }
             case OB_END_FLUSH: {
                 if (none(ctx, "ob_end_flush(): Failed to delete and flush buffer. No buffer to delete or flush")) return Boolean.FALSE;
+                if (refused(ctx, fn, REMOVABLE, "send")) return Boolean.FALSE;
                 unlocked(ctx, fn);
                 end(ctx, true);
                 return Boolean.TRUE;
             }
             case OB_FLUSH: {
                 if (none(ctx, "ob_flush(): Failed to flush buffer. No buffer to flush")) return Boolean.FALSE;
+                if (refused(ctx, fn, FLUSHABLE, "flush")) return Boolean.FALSE;
                 unlocked(ctx, fn);
                 pass(ctx, buffers.size() - 1, FLUSHED);
                 return Boolean.TRUE;
             }
             case OB_CLEAN: {
                 if (none(ctx, "ob_clean(): Failed to delete buffer. No buffer to delete")) return Boolean.FALSE;
+                if (refused(ctx, fn, CLEANABLE, "delete")) return Boolean.FALSE;
                 unlocked(ctx, fn);
                 // php_output_clean: the handler is told, what it returns is dropped
                 B1Thrown.propagate(handle(ctx, buffers.getLast(), CLEAN, false).thrown());
@@ -376,9 +393,8 @@ final class B1OutputBuiltins extends B1Module {
     private static Object start(B1RequestContext ctx, B1Builtin fn, Object[] args, Object callback,
                                 java.util.ArrayList<B1BuiltinState.OutputBuffer> buffers) {
         long chunk = lng(ctx, fn, args, 1, 0);
-        long flags = lng(ctx, fn, args, 2, CLEANABLE | FLUSHABLE | REMOVABLE);
-        if ((flags & (CLEANABLE | FLUSHABLE | REMOVABLE)) != (CLEANABLE | FLUSHABLE | REMOVABLE))
-            throw ctx.unsupported("ob_start() with handler flags other than PHP_OUTPUT_HANDLER_STDFLAGS");
+        // the level's abilities (PHP_OUTPUT_HANDLER_ABILITY_FLAGS): ob_clean, ob_flush and ending it check them
+        long flags = lng(ctx, fn, args, 2, CLEANABLE | FLUSHABLE | REMOVABLE) & 0xf0;
         unlocked(ctx, fn);
         Checked handler = null;
         if (callback != null) {

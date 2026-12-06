@@ -89,6 +89,8 @@ $extended += @(Get-ChildItem $fixtures -Filter 'w3_4a_*.php' | Sort-Object Name 
 $extended += @(Get-ChildItem $fixtures -Filter 'w3_4b_*.php' | Sort-Object Name | ForEach-Object BaseName)
 # W4-1's attribute fixtures (w4_1_fatal_* end in a compile or link fatal, or an uncaught exception's).
 $extended += @(Get-ChildItem $fixtures -Filter 'w4_1_*.php' | Sort-Object Name | ForEach-Object BaseName)
+# Krok B's WordPress gaps (user constants beside the engine's, ob_start flags, RegexIterator).
+$extended += @(Get-ChildItem $fixtures -Filter 'w5_krokb_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += $extended
 $cases += @(Get-ChildItem $fixtures -Filter 'w2_audit_*.php' | Sort-Object Name | ForEach-Object BaseName)
 $cases += @(Get-ChildItem (Join-Path $fixtures 'audit_d35') -Filter '*.php' | Sort-Object Name | ForEach-Object { 'audit_d35/' + $_.BaseName })

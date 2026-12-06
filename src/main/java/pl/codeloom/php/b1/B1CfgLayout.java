@@ -234,31 +234,50 @@ final class B1CfgLayout {
      * shorter leaf body is padded (with unreachable code) to this size, so it always compiles as its own unit. */
     static final int LEAF_INLINE_LIMIT = 326;
 
+    /** How coarsely a fragmented block packs its helpers at first: a value of at most this many IR nodes stays
+     * inline, and an array literal's range helpers add this many items each (B1BytecodeEmit#light). Halved while a
+     * helper, or a fragmented block, exceeds the budget, down to 0 (every value its own helper, items in pairs), so
+     * a long literal packs into few helpers instead of one per value (each costs the class a MethodRef, a
+     * NameAndType and a Utf8: B1-09). A smaller budget starts finer (7,500 bytes: 64). */
+    static final int FRAGMENT_GRAIN = 64;
+
+    /** The grain a fragmented block starts from under a budget of limit bytes. */
+    static int grain(int limit) {
+        return FRAGMENT_GRAIN * limit / 7500;
+    }
+    /** A class whose constant pool grows past this many entries pools its string literals (B1ClassFileEmitter.Texts),
+     * well within B1Lint's 2,000 (B1-09). */
+    static final int TEXT_POOL_CP = 1_024;
+
     // A first-pass method above the classfile u2 limit has no parsable Code attribute.
     // JDK 25 reports the measured length and the failing method while writing Code.
     private static final Pattern CODE_OVERFLOW = Pattern.compile(
-            "^Code length ([0-9]+) is outside the allowed range in (runFiber|runLeaf|run|resumeBody|fragmentBlock([0-9]+))\\(");
+            "^Code length ([0-9]+) is outside the allowed range in (runFiber|runLeaf|run|resumeBody|fragmentBlock([0-9]+)|fragment[0-9]+)\\(");
 
     /** Builds the class for one partition: the chunks outlined as fragmentBlock methods, the blocks fragmented
-     * at value boundaries, whether run may use JVM locals (fast) and the leaf entry, and the leaf's padding. */
+     * at value boundaries, whether run may use JVM locals (fast) and the leaf entry, the leaf's padding, the items
+     * per array range helper, and whether string literals are pooled. */
     interface Build {
-        byte[] build(List<Chunk> chunks, Set<Integer> fragmented, boolean noFast, boolean noLeaf, boolean noCold, int leafPad, List<byte[]> blobs);
+        byte[] build(List<Chunk> chunks, Set<Integer> fragmented, boolean noFast, boolean noLeaf, boolean noCold, int leafPad,
+                     int grain, boolean pooled, List<byte[]> blobs);
     }
 
     /** Builds the class, measures every method and repartitions until each fits the budget: run (or a
      * generator's resumeBody) becomes one region, an oversized region is halved, a single oversized block is
-     * fragmented at value boundaries, and a fast function whose fiber or leaf body does not fit gives that body
-     * up. A leaf body shorter than LEAF_INLINE_LIMIT is padded to it. */
+     * fragmented at value boundaries (an oversized helper there, or a fragmented block that still does not fit,
+     * halves the grain once per build), and a fast function whose fiber or leaf body does not fit gives that body up. A leaf body shorter than LEAF_INLINE_LIMIT is padded to
+     * it. A class past TEXT_POOL_CP constants is built again with its string literals pooled. */
     static Emission outline(B1Cfg cfg, int limit, Build build) {
         if (limit <= 0 || limit > 7500) throw new IllegalArgumentException("Invalid bytecode budget " + limit);
         List<Chunk> chunks = new ArrayList<>();
         Set<Integer> fragmented = new HashSet<>();
         boolean noFast = false, noLeaf = false, noCold = limit <= LEAF_INLINE_LIMIT;
-        int leafPad = 0;
+        int leafPad = 0, grain = grain(limit);
+        boolean pooled = false;
         while (true) {
             List<byte[]> blobs = new ArrayList<>();
             byte[] bytes;
-            try { bytes = build.build(chunks, fragmented, noFast, noLeaf, noCold, leafPad, blobs); }
+            try { bytes = build.build(chunks, fragmented, noFast, noLeaf, noCold, leafPad, grain, pooled, blobs); }
             catch (IllegalArgumentException ex) {
                 Matcher match = CODE_OVERFLOW.matcher(String.valueOf(ex.getMessage()));
                 if (!match.find()) throw ex;
@@ -267,7 +286,9 @@ final class B1CfgLayout {
                 else if (match.group(2).equals("runLeaf")) noLeaf = true;
                 else if (match.group(2).startsWith("coldBranch")) noCold = true;
                 else if (chunks.isEmpty()) chunks.add(new Chunk(1,cfg.blocks().size()));
-                else if (match.group(3) != null) split(chunks, fragmented, Integer.parseInt(match.group(3)), Integer.parseInt(match.group(1)), limit);
+                else if (match.group(3) != null && split(chunks, fragmented, Integer.parseInt(match.group(3)))) continue;
+                else if (match.group(2).startsWith("fragment") && grain > 0) grain /= 2;
+                else if (match.group(3) != null) throw overflow("CFG block " + match.group(3), Integer.parseInt(match.group(1)), limit);
                 else throw ex;
                 continue;
             }
@@ -276,9 +297,11 @@ final class B1CfgLayout {
                 if (leaf > 0 && leaf < LEAF_INLINE_LIMIT) { leafPad = LEAF_INLINE_LIMIT - leaf; continue; }
             }
             List<Chunk> next = new ArrayList<>(chunks);
-            boolean retry = false;
+            boolean retry = false, coarse = false;
             int max = 0, helpers = 0;
-            for (MethodModel method : ClassFile.of().parse(bytes).methods()) {
+            java.lang.classfile.ClassModel model = ClassFile.of().parse(bytes);
+            if (!pooled && model.constantPool().size() > TEXT_POOL_CP) { pooled = true; continue; }
+            for (MethodModel method : model.methods()) {
                 int length = method.findAttribute(Attributes.code()).orElseThrow().codeLength();
                 if (method.methodName().stringValue().startsWith("fragment")) helpers++;
                 max = Math.max(max,length);
@@ -289,10 +312,16 @@ final class B1CfgLayout {
                 else if (name.startsWith("coldBranch")) { noCold = true; retry = true; }
                 else if (chunks.isEmpty() && (name.equals("run") || name.equals("resumeBody"))) next.add(new Chunk(1,cfg.blocks().size()));
                 else if (name.startsWith("fragmentBlock")) {
-                    split(next,fragmented,Integer.parseInt(name.substring("fragmentBlock".length())),length,limit);
-                } else throw new IllegalArgumentException(name + " requires " + length + " bytes (budget " + limit + ")");
+                    String block = name.substring("fragmentBlock".length());
+                    if (!split(next, fragmented, Integer.parseInt(block))) {
+                        if (grain == 0) throw overflow("CFG block " + block, length, limit);
+                        coarse = true;
+                    }
+                } else if (name.startsWith("fragment") && grain > 0) coarse = true;
+                else throw overflow(name, length, limit);
             }
             if (max <= limit) return new Emission(bytes, blobs, helpers, max);
+            if (coarse) grain /= 2;
             if (!retry) chunks = next;
         }
     }
@@ -303,17 +332,21 @@ final class B1CfgLayout {
         return 0;
     }
 
-    /** Halves the region starting at block start; a region of one block is fragmented instead (once). */
-    static void split(List<Chunk> chunks, Set<Integer> fragmented, int start, int length, int limit) {
+    private static IllegalArgumentException overflow(String what, int length, int limit) {
+        return new IllegalArgumentException(what + " requires " + length + " bytes (budget " + limit + ")");
+    }
+
+    /** Halves the region starting at block start; a region of one block is fragmented instead (once). False when
+     * the region is one fragmented block already: only a finer grain makes it smaller. */
+    static boolean split(List<Chunk> chunks, Set<Integer> fragmented, int start) {
         for (int i = 0; i < chunks.size(); i++) {
             Chunk chunk = chunks.get(i);
             if (chunk.first() != start) continue;
             int mid = (start + chunk.end()) >>> 1;
-            if (mid == start && fragmented.add(start)) return;
-            if (mid == start) throw new IllegalArgumentException("CFG block " + start + " requires " + length + " bytes (budget " + limit + ")");
+            if (mid == start) return fragmented.add(start);
             chunks.set(i,new Chunk(start,mid));
             chunks.add(i + 1,new Chunk(mid,chunk.end()));
-            return;
+            return true;
         }
         throw new IllegalStateException("Unknown outline region " + start);
     }

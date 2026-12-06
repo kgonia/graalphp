@@ -1,0 +1,47 @@
+match: 'apple.html'=>"a.html" 'c'=>"C.HTML"
+get_match: 'apple.html'=>["a.html","a","html"] 'c'=>["C.HTML","C","HTML"]
+recursive get_match: 'apple.html'=>["a.html"] 'c'=>["C.HTML"]
+all_matches: 'apple.html'=>[["a","h","t","m","l"],["a","h","t","m","l"]] 'b'=>[["b","t","x","t"],["b","t","x","t"]] 'f'=>[["z","z","h","t","m","l","b","a","k"],["z","z","h","t","m","l","b","a","k"]]
+all_matches set order: 'apple.html'=>[["a","a"],["h","h"],["t","t"],["m","m"],["l","l"]] 'b'=>[["b","b"],["t","t"],["x","x"],["t","t"]] 'f'=>[["z","z"],["z","z"],["h","h"],["t","t"],["m","m"],["l","l"],["b","b"],["a","a"],["k","k"]]
+split: 'apple.html'=>["a","html"] 'b'=>["b","txt"] 'c'=>["C","HTML"] 'f'=>["zz","html","bak"]
+split delim: 'apple.html'=>["a",".","html"] 'b'=>["b",".","txt"] 'c'=>["C",".","HTML"] 'f'=>["zz",".","html",".","bak"]
+replace: 'apple.html'=>"a.htm" 'c'=>"C.htm" 'f'=>"zz.htm.bak"
+replace key: '[a]pple.html'=>"a.html" '[b]'=>"b.txt" '[c]'=>"C.HTML" '[d]'=>["x.html"] '[e]'=>7 '[f]'=>"zz.html.bak"
+use_key: 'apple.html'=>"a.html" 'b'=>"b.txt" 'c'=>"C.HTML"
+invert: 'b'=>"b.txt" 'e'=>7
+int(0)
+int(0)
+int(0)
+string(3) "/x/"
+NULL
+int(1)
+int(1)
+int(256)
+set:
+int(0)
+ValueError: RegexIterator::setMode(): Argument #1 ($mode) must be RegexIterator::MATCH, RegexIterator::GET_MATCH, RegexIterator::ALL_MATCHES, RegexIterator::SPLIT, or RegexIterator::REPLACE
+ValueError: RegexIterator::__construct(): Argument #3 ($mode) must be RegexIterator::MATCH, RegexIterator::GET_MATCH, RegexIterator::ALL_MATCHES, RegexIterator::SPLIT, or RegexIterator::REPLACE
+InvalidArgumentException: RegexIterator::__construct(): No ending delimiter '/' found
+int(1)
+TypeError: RegexIterator::__construct(): Argument #1 ($iterator) must be of type Iterator, array given
+int(1)
+int(2)
+int(0)
+int(1)
+int(2)
+int(3)
+int(4)
+int(1)
+bool(true)
+string(13) "RegexIterator"
+bool(true)
+rec 0 a.html
+rec 0 b.html
+rec 0 d.html
+bool(false)
+top 0 "a.html" false
+top sub {"0":"b.html","1":"c.txt","deep":["d.html"]} true
+string(22) "RecursiveRegexIterator"
+int(1)
+int(0)
+TypeError: RecursiveRegexIterator::__construct(): Argument #1 ($iterator) must be of type RecursiveIterator, ArrayIterator given

@@ -64,7 +64,7 @@ final class B1CoreBuiltins extends B1Module {
      */
     private static final java.util.Set<String> EXTENSIONS = java.util.Set.of("core", "standard", "pcre", "json",
             "ctype", "date", "hash", "spl", "mbstring", "reflection"
-            // W3-3b: an extension B1 now registers is added below its marker (and removed from UNMODELED)
+            // W3-3b: an extension B1 now registers is added below its marker
             // W3-3b serialize
             // W3-3b date
             // W3-3b files
@@ -79,23 +79,16 @@ final class B1CoreBuiltins extends B1Module {
             , "libxml", "dom", "simplexml"
             // W4 filter
             , "filter"
+            // mysqli's driver: B1's mysqli is mysqlnd's (mysqli_get_client_info() names it)
+            , "mysqlnd"
             );
     /**
-     * The reference's other extensions: B1 registers none of their functions, so it stops rather than answer
-     * (true would be PHP's answer, and the script would go on to call what B1 doesn't have).
+     * extension_loaded() / phpversion() of an extension name (case-insensitive, as zend_hash_str_find_ptr_lc). B1 is
+     * a php-cli built with {@link #EXTENSIONS} only: the reference's others (fileinfo, iconv, openssl, session,
+     * sodium, zlib, ...) are not loaded, and their functions, classes and constants do not exist.
      */
-    private static final java.util.Set<String> UNMODELED = java.util.Set.of(
-            "fileinfo", "iconv", "lexbor",
-            "mysqlnd",
-            "openssl", "phar", "posix",
-            "readline", "session", "sodium", "sqlite3", "tokenizer", "uri", "xml",
-            "xmlreader", "xmlwriter", "zend opcache", "zlib");
-
-    /** extension_loaded() / phpversion() of an extension name (case-insensitive, as zend_hash_str_find_ptr_lc). */
-    private static boolean loaded(B1RequestContext ctx, B1Builtin fn, String name) {
-        String lower = pl.codeloom.php.core.Ascii.lower(name);
-        if (UNMODELED.contains(lower)) throw ctx.unsupported(fn.name + "(\"" + name + "\")");
-        return EXTENSIONS.contains(lower);
+    private static boolean loaded(String name) {
+        return EXTENSIONS.contains(pl.codeloom.php.core.Ascii.lower(name));
     }
 
     @Override protected Object run0(B1RequestContext ctx, B1Builtin fn) {
@@ -172,13 +165,16 @@ final class B1CoreBuiltins extends B1Module {
             case PHPVERSION -> {
                 if (has(args, 0) && args[0] != null) {
                     String ext = B1Bytes.of(str(ctx, fn, args[0], 0)).toString();
-                    yield loaded(ctx, fn, ext) ? ascii(CoreConstants.PHP_VERSION) : Boolean.FALSE;
+                    if (!loaded(ext)) yield Boolean.FALSE;
+                    // the module's version: mysqlnd's is its client info ("mysqlnd 8.5.x"), the others' PHP's
+                    yield ascii(pl.codeloom.php.core.Ascii.lower(ext).equals("mysqlnd")
+                            ? "mysqlnd " + CoreConstants.PHP_VERSION : CoreConstants.PHP_VERSION);
                 }
                 yield ascii(CoreConstants.PHP_VERSION);
             }
             case PHP_SAPI_NAME -> ascii(ctx.sapiName());
             case ZEND_VERSION -> ascii("4.5.12");
-            case EXTENSION_LOADED -> loaded(ctx, fn, B1Bytes.of(str(ctx, fn, args[0], 0)).toString());
+            case EXTENSION_LOADED -> loaded(B1Bytes.of(str(ctx, fn, args[0], 0)).toString());
             case ERROR_REPORTING -> {
                 long previous = state(ctx).errorReporting;
                 if (has(args, 0) && args[0] != null) state(ctx).errorReporting = state(ctx).iniErrorReporting = lng(ctx, fn, args[0], 0);

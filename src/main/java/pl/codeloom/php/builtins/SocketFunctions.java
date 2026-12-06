@@ -37,37 +37,11 @@ final class SocketFunctions {
             "tlsv1.2", "tlsv1.3");
     /** PHP_TIMEOUT_ULL_MAX / 1000000.0. */
     private static final double TIMEOUT_MAX = 18446744073709551615.0 / 1000000.0;
-    private static final long CLIENT_PERSISTENT = 1;
     private static final long CLIENT_ASYNC_CONNECT = 2;
     private static final long CLIENT_CONNECT = 4;
 
     static void constants(Map<String, Object> constants) {
-        Object[][] table = {
-                {"STREAM_CLIENT_PERSISTENT", CLIENT_PERSISTENT}, {"STREAM_CLIENT_ASYNC_CONNECT", CLIENT_ASYNC_CONNECT},
-                {"STREAM_CLIENT_CONNECT", CLIENT_CONNECT},
-                {"STREAM_CRYPTO_METHOD_ANY_CLIENT", 127L}, {"STREAM_CRYPTO_METHOD_SSLv2_CLIENT", 3L},
-                {"STREAM_CRYPTO_METHOD_SSLv3_CLIENT", 5L}, {"STREAM_CRYPTO_METHOD_SSLv23_CLIENT", 57L},
-                {"STREAM_CRYPTO_METHOD_TLS_CLIENT", 121L}, {"STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT", 9L},
-                {"STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT", 17L}, {"STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT", 33L},
-                {"STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT", 65L}, {"STREAM_CRYPTO_METHOD_ANY_SERVER", 126L},
-                {"STREAM_CRYPTO_METHOD_SSLv2_SERVER", 2L}, {"STREAM_CRYPTO_METHOD_SSLv3_SERVER", 4L},
-                {"STREAM_CRYPTO_METHOD_SSLv23_SERVER", 120L}, {"STREAM_CRYPTO_METHOD_TLS_SERVER", 120L},
-                {"STREAM_CRYPTO_METHOD_TLSv1_0_SERVER", 8L}, {"STREAM_CRYPTO_METHOD_TLSv1_1_SERVER", 16L},
-                {"STREAM_CRYPTO_METHOD_TLSv1_2_SERVER", 32L}, {"STREAM_CRYPTO_METHOD_TLSv1_3_SERVER", 64L},
-                {"STREAM_CRYPTO_PROTO_SSLv3", 4L}, {"STREAM_CRYPTO_PROTO_TLSv1_0", 8L},
-                {"STREAM_CRYPTO_PROTO_TLSv1_1", 16L}, {"STREAM_CRYPTO_PROTO_TLSv1_2", 32L},
-                {"STREAM_CRYPTO_PROTO_TLSv1_3", 64L},
-                {"STREAM_SHUT_RD", 0L}, {"STREAM_SHUT_WR", 1L}, {"STREAM_SHUT_RDWR", 2L},
-                {"STREAM_PF_INET", 2L}, {"STREAM_PF_INET6", 10L}, {"STREAM_PF_UNIX", 1L},
-                {"STREAM_IPPROTO_IP", 0L}, {"STREAM_IPPROTO_TCP", 6L}, {"STREAM_IPPROTO_UDP", 17L},
-                {"STREAM_IPPROTO_ICMP", 1L}, {"STREAM_IPPROTO_RAW", 255L},
-                {"STREAM_SOCK_STREAM", 1L}, {"STREAM_SOCK_DGRAM", 2L}, {"STREAM_SOCK_RAW", 3L},
-                {"STREAM_SOCK_SEQPACKET", 5L}, {"STREAM_SOCK_RDM", 4L},
-                {"STREAM_PEEK", 2L}, {"STREAM_OOB", 1L}, {"STREAM_SERVER_BIND", 4L}, {"STREAM_SERVER_LISTEN", 8L},
-        };
-        for (Object[] entry : table) {
-            constants.put((String) entry[0], entry[1]);
-        }
+        pl.codeloom.php.core.CoreConstants.socketConstants(constants);
     }
 
     static void register(Registry r) {

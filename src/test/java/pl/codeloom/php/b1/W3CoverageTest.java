@@ -56,7 +56,7 @@ class W3CoverageTest {
             {"<?php function f($x = PHP_EOL) {}", "lowered", "AST_CONST(default value)"},
             {"<?php class A { public $x = [1, M_PI]; }", "lowered", "AST_CONST(default value)"},
             {"<?php switch (1) { case $x: }", "lowered", "AST_VAR(case label)"},
-            {"<?php echo SID;", "AST_CONST(engine constant)", "AST_CONST"},
+            {"<?php echo PHP_BINDIR;", "AST_CONST(engine constant)", "AST_CONST"},
             {"<?php echo \\Foo\\BAR;", "lowered", "AST_CONST"},
             {"<?php [$a, $b] = [1, 2];", "lowered", "AST_ASSIGN(destructuring)"},
             {"<?php if (true) { function f() {} }", "lowered", "AST_FUNC_DECL(nested)"},
@@ -100,8 +100,8 @@ class W3CoverageTest {
 
     @Test void messagesKeepKindAndLineAndAddTheNameInvolved() {
         var declined = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
-                "<?php\n\necho SID;".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
-        assertEquals("AST_CONST@3 (engine constant): SID", declined.getMessage());
+                "<?php\n\necho PHP_BINDIR;".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
+        assertEquals("AST_CONST@3 (engine constant): PHP_BINDIR", declined.getMessage());
         assertEquals("AST_CONST(engine constant)", declined.category());
         var plain = assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("t.php",
                 "<?php\n__halt_compiler();".getBytes(StandardCharsets.UTF_8), name -> false, name -> false));
@@ -176,8 +176,8 @@ class W3CoverageTest {
         write(wp, "index.php", "<?php echo wp_helper(); echo strlen('x'); echo soundex('a');");
         write(wp, "wp-includes/functions.php", "<?php function wp_helper() { return metaphone('a', 3); } function wp_other() { return acosh(1); }");
         write(wp, "wp-includes/ns.php", "<?php namespace Foo; function bar() { return metaphone('b', 2); } echo bar(); echo \\soundex('c'); echo Baz\\qux();");
-        write(wp, "wp-includes/class-a.php", "<?php echo SID; mb_parse_str('x', $values);");
-        write(wp, "wp-includes/class-c.php", "<?php echo SID;");
+        write(wp, "wp-includes/class-a.php", "<?php echo PHP_BINDIR; mb_parse_str('x', $values);");
+        write(wp, "wp-includes/class-c.php", "<?php echo PHP_BINDIR;");
         write(wp, "wp-admin/broken.php", "<?php function (");
         write(wp, "wp-admin/fatal.php", "<?php function f() {} function F() {}");
         write(wp, "wp-content/plain.php", "<?php echo count([1]);");
@@ -195,7 +195,7 @@ class W3CoverageTest {
                 "| lowered, compiled, no missing builtin call | 1 | 12.5% |",
                 // W3-4b: ns.php's namespace lowers
                 "| `wp-includes/` | 4 | 2 | 2 | 0 | 0 | 0 |",
-                "| 1 | `AST_CONST(engine constant)` | 2 | 100.0% | AST_CONST@1 (engine constant): SID | `wp-includes/class-a.php` |",
+                "| 1 | `AST_CONST(engine constant)` | 2 | 100.0% | AST_CONST@1 (engine constant): PHP_BINDIR | `wp-includes/class-a.php` |",
                 // Sorted by files, then call sites, then name. wp_helper and bar are declared by the corpus.
                 "| 1 | `metaphone()` | 2 | 2 | 2 |",
                 "| 2 | `soundex()` | 2 | 2 | 2 |",
@@ -268,14 +268,14 @@ class W3CoverageTest {
         write(root, "cases/Zend/tests/a.php", "<?php require __DIR__ . '/a.inc'; echo helper(); echo soundex('x');");
         write(root, "cases/Zend/tests/a.inc", "<?php function helper() { return str_word_count('A'); }");
         write(root, "cases/Zend/tests/b.php", "<?php echo skipped_function();");
-        write(root, "cases/Zend/tests/c.php", "<?php echo SID;");
+        write(root, "cases/Zend/tests/c.php", "<?php echo PHP_BINDIR;");
         write(root, "cases/ext/standard/tests/d.php", "<?php echo metaphone('a', 2); echo helper();");
         String report = scan(dir.resolve("phpt.md"), "--phpt=" + root);
         for (String row : List.of(
                 "| manifest cases | 4 | |", "| skipped (SKIPIF) | 1 | |", "| ran on PHP | 3 | |", "| scanned (runnable) | 3 | |",
                 "| `lowerB1File` lowered | 2 | 66.7% |", "| `lowerB1File` unsupported | 1 | 33.3% |",
                 "| `Zend/tests` | 2 | 1 | 1 | 0 | 0 | 0 |", "| `ext/standard/tests` | 1 | 1 | 0 | 0 | 0 | 0 |",
-                "| 1 | `AST_CONST(engine constant)` | 1 | 100.0% | AST_CONST@1 (engine constant): SID | `Zend/tests/c.php` |",
+                "| 1 | `AST_CONST(engine constant)` | 1 | 100.0% | AST_CONST@1 (engine constant): PHP_BINDIR | `Zend/tests/c.php` |",
                 // helper() is declared for a.php by its include, not for d.php; a.inc's own calls are not a case's.
                 "| 1 | `helper()` | 1 | 1 | 1 |"))
             assertTrue(report.contains(row + "\n"), () -> row + "\n" + report);
@@ -328,11 +328,11 @@ class W3CoverageTest {
                 "Zend/c pass=2 unsupported=0 diff=0 error=0 timeout=0");
         List<String> expected = new ArrayList<>(List.of("pass\tZend/a/sub.php", "pass\tZend/a/ok.php",
                 "Zend/a pass=2 unsupported=0 diff=0 error=0 timeout=0",
-                // The runtime declines the undefined constant; a missing builtin is PHP's undefined-function error.
-                "unsupported\tZend/b/undefined.php", "diff\tZend/b/diff.php", "diff\tZend/b/missing.php",
-                "Zend/b pass=0 unsupported=1 diff=2 error=0 timeout=0"));
+                // An undefined constant is PHP's Error (Krok B); a missing builtin is PHP's undefined-function error.
+                "pass\tZend/b/undefined.php", "diff\tZend/b/diff.php", "diff\tZend/b/missing.php",
+                "Zend/b pass=1 unsupported=0 diff=2 error=0 timeout=0"));
         expected.addAll(fatals);
-        expected.add("total pass=4 unsupported=1 diff=2 error=0 timeout=0");
+        expected.add("total pass=5 unsupported=0 diff=2 error=0 timeout=0");
         assertEquals(expected, batch(root, with("--extended", dirs)));
         var plain = batch(root, dirs);
         expected = new ArrayList<>(List.of("unsupported\tZend/a/sub.php", "pass\tZend/a/ok.php",
@@ -349,7 +349,7 @@ class W3CoverageTest {
         var all = batch(root, "--extended", "--jobs=2", "--all");
         assertEquals(extended.subList(0, 2), all.subList(0, 2));
         assertEquals(extended.subList(7, 9), all.subList(5, 7));
-        assertEquals("all pass=4 unsupported=1 diff=2 error=0 timeout=0", all.get(7));
+        assertEquals("all pass=5 unsupported=0 diff=2 error=0 timeout=0", all.get(7));
     }
 
     private static String[] with(String first, String... rest) {

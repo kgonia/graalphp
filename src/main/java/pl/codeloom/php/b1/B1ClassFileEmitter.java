@@ -45,6 +45,8 @@ final class B1ClassFileEmitter {
             ClassDesc.of(B1LiteralBlob.class.getName()), "bootstrap", CD_Object, CD_int);
     static final DirectMethodHandleDesc TEXT_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "text", CD_Object, CD_String);
+    static final DirectMethodHandleDesc TEXTS_BOOTSTRAP = ofConstantBootstrap(
+            ClassDesc.of(B1LiteralBlob.class.getName()), "texts", CD_Object, CD_int);
     static final DirectMethodHandleDesc INDICES_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "indices", CD_Object, CD_int);
     static final ClassDesc INTS = CD_int.arrayType();
@@ -80,7 +82,8 @@ final class B1ClassFileEmitter {
         return emit(cfg, new ArrayList<>());
     }
     static byte[] emit(B1Cfg cfg, List<byte[]> blobs) {
-        return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, false, 0, false, java.util.Map.of());
+        return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, false, 0, false, java.util.Map.of(),
+                B1CfgLayout.grain(7500), false);
     }
 
     static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols(), false, java.util.Map.of()); }
@@ -90,19 +93,42 @@ final class B1ClassFileEmitter {
     }
     /** The class with every method within limit bytes (B1-01), outlined as B1CfgLayout.outline partitions it. */
     static Emission measured(B1Cfg cfg, int limit, B1Symbols symbols, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
-        return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noFast, noLeaf, noCold, leafPad, blobs) ->
-                build(cfg, blobs, chunks, fragmented, symbols, noFast, noLeaf, noCold, leafPad, plainThis, ownSlots));
+        return B1CfgLayout.outline(cfg, limit, (chunks, fragmented, noFast, noLeaf, noCold, leafPad, grain, pooled, blobs) ->
+                build(cfg, blobs, chunks, fragmented, symbols, noFast, noLeaf, noCold, leafPad, plainThis, ownSlots, grain, pooled));
     }
 
     private static final AtomicInteger PROFILE_SEQ = new AtomicInteger();
 
+    /**
+     * A class's pooled string literals: one condy (the B1Bytes[] decoded from its class data) instead of one condy,
+     * one String and one Utf8 constant per literal. Only a class whose constant pool would grow past
+     * {@link B1CfgLayout#TEXT_POOL_CP} pools (B1-09): a pooled literal is an array element, which the JIT does not
+     * fold as it folds a condy, so small (hot) functions keep theirs.
+     */
+    static final class Texts {
+        /** The class-data index of the table, reserved before any method is emitted. */
+        final int blob;
+        final List<String> list = new ArrayList<>();
+        final java.util.Map<String, Integer> index = new java.util.HashMap<>();
+        Texts(int blob) { this.blob = blob; }
+        int of(String text) {
+            return index.computeIfAbsent(text, t -> { list.add(t); return list.size() - 1; });
+        }
+    }
+
     private static byte[] build(B1Cfg cfg, List<byte[]> blobs, List<Chunk> chunks, Set<Integer> fragmented, B1Symbols symbols,
-                                boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis, java.util.Map<String, Integer> ownSlots) {
+                                boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis, java.util.Map<String, Integer> ownSlots,
+                                int grain, boolean pooled) {
         ClassDesc cls = ClassDesc.of(B1Compiler.PROFILE_CLASSES ? "pl.codeloom.php.b1.P" + PROFILE_SEQ.incrementAndGet() + "_"
                 + (cfg.function().owner() == null ? "" : cfg.function().owner() + "__") + cfg.function().name().replaceAll("[^A-Za-z0-9_]", "_")
                 : "pl.codeloom.php.b1.Compiled" + cfg.function().id());
-        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis, ownSlots, noCold);
-        return ClassFile.of().build(cls, cb -> {
+        Texts texts = null;
+        if (pooled) {
+            texts = new Texts(blobs.size());
+            blobs.add(null); // filled once every method is emitted
+        }
+        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis, ownSlots, noCold, grain, texts);
+        byte[] bytes = ClassFile.of().build(cls, cb -> {
             cb.withFlags(ACC_FINAL | ACC_SUPER).withSuperclass(CALLABLE);
             cb.withMethodBody("<init>", CTOR, ACC_PUBLIC, c ->
                     c.aload(0).aload(1).aload(2).invokespecial(CALLABLE, "<init>", CTOR).return_());
@@ -176,6 +202,8 @@ final class B1ClassFileEmitter {
                 });
             }
         });
+        if (texts != null) blobs.set(texts.blob, B1LiteralBlob.encodeTexts(texts.list));
+        return bytes;
     }
 
     /** Emits one method body through its line-store transform (see {@link LineStores}). */

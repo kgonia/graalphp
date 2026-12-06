@@ -2,7 +2,8 @@ package pl.codeloom.php.b1.runtime;
 
 /**
  * {@code EmptyIterator}, {@code IteratorIterator}, {@code FilterIterator}, {@code CallbackFilterIterator},
- * {@code AppendIterator}, {@code LimitIterator} and {@code RecursiveIteratorIterator}.
+ * {@code RegexIterator}, {@code RecursiveRegexIterator}, {@code AppendIterator}, {@code LimitIterator} and
+ * {@code RecursiveIteratorIterator}.
  */
 final class B1SplIters {
     static final int EM_CURRENT = 150, EM_KEY = 151, EM_NEXT = 152, EM_REWIND = 153, EM_VALID = 154;
@@ -18,6 +19,11 @@ final class B1SplIters {
             RI_INNER = 206, RI_DEPTH = 207, RI_SUB = 208, RI_MAX = 209, RI_SET_MAX = 210,
             RI_BEGIN_ITER = 211, RI_END_ITER = 212, RI_BEGIN_CHILDREN = 213, RI_END_CHILDREN = 214,
             RI_NEXT_ELEMENT = 215, RI_CALL_HAS = 216, RI_CALL_GET = 217;
+    static final int RX_CONSTRUCT = 220, RX_ACCEPT = 221, RX_GET_MODE = 222, RX_SET_MODE = 223, RX_GET_FLAGS = 224,
+            RX_SET_FLAGS = 225, RX_GET_PREG = 226, RX_SET_PREG = 227, RX_GET_REGEX = 228,
+            RR_CONSTRUCT = 230, RR_ACCEPT = 231, RR_HAS = 232, RR_CHILDREN = 233;
+    private static final String MODES = "must be RegexIterator::MATCH, RegexIterator::GET_MATCH, "
+            + "RegexIterator::ALL_MATCHES, RegexIterator::SPLIT, or RegexIterator::REPLACE";
 
     private B1SplIters() {
     }
@@ -32,8 +38,16 @@ final class B1SplIters {
             case II_INNER, LI_INNER: return retainInner(iter(ctx, self));
             case II_REWIND: B1Object.release(ctx, B1Spl.call0(ctx, iter(ctx, self).inner, "rewind")); return null;
             case II_VALID: return Boolean.valueOf(B1Spl.truth(ctx, B1Spl.call0(ctx, iter(ctx, self).inner, "valid")));
-            case II_CURRENT: return B1Spl.call0(ctx, iter(ctx, self).inner, "current");
-            case II_KEY: return B1Spl.call0(ctx, iter(ctx, self).inner, "key");
+            case II_CURRENT: {
+                B1SplIterState st = iter(ctx, self);
+                if (st instanceof B1SplRegexState rx && rx.hasCurrent) return B1Object.retain(rx.current);
+                return B1Spl.call0(ctx, st.inner, "current");
+            }
+            case II_KEY: {
+                B1SplIterState st = iter(ctx, self);
+                if (st instanceof B1SplRegexState rx && rx.hasKey) return B1Object.retain(rx.key);
+                return B1Spl.call0(ctx, st.inner, "key");
+            }
             case II_NEXT: B1Object.release(ctx, B1Spl.call0(ctx, iter(ctx, self).inner, "next")); return null;
             case FI_CONSTRUCT: return fiConstruct(ctx, self, a);
             case FI_ACCEPT: throw ctx.error("BadMethodCallException", "FilterIterator::accept() must be overridden");
@@ -41,6 +55,32 @@ final class B1SplIters {
             case FI_NEXT: nextFilter(ctx, self); return null;
             case CB_CONSTRUCT: return cbConstruct(ctx, self, a, b);
             case CB_ACCEPT: return Boolean.valueOf(callbackAccept(ctx, self));
+            case RX_ACCEPT: return Boolean.valueOf(regexAccept(ctx, self));
+            case RX_GET_MODE: return regex(ctx, self).mode;
+            case RX_SET_MODE: {
+                long mode = B1Spl.lng(ctx, a, 0);
+                if (mode < 0 || mode > B1SplRegexState.REPLACE)
+                    throw ctx.error("ValueError", "RegexIterator::setMode(): Argument #1 ($mode) " + MODES);
+                regex(ctx, self).mode = mode;
+                return null;
+            }
+            case RX_GET_FLAGS: return regex(ctx, self).flags;
+            case RX_SET_FLAGS: regex(ctx, self).flags = B1Spl.lng(ctx, a, 0); return null;
+            case RX_GET_PREG: {
+                B1SplRegexState st = regex(ctx, self);
+                return st.useFlags ? st.pregFlags : 0L;
+            }
+            case RX_SET_PREG: {
+                B1SplRegexState st = regex(ctx, self);
+                st.pregFlags = B1Spl.lng(ctx, a, 0);
+                st.useFlags = true;
+                return null;
+            }
+            case RX_GET_REGEX: return regex(ctx, self).regex;
+            case RR_ACCEPT: return Boolean.valueOf(recursiveRegexAccept(ctx, self));
+            case RR_HAS:
+                return Boolean.valueOf(B1Spl.truth(ctx, B1Spl.call0(ctx, regex(ctx, self).inner, "haschildren")));
+            case RR_CHILDREN: return regexChildren(ctx, self);
             case AP_CONSTRUCT: B1Spl.setState(self, new B1SplAppendState(ctx)); return null;
             case AP_APPEND: appendIter(ctx, self, a); return null;
             case AP_REWIND: rewindAppend(ctx, self); return null;
@@ -108,13 +148,17 @@ final class B1SplIters {
     }
 
     private static void rewindFilter(B1RequestContext ctx, Object self) {
-        B1Object inner = iter(ctx, self).inner;
+        B1SplIterState st = iter(ctx, self);
+        B1Object inner = st.inner;
+        if (st instanceof B1SplRegexState rx) rx.clearMade();
         B1Object.release(ctx, B1Spl.call0(ctx, inner, "rewind"));
         skip(ctx, self, inner);
     }
 
     private static void nextFilter(B1RequestContext ctx, Object self) {
-        B1Object inner = iter(ctx, self).inner;
+        B1SplIterState st = iter(ctx, self);
+        B1Object inner = st.inner;
+        if (st instanceof B1SplRegexState rx) rx.clearMade();
         B1Object.release(ctx, B1Spl.call0(ctx, inner, "next"));
         skip(ctx, self, inner);
     }
@@ -124,7 +168,152 @@ final class B1SplIters {
         B1Object obj = (B1Object) self;
         while (B1Spl.truth(ctx, B1Spl.call0(ctx, inner, "valid"))) {
             if (B1Spl.truth(ctx, B1Spl.call0(ctx, obj, "accept"))) return;
+            if (obj instanceof B1InternalObject in && in.internal() instanceof B1SplRegexState rx) rx.clearMade();
             B1Object.release(ctx, B1Spl.call0(ctx, inner, "next"));
+        }
+    }
+
+    private static B1SplRegexState regex(B1RequestContext ctx, Object self) {
+        if (self instanceof B1InternalObject in && in.internal() instanceof B1SplRegexState st && st.inner != null) return st;
+        throw ctx.error("Error", "The object is in an invalid state as the parent constructor was not called");
+    }
+
+    /**
+     * spl_dual_it_construct of DIT_RegexIterator ("OS|lll"): the iterator, then the mode's range, then the pattern
+     * compiled (a warning there is the InvalidArgumentException EH_THROW makes of it). Five arguments set use_flags.
+     */
+    static Object regexConstruct(B1RequestContext ctx, Object self, boolean recursive, int count, Object it, Object pattern,
+                                 Object mode, Object flags, Object pregFlags) {
+        String cls = recursive ? "RecursiveRegexIterator" : "RegexIterator";
+        String display = cls + "::__construct";
+        if (recursive && !(it instanceof B1Object obj && ctx.instanceOf(obj, "recursiveiterator")))
+            throw ctx.error("TypeError", display + "(): Argument #1 ($iterator) must be of type RecursiveIterator, "
+                    + ctx.typeName(it) + " given");
+        B1SplRegexState st = new B1SplRegexState(ctx);
+        st.inner = B1Spl.iteratorArg(ctx, display, "iterator", it);
+        try {
+            st.regex = B1Bytes.wrap(ctx.stringBytes(pattern));
+            st.mode = count > 2 ? B1Spl.lng(ctx, mode, 0) : 0;
+            st.flags = count > 3 ? B1Spl.lng(ctx, flags, 0) : 0;
+            st.pregFlags = count > 4 ? B1Spl.lng(ctx, pregFlags, 0) : 0;
+            st.useFlags = count >= 5;
+            if (st.mode < 0 || st.mode > B1SplRegexState.REPLACE)
+                throw ctx.error("ValueError", display + "(): Argument #3 ($mode) " + MODES);
+            String[] warning = new String[1];
+            if (ctx.builtins().pcre().filterMatch(st.regex, new byte[0], warning) < 0)
+                throw ctx.error("InvalidArgumentException", display + "(): " + warning[0]);
+        } catch (Throwable ex) {
+            Throwable pending = ex;
+            try { st.close(); } catch (Throwable closing) { pending = B1Thrown.chain(ctx, closing, pending); }
+            B1Thrown.propagate(pending);
+        }
+        B1Spl.setState(self, st);
+        return null;
+    }
+
+    /**
+     * RegexIterator::accept: the subject is the current element (an array is never accepted) or with USE_KEY the
+     * key, as a string; MATCH tests it, GET_MATCH and ALL_MATCHES make the element preg_match(_all)'s groups, SPLIT
+     * preg_split's pieces, REPLACE (of the element, or with USE_KEY the key) preg_replace's result with the
+     * replacement property; INVERT_MATCH negates the answer.
+     */
+    private static boolean regexAccept(B1RequestContext ctx, Object self) {
+        B1SplRegexState st = regex(ctx, self);
+        if (!B1Spl.truth(ctx, B1Spl.call0(ctx, st.inner, "valid"))) return false;
+        boolean useKey = (st.flags & B1SplRegexState.USE_KEY) != 0;
+        Object value = B1Spl.call0(ctx, st.inner, useKey ? "key" : "current");
+        byte[] subject;
+        try {
+            Object plain = value instanceof B1Ref ref ? ref.get() : value;
+            if (!useKey && plain instanceof B1Array) return false;
+            subject = ctx.stringBytes(plain);
+        } finally {
+            B1Object.release(ctx, value);
+        }
+        pl.codeloom.php.core.PcreCore pcre = ctx.builtins().pcre();
+        boolean accepted;
+        switch ((int) st.mode) {
+            case B1SplRegexState.GET_MATCH, B1SplRegexState.ALL_MATCHES -> {
+                B1Ref groups = new B1Ref();
+                Object count;
+                try {
+                    count = pcre.match(st.regex, subject, groups, st.useFlags ? st.pregFlags : 0, 0,
+                            st.mode == B1SplRegexState.ALL_MATCHES);
+                    made(ctx, st, false, taken(ctx, groups));
+                } finally {
+                    groups.set(ctx, null);
+                }
+                accepted = count instanceof Long n && n > 0;
+            }
+            case B1SplRegexState.SPLIT -> {
+                Object pieces = pcre.split(st.regex, subject, -1, st.pregFlags);
+                accepted = pieces instanceof B1Array array && array.size() > 1;
+                made(ctx, st, false, pieces);
+            }
+            case B1SplRegexState.REPLACE -> {
+                Object replacement = ((B1Object) self).read("replacement");
+                B1Bytes with = B1Bytes.wrap(ctx.stringBytes(replacement));
+                B1Ref count = new B1Ref();
+                Object replaced;
+                try {
+                    Object result = pcre.replace("preg_replace", st.regex, with, B1Bytes.wrap(subject), -1, count, false);
+                    replaced = taken(ctx, count);
+                    made(ctx, st, useKey, result);
+                } finally {
+                    count.set(ctx, null);
+                }
+                accepted = replaced instanceof Long n && n > 0;
+            }
+            default -> accepted = pcre.filterMatch(st.regex, subject, new String[1]) > 0;
+        }
+        return (st.flags & B1SplRegexState.INVERT_MATCH) != 0 ? !accepted : accepted;
+    }
+
+    /** The value a by-reference result was assigned (owned), the reference emptied. */
+    private static Object taken(B1RequestContext ctx, B1Ref ref) {
+        Object value = B1Object.retain(ref.get());
+        ref.set(ctx, null);
+        return value;
+    }
+
+    /** accept()'s element (owned) in place of the inner iterator's current element, or with key its key. */
+    private static void made(B1RequestContext ctx, B1SplRegexState st, boolean key, Object owned) {
+        Object old = key ? (st.hasKey ? st.key : null) : (st.hasCurrent ? st.current : null);
+        if (key) { st.key = owned; st.hasKey = true; }
+        else { st.current = owned; st.hasCurrent = true; }
+        B1Object.release(ctx, old);
+    }
+
+    /** RecursiveRegexIterator::accept: an array element is accepted when not empty, any other as RegexIterator's. */
+    private static boolean recursiveRegexAccept(B1RequestContext ctx, Object self) {
+        B1SplRegexState st = regex(ctx, self);
+        if (!B1Spl.truth(ctx, B1Spl.call0(ctx, st.inner, "valid"))) return false;
+        Object value = st.hasCurrent ? B1Object.retain(st.current) : B1Spl.call0(ctx, st.inner, "current");
+        try {
+            Object plain = value instanceof B1Ref ref ? ref.get() : value;
+            if (plain instanceof B1Array array) return array.size() > 0;
+        } finally {
+            B1Object.release(ctx, value);
+        }
+        return regexAccept(ctx, self);
+    }
+
+    /** RecursiveRegexIterator::getChildren: new static(the inner children, regex, mode, flags, preg flags). */
+    private static Object regexChildren(B1RequestContext ctx, Object self) {
+        B1SplRegexState st = regex(ctx, self);
+        Object children = B1Spl.call0(ctx, st.inner, "getchildren");
+        try {
+            B1Object obj = (B1Object) self;
+            B1Object child = ctx.allocate(obj.type, obj.definition().name());
+            try {
+                B1Object.release(ctx, obj.method(ctx, "__construct").invoke(ctx, child,
+                        new Object[] {children, st.regex, st.mode, st.flags, st.pregFlags}));
+            } catch (Throwable ex) {
+                B1Thrown.propagate(B1Thrown.released(ctx, child, ex));
+            }
+            return child;
+        } finally {
+            B1Object.release(ctx, children);
         }
     }
 

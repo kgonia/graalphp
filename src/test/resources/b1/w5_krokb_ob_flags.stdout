@@ -1,0 +1,49 @@
+a
+Notice: ob_flush(): Failed to flush buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+
+Notice: ob_clean(): Failed to delete buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+
+Notice: ob_end_clean(): Failed to discard buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+
+Notice: ob_end_flush(): Failed to send buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Notice: ob_get_clean(): Failed to discard buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 6
+
+Notice: ob_get_clean(): Failed to delete buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 6
+
+['a
+Notice: ob_flush(): Failed to flush buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+
+Notice: ob_clean(): Failed to delete buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+
+Notice: ob_end_clean(): Failed to discard buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+
+Notice: ob_end_flush(): Failed to send buffer of default output handler (0) in /fixtures/w5_krokb_ob_flags.php on line 5
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+'] level 1
+
+Notice: ob_flush(): Failed to flush buffer of default output handler (1) in /fixtures/w5_krokb_ob_flags.php on line 10
+bool(true)
+bool(false)
+
+Notice: ob_get_flush(): Failed to send buffer of default output handler (1) in /fixtures/w5_krokb_ob_flags.php on line 11
+
+Notice: ob_get_flush(): Failed to delete buffer of default output handler (1) in /fixtures/w5_krokb_ob_flags.php on line 11
+string(143) "
+Notice: ob_flush(): Failed to flush buffer of default output handler (1) in /fixtures/w5_krokb_ob_flags.php on line 10
+bool(true)
+bool(false)
+"
+
+level 2
+c
+bool(true)
+flags 64 level 2
+dbool(true)

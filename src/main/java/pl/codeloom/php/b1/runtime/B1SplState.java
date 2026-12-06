@@ -356,6 +356,68 @@ class B1SplIterState extends B1SplState {
     }
 }
 
+/**
+ * {@code RegexIterator} and {@code RecursiveRegexIterator} (spl_dual_it's u.regex): the pattern, mode and flags, and
+ * the element accept() made in GET_MATCH, ALL_MATCHES, SPLIT or REPLACE mode, which current() (or with USE_KEY
+ * and REPLACE, key()) returns in place of the inner iterator's until the next rewind or next.
+ */
+final class B1SplRegexState extends B1SplIterState {
+    static final int MATCH = 0, GET_MATCH = 1, ALL_MATCHES = 2, SPLIT = 3, REPLACE = 4;
+    static final long USE_KEY = 1, INVERT_MATCH = 2;
+    B1Bytes regex;
+    long mode, flags, pregFlags;
+    /** pregFlags apply (php-src's use_flags: five constructor arguments, or setPregFlags()). */
+    boolean useFlags;
+    boolean hasCurrent, hasKey;
+    Object current, key;
+
+    B1SplRegexState(B1RequestContext ctx) {
+        super(ctx);
+    }
+
+    /** spl_dual_it_fetch's fresh element: what accept() made is dropped. */
+    void clearMade() {
+        Object c = hasCurrent ? current : null, k = hasKey ? key : null;
+        hasCurrent = hasKey = false;
+        current = key = null;
+        Throwable pending = null;
+        try { release(ctx, c); } catch (Throwable ex) { pending = ex; }
+        try { release(ctx, k); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        B1Thrown.propagate(pending);
+    }
+
+    @Override
+    public void heldValues(Consumer<Object> visit) {
+        super.heldValues(visit);
+        if (hasCurrent) visit.accept(current);
+        if (hasKey) visit.accept(key);
+    }
+
+    @Override
+    public void close() {
+        Throwable pending = null;
+        try { clearMade(); } catch (Throwable ex) { pending = ex; }
+        try { super.close(); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        B1Thrown.propagate(pending);
+    }
+
+    @Override
+    B1SplRegexState copy() {
+        B1SplRegexState c = new B1SplRegexState(ctx);
+        c.inner = (B1Object) B1Object.retain(inner);
+        c.regex = regex;
+        c.mode = mode;
+        c.flags = flags;
+        c.pregFlags = pregFlags;
+        c.useFlags = useFlags;
+        c.hasCurrent = hasCurrent;
+        c.current = B1Object.retain(current);
+        c.hasKey = hasKey;
+        c.key = B1Object.retain(key);
+        return c;
+    }
+}
+
 /** {@code CallbackFilterIterator}: the wrapped iterator plus its predicate. */
 final class B1SplCallbackState extends B1SplIterState {
     Object callback;

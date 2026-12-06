@@ -82,7 +82,7 @@ public final class B1LiteralBlob {
         return x >= -0x1p63 && x < 0x1p63 && (double)(long)x == x;
     }
     static byte[] encode(Expr e) {
-        var bytes = new ByteArrayOutputStream();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try { write(new DataOutputStream(bytes), e); } catch (IOException ex) { throw new UncheckedIOException(ex); }
         return bytes.toByteArray();
     }
@@ -153,6 +153,28 @@ public final class B1LiteralBlob {
     }
     public static Object text(MethodHandles.Lookup lookup, String name, Class<?> type, String text) {
         return intern(B1Bytes.ofUtf8(text));
+    }
+    /** A class's pooled string literals (B1ClassFileEmitter.Texts): a count, then each one's length and bytes. */
+    static byte[] encodeTexts(java.util.List<String> texts) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            DataOutputStream out = new DataOutputStream(bytes);
+            out.writeInt(texts.size());
+            for (String text : texts) {
+                byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+                out.writeInt(utf8.length);
+                out.write(utf8);
+            }
+        } catch (IOException ex) { throw new UncheckedIOException(ex); }
+        return bytes.toByteArray();
+    }
+    /** The pooled string literals of a class, interned as {@link #text} interns one; the code indexes the table. */
+    public static Object texts(MethodHandles.Lookup lookup, String name, Class<?> type, int index)
+            throws IOException, IllegalAccessException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(classData(lookup, index)));
+        B1Bytes[] texts = new B1Bytes[in.readInt()];
+        for (int i = 0; i < texts.length; i++) texts[i] = intern(B1Bytes.of(in.readNBytes(in.readInt())));
+        return texts;
     }
     /** Literal strings are immutable and shared by every request: one instance per byte content, so array keys
      * from literals compare by identity first (as PHP's interned strings do). Declared property names join them

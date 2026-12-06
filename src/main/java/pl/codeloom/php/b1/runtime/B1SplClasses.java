@@ -249,6 +249,37 @@ final class B1SplClasses {
         into.put("callbackfilteriterator", B1Linkage.builtinSubClass("CallbackFilterIterator", into.get("filteriterator"),
                 List.of(), cb, cbn, Map.of(), List.of(), 0));
 
+        Map<String, B1Callable> rx = new LinkedHashMap<String, B1Callable>();
+        Map<String, String> rxn = new LinkedHashMap<String, String>();
+        add(rx, rxn, "RegexIterator", "__construct", B1SplIters.RX_CONSTRUCT, 2, "iterator", "pattern", "mode", "flags", "pregFlags");
+        add(rx, rxn, "RegexIterator", "accept", B1SplIters.RX_ACCEPT, 0);
+        add(rx, rxn, "RegexIterator", "getMode", B1SplIters.RX_GET_MODE, 0);
+        add(rx, rxn, "RegexIterator", "setMode", B1SplIters.RX_SET_MODE, 1, "mode");
+        add(rx, rxn, "RegexIterator", "getFlags", B1SplIters.RX_GET_FLAGS, 0);
+        add(rx, rxn, "RegexIterator", "setFlags", B1SplIters.RX_SET_FLAGS, 1, "flags");
+        add(rx, rxn, "RegexIterator", "getPregFlags", B1SplIters.RX_GET_PREG, 0);
+        add(rx, rxn, "RegexIterator", "setPregFlags", B1SplIters.RX_SET_PREG, 1, "pregFlags");
+        add(rx, rxn, "RegexIterator", "getRegex", B1SplIters.RX_GET_REGEX, 0);
+        Map<String, Object> rxc = new LinkedHashMap<String, Object>();
+        rxc.put("USE_KEY", 1L);
+        rxc.put("INVERT_MATCH", 2L);
+        rxc.put("MATCH", 0L);
+        rxc.put("GET_MATCH", 1L);
+        rxc.put("ALL_MATCHES", 2L);
+        rxc.put("SPLIT", 3L);
+        rxc.put("REPLACE", 4L);
+        into.put("regexiterator", B1Linkage.builtinSubClass("RegexIterator", into.get("filteriterator"),
+                List.of(), rx, rxn, rxc, List.of("replacement"), 0));
+
+        Map<String, B1Callable> rr = new LinkedHashMap<String, B1Callable>();
+        Map<String, String> rrn = new LinkedHashMap<String, String>();
+        add(rr, rrn, "RecursiveRegexIterator", "__construct", B1SplIters.RR_CONSTRUCT, 2, "iterator", "pattern", "mode", "flags", "pregFlags");
+        add(rr, rrn, "RecursiveRegexIterator", "hasChildren", B1SplIters.RR_HAS, 0);
+        add(rr, rrn, "RecursiveRegexIterator", "getChildren", B1SplIters.RR_CHILDREN, 0);
+        add(rr, rrn, "RecursiveRegexIterator", "accept", B1SplIters.RR_ACCEPT, 0);
+        into.put("recursiveregexiterator", B1Linkage.builtinSubClass("RecursiveRegexIterator", into.get("regexiterator"),
+                List.of(into.get("recursiveiterator")), rr, rrn, Map.of(), List.of("replacement"), 0));
+
         Map<String, B1Callable> ap = new LinkedHashMap<String, B1Callable>();
         Map<String, String> apn = new LinkedHashMap<String, String>();
         add(ap, apn, "AppendIterator", "__construct", B1SplIters.AP_CONSTRUCT, 0);
@@ -421,14 +452,29 @@ final class B1SplClasses {
         @Override
         public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
             if (args.length > arity()) throw arityError(ctx, args.length);
+            if (arity() > 3) {
+                if (args.length < min) throw arityError(ctx, args.length);
+                return wide(ctx, self, args.length, args[0], args[1], args.length > 2 ? args[2] : null,
+                        args.length > 3 ? args[3] : null, args.length > 4 ? args[4] : null);
+            }
             return exec(ctx, self, args.length,
                     args.length > 0 ? args[0] : OMITTED,
                     args.length > 1 ? args[1] : OMITTED,
                     args.length > 2 ? args[2] : OMITTED);
         }
 
+        /** A method of more than three parameters (RegexIterator's constructors): the first count arguments passed. */
+        private Object wide(B1RequestContext ctx, B1Object self, int count, Object a, Object b, Object c, Object d, Object e) {
+            return switch (id) {
+                case B1SplIters.RX_CONSTRUCT -> B1SplIters.regexConstruct(ctx, self, false, count, a, b, c, d, e);
+                case B1SplIters.RR_CONSTRUCT -> B1SplIters.regexConstruct(ctx, self, true, count, a, b, c, d, e);
+                default -> throw new IllegalStateException("spl method " + id);
+            };
+        }
+
         private Object exec(B1RequestContext ctx, B1Object self, int count, Object a, Object b, Object c) {
             if (count < min || count > arity()) throw arityError(ctx, count);
+            if (arity() > 3) return wide(ctx, self, count, a, b, c, null, null);
             if (id < 50) return B1SplArrays.exec(ctx, self, id, count, a, b, c);
             if (id < 150) return B1SplLists.exec(ctx, self, id, count, a, b, c);
             if (id < 250) return B1SplIters.exec(ctx, self, id, count, a, b, c);

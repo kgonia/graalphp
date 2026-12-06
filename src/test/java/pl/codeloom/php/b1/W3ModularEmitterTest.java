@@ -296,19 +296,20 @@ class W3ModularEmitterTest {
         assertEquals(B1CfgLayout.Protection.PROTECTED, B1CfgLayout.protection(new B1Cfg.Enter()));
     }
 
-    /** B1-01: a region is halved, a one-block region is fragmented once, and every emitted method fits. */
+    /** B1-01: a region is halved, a one-block region is fragmented once (then only a finer grain makes it
+     * smaller), and every emitted method fits. */
     @Test void outliningSplitsRegionsAndFragmentsBlocks() throws Exception {
         var chunks = new ArrayList<>(List.of(new B1ClassFileEmitter.Chunk(1, 9)));
         var fragmented = new HashSet<Integer>();
-        B1CfgLayout.split(chunks, fragmented, 1, 9000, 7500);
+        assertTrue(B1CfgLayout.split(chunks, fragmented, 1));
         assertEquals(List.of(new B1ClassFileEmitter.Chunk(1, 5), new B1ClassFileEmitter.Chunk(5, 9)), chunks);
-        B1CfgLayout.split(chunks, fragmented, 5, 9000, 7500);
+        assertTrue(B1CfgLayout.split(chunks, fragmented, 5));
         assertEquals(List.of(new B1ClassFileEmitter.Chunk(1, 5), new B1ClassFileEmitter.Chunk(5, 7), new B1ClassFileEmitter.Chunk(7, 9)), chunks);
         chunks.set(2, new B1ClassFileEmitter.Chunk(7, 8));
-        B1CfgLayout.split(chunks, fragmented, 7, 9000, 7500);
+        assertTrue(B1CfgLayout.split(chunks, fragmented, 7));
         assertEquals(Set.of(7), fragmented, "a single block is fragmented at value boundaries");
-        assertThrows(IllegalArgumentException.class, () -> B1CfgLayout.split(chunks, fragmented, 7, 9000, 7500));
-        assertThrows(IllegalStateException.class, () -> B1CfgLayout.split(chunks, fragmented, 3, 9000, 7500));
+        assertFalse(B1CfgLayout.split(chunks, fragmented, 7));
+        assertThrows(IllegalStateException.class, () -> B1CfgLayout.split(chunks, fragmented, 3));
         assertThrows(IllegalArgumentException.class, () -> B1ClassFileEmitter.measured(cfgs(FIXTURES.resolve("w3_2_modes.php"), true).get(1), 7501));
 
         B1Cfg large = cfgs(Path.of("src/test/resources/compile/large-function.php"), false).stream()

@@ -501,6 +501,13 @@ public final class B1RequestContext {
         defaults.put("pcre.backtrack_limit", "1000000");
         defaults.put("pcre.recursion_limit", "100000");
         defaults.put("pcre.jit", "1");
+        defaults.put("default_mimetype", "text/html");
+        defaults.put("disable_functions", "");
+        defaults.put("upload_tmp_dir", "");
+        defaults.put("log_errors", "0");
+        defaults.put("error_log", "");
+        defaults.put("error_prepend_string", "");
+        defaults.put("error_append_string", "");
         // W3-3b: each extension's settings below its marker (php-cli's defaults; keep the markers)
         // W3-3b serialize
         defaults.put("unserialize_max_depth", "4096");
@@ -545,9 +552,10 @@ public final class B1RequestContext {
     private Map<String, String> ini;
     /** The settings the request started with beyond php-cli's defaults (a snapshot's ini_set()s), for ini_restore(). */
     private Map<String, String> iniStart = Map.of();
-    /** ini_get(): the request's value, false for a setting PHP doesn't have; B1 stops on one it doesn't model. */
+    /** ini_get(): the request's value, false for a setting PHP doesn't have (B1IniNames); B1 stops on one it doesn't
+     * model. */
     Object iniGet(String name) {
-        if (name.equals("php.output_encoding") || name.startsWith("xdebug.")) return Boolean.FALSE;
+        if (!INI_DEFAULTS.containsKey(name) && !B1IniNames.known(name)) return Boolean.FALSE;
         return B1Bytes.ofUtf8(iniValue(name));
     }
     /** A setting's value as the shared core reads it (PhpHost#ini); B1 stops on one it doesn't model. */
@@ -567,11 +575,14 @@ public final class B1RequestContext {
         int serialize = B1SerializeBuiltins.iniSetting(this, name, value); // W3-3b serialize: SerializeCore reads them
         if (serialize == 0) return Boolean.FALSE;
         if (serialize > 0) { if (ini == null) ini = new HashMap<>(); ini.put(name, value); return old; }
+        if (old == Boolean.FALSE) return Boolean.FALSE; // php_ini: a setting PHP doesn't have is not set
         if (name.equals("display_errors") && (value.equalsIgnoreCase("stderr") || iniBytes(value) == 2))
             throw unsupported("sending display_errors to stderr");
+        // B1 writes no error log: logging may stay off (error_log is read only while it is on)
+        if (name.equals("log_errors") && iniBool(value.trim())) throw unsupported("ini_set(\"log_errors\") on (error logging)");
         // the settings whose change B1 does not need to apply (it enforces no limits and sends no headers)
         if (!Set.of("display_errors", "zend.assertions", "memory_limit", "max_execution_time", "html_errors", "default_charset", "implicit_flush",
-                "max_input_time", "upload_max_filesize", "post_max_size").contains(name))
+                "max_input_time", "upload_max_filesize", "post_max_size", "log_errors", "error_log").contains(name))
             throw unsupported("ini_set(\"" + name + "\")");
         // B1 enforces no memory limit: a raised one (wp_raise_memory_limit) changes nothing, a lowered one would
         // end the script where PHP does
@@ -585,8 +596,12 @@ public final class B1RequestContext {
     private boolean displaysErrors() {
         if (!displayErrors) return false;
         String value = iniValue("display_errors");
-        return value.equalsIgnoreCase("stdout") || value.equalsIgnoreCase("on") || value.equalsIgnoreCase("yes")
-                || value.equalsIgnoreCase("true") || iniBytes(value) != 0;
+        return value.equalsIgnoreCase("stdout") || iniBool(value);
+    }
+    /** zend_ini_parse_bool: on, yes and true (any case), else the number's value is non-zero. */
+    private static boolean iniBool(String value) {
+        return value.equalsIgnoreCase("on") || value.equalsIgnoreCase("yes") || value.equalsIgnoreCase("true")
+                || iniBytes(value) != 0;
     }
     /** ini_restore(): the setting's value at the request's start again (nothing for one B1 never changed). */
     void iniRestore(String name) {
@@ -2231,19 +2246,21 @@ public final class B1RequestContext {
         if (value instanceof B1Closure) throw unsupported("(array) casts of closures");
         return new B1Array(1).append(this,value);
     }
-    /** A constant this request defined. PHP's own constants are resolved when lowering, or not at all. */
+    /** A constant this request defined, a predefined one, or the Error PHP throws for an undefined name (an engine
+     * constant B1 does not model stops the request). */
     public Object constant(String name) {
-        name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
-        Object value = constants.get(name);
-        if (deprecatedConstants != null) deprecatedConstant(name);
-        if (value == null && !constants.containsKey(name)) {
-            Object engine = engineConstant(name);
+        String folded = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
+        Object value = constants.get(folded);
+        if (deprecatedConstants != null) deprecatedConstant(folded);
+        if (value == null && !constants.containsKey(folded)) {
+            Object engine = engineConstant(folded);
             if (engine != null) {
-                String dep = pl.codeloom.php.core.CoreConstants.deprecation(name);
+                String dep = pl.codeloom.php.core.CoreConstants.deprecation(folded);
                 if (dep != null) diagnostic("Deprecated", dep);
                 return engine;
             }
-            throw unsupported("the undefined (or engine) constant " + name);
+            if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(folded)) throw unsupported("the engine constant " + folded);
+            throw error("Error", "Undefined constant \"" + name + "\"");
         }
         return value;
     }
@@ -4041,6 +4058,8 @@ public final class B1RequestContext {
             if (deprecatedConstants != null) deprecatedConstant(folded);
             return constants.get(folded);
         }
+        if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(folded))
+            throw unsupported("the engine constant " + folded);
         if (fallback == null) throw error("Error", "Undefined constant \"" + name + "\"");
         if (!constants.containsKey(fallback) && engineConstant(fallback) == null
                 && !pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(fallback))
@@ -4480,9 +4499,7 @@ public final class B1RequestContext {
     }
     /** zend_ini_parse_bool of a setting: "on", "yes" and "true" (any case), else a non-zero number. */
     private boolean iniFlag(String name) {
-        String value = iniValue(name).trim();
-        return value.equalsIgnoreCase("on") || value.equalsIgnoreCase("yes") || value.equalsIgnoreCase("true")
-                || iniBytes(value) != 0;
+        return iniBool(iniValue(name).trim());
     }
     /** A host-level php.ini setting (php -d name=value) of this context: a restored request starts from it. */
     public void setIni(String name, String value) {
