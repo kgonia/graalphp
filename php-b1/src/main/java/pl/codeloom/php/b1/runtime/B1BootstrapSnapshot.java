@@ -368,18 +368,21 @@ public final class B1BootstrapSnapshot {
 
         Map<String, Object> encodedGlobals = new LinkedHashMap<>();
         ctx.globals.forEach((name, ref) -> {
-            if (isSuperGlobal(name)) return;
+            if (ref == null || isSuperGlobal(name)) return;
             if (!ref.defined() && !ref.reference() && !ref.shared() && !ref.wasUnset()) return;
             encodedGlobals.put(name, builder.encode(ref));
         });
 
         Map<String, Object> encodedStatics = new LinkedHashMap<>();
-        ctx.staticProperties.forEach((name, ref) -> encodedStatics.put(name, builder.encode(ref)));
+        ctx.staticProperties.forEach((name, ref) -> {
+            if (ref != null) encodedStatics.put(name, builder.encode(ref));
+        });
 
         Map<String, Map<String, Object>> encodedStaticVars = new LinkedHashMap<>();
         ctx.forEachBoundStaticVariable((key, slots) -> {
             Map<String, Object> encoded = new LinkedHashMap<>();
             slots.forEach((name, ref) -> {
+                if (ref == null) return;
                 if (ref.defined()) {
                     encoded.put(name, builder.encode(ref.get()));
                 } else if (ref.wasUnset()) {
