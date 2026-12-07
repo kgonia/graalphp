@@ -1,0 +1,31 @@
+bool(true)
+bool(true)
+array(0) {
+}
+bool(true)
+int(5)
+bool(true)
+array(1) {
+  ["k"]=>
+  bool(true)
+}
+
+Warning: session_decode(): Failed to decode session object. Session has been destroyed in /fixtures/w5_7_r1_session_decode.php on line 15
+bool(false)
+int(1)
+array(0) {
+}
+bool(true)
+bool(true)
+array(0) {
+}
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_r1_session_decode.php on line 7) in /fixtures/w5_7_r1_session_decode.php on line 21
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_r1_session_decode.php on line 7) in /fixtures/w5_7_r1_session_decode.php on line 22
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_r1_session_decode.php on line 7) in /fixtures/w5_7_r1_session_decode.php on line 23
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_r1_session_decode.php on line 7) in /fixtures/w5_7_r1_session_decode.php on line 24
+bool(true)
+2

@@ -1,0 +1,20 @@
+cb Made
+object(Made)#1 (0) {
+}
+cb Gone
+
+Warning: unserialize(): Function L::load() hasn't defined the class it was called for in /fixtures/w5_7_string_callbacks_scope.php on line 5
+object(__PHP_Incomplete_Class)#1 (1) {
+  ["__PHP_Incomplete_Class_Name"]=>
+  string(4) "Gone"
+}
+Error: Invalid callback L::none, class L does not have a method "none"
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_string_callbacks_scope.php on line 8
+4
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_string_callbacks_scope.php on line 9
+P1
+array_map(): Argument #1 ($callback) must be a valid callback or null, cannot access "parent" when current class scope has no parent
+array_map(): Argument #1 ($callback) must be a valid callback or null, cannot access "self" when no class scope is active
+usort(): Argument #1 ($array) must be of type array, null given

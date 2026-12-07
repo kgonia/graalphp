@@ -228,6 +228,9 @@ public final class B1Linkage {
         for (String m : methods.keySet()) methodNames.put(m, m);
         int flags = BUILTIN_NAMES.containsKey(lower) && !BUILTIN_PARENTS.containsKey(lower) ? INTERFACE
                 : lower.equals("sensitiveparametervalue") || lower.equals("hashcontext")
+                || lower.equals("deflatecontext") || lower.equals("inflatecontext")
+                || lower.equals("opensslasymmetrickey") || lower.equals("opensslcertificate")
+                || lower.equals("opensslcertificatesigningrequest")
                 || lower.equals("internaliterator") || lower.equals("random\\randomizer")
                 || lower.equals("random\\engine\\secure") ? FINAL : 0;
         return new B1Linkage(parent, BUILTIN_PARENTS.get(lower), flags, lower, ancestors, names, List.of(), constants,

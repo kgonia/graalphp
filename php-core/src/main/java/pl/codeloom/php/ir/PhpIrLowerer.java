@@ -187,17 +187,22 @@ public final class PhpIrLowerer {
         var main = new Body(null);
         main.reuseTemps = tree.size() >= IrUnit.LARGE_BODY_STATEMENTS;
         var code = new ArrayList<Statement>();
-        for (Scoped item : items) {
+        for (int i = 0; i < items.size(); i++) {
+            Scoped item = items.get(i);
             Ast node = item.node();
             names = item.names();
+            // a literal statement topLevel skipped is a statement all the same
+            if (i == literalAt) first = false;
             if (node.is("AST_DECLARE")) {
                 Ast entries = node.node("declares");
-                check(first, node, "not first statement");
+                if (!extended) check(first, node, "not first statement");
                 check(entries.size() == 1, node, "several directives");
                 check(node.get("stmts") == null, node, "block");
                 Ast entry = node(entries.child(0));
                 String directive = name(entry);
                 if (!"strict_types".equalsIgnoreCase(directive)) throw unsupported(node, AsciiCase.lower(directive));
+                if (!first) throw new PhpCompileFatal("strict_types declaration must be the very first statement in the script",
+                        at(node), "#0 {main}");
                 check(entry.get("value") instanceof Long n && (n == 0 || n == 1), node, "strict_types value");
                 strict |= Long.valueOf(1).equals(entry.get("value"));
                 continue;
@@ -225,6 +230,8 @@ public final class PhpIrLowerer {
     private Names names = Names.GLOBAL;
     /** A top-level statement with the namespace and imports in effect where it appears. */
     private record Scoped(Ast node, Names names) {}
+    /** The index in topLevel's list before which its first skipped literal statement stood, or -1. */
+    private int literalAt = -1;
 
     /** The file's top-level statements in order: at the B1 level, namespace blocks opened and use statements applied. */
     private List<Scoped> topLevel(Ast tree) {
@@ -232,6 +239,12 @@ public final class PhpIrLowerer {
         Names current = Names.GLOBAL;
         boolean beforeNamespace = true, sawNamespace = false;
         for (Object item : tree.children()) {
+            if (literalStatement(item)) {
+                // a statement all the same: a namespace declaration may no longer follow it, nor declare(strict_types)
+                if (current == Names.GLOBAL) beforeNamespace = false;
+                if (literalAt < 0) literalAt = out.size();
+                continue;
+            }
             Ast n = node(item);
             if (extended && n.is("AST_NAMESPACE")) {
                 if (!beforeNamespace && !sawNamespace) throw new PhpCompileFatal(
@@ -241,7 +254,7 @@ public final class PhpIrLowerer {
                 Ast stmts = n.node("stmts");
                 if (stmts == null) { current = Names.namespace(namespace); continue; }
                 Names inner = Names.namespace(namespace);
-                for (Object child : stmts.children()) inner = scoped(node(child), inner, out);
+                for (Object child : stmts.children()) if (!literalStatement(child)) inner = scoped(node(child), inner, out);
                 current = Names.GLOBAL;
                 continue;
             }
@@ -509,8 +522,9 @@ public final class PhpIrLowerer {
                         check(!isInterface, member, "interface property");
                         int pflags = member.flags;
                         int setVisibility = (pflags >>> 10) & 7;
+                        // no get visibility (static $x, protected(set) $x, readonly $x) is public, as zend_compile_prop_decl
                         if ((pflags & ~(7 | 16 | ZEND_ACC_READONLY | (7 << 10))) != 0 || Integer.bitCount(pflags & 7) > 1
-                                || (pflags & 7) == 0 && (pflags & ZEND_ACC_READONLY) == 0)
+                                || Integer.bitCount(setVisibility) > 1)
                             throw unsupported(member, (pflags & ZEND_ACC_ABSTRACT) != 0 ? "abstract"
                                     : (pflags & ZEND_ACC_FINAL) != 0 ? "final" : "modifiers", "flags " + pflags);
                         int propVisibility = (pflags & 7) == 0 ? 1 : pflags & 7;
@@ -537,6 +551,12 @@ public final class PhpIrLowerer {
                                 if (propStatic) throw new PhpCompileFatal(
                                         "Static property " + display + "::$" + propName + " cannot be readonly", at(prop), "#0 {main}");
                             }
+                            // asymmetric visibility (public private(set), ...): a typed property whose set visibility
+                            // is not wider than its get visibility (ZEND_ACC_PPP_SET_MASK's checks, in that order)
+                            if (setVisibility != 0 && declared == null) throw new PhpCompileFatal("Property with asymmetric visibility "
+                                    + display + "::$" + propName + " must have type", at(prop), "#0 {main}");
+                            if (setVisibility != 0 && propVisibility > setVisibility) throw new PhpCompileFatal("Visibility of property "
+                                    + display + "::$" + propName + " must not be weaker than set visibility", at(prop), "#0 {main}");
                             Expr initial = value == null ? new Literal(null) : constExpr(value, name);
                             // zend_compile_prop_decl compiles each property's own copy of the group's attributes
                             List<Attribute> propAttributes = attributesB1(member, TARGET_PROPERTY, 0, name, at(prop), 0, null);
@@ -1420,7 +1440,8 @@ public final class PhpIrLowerer {
             if (builtinConstant(foldNamespace(constant))) throw unsupported(n, "engine constant", constant);
             return new Constant(constant);
         }
-        Object engine = pl.codeloom.php.core.CoreConstants.value(constant);
+        // the B1 level is an engine with the extensions B1 loads (ext/openssl, ext/zlib, ext/session too)
+        Object engine = extended ? pl.codeloom.php.core.CoreConstants.b1Value(constant) : pl.codeloom.php.core.CoreConstants.value(constant);
         if (engine != null) {
             if (extended && pl.codeloom.php.core.CoreConstants.deprecation(constant) != null) return new Constant(constant);
             // the SAPI's name is the running host's (php -S's "cli-server" under B1HttpMain), not one fixed at lowering
@@ -1827,7 +1848,7 @@ public final class PhpIrLowerer {
 
         void append(List<Statement> code, Ast n) {
             if (n.is("AST_STMT_LIST")) {
-                for (Object child : n.children()) append(code,node(child));
+                for (Object child : n.children()) if (!literalStatement(child)) append(code,node(child));
             } else if (extended && n.is("AST_ASSIGN") && n.node("var") != null && n.node("var").is("AST_ARRAY")) {
                 code.addAll(destructure(n));
             } else if (extended && n.is("AST_CONST_DECL")) {
@@ -1970,7 +1991,7 @@ public final class PhpIrLowerer {
 
         List<Statement> statements(Ast list) {
             var code = new ArrayList<Statement>();
-            for (Object item : list.children()) append(code,node(item));
+            for (Object item : list.children()) if (!literalStatement(item)) append(code,node(item));
             return List.copyOf(exposeLabels(code));
         }
 
@@ -2340,9 +2361,7 @@ public final class PhpIrLowerer {
             }
             if (dest.is("AST_VAR")) {
                 check(!"this".equals(dest.get("name")), n, "to $this");
-                Ast rhs = n.node("expr");
-                Expr source = rhs != null && rhs.is("AST_DIM") && rhs.get("dim") == null
-                        ? new Dim(expr(rhs.get("expr"), false), null, false) : expr(n.get("expr"), false);
+                Expr source = refSource(n.get("expr"));
                 if (!(dest.get("name") instanceof String)) return new BindRef(expr(dest, false), source);
                 if (addressable(source)) return new Bind(local(name(dest)), source);
                 return new BindRef(new Read(local(name(dest))), source);
@@ -2370,8 +2389,30 @@ public final class PhpIrLowerer {
             } else {
                 throw unsupported(n, "to " + dest.kind);
             }
-            Expr source = expr(n.get("expr"), false);
+            Expr source = refSource(n.get("expr"));
             return new BindRef(target, source);
+        }
+
+        /** The source of =&: an appended element ($a[], ...[k][]) is a new element's place (FETCH_DIM_W, no key). */
+        Expr refSource(Object rhs) {
+            // a new element of a temporary (&foo()[]) is declined, as appendPlace declines it
+            return rhs instanceof Ast dim && dim.is("AST_DIM") && dim.get("dim") == null ? appendPlace(dim) : expr(rhs, false);
+        }
+
+        /**
+         * $a[] where PHP fetches for writing or as a function argument (FETCH_DIM_W / FETCH_DIM_FUNC_ARG with no key):
+         * the place of a new element. Sent by value it is "Cannot use [] for reading" (an Error when the call runs).
+         */
+        Expr appendPlace(Ast dim) {
+            Expr base = expr(dim.get("expr"), false);
+            check(addressable(base), dim, "append");
+            return new Dim(base, null, false);
+        }
+
+        /** A call's argument: $a[] is the new element's place, anything else the operand. */
+        Expr argument(Object arg) {
+            return extended && arg instanceof Ast dim && dim.is("AST_DIM") && dim.get("dim") == null
+                    ? appendPlace(dim) : expr(arg, true);
         }
 
         /** Lowers an AST_ASSIGN target into its write Action (shared by statement and expression forms). */
@@ -3166,7 +3207,7 @@ public final class PhpIrLowerer {
                 if (extended && arg instanceof Ast a && a.is("AST_NAMED_ARG")) {
                     seenNamed = true;
                     String argName = name(a);
-                    Expr operand = expr(a.get("expr"), true);
+                    Expr operand = argument(a.get("expr"));
                     int id = operand instanceof StoreTemp result ? result.id() : slot(TempKind.SEND);
                     args.add(new Argument(id, operand, addressable(operand), false, argName));
                     continue;
@@ -3179,7 +3220,7 @@ public final class PhpIrLowerer {
                     throw new PhpCompileFatal("Cannot use positional argument after argument unpacking",
                             at(arg instanceof Ast a ? a : n), "#0 {main}");
                 }
-                Expr operand = expr(arg, true);
+                Expr operand = argument(arg);
                 int id = operand instanceof StoreTemp result ? result.id() : slot(TempKind.SEND);
                 args.add(new Argument(id, operand, addressable(operand)));
             }
@@ -3620,6 +3661,13 @@ public final class PhpIrLowerer {
     private static String name(Ast n) {
         if (n.get("name") instanceof String name) return name;
         throw unsupported(n, "dynamic name");
+    }
+    /**
+     * B1 level: a statement that is only a literal ('@phan-var ...';, 1;), which zend_compile_stmt compiles to no
+     * opcode (its constant result is freed at once).
+     */
+    private boolean literalStatement(Object item) {
+        return extended && (item instanceof String || item instanceof Long || item instanceof Double);
     }
     private static Ast node(Object value) {
         if (value instanceof Ast n) return n;

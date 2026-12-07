@@ -91,6 +91,14 @@ public final class B1BuiltinState implements AutoCloseable {
      * streams go with their resources. */
     final java.util.WeakHashMap<pl.codeloom.php.core.PhpStream, Long> chunkSizes = new java.util.WeakHashMap<>();
 
+    // W5-7 openssl
+    /** ext/openssl's error queue and other per-request state. */
+    final B1OpenSslState openssl = new B1OpenSslState();
+    // W5-7 session: ext/session's request globals
+    final B1SessionState session = new B1SessionState();
+    /** getallheaders() of a web SAPI request: its headers as name, value pairs (php-fpm's names from $_SERVER). */
+    java.util.List<byte[][]> requestHeaders = java.util.List.of();
+
     // W5 http
     /**
      * The host is a web SAPI (B1HttpMain): header() keeps its lines for the response, as php-fpm's and php -S's
@@ -223,7 +231,7 @@ public final class B1BuiltinState implements AutoCloseable {
     /** This request's settings; an idle request's (no output buffer open). */
     Baseline baseline() {
         if (!buffers.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open output buffers");
-        if (core.holdsHandles() || !pdoConnections.isEmpty()) throw new IllegalArgumentException("Snapshot of a request with open OS or native handles");
+        if (core.holdsHandles() || !pdoConnections.isEmpty() || session.mod != null) throw new IllegalArgumentException("Snapshot of a request with open OS or native handles");
         ArrayList<byte[]> headers = new ArrayList<>(responseHeaders.size());
         for (byte[] line : responseHeaders) headers.add(line.clone());
         return new Baseline(errorReporting, responseCode, statusLine, statusLineText == null ? null : statusLineText.clone(),
@@ -248,6 +256,9 @@ public final class B1BuiltinState implements AutoCloseable {
         protocolNumber = 0;
         requestBody = new byte[0];
         clearLastError();
+        openssl.reset();
+        session.reset();
+        requestHeaders = java.util.List.of();
         core.restore(baseline.core());
         closePdoConnections();
         xml.closeAll();
@@ -278,6 +289,8 @@ public final class B1BuiltinState implements AutoCloseable {
         // W3-3b close
         closePdoConnections();
         xml.closeAll();
+        // W5-7: an open session's file and its lock (ps_files_close), whatever ended the request
+        session.reset();
         try { core.close(); }
         finally { patterns.close(); }
     }

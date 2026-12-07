@@ -1,0 +1,11 @@
+1a2object3
+510b20
+Error: Cannot modify protected(set) property A::$x from global scope
+Cannot modify protected(set) property A::$y from global scope
+Cannot modify private(set) property A::$s from global scope
+Error: Cannot modify private(set) property A::$s from scope B
+27
+k
+bool(true)
+bool(false)
+bool(true)

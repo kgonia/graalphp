@@ -1,0 +1,38 @@
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 13
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 14
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 15
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 16
+
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 17
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 18
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 19
+R::h Use of "static" in callables is deprecated
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 22
+R::h Use of "self" in callables is deprecated
+["R","load"]
+["Base","bload"]
+R::load Missing1
+Base::bload Missing1
+bool(false)
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callables.php on line 25
+R::h Use of "self" in callables is deprecated
+bool(true)
+Base::bload Missing2
+bool(false)
+
+Fatal error: Invalid callback static::x, cannot access "static" when no class scope is active in Unknown on line 0
+Stack trace:
+#0 {main}
+R::go Q
+R::go Q
+Base::bload shutdown
+R::inst q Q
+R::inst q Q

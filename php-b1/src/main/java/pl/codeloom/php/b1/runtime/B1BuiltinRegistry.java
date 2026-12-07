@@ -78,6 +78,7 @@ public final class B1BuiltinRegistry {
     static final class Builder {
         private final Map<String, B1Builtin> table = new LinkedHashMap<>();
         private final Map<String, Supplier<B1RequestContext.ClassDef>> classes = new LinkedHashMap<>();
+        private final Map<String, B1Builtin> sapi = new LinkedHashMap<>();
 
         /**
          * Adds an internal class the module's builtins create (CurlHandle, mysqli, ...): every request gets a fresh
@@ -98,14 +99,26 @@ public final class B1BuiltinRegistry {
             if (table.put(name, new B1Builtin(name, signature, module, id, intrinsic)) != null)
                 throw new IllegalStateException("builtin registered twice: " + name);
         }
+
+        /**
+         * Adds a function of php -S itself (sapi/cli/php_cli_server.c, not in php-cli's function table, so not in
+         * php-src's stubs): no parameters.
+         */
+        void addSapi(String name, Module module, int id) {
+            BuiltinMetadata.Signature signature = new BuiltinMetadata.Signature(name, 0, 0, new String[0], "", false);
+            if (table.containsKey(name) || sapi.put(name, new B1Builtin(name, signature, module, id, 0)) != null)
+                throw new IllegalStateException("builtin registered twice: " + name);
+        }
     }
 
     private static final Map<String, B1Builtin> TABLE;
+    private static final Map<String, B1Builtin> SAPI_TABLE;
     private static final Map<String, Supplier<B1RequestContext.ClassDef>> CLASSES;
 
     static {
         Builder built = build();
         TABLE = Collections.unmodifiableMap(built.table);
+        SAPI_TABLE = Collections.unmodifiableMap(built.sapi);
         CLASSES = Collections.unmodifiableMap(built.classes);
     }
 
@@ -158,6 +171,12 @@ public final class B1BuiltinRegistry {
         B1XmlBuiltins.register(builder);
         // W4 filter
         B1FilterBuiltins.register(builder);
+        // W5-7 web production pack
+        B1OpenSslBuiltins.register(builder);
+        B1ZlibBuiltins.register(builder);
+        B1WebBuiltins.register(builder);
+        B1WebBuiltins.registerSapi(builder);
+        B1SessionBuiltins.register(builder);
 
         return builder;
     }
@@ -191,6 +210,11 @@ public final class B1BuiltinRegistry {
     /** Every builtin by folded name, in registration order. */
     public static Map<String, B1Builtin> table() {
         return TABLE;
+    }
+
+    /** php -S's own functions by folded name, which a web SAPI host's requests link ({@link B1RequestContext#useHttpSapi}). */
+    public static Map<String, B1Builtin> sapiTable() {
+        return SAPI_TABLE;
     }
 
     /** A builtin by folded name, or null. */

@@ -101,7 +101,7 @@ class W5KrokBTest {
         fixture("w5_krokb_regex_iterator");
     }
 
-    /** php-cli's defaults; a setting of no extension B1 loads (session.*) or of none at all is false. */
+    /** php-cli's defaults (session.* since W5-7 loads ext/session); a setting of none at all is false. */
     @Test void iniDefaultsAndUnknownSettings() {
         String out = run("ini.php", """
                 <?php
@@ -122,7 +122,7 @@ class W5KrokBTest {
                 error_prepend_string string(0) ""
                 error_append_string string(0) ""
                 mbstring.func_overload bool(false)
-                session.save_path bool(false)
+                session.save_path string(0) ""
                 no.such.setting bool(false)
                 bool(false)
                 string(0) ""

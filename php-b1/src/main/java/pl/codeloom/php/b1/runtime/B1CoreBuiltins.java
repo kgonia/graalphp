@@ -81,11 +81,13 @@ final class B1CoreBuiltins extends B1Module {
             , "filter"
             // mysqli's driver: B1's mysqli is mysqlnd's (mysqli_get_client_info() names it)
             , "mysqlnd"
+            // W5-7 web production pack
+            , "zlib", "openssl", "session"
             );
     /**
      * extension_loaded() / phpversion() of an extension name (case-insensitive, as zend_hash_str_find_ptr_lc). B1 is
-     * a php-cli built with {@link #EXTENSIONS} only: the reference's others (fileinfo, iconv, openssl, session,
-     * sodium, zlib, ...) are not loaded, and their functions, classes and constants do not exist.
+     * a php-cli built with {@link #EXTENSIONS} only: the reference's others (fileinfo, iconv, sodium, xml, ...) are
+     * not loaded, and their functions, classes and constants do not exist.
      */
     private static boolean loaded(String name) {
         return EXTENSIONS.contains(pl.codeloom.php.core.Ascii.lower(name));
@@ -278,8 +280,11 @@ final class B1CoreBuiltins extends B1Module {
                 yield Boolean.TRUE;
             }
             case REGISTER_SHUTDOWN_FUNCTION -> {
-                B1ArrayBuiltins.callback(ctx, fn, args[0], 0, false);
-                ctx.registerShutdownFunction(args[0], java.util.Arrays.copyOfRange(args, 1, args.length));
+                // php_shutdown_function_entry keeps the fcall_info_cache: a relative callable stays resolved
+                B1BoundCallable bound = B1BoundCallable.resolved(ctx, fn, args[0], 0, false);
+                if (bound == null) B1ArrayBuiltins.callback(ctx, fn, args[0], 0, false);
+                try { ctx.registerShutdownFunction(bound != null ? bound : args[0], java.util.Arrays.copyOfRange(args, 1, args.length)); }
+                finally { B1Object.release(ctx, bound); }
                 yield null;
             }
             case IGNORE_USER_ABORT -> {
@@ -338,17 +343,18 @@ final class B1CoreBuiltins extends B1Module {
      * handler drops every line, so there only the response code, the status line and the diagnostics are observable;
      * a web SAPI ({@link B1BuiltinState#httpSapi}) keeps the lines for the response and headers_list().
      */
-    private static void header(B1RequestContext ctx, byte[] raw, boolean replace, int responseCode) {
-        if (headersSent(ctx) || raw.length == 0) return;
+    /** sapi_header_op(SAPI_HEADER_REPLACE or _ADD): false (FAILURE) when headers were sent or the line is refused. */
+    private static boolean header(B1RequestContext ctx, byte[] raw, boolean replace, int responseCode) {
+        if (headersSent(ctx) || raw.length == 0) return false;
         int length = trimmedLength(raw);
         for (int i = 0; i < length; i++) {
             if (raw[i] == '\n' || raw[i] == '\r') {
                 ctx.diagnostic("Warning", "Header may not contain more than a single header, new line detected");
-                return;
+                return false;
             }
             if (raw[i] == 0) {
                 ctx.diagnostic("Warning", "Header may not contain NUL bytes");
-                return;
+                return false;
             }
         }
         B1BuiltinState state = state(ctx);
@@ -356,7 +362,7 @@ final class B1CoreBuiltins extends B1Module {
             updateResponseCode(state, extractResponseCode(raw, length));
             state.statusLine = true;
             state.statusLineText = java.util.Arrays.copyOf(raw, length);
-            return;
+            return true;
         }
         byte[] line = java.util.Arrays.copyOf(raw, length);
         int colon = -1;
@@ -385,14 +391,46 @@ final class B1CoreBuiltins extends B1Module {
             }
         }
         if (responseCode != 0) updateResponseCode(state, responseCode);
-        if (!state.httpSapi) return;
+        if (!state.httpSapi) return true;
         // sapi_header_add_op: a replacing line first removes every line of its name (up to its colon)
         if (replace) {
             int nameEnd = indexOf(line, (byte) ':');
             if (nameEnd >= 0) removeHeaders(state, line, nameEnd);
         }
         state.responseHeaders.add(line);
+        return true;
     }
+
+    /** sapi_header_op(SAPI_HEADER_ADD) from a builtin (setcookie(), the session cookie): false (FAILURE) when refused. */
+    static boolean addHeader(B1RequestContext ctx, byte[] line) { return header(ctx, line, false, 0); }
+
+    /** sapi_add_header(line, len, 1): SAPI_HEADER_REPLACE from a builtin (the session's cache limiter). */
+    static boolean replaceHeader(B1RequestContext ctx, byte[] line) { return header(ctx, line, true, 0); }
+
+    /**
+     * sapi_header_op(SAPI_HEADER_DELETE_PREFIX) of "Set-Cookie: NAME=" (php_session_remove_cookie): every line longer
+     * than the prefix that starts with it, any case. False (FAILURE) when headers were sent.
+     */
+    static boolean removeHeaderPrefix(B1RequestContext ctx, byte[] prefix) {
+        if (headersSent(ctx)) return false;
+        state(ctx).responseHeaders.removeIf(header -> header.length > prefix.length && startsWithIgnoreCase(header, prefix));
+        return true;
+    }
+
+    private static boolean startsWithIgnoreCase(byte[] header, byte[] prefix) {
+        for (int i = 0; i < prefix.length; i++) {
+            int a = header[i] & 0xFF, b = prefix[i] & 0xFF;
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) return false;
+        }
+        return true;
+    }
+
+    /** get_loaded_extensions(): the module names of {@link #EXTENSIONS} in the reference php-cli's load order. */
+    static final java.util.List<String> LOADED_EXTENSIONS = java.util.List.of("Core", "date", "openssl", "pcre", "zlib",
+            "ctype", "curl", "json", "filter", "hash", "SPL", "mbstring", "session", "standard", "PDO", "pdo_sqlite",
+            "random", "Reflection", "libxml", "SimpleXML", "dom", "mysqlnd", "mysqli", "pdo_mysql");
 
     /** sapi_header_op(SAPI_HEADER_REPLACE) from the engine (php_error_cb's 500 status line). */
     static void sapiHeader(B1RequestContext ctx, byte[] line) { header(ctx, line, true, 0); }

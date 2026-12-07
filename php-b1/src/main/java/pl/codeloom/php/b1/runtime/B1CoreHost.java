@@ -225,7 +225,10 @@ public final class B1CoreHost implements PhpHost {
         if (lower.equals("closure") || lower.equals("generator") || lower.equals("fiber")
                 || lower.equals("sensitiveparametervalue") || B1Reflection.internalLayout(def.link().ancestors)
                 || lower.equals("weakmap") || lower.equals("weakreference") || lower.equals("random\\engine\\secure")
-                || lower.equals("pdorow") || def.isA("pdo") || def.isA("pdostatement"))
+                || lower.equals("pdorow") || def.isA("pdo") || def.isA("pdostatement")
+                || lower.equals("opensslasymmetrickey") || lower.equals("opensslcertificate")
+                || lower.equals("opensslcertificatesigningrequest")
+                || lower.equals("deflatecontext") || lower.equals("inflatecontext"))
             return pl.codeloom.php.core.SerializeCore.CLASS_NOT_SERIALIZABLE;
         if (lower.equals("hashcontext"))
             return pl.codeloom.php.core.SerializeCore.CLASS_SERIALIZE | pl.codeloom.php.core.SerializeCore.CLASS_UNSERIALIZE;
@@ -342,12 +345,12 @@ public final class B1CoreHost implements PhpHost {
         if (fn == null) throw obj.undefinedMethod(ctx, name);
         return ctx.callInternal(fn, obj, arguments);
     }
-    /** B1's callables by name are functions: a "Class::method" string declines. */
+    /** zend_is_callable_ex's reason a callable is not callable here ("Class::method" too), or null. */
     @Override public String uncallableReason(Object callable) {
-        if (ctx.isCallable(callable)) return null;
-        String name = ctx.string(callable);
-        if (name.indexOf("::") > 0) throw ctx.unsupported("a \"Class::method\" callback name");
-        return "function \"" + name + "\" not found or invalid function name";
+        // 'self::m' and the like resolve in the caller's scope, with their deprecation
+        Object relative = ctx.relativeCallable(callable);
+        if (relative != null) return relative instanceof String reason ? reason : null;
+        return B1ArrayBuiltins.check(ctx, callable) instanceof String reason ? reason : null;
     }
     @Override public void suppressDestructor(Object object) {
         if (object instanceof B1Object obj) obj.suppressDestructor(ctx);

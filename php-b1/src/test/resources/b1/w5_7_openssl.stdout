@@ -1,0 +1,1335 @@
+== rsa1024_pkcs8
+object(OpenSSLAsymmetricKey)#1 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(1024)
+  ["key"]=>
+  string(272) "-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCq+wAUMD1lRpv0xoWJ0RHeA7xI
+D2xqkvvcva5C/xmBW3kV4W1s++KZxJCzit2wtjtGC9vcxDaVuDwoH/xJL+zejme8
+n59bvg4Bt2zkHLyn+bAM640GsVBDaLKE/QJuZHvWTC1DzHidpogE+qaRnO/lxZHJ
+IDQ62veK73uXFE9aGwIDAQAB
+-----END PUBLIC KEY-----
+"
+  ["rsa"]=>
+  array(8) {
+    ["n"]=>
+    string(256) "aafb0014303d65469bf4c68589d111de03bc480f6c6a92fbdcbdae42ff19815b7915e16d6cfbe299c490b38addb0b63b460bdbdcc43695b83c281ffc492fecde8e67bc9f9f5bbe0e01b76ce41cbca7f9b00ceb8d06b1504368b284fd026e647bd64c2d43cc789da68804faa6919cefe5c591c920343adaf78aef7b97144f5a1b"
+    ["e"]=>
+    string(6) "010001"
+    ["d"]=>
+    string(256) "8af0bcf7aadbb958cf92f15fc2c66a4687b290bc37d5c2eb784d8b3656265bc0017d8e5a659daa5e5a255c4114356d606d63659ed8b3a2a6bbfbbf423c16fddbe82639bf1427ae6b8b0c4b4e2fcf8093bb9e009a0f491f1eccdd23bb3a74ac2cb3bfd9091601d03d73012363394f76f167879391d4babccb79e57a44fc987a41"
+    ["p"]=>
+    string(128) "de4a7376dbe686284d1f9801ac83d484ce968e4241f255167528b16c6b02bb329d9aade1ab813fa17b62a172eb0884edaecdaf2cce0adf73c07f90037a2cdb0d"
+    ["q"]=>
+    string(128) "c4e8a177743eb6d30246465b0549a11a386709eb6fef8ef621f95863a53a057f0f54df84aaa9946653ab3374a824bdb8c2775e02bdd838175a109b5893f49fc7"
+    ["dmp1"]=>
+    string(128) "c92d383269f1c798d1b3b62e4da341c2aff531ea65249c3d26eb1d27b1f156da0828e51547d2417433e69f97117f344ea7d51ea4be14b906594119650c3d6c41"
+    ["dmq1"]=>
+    string(128) "6b29bbee79ea43af94f65005eb5bc5fcb22389a78374d9d62469426c809892333351da8fa61dc270ea2a2b47dad69c163867a45753a09fee3d8afa307bdd4f33"
+    ["iqmp"]=>
+    string(128) "d84a5fc193352dd9b4acf0d50b7d72dd18d8609085f6bd9d43a9947adc7ee21cb3fea15b9991cd22a44ab8b2286450da4a7525455797c10f50e72777147301e9"
+  }
+  ["type"]=>
+  int(0)
+}
+bool(true)
+string(916) "-----BEGIN PRIVATE KEY-----
+MIICeAIBADANBgkqhkiG9w0BAQEFAASCAmIwggJeAgEAAoGBAKr7ABQwPWVGm/TG
+hYnREd4DvEgPbGqS+9y9rkL/GYFbeRXhbWz74pnEkLOK3bC2O0YL29zENpW4PCgf
+/Ekv7N6OZ7yfn1u+DgG3bOQcvKf5sAzrjQaxUENosoT9Am5ke9ZMLUPMeJ2miAT6
+ppGc7+XFkckgNDra94rve5cUT1obAgMBAAECgYEAivC896rbuVjPkvFfwsZqRoey
+kLw31cLreE2LNlYmW8ABfY5aZZ2qXlolXEEUNW1gbWNlntizoqa7+79CPBb92+gm
+Ob8UJ65riwxLTi/PgJO7ngCaD0kfHszdI7s6dKwss7/ZCRYB0D1zASNjOU928WeH
+k5HUurzLeeV6RPyYekECQQDeSnN22+aGKE0fmAGsg9SEzpaOQkHyVRZ1KLFsawK7
+Mp2areGrgT+he2KhcusIhO2uza8szgrfc8B/kAN6LNsNAkEAxOihd3Q+ttMCRkZb
+BUmhGjhnCetv7472IflYY6U6BX8PVN+EqqmUZlOrM3SoJL24wndeAr3YOBdaEJtY
+k/SfxwJBAMktODJp8ceY0bO2Lk2jQcKv9THqZSScPSbrHSex8VbaCCjlFUfSQXQz
+5p+XEX80TqfVHqS+FLkGWUEZZQw9bEECQGspu+556kOvlPZQBetbxfyyI4mng3TZ
+1iRpQmyAmJIzM1Haj6YdwnDqKitH2tacFjhnpFdToJ/uPYr6MHvdTzMCQQDYSl/B
+kzUt2bSs8NULfXLdGNhgkIX2vZ1DqZR63H7iHLP+oVuZkc0ipEq4sihkUNpKdSVF
+V5fBD1DnJ3cUcwHp
+-----END PRIVATE KEY-----
+"
+bool(true)
+bool(true)
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+bool(true)
+string(256) "093838bfccddbd1f2cee503327dc54a850c34f9bf423989c0e86a13839446afea4fde49895169d3d9f43edf6ec2a840188ea32ded79d3be2f001c4d45623f66e577af559af1f32749e72b8627f1474b08a8fc1c732e78183793b8c0355d4510820af6aa1e9afc57876ad28f4edd5d657b0cebaf8a3dcafea0170c37a32f81314"
+int(1)
+int(0)
+  errs: ["error:02000068:rsa routines::bad signature","error:1C880004:Provider routines::RSA lib"]
+int(0)
+  errs: ["error:02000068:rsa routines::bad signature","error:1C880004:Provider routines::RSA lib"]
+int(0)
+bool(true)
+int(1)
+  errs: []
+int(1)
+bool(true)
+int(1)
+  errs: []
+int(2)
+bool(true)
+int(1)
+  errs: []
+int(6)
+bool(true)
+int(1)
+  errs: []
+int(8)
+bool(true)
+int(1)
+  errs: []
+int(9)
+bool(true)
+int(1)
+  errs: []
+string(6) "sha512"
+bool(true)
+int(1)
+  errs: []
+string(8) "SHA3-256"
+bool(true)
+int(1)
+  errs: []
+string(8) "md5-sha1"
+bool(true)
+int(1)
+  errs: []
+string(10) "sha512-224"
+bool(true)
+int(1)
+  errs: []
+== rsa1024_pkcs1
+object(OpenSSLAsymmetricKey)#3 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(1024)
+  ["key"]=>
+  string(272) "-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCq+wAUMD1lRpv0xoWJ0RHeA7xI
+D2xqkvvcva5C/xmBW3kV4W1s++KZxJCzit2wtjtGC9vcxDaVuDwoH/xJL+zejme8
+n59bvg4Bt2zkHLyn+bAM640GsVBDaLKE/QJuZHvWTC1DzHidpogE+qaRnO/lxZHJ
+IDQ62veK73uXFE9aGwIDAQAB
+-----END PUBLIC KEY-----
+"
+  ["rsa"]=>
+  array(8) {
+    ["n"]=>
+    string(256) "aafb0014303d65469bf4c68589d111de03bc480f6c6a92fbdcbdae42ff19815b7915e16d6cfbe299c490b38addb0b63b460bdbdcc43695b83c281ffc492fecde8e67bc9f9f5bbe0e01b76ce41cbca7f9b00ceb8d06b1504368b284fd026e647bd64c2d43cc789da68804faa6919cefe5c591c920343adaf78aef7b97144f5a1b"
+    ["e"]=>
+    string(6) "010001"
+    ["d"]=>
+    string(256) "8af0bcf7aadbb958cf92f15fc2c66a4687b290bc37d5c2eb784d8b3656265bc0017d8e5a659daa5e5a255c4114356d606d63659ed8b3a2a6bbfbbf423c16fddbe82639bf1427ae6b8b0c4b4e2fcf8093bb9e009a0f491f1eccdd23bb3a74ac2cb3bfd9091601d03d73012363394f76f167879391d4babccb79e57a44fc987a41"
+    ["p"]=>
+    string(128) "de4a7376dbe686284d1f9801ac83d484ce968e4241f255167528b16c6b02bb329d9aade1ab813fa17b62a172eb0884edaecdaf2cce0adf73c07f90037a2cdb0d"
+    ["q"]=>
+    string(128) "c4e8a177743eb6d30246465b0549a11a386709eb6fef8ef621f95863a53a057f0f54df84aaa9946653ab3374a824bdb8c2775e02bdd838175a109b5893f49fc7"
+    ["dmp1"]=>
+    string(128) "c92d383269f1c798d1b3b62e4da341c2aff531ea65249c3d26eb1d27b1f156da0828e51547d2417433e69f97117f344ea7d51ea4be14b906594119650c3d6c41"
+    ["dmq1"]=>
+    string(128) "6b29bbee79ea43af94f65005eb5bc5fcb22389a78374d9d62469426c809892333351da8fa61dc270ea2a2b47dad69c163867a45753a09fee3d8afa307bdd4f33"
+    ["iqmp"]=>
+    string(128) "d84a5fc193352dd9b4acf0d50b7d72dd18d8609085f6bd9d43a9947adc7ee21cb3fea15b9991cd22a44ab8b2286450da4a7525455797c10f50e72777147301e9"
+  }
+  ["type"]=>
+  int(0)
+}
+bool(true)
+string(916) "-----BEGIN PRIVATE KEY-----
+MIICeAIBADANBgkqhkiG9w0BAQEFAASCAmIwggJeAgEAAoGBAKr7ABQwPWVGm/TG
+hYnREd4DvEgPbGqS+9y9rkL/GYFbeRXhbWz74pnEkLOK3bC2O0YL29zENpW4PCgf
+/Ekv7N6OZ7yfn1u+DgG3bOQcvKf5sAzrjQaxUENosoT9Am5ke9ZMLUPMeJ2miAT6
+ppGc7+XFkckgNDra94rve5cUT1obAgMBAAECgYEAivC896rbuVjPkvFfwsZqRoey
+kLw31cLreE2LNlYmW8ABfY5aZZ2qXlolXEEUNW1gbWNlntizoqa7+79CPBb92+gm
+Ob8UJ65riwxLTi/PgJO7ngCaD0kfHszdI7s6dKwss7/ZCRYB0D1zASNjOU928WeH
+k5HUurzLeeV6RPyYekECQQDeSnN22+aGKE0fmAGsg9SEzpaOQkHyVRZ1KLFsawK7
+Mp2areGrgT+he2KhcusIhO2uza8szgrfc8B/kAN6LNsNAkEAxOihd3Q+ttMCRkZb
+BUmhGjhnCetv7472IflYY6U6BX8PVN+EqqmUZlOrM3SoJL24wndeAr3YOBdaEJtY
+k/SfxwJBAMktODJp8ceY0bO2Lk2jQcKv9THqZSScPSbrHSex8VbaCCjlFUfSQXQz
+5p+XEX80TqfVHqS+FLkGWUEZZQw9bEECQGspu+556kOvlPZQBetbxfyyI4mng3TZ
+1iRpQmyAmJIzM1Haj6YdwnDqKitH2tacFjhnpFdToJ/uPYr6MHvdTzMCQQDYSl/B
+kzUt2bSs8NULfXLdGNhgkIX2vZ1DqZR63H7iHLP+oVuZkc0ipEq4sihkUNpKdSVF
+V5fBD1DnJ3cUcwHp
+-----END PRIVATE KEY-----
+"
+bool(true)
+bool(true)
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+bool(true)
+string(256) "093838bfccddbd1f2cee503327dc54a850c34f9bf423989c0e86a13839446afea4fde49895169d3d9f43edf6ec2a840188ea32ded79d3be2f001c4d45623f66e577af559af1f32749e72b8627f1474b08a8fc1c732e78183793b8c0355d4510820af6aa1e9afc57876ad28f4edd5d657b0cebaf8a3dcafea0170c37a32f81314"
+int(1)
+int(0)
+  errs: ["error:02000068:rsa routines::bad signature","error:1C880004:Provider routines::RSA lib"]
+int(0)
+  errs: ["error:02000068:rsa routines::bad signature","error:1C880004:Provider routines::RSA lib"]
+int(0)
+bool(true)
+int(1)
+  errs: []
+int(1)
+bool(true)
+int(1)
+  errs: []
+int(2)
+bool(true)
+int(1)
+  errs: []
+int(6)
+bool(true)
+int(1)
+  errs: []
+int(8)
+bool(true)
+int(1)
+  errs: []
+int(9)
+bool(true)
+int(1)
+  errs: []
+string(6) "sha512"
+bool(true)
+int(1)
+  errs: []
+string(8) "SHA3-256"
+bool(true)
+int(1)
+  errs: []
+string(8) "md5-sha1"
+bool(true)
+int(1)
+  errs: []
+string(10) "sha512-224"
+bool(true)
+int(1)
+  errs: []
+== ec256_pkcs8
+object(OpenSSLAsymmetricKey)#2 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(256)
+  ["key"]=>
+  string(178) "-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEd3hyHzPCp2VAsORE39mIKpdeAbYH
+HUR77RE+ajlNulne0tOdBowaOcmpKizkL9Vj7TDGVkF1BS/gAggUFzambA==
+-----END PUBLIC KEY-----
+"
+  ["ec"]=>
+  array(5) {
+    ["curve_name"]=>
+    string(10) "prime256v1"
+    ["curve_oid"]=>
+    string(19) "1.2.840.10045.3.1.7"
+    ["x"]=>
+    string(64) "7778721f33c2a76540b0e444dfd9882a975e01b6071d447bed113e6a394dba59"
+    ["y"]=>
+    string(64) "ded2d39d068c1a39c9a92a2ce42fd563ed30c6564175052fe00208141736a66c"
+    ["d"]=>
+    string(64) "379871575cf2d2a08a15f9f41d557072a2e3b20933a6ad7fecfcdaa0715cc1cd"
+  }
+  ["type"]=>
+  int(3)
+}
+bool(true)
+string(241) "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgN5hxV1zy0qCKFfn0
+HVVwcqLjsgkzpq1/7PzaoHFcwc2hRANCAAR3eHIfM8KnZUCw5ETf2Ygql14Btgcd
+RHvtET5qOU26Wd7S050GjBo5yakqLOQv1WPtMMZWQXUFL+ACCBQXNqZs
+-----END PRIVATE KEY-----
+"
+bool(true)
+bool(true)
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+bool(true)
+bool(true)
+int(1)
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+int(0)
+bool(true)
+int(1)
+  errs: []
+int(1)
+bool(true)
+int(1)
+  errs: []
+int(2)
+bool(true)
+int(1)
+  errs: []
+int(6)
+bool(true)
+int(1)
+  errs: []
+int(8)
+bool(true)
+int(1)
+  errs: []
+int(9)
+bool(true)
+int(1)
+  errs: []
+string(6) "sha512"
+bool(true)
+int(1)
+  errs: []
+string(8) "SHA3-256"
+bool(true)
+int(1)
+  errs: []
+string(8) "md5-sha1"
+bool(true)
+int(1)
+  errs: []
+string(10) "sha512-224"
+bool(true)
+int(1)
+  errs: []
+== ec256_trad
+object(OpenSSLAsymmetricKey)#1 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(256)
+  ["key"]=>
+  string(178) "-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEd3hyHzPCp2VAsORE39mIKpdeAbYH
+HUR77RE+ajlNulne0tOdBowaOcmpKizkL9Vj7TDGVkF1BS/gAggUFzambA==
+-----END PUBLIC KEY-----
+"
+  ["ec"]=>
+  array(5) {
+    ["curve_name"]=>
+    string(10) "prime256v1"
+    ["curve_oid"]=>
+    string(19) "1.2.840.10045.3.1.7"
+    ["x"]=>
+    string(64) "7778721f33c2a76540b0e444dfd9882a975e01b6071d447bed113e6a394dba59"
+    ["y"]=>
+    string(64) "ded2d39d068c1a39c9a92a2ce42fd563ed30c6564175052fe00208141736a66c"
+    ["d"]=>
+    string(64) "379871575cf2d2a08a15f9f41d557072a2e3b20933a6ad7fecfcdaa0715cc1cd"
+  }
+  ["type"]=>
+  int(3)
+}
+bool(true)
+string(241) "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgN5hxV1zy0qCKFfn0
+HVVwcqLjsgkzpq1/7PzaoHFcwc2hRANCAAR3eHIfM8KnZUCw5ETf2Ygql14Btgcd
+RHvtET5qOU26Wd7S050GjBo5yakqLOQv1WPtMMZWQXUFL+ACCBQXNqZs
+-----END PRIVATE KEY-----
+"
+bool(true)
+bool(true)
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+bool(true)
+bool(true)
+int(1)
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+int(0)
+bool(true)
+int(1)
+  errs: []
+int(1)
+bool(true)
+int(1)
+  errs: []
+int(2)
+bool(true)
+int(1)
+  errs: []
+int(6)
+bool(true)
+int(1)
+  errs: []
+int(8)
+bool(true)
+int(1)
+  errs: []
+int(9)
+bool(true)
+int(1)
+  errs: []
+string(6) "sha512"
+bool(true)
+int(1)
+  errs: []
+string(8) "SHA3-256"
+bool(true)
+int(1)
+  errs: []
+string(8) "md5-sha1"
+bool(true)
+int(1)
+  errs: []
+string(10) "sha512-224"
+bool(true)
+int(1)
+  errs: []
+== ec384_trad
+object(OpenSSLAsymmetricKey)#3 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(384)
+  ["key"]=>
+  string(215) "-----BEGIN PUBLIC KEY-----
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEwV5wQS+0NbSrQi9OHMfiAAMOKp5s8xww
+KL/sz62UZMKiYQbe0M9c9ngUEsuGpqD8VNBbhbzLy2xxQhyyYQ0wq6SojhoP6siA
+0Zuw6CdmSJBItd7doMHahWfRc0h7TVhE
+-----END PUBLIC KEY-----
+"
+  ["ec"]=>
+  array(5) {
+    ["curve_name"]=>
+    string(9) "secp384r1"
+    ["curve_oid"]=>
+    string(12) "1.3.132.0.34"
+    ["x"]=>
+    string(96) "c15e70412fb435b4ab422f4e1cc7e200030e2a9e6cf31c3028bfeccfad9464c2a26106ded0cf5cf6781412cb86a6a0fc"
+    ["y"]=>
+    string(96) "54d05b85bccbcb6c71421cb2610d30aba4a88e1a0feac880d19bb0e82766489048b5dedda0c1da8567d173487b4d5844"
+    ["d"]=>
+    string(96) "f3bd52a98eb5c35e8aacbf87277b21b7385e7f341e92c907e1844bd073af8b8f78d174ab56b9804e33c5a81e25f8cac5"
+  }
+  ["type"]=>
+  int(3)
+}
+bool(true)
+string(306) "-----BEGIN PRIVATE KEY-----
+MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDDzvVKpjrXDXoqsv4cn
+eyG3OF5/NB6SyQfhhEvQc6+Lj3jRdKtWuYBOM8WoHiX4ysWhZANiAATBXnBBL7Q1
+tKtCL04cx+IAAw4qnmzzHDAov+zPrZRkwqJhBt7Qz1z2eBQSy4amoPxU0FuFvMvL
+bHFCHLJhDTCrpKiOGg/qyIDRm7DoJ2ZIkEi13t2gwdqFZ9FzSHtNWEQ=
+-----END PRIVATE KEY-----
+"
+bool(true)
+bool(true)
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+bool(true)
+bool(true)
+int(1)
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+int(0)
+bool(true)
+int(1)
+  errs: []
+int(1)
+bool(true)
+int(1)
+  errs: []
+int(2)
+bool(true)
+int(1)
+  errs: []
+int(6)
+bool(true)
+int(1)
+  errs: []
+int(8)
+bool(true)
+int(1)
+  errs: []
+int(9)
+bool(true)
+int(1)
+  errs: []
+string(6) "sha512"
+bool(true)
+int(1)
+  errs: []
+string(8) "SHA3-256"
+bool(true)
+int(1)
+  errs: []
+string(8) "md5-sha1"
+bool(true)
+int(1)
+  errs: []
+string(10) "sha512-224"
+bool(true)
+int(1)
+  errs: []
+== rsa1024_spki
+object(OpenSSLAsymmetricKey)#2 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(1024)
+  ["key"]=>
+  string(272) "-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCq+wAUMD1lRpv0xoWJ0RHeA7xI
+D2xqkvvcva5C/xmBW3kV4W1s++KZxJCzit2wtjtGC9vcxDaVuDwoH/xJL+zejme8
+n59bvg4Bt2zkHLyn+bAM640GsVBDaLKE/QJuZHvWTC1DzHidpogE+qaRnO/lxZHJ
+IDQ62veK73uXFE9aGwIDAQAB
+-----END PUBLIC KEY-----
+"
+  ["rsa"]=>
+  array(2) {
+    ["n"]=>
+    string(256) "aafb0014303d65469bf4c68589d111de03bc480f6c6a92fbdcbdae42ff19815b7915e16d6cfbe299c490b38addb0b63b460bdbdcc43695b83c281ffc492fecde8e67bc9f9f5bbe0e01b76ce41cbca7f9b00ceb8d06b1504368b284fd026e647bd64c2d43cc789da68804faa6919cefe5c591c920343adaf78aef7b97144f5a1b"
+    ["e"]=>
+    string(6) "010001"
+  }
+  ["type"]=>
+  int(0)
+}
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+
+Warning: openssl_pkey_export(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 113
+
+Warning: openssl_pkey_export(): Cannot get key from parameter 1 in /fixtures/w5_7_openssl.php on line 113
+bool(false)
+  errs: []
+
+Warning: openssl_sign(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 114
+
+Warning: openssl_sign(): Supplied key param cannot be coerced into a private key in /fixtures/w5_7_openssl.php on line 114
+bool(false)
+  errs: []
+== rsa1024_rsapub
+object(OpenSSLAsymmetricKey)#3 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(1024)
+  ["key"]=>
+  string(272) "-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCq+wAUMD1lRpv0xoWJ0RHeA7xI
+D2xqkvvcva5C/xmBW3kV4W1s++KZxJCzit2wtjtGC9vcxDaVuDwoH/xJL+zejme8
+n59bvg4Bt2zkHLyn+bAM640GsVBDaLKE/QJuZHvWTC1DzHidpogE+qaRnO/lxZHJ
+IDQ62veK73uXFE9aGwIDAQAB
+-----END PUBLIC KEY-----
+"
+  ["rsa"]=>
+  array(2) {
+    ["n"]=>
+    string(256) "aafb0014303d65469bf4c68589d111de03bc480f6c6a92fbdcbdae42ff19815b7915e16d6cfbe299c490b38addb0b63b460bdbdcc43695b83c281ffc492fecde8e67bc9f9f5bbe0e01b76ce41cbca7f9b00ceb8d06b1504368b284fd026e647bd64c2d43cc789da68804faa6919cefe5c591c920343adaf78aef7b97144f5a1b"
+    ["e"]=>
+    string(6) "010001"
+  }
+  ["type"]=>
+  int(0)
+}
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+
+Warning: openssl_pkey_export(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 113
+
+Warning: openssl_pkey_export(): Cannot get key from parameter 1 in /fixtures/w5_7_openssl.php on line 113
+bool(false)
+  errs: []
+
+Warning: openssl_sign(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 114
+
+Warning: openssl_sign(): Supplied key param cannot be coerced into a private key in /fixtures/w5_7_openssl.php on line 114
+bool(false)
+  errs: []
+== ec256_spki
+object(OpenSSLAsymmetricKey)#2 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(256)
+  ["key"]=>
+  string(178) "-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEd3hyHzPCp2VAsORE39mIKpdeAbYH
+HUR77RE+ajlNulne0tOdBowaOcmpKizkL9Vj7TDGVkF1BS/gAggUFzambA==
+-----END PUBLIC KEY-----
+"
+  ["ec"]=>
+  array(4) {
+    ["curve_name"]=>
+    string(10) "prime256v1"
+    ["curve_oid"]=>
+    string(19) "1.2.840.10045.3.1.7"
+    ["x"]=>
+    string(64) "7778721f33c2a76540b0e444dfd9882a975e01b6071d447bed113e6a394dba59"
+    ["y"]=>
+    string(64) "ded2d39d068c1a39c9a92a2ce42fd563ed30c6564175052fe00208141736a66c"
+  }
+  ["type"]=>
+  int(3)
+}
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+
+Warning: openssl_pkey_export(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 113
+
+Warning: openssl_pkey_export(): Cannot get key from parameter 1 in /fixtures/w5_7_openssl.php on line 113
+bool(false)
+  errs: []
+
+Warning: openssl_sign(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 114
+
+Warning: openssl_sign(): Supplied key param cannot be coerced into a private key in /fixtures/w5_7_openssl.php on line 114
+bool(false)
+  errs: []
+== ec384_spki
+object(OpenSSLAsymmetricKey)#3 (0) {
+}
+array(4) {
+  ["bits"]=>
+  int(384)
+  ["key"]=>
+  string(215) "-----BEGIN PUBLIC KEY-----
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEwV5wQS+0NbSrQi9OHMfiAAMOKp5s8xww
+KL/sz62UZMKiYQbe0M9c9ngUEsuGpqD8VNBbhbzLy2xxQhyyYQ0wq6SojhoP6siA
+0Zuw6CdmSJBItd7doMHahWfRc0h7TVhE
+-----END PUBLIC KEY-----
+"
+  ["ec"]=>
+  array(4) {
+    ["curve_name"]=>
+    string(9) "secp384r1"
+    ["curve_oid"]=>
+    string(12) "1.3.132.0.34"
+    ["x"]=>
+    string(96) "c15e70412fb435b4ab422f4e1cc7e200030e2a9e6cf31c3028bfeccfad9464c2a26106ded0cf5cf6781412cb86a6a0fc"
+    ["y"]=>
+    string(96) "54d05b85bccbcb6c71421cb2610d30aba4a88e1a0feac880d19bb0e82766489048b5dedda0c1da8567d173487b4d5844"
+  }
+  ["type"]=>
+  int(3)
+}
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+
+Warning: openssl_pkey_export(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 113
+
+Warning: openssl_pkey_export(): Cannot get key from parameter 1 in /fixtures/w5_7_openssl.php on line 113
+bool(false)
+  errs: []
+
+Warning: openssl_sign(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 114
+
+Warning: openssl_sign(): Supplied key param cannot be coerced into a private key in /fixtures/w5_7_openssl.php on line 114
+bool(false)
+  errs: []
+
+Warning: openssl_pkey_get_public(): Don't know how to get public key from this private key in /fixtures/w5_7_openssl.php on line 117
+
+Warning: openssl_pkey_get_private(): Supplied key param is a public key in /fixtures/w5_7_openssl.php on line 117
+bool(false)
+bool(false)
+object(OpenSSLAsymmetricKey)#1 (0) {
+}
+bool(false)
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+Key array must be of the form array(0 => key, 1 => phrase)
+openssl_pkey_get_details(): Argument #1 ($key) must be of type OpenSSLAsymmetricKey, string given
+
+Deprecated: Function openssl_pkey_free() is deprecated since 8.0, as OpenSSLAsymmetricKey objects are freed automatically in /fixtures/w5_7_openssl.php on line 120
+
+Deprecated: Function openssl_free_key() is deprecated since 8.0, as OpenSSLAsymmetricKey objects are freed automatically in /fixtures/w5_7_openssl.php on line 120
+Cannot directly construct OpenSSLAsymmetricKey, use openssl_pkey_new() instead
+Cannot directly construct OpenSSLCertificate, use openssl_x509_read() instead
+Trying to clone an uncloneable object of class OpenSSLAsymmetricKey
+int(0)
+  errs: ["error:02000077:rsa routines::wrong signature length","error:1C880004:Provider routines::RSA lib"]
+int(0)
+  errs: ["error:02000084:rsa routines::data too large for modulus","error:1C880004:Provider routines::RSA lib"]
+int(0)
+  errs: ["error:0200008A:rsa routines::invalid padding","error:02000072:rsa routines::padding check failed","error:1C880004:Provider routines::RSA lib"]
+int(0)
+  errs: ["error:02000068:rsa routines::bad signature","error:1C880004:Provider routines::RSA lib"]
+int(-1)
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:1C80007A:Provider routines::invalid digest"]
+int(-1)
+  errs: ["error:1C8000AE:Provider routines::digest not allowed"]
+
+Warning: openssl_verify(): Unknown digest algorithm in /fixtures/w5_7_openssl.php on line 132
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+
+Warning: openssl_verify(): Unknown digest algorithm in /fixtures/w5_7_openssl.php on line 133
+bool(false)
+  errs: []
+
+Warning: openssl_verify(): Unknown padding type in /fixtures/w5_7_openssl.php on line 134
+int(-1)
+  errs: []
+int(1)
+  errs: []
+
+Warning: openssl_sign(): Unknown padding type in /fixtures/w5_7_openssl.php on line 136
+bool(false)
+  errs: []
+bool(false)
+  errs: ["error:1C8000AE:Provider routines::digest not allowed"]
+
+Warning: openssl_sign(): Supplied key param cannot be coerced into a private key in /fixtures/w5_7_openssl.php on line 138
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+
+Warning: openssl_verify(): Supplied key param cannot be coerced into a public key in /fixtures/w5_7_openssl.php on line 139
+bool(false)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+int(-1)
+  errs: []
+int(0)
+  errs: ["error:0800009C:elliptic curve routines::bad signature"]
+int(0)
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+
+Warning: openssl_verify(): Padding parameter is only supported for RSA keys in /fixtures/w5_7_openssl.php on line 145
+int(-1)
+  errs: []
+int(-1)
+  errs: ["error:1C80007A:Provider routines::invalid digest"]
+
+Warning: openssl_pkey_new(): Private key length must be at least 384 bits, configured to 100 in /fixtures/w5_7_openssl.php on line 148
+bool(false)
+  errs: []
+bool(false)
+  errs: ["error:12000079:random number generator::Cannot open file","error:1C8000AB:Provider routines::key size too small"]
+
+Warning: openssl_pkey_new(): Missing configuration value: "curve_name" not set in /fixtures/w5_7_openssl.php on line 150
+bool(false)
+  errs: ["error:12000079:random number generator::Cannot open file"]
+
+Warning: openssl_pkey_new(): Unknown elliptic curve (short) name nosuch in /fixtures/w5_7_openssl.php on line 151
+bool(false)
+  errs: []
+
+Warning: openssl_pkey_new(): Unsupported private key type in /fixtures/w5_7_openssl.php on line 152
+bool(false)
+  errs: []
+
+Warning: openssl_pkey_new(): Unknown cipher algorithm for private key in /fixtures/w5_7_openssl.php on line 153
+bool(false)
+  errs: []
+  errs: ["error:12000079:random number generator::Cannot open file"]
+int(256)
+int(3)
+string(10) "prime256v1"
+bool(true)
+int(1)
+  errs: ["error:12000079:random number generator::Cannot open file"]
+int(1024)
+int(0)
+string(6) "010001"
+bool(true)
+string(28) "-----BEGIN PRIVATE KEY-----
+"
+bool(true)
+  errs: []
+string(3) "md5"
+string(32) "900150983cd24fb0d6963f7d28e17f72"
+  errs: []
+string(6) "SHA256"
+string(64) "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  errs: []
+string(7) "sha-256"
+string(64) "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  errs: []
+string(8) "sha3-512"
+string(128) "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0"
+  errs: []
+
+Warning: openssl_digest(): Unknown digest algorithm in /fixtures/w5_7_openssl.php on line 161
+string(10) "sha512/256"
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+string(8) "md5-sha1"
+string(72) "900150983cd24fb0d6963f7d28e17f72a9993e364706816aba3e25717850c26c9cd0d89d"
+  errs: []
+string(4) "null"
+string(0) ""
+  errs: []
+string(3) "md4"
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:03000086:digital envelope routines::initialization error"]
+string(8) "shake128"
+bool(false)
+  errs: []
+string(9) "whirlpool"
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:03000086:digital envelope routines::initialization error"]
+
+Warning: openssl_digest(): Unknown digest algorithm in /fixtures/w5_7_openssl.php on line 161
+string(4) "nope"
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+string(9) "sha1 junk"
+string(40) "a9993e364706816aba3e25717850c26c9cd0d89d"
+  errs: []
+string(8) "ssl3-md5"
+string(32) "900150983cd24fb0d6963f7d28e17f72"
+  errs: []
+string(10) "RSA-SHA256"
+string(64) "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  errs: []
+string(22) "2.16.840.1.101.3.4.2.1"
+string(64) "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  errs: []
+string(40) "a9993e364706816aba3e25717850c26c9cd0d89d"
+int(10)
+bool(true)
+openssl_random_pseudo_bytes(): Argument #1 ($length) must be greater than 0
+bool(false)
+bool(false)
+=== ciphers
+string(11) "aes-128-cbc"
+int(16)
+int(16)
+string(44) "SKZMd+2jF8Ls4LPrEBNZOt7yqGgYedeO4tt1+YXtV/A="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "AES-128-ECB"
+int(0)
+int(16)
+string(44) "xM87eF3UKfDYAlSthT2S4aqL1LSLvanaEARlSmZN4fE="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "aes-192-cbc"
+int(16)
+int(24)
+string(44) "JUTuq78v1pcoWDLEGVlHOzio0kjh/vXvgoqKctc+mrY="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "aes-256-cbc"
+int(16)
+int(32)
+string(44) "wSI1uzqHHY1bq9Stlv3T40ft1rA7bgM2FG2+mCaaBdQ="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "aes-128-ctr"
+int(16)
+int(16)
+string(40) "Yy66HZlQCGbKVKf66mgCVDFFhUqPxq37g4sllw=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "aes-256-cfb"
+int(16)
+int(32)
+string(40) "xcKjN97BcvDbUPhv8LVLqojN2MSNcJdAyq9fjw=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(12) "aes-128-cfb8"
+int(16)
+int(16)
+string(40) "Y0DYORdh91ShvC8dHiY7ONDf7KKv5xGPWyxdkg=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "aes-128-ofb"
+int(16)
+int(16)
+string(40) "Yy66HZlQCGbKVKf66mgCVDukSTBfGwSQx+rGRw=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(12) "des-ede3-cbc"
+int(8)
+int(24)
+string(44) "t15jxBroNjfd4L8wJqffV3S9xW2N1dTzflyWQMlDsP0="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "des-ede-cbc"
+int(8)
+int(16)
+string(44) "FrWRVAcyF893mIzZtbcjjV3RQMtQ4OMLk90IyVqKh6U="
+string(28) "hello world, this is a test!"
+  errs: []
+string(8) "des-ede3"
+int(0)
+int(24)
+string(44) "Xt0wwCD2GP+kS0fXnlmFYEIFdvCvkpx4aDYhkUTh1Jo="
+string(28) "hello world, this is a test!"
+  errs: []
+string(12) "des-ede3-cfb"
+int(8)
+int(24)
+string(40) "xAh9di/Cl6XxVxyCKoP9ZhuKpsm5V9CBoTHHLw=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(13) "des-ede3-cfb8"
+int(8)
+int(24)
+string(40) "xPDIsKXYFaUisbarnGUd1Z/0PAoxsLJXlGuM4g=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(12) "des-ede3-ofb"
+int(8)
+int(24)
+string(40) "xAh9di/Cl6XqEXwiY5Jn61RPRxailUZ1iFlnWg=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(11) "des-ede-ecb"
+int(0)
+int(16)
+string(44) "VUiqmvwL9lYJg00kOYo+XU5kTdrqc96R4sQppfh/K6Q="
+string(28) "hello world, this is a test!"
+  errs: []
+string(8) "chacha20"
+int(16)
+int(32)
+string(40) "0Fu5Cjv/DY673rObtn6VeRPGo+9BIST9hMkerw=="
+string(28) "hello world, this is a test!"
+  errs: []
+string(4) "null"
+int(0)
+int(0)
+string(40) "aGVsbG8gd29ybGQsIHRoaXMgaXMgYSB0ZXN0IQ=="
+string(28) "hello world, this is a test!"
+  errs: ["error:03000082:digital envelope routines::invalid key length","error:03000082:digital envelope routines::invalid key length"]
+string(6) "aes128"
+int(16)
+int(16)
+string(44) "SKZMd+2jF8Ls4LPrEBNZOt7yqGgYedeO4tt1+YXtV/A="
+string(28) "hello world, this is a test!"
+  errs: []
+string(6) "AES256"
+int(16)
+int(32)
+string(44) "wSI1uzqHHY1bq9Stlv3T40ft1rA7bgM2FG2+mCaaBdQ="
+string(28) "hello world, this is a test!"
+  errs: []
+
+Warning: openssl_encrypt(): A tag should be provided when using AEAD mode in /fixtures/w5_7_openssl.php on line 172
+string(13) "id-aes128-GCM"
+int(12)
+int(16)
+bool(false)
+NULL
+  errs: []
+string(22) "2.16.840.1.101.3.4.1.2"
+int(16)
+int(16)
+string(44) "SKZMd+2jF8Ls4LPrEBNZOt7yqGgYedeO4tt1+YXtV/A="
+string(28) "hello world, this is a test!"
+  errs: []
+
+Warning: openssl_encrypt(): Using an empty Initialization Vector (iv) is potentially insecure and not recommended in /fixtures/w5_7_openssl.php on line 177
+string(24) "KPizIsm52VbYbJDikqh/pQ=="
+
+Warning: openssl_encrypt(): IV passed is only 5 bytes long, cipher expects an IV of precisely 16 bytes, padding with \0 in /fixtures/w5_7_openssl.php on line 178
+string(24) "CeHpMH4quqB3NTSD8yHz2Q=="
+
+Warning: openssl_encrypt(): IV passed is 20 bytes long which is longer than the 16 expected by selected cipher, truncating in /fixtures/w5_7_openssl.php on line 179
+string(24) "y1EphhR4W3sPSX+Wp25mvA=="
+
+Warning: openssl_encrypt(): IV passed is 3 bytes long which is longer than the 0 expected by selected cipher, truncating in /fixtures/w5_7_openssl.php on line 180
+string(24) "KPizIsm52VbYbJDikqh/pQ=="
+  errs: []
+string(24) "sNL4gidSSMSYRMnVO5cmEA=="
+
+Warning: openssl_encrypt(): Key length cannot be set for the cipher algorithm in /fixtures/w5_7_openssl.php on line 184
+bool(false)
+  errs: ["error:03000082:digital envelope routines::invalid key length"]
+string(24) "6bXXqJwIzstkjHJUzdDS0Q=="
+  errs: ["error:03000082:digital envelope routines::invalid key length"]
+bool(false)
+  errs: ["error:1C80006B:Provider routines::wrong final block length"]
+string(32) "433ce36074acbc2cb9a6ee7474fdfe9b"
+  errs: []
+bool(false)
+  errs: ["error:1C80006B:Provider routines::wrong final block length"]
+bool(false)
+  errs: ["error:1C800064:Provider routines::bad decrypt"]
+string(32) "87fd21fe9371a7dbb7db651e1ca15528"
+  errs: []
+bool(false)
+  errs: ["error:1C80006B:Provider routines::wrong final block length"]
+string(0) ""
+  errs: []
+string(16) "tTQhh44ap8xS/A=="
+string(32) "0e37de8f6a615b307eb45e12b439bcc7"
+string(10) "secret gcm"
+bool(false)
+string(10) "secret gcm"
+bool(false)
+  errs: []
+string(20) "3cfc8e34f7234c667ac8"
+string(8) "1b53233d"
+
+Warning: openssl_encrypt(): Retrieving verification tag failed in /fixtures/w5_7_openssl.php on line 202
+bool(false)
+string(4) "S#="
+  errs: ["error:1C80006E:Provider routines::invalid tag"]
+
+Warning: openssl_encrypt(): A tag should be provided when using AEAD mode in /fixtures/w5_7_openssl.php on line 203
+bool(false)
+  errs: []
+
+Warning: openssl_encrypt(): Setting of IV length for AEAD mode failed in /fixtures/w5_7_openssl.php on line 204
+bool(false)
+  errs: ["error:1C80006D:Provider routines::invalid iv length"]
+
+Warning: openssl_decrypt(): Setting tag for AEAD cipher decryption failed in /fixtures/w5_7_openssl.php on line 205
+bool(false)
+  errs: ["error:07800074:common libcrypto routines::too small buffer","error:1C800067:Provider routines::failed to get parameter"]
+string(8) "n0VE0w=="
+string(32) "fd2a282869ff7647b7e99c8df359ba8d"
+string(4) "poly"
+string(4) "poly"
+
+Warning: openssl_encrypt(): Setting of IV length for AEAD mode failed in /fixtures/w5_7_openssl.php on line 208
+bool(false)
+  errs: ["error:1C80006D:Provider routines::invalid iv length"]
+string(24) "078f4afca3719480fe2d790c"
+string(400) "4dd8ca5a00ccd6e50453cd004642c6fbb9722b0d2ff1b7b6306723e3eb4a4ebcdd0415d5c0cbf67e17624c981b82d80641e65a146b834a693ea59ac5fa89d2b80e8b47f1ad309689fe2f700c3bb21dde2dd39b327c944b3cf9e1fd1310045a75305141d330a52e732fe08fa2984e55edcd9de147b75d632e7d768dbc127d18a4af39979bdb1c79188bb1dd0c9e752c9561c62e8d09fa9fa246e5716c21dae49660c7306a33976945dd18ab118992ea090b35b6417c58ccb513470f4fb165d0a9c80acdec5d26679d"
+string(24) "/x5SvK9sMfs+EVlODS2zyQ=="
+NULL
+
+Warning: openssl_decrypt(): The tag cannot be used because the cipher algorithm does not support AEAD in /fixtures/w5_7_openssl.php on line 212
+bool(false)
+  errs: ["error:1C80006B:Provider routines::wrong final block length"]
+
+Warning: openssl_encrypt(): Using an empty Initialization Vector (iv) is potentially insecure and not recommended in /fixtures/w5_7_openssl.php on line 214
+
+Warning: openssl_encrypt(): Unknown cipher algorithm in /fixtures/w5_7_openssl.php on line 214
+
+Warning: openssl_cipher_iv_length(): Unknown cipher algorithm in /fixtures/w5_7_openssl.php on line 214
+
+Warning: openssl_cipher_key_length(): Unknown cipher algorithm in /fixtures/w5_7_openssl.php on line 214
+bool(false)
+int(8)
+bool(false)
+bool(false)
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported"]
+openssl_decrypt(): Argument #2 ($cipher_algo) must not be empty
+openssl_cipher_iv_length(): Argument #1 ($cipher_algo) must not be empty
+tag_len is too long
+
+Warning: openssl_encrypt(): Unknown cipher algorithm in /fixtures/w5_7_openssl.php on line 218
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+int(130)
+int(243)
+string(32) "65bd9e3cbf99e6d5597d5238fac57dc7"
+string(32) "9999dfb9e3fba6ec41bb5111d39185f4"
+string(32) "72fb707d3abb2583f3a9c656162be93d"
+string(32) "eda043118a0819f59b26277e50a6643f"
+string(32) "22cea82a7da1fba6d91aaa89859a5a4f"
+array(8) {
+  ["default_cert_file"]=>
+  string(21) "/usr/lib/ssl/cert.pem"
+  ["default_cert_file_env"]=>
+  string(13) "SSL_CERT_FILE"
+  ["default_cert_dir"]=>
+  string(18) "/usr/lib/ssl/certs"
+  ["default_cert_dir_env"]=>
+  string(12) "SSL_CERT_DIR"
+  ["default_private_dir"]=>
+  string(20) "/usr/lib/ssl/private"
+  ["default_default_cert_area"]=>
+  string(12) "/usr/lib/ssl"
+  ["ini_cafile"]=>
+  string(0) ""
+  ["ini_capath"]=>
+  string(0) ""
+}
+=== edges
+bool(true)
+  errs: []
+string(2) "{}"
+  errs: []
+array(0) {
+}
+  errs: []
+string(44) "\OpenSSLAsymmetricKey::__set_state(array(
+))"
+  errs: []
+array(0) {
+}
+  errs: []
+bool(true)
+  errs: []
+TypeError: openssl_encrypt(): Argument #1 ($data) must be of type string, array given
+  errs: []
+
+Deprecated: openssl_encrypt(): Passing null to parameter #5 ($iv) of type string is deprecated in /fixtures/w5_7_openssl.php on line 234
+
+Warning: openssl_encrypt(): Using an empty Initialization Vector (iv) is potentially insecure and not recommended in /fixtures/w5_7_openssl.php on line 234
+string(16) "«≈î fê£˝haE©¡ı"
+  errs: []
+string(24) "PF6O4udt26t7BXgQILH63w=="
+  errs: []
+
+Deprecated: openssl_decrypt(): Passing null to parameter #3 ($passphrase) of type string is deprecated in /fixtures/w5_7_openssl.php on line 236
+bool(false)
+  errs: ["error:1C80006B:Provider routines::wrong final block length"]
+
+Deprecated: openssl_sign(): Passing null to parameter #4 ($algorithm) of type string|int is deprecated in /fixtures/w5_7_openssl.php on line 237
+bool(true)
+  errs: []
+string(256) "72edd770f30f21123c401256eb551b3ce4dfefbbe673be45caa4f7688fc9642ef11dd2d481a4ad1a7fea13768e94264945817fbfdb4218bf449aea4ed0e418ef9292e38057e8fcec7592d99ca0ce54141cd671e1a5bee47174d916a6e10893c6cfc5279c912f76b788065c990b5bbd7302fcadc2ea17af86b68c2c44c46c0253"
+  errs: []
+string(256) "6203e6744ddd322713d6d8b8558b6458b03a8e0e73af8a79cb7fdb69109ead73c6b107eba6cc064265c76d0425c6caf6264d0cda8675407752f44b895e629129a59ccf41b08cf13be99b5b0e128f9eeb283bfea7d55ddcdaadccd6afad4230e2e9398bcd51edc9a5f4d19c7b34cb38fbefe44849d3a522a56c82bf0b3a086e65"
+  errs: []
+
+Deprecated: Implicit conversion from float 7.5 to int loses precision in /fixtures/w5_7_openssl.php on line 240
+string(256) "6203e6744ddd322713d6d8b8558b6458b03a8e0e73af8a79cb7fdb69109ead73c6b107eba6cc064265c76d0425c6caf6264d0cda8675407752f44b895e629129a59ccf41b08cf13be99b5b0e128f9eeb283bfea7d55ddcdaadccd6afad4230e2e9398bcd51edc9a5f4d19c7b34cb38fbefe44849d3a522a56c82bf0b3a086e65"
+  errs: []
+TypeError: openssl_sign(): Argument #4 ($algorithm) must be of type string|int, array given
+  errs: []
+
+Warning: openssl_sign(): Unknown digest algorithm in /fixtures/w5_7_openssl.php on line 242
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+TypeError: openssl_pkey_get_details(): Argument #1 ($key) must be of type OpenSSLAsymmetricKey, null given
+  errs: []
+string(2) "ok"
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:12000079:random number generator::Cannot open file"]
+
+Warning: openssl_pkey_new(): Unknown elliptic curve (short) name nosuch in /fixtures/w5_7_openssl.php on line 245
+bool(false)
+  errs: []
+bool(true)
+  errs: ["error:12000079:random number generator::Cannot open file"]
+TypeError: openssl_pkey_new(): Argument #1 ($options) must be of type ?array, string given
+  errs: []
+string(27) "-----BEGIN PRIVATE KEY-----"
+  errs: []
+TypeError: openssl_pkey_export(): Argument #4 ($options) must be of type ?array, string given
+  errs: []
+
+Warning: openssl_pkey_export(): Cannot get key from parameter 1 in /fixtures/w5_7_openssl.php on line 250
+bool(false)
+  errs: []
+bool(false)
+  errs: []
+string(32) "∫xøèœÍAA@ﬁ]Æ"#∞a£ñzú¥ˇaÚ ≠"
+  errs: []
+bool(true)
+  errs: []
+ValueError: openssl_random_pseudo_bytes(): Argument #1 ($length) must be less than or equal to 2147483647
+  errs: []
+
+Warning: openssl_cipher_iv_length(): Unknown cipher algorithm in /fixtures/w5_7_openssl.php on line 255
+bool(false)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+ArgumentCountError: openssl_error_string() expects exactly 0 arguments, 1 given
+  errs: []
+ArgumentCountError: openssl_encrypt() expects at least 3 arguments, 0 given
+  errs: []
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported","error:0308010C:digital envelope routines::unsupported"]
+=== pem scanning
+pub<-rsapkcs1: false
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+pub<-ectrad: false
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+pub<-pkcs1+spki: 1024
+  errs: []
+pub<-ectrad+ecspki: 256
+  errs: []
+priv<-rsapub: false
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+priv<-rsapub+pkcs8: 1024
+  errs: []
+priv<-params+ectrad: 256
+  errs: []
+pub<-params+spki: 256
+  errs: []
+priv<-params: false
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+pub<-params: false
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+priv<-foo+pkcs8: 1024
+  errs: []
+pub<-foo+spki: 1024
+  errs: []
+pub<-badb64foo+spki: 1024
+  errs: []
+pub<-spki-crlf: 1024
+  errs: []
+pub<-empty: false
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+priv<-trunc+pkcs8: 1024
+  errs: []
+priv<-junkder+pkcs8: 1024
+  errs: []
+priv<-junkder-rsa+pkcs8: 1024
+  errs: []
+pub<-junkder+spki: 1024
+  errs: []
+priv<-pkcs8+unterm: 1024
+  errs: []
+=== ecdsa
+ec256_pkcs8 sha1 0: 10
+ec256_pkcs8 sha1 1: 10
+ec256_pkcs8 sha1 2: 10
+ec256_pkcs8 sha256 0: 10
+ec256_pkcs8 sha256 1: 10
+ec256_pkcs8 sha256 2: 10
+ec256_pkcs8 sha512 0: 10
+ec256_pkcs8 sha512 1: 10
+ec256_pkcs8 sha512 2: 10
+ec256_pkcs8 sha3-384 0: 10
+ec256_pkcs8 sha3-384 1: 10
+ec256_pkcs8 sha3-384 2: 10
+ec256_pkcs8 md5 0: 10
+ec256_pkcs8 md5 1: 10
+ec256_pkcs8 md5 2: 10
+ec256_pkcs8 md5-sha1 0: 10
+ec256_pkcs8 md5-sha1 1: 10
+ec256_pkcs8 md5-sha1 2: 10
+ec256_pkcs8 sha224 0: 10
+ec256_pkcs8 sha224 1: 10
+ec256_pkcs8 sha224 2: 10
+ec384_trad sha1 0: 10
+ec384_trad sha1 1: 10
+ec384_trad sha1 2: 10
+ec384_trad sha256 0: 10
+ec384_trad sha256 1: 10
+ec384_trad sha256 2: 10
+ec384_trad sha512 0: 10
+ec384_trad sha512 1: 10
+ec384_trad sha512 2: 10
+ec384_trad sha3-384 0: 10
+ec384_trad sha3-384 1: 10
+ec384_trad sha3-384 2: 10
+ec384_trad md5 0: 10
+ec384_trad md5 1: 10
+ec384_trad md5 2: 10
+ec384_trad md5-sha1 0: 10
+ec384_trad md5-sha1 1: 10
+ec384_trad md5-sha1 2: 10
+ec384_trad sha224 0: 10
+ec384_trad sha224 1: 10
+ec384_trad sha224 2: 10
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+=== stored and pending errors
+unknown cipher: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+legacy cipher: bool(false)
+ then pub load: bool(true)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+iv len: 
+Warning: openssl_cipher_iv_length(): Unknown cipher algorithm in /fixtures/w5_7_openssl.php on line 361
+bool(false)
+ then pub load: bool(true)
+  errs: []
+
+Warning: openssl_cipher_iv_length(): Unknown cipher algorithm in /fixtures/w5_7_openssl.php on line 361
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+aead iv: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:1C80006D:Provider routines::invalid iv length"]
+tag get: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:1C80006E:Provider routines::invalid tag"]
+tag set: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:07800074:common libcrypto routines::too small buffer","error:1C800067:Provider routines::failed to get parameter"]
+dont pad key: bool(false)
+ then pub load: bool(true)
+  errs: ["error:03000082:digital envelope routines::invalid key length"]
+  errs: ["error:03000082:digital envelope routines::invalid key length"]
+long key: string(24) "Ld3MA6Hq1VIUwdwXoH8f3Q=="
+ then pub load: bool(true)
+  errs: ["error:03000082:digital envelope routines::invalid key length"]
+  errs: ["error:03000082:digital envelope routines::invalid key length"]
+final block: bool(false)
+ then pub load: bool(true)
+  errs: ["error:1C80006B:Provider routines::wrong final block length"]
+  errs: ["error:1C80006B:Provider routines::wrong final block length"]
+bad decrypt: bool(false)
+ then pub load: bool(true)
+  errs: ["error:1C800064:Provider routines::bad decrypt"]
+  errs: ["error:1C800064:Provider routines::bad decrypt"]
+gcm no tag: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: []
+unknown md: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+md4: bool(false)
+ then pub load: bool(true)
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:03000086:digital envelope routines::initialization error"]
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:03000086:digital envelope routines::initialization error"]
+shake: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: []
+pkey_new small: bool(false)
+ then pub load: bool(true)
+  errs: ["error:12000079:random number generator::Cannot open file","error:1C8000AB:Provider routines::key size too small"]
+  errs: ["error:12000079:random number generator::Cannot open file","error:1C8000AB:Provider routines::key size too small"]
+pkey_new bad digest: bool(false)
+ then pub load: bool(true)
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+pkey_new null digest: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: []
+priv decode fail: bool(false)
+ then pub load: bool(true)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+pub decode fail: bool(false)
+ then pub load: bool(true)
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+  errs: ["error:1E08010C:DECODER routines::unsupported"]
+sign unknown md: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:0308010C:digital envelope routines::unsupported"]
+sign md4: bool(false)
+ then pub load: bool(true)
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:1C80007A:Provider routines::invalid digest"]
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:1C80007A:Provider routines::invalid digest"]
+sign pad: bool(false)
+ then pub load: bool(true)
+  errs: []
+  errs: []
+verify rsa bad: int(0)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:02000068:rsa routines::bad signature","error:1C880004:Provider routines::RSA lib"]
+verify rsa len: int(0)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:02000077:rsa routines::wrong signature length","error:1C880004:Provider routines::RSA lib"]
+verify md4: int(-1)
+ then pub load: bool(true)
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:1C80007A:Provider routines::invalid digest"]
+  errs: ["error:0308010C:digital envelope routines::unsupported","error:1C80007A:Provider routines::invalid digest"]
+verify ec empty: int(0)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+verify ec r0: int(0)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:0800009C:elliptic curve routines::bad signature"]
+verify ec bad: int(0)
+ then pub load: bool(true)
+  errs: []
+  errs: ["error:030000EA:digital envelope routines::provider signature failure"]
+verify ec der: int(-1)
+ then pub load: bool(true)
+  errs: []
+  errs: []

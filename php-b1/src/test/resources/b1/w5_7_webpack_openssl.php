@@ -1,0 +1,23 @@
+<?php
+$key = str_repeat('k', 32);
+$iv = str_repeat('i', 16);
+$c = openssl_encrypt('secret message', 'aes-256-cbc', $key, 0, $iv);
+var_dump($c, openssl_decrypt($c, 'aes-256-cbc', $key, 0, $iv));
+var_dump(bin2hex(openssl_encrypt('raw', 'AES-128-CBC', substr($key, 0, 16), OPENSSL_RAW_DATA, $iv)));
+var_dump(openssl_decrypt('not base64!', 'aes-256-cbc', $key, 0, $iv));
+$tag = null;
+$nonce = substr($iv, 0, 12);
+$g = openssl_encrypt('gcm text', 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $nonce, $tag, 'aad');
+var_dump(bin2hex($g), bin2hex($tag));
+var_dump(openssl_decrypt($g, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $nonce, $tag, 'aad'));
+var_dump(openssl_decrypt($g, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $nonce, str_repeat("\0", 16), 'aad'));
+var_dump(openssl_cipher_iv_length('aes-128-cbc'), openssl_cipher_iv_length('aes-256-gcm'), strlen(openssl_random_pseudo_bytes(16)));
+$k = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+$d = openssl_pkey_get_details($k);
+var_dump($d['bits'], $d['type'] === OPENSSL_KEYTYPE_RSA, str_starts_with($d['key'], '-----BEGIN PUBLIC KEY-----'));
+var_dump(openssl_sign('data', $sig, $k, OPENSSL_ALGO_SHA256), strlen($sig));
+var_dump(openssl_verify('data', $sig, $d['key'], OPENSSL_ALGO_SHA256), openssl_verify('datb', $sig, $d['key'], 'sha256'));
+var_dump(openssl_pkey_export($k, $pem), str_starts_with($pem, '-----BEGIN PRIVATE KEY-----'));
+$again = openssl_pkey_get_private($pem);
+var_dump(openssl_sign('data', $sig2, $again, 'sha256'), $sig2 === $sig);
+var_dump(openssl_digest('abc', 'sha256'));

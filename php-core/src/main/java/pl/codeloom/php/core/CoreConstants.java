@@ -289,8 +289,79 @@ public final class CoreConstants {
         };
     }
 
+    /** ext/openssl's constants (the reference build's OpenSSL 3.5.9), in php-src's order. */
+    private static Object[][] opensslTable() {
+        return new Object[][]{
+                {"OPENSSL_VERSION_TEXT", "OpenSSL 3.5.9 29 Sep 2026"}, {"OPENSSL_VERSION_NUMBER", 810549392L},
+                {"X509_PURPOSE_SSL_CLIENT", 1L}, {"X509_PURPOSE_SSL_SERVER", 2L}, {"X509_PURPOSE_NS_SSL_SERVER", 3L},
+                {"X509_PURPOSE_SMIME_SIGN", 4L}, {"X509_PURPOSE_SMIME_ENCRYPT", 5L}, {"X509_PURPOSE_CRL_SIGN", 6L},
+                {"X509_PURPOSE_ANY", 7L}, {"X509_PURPOSE_OCSP_HELPER", 8L}, {"X509_PURPOSE_TIMESTAMP_SIGN", 9L},
+                {"OPENSSL_ALGO_SHA1", 1L}, {"OPENSSL_ALGO_MD5", 2L}, {"OPENSSL_ALGO_MD4", 3L},
+                {"OPENSSL_ALGO_SHA224", 6L}, {"OPENSSL_ALGO_SHA256", 7L}, {"OPENSSL_ALGO_SHA384", 8L},
+                {"OPENSSL_ALGO_SHA512", 9L}, {"OPENSSL_ALGO_RMD160", 10L}, {"PKCS7_DETACHED", 64L},
+                {"PKCS7_TEXT", 1L}, {"PKCS7_NOINTERN", 16L}, {"PKCS7_NOVERIFY", 32L}, {"PKCS7_NOCHAIN", 8L},
+                {"PKCS7_NOCERTS", 2L}, {"PKCS7_NOATTR", 256L}, {"PKCS7_BINARY", 128L}, {"PKCS7_NOSIGS", 4L},
+                {"PKCS7_NOOLDMIMETYPE", 1024L}, {"PKCS7_NOSMIMECAP", 512L}, {"PKCS7_CRLFEOL", 2048L},
+                {"PKCS7_NOCRL", 8192L}, {"PKCS7_NO_DUAL_CONTENT", 65536L}, {"OPENSSL_CMS_DETACHED", 64L},
+                {"OPENSSL_CMS_TEXT", 1L}, {"OPENSSL_CMS_NOINTERN", 16L}, {"OPENSSL_CMS_NOVERIFY", 32L},
+                {"OPENSSL_CMS_NOCERTS", 2L}, {"OPENSSL_CMS_NOATTR", 256L}, {"OPENSSL_CMS_BINARY", 128L},
+                {"OPENSSL_CMS_NOSIGS", 12L}, {"OPENSSL_CMS_OLDMIMETYPE", 1024L}, {"OPENSSL_PKCS1_PADDING", 1L},
+                {"OPENSSL_NO_PADDING", 3L}, {"OPENSSL_PKCS1_OAEP_PADDING", 4L}, {"OPENSSL_PKCS1_PSS_PADDING", 6L},
+                {"OPENSSL_DEFAULT_STREAM_CIPHERS", "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:DHE-DSS-AES128-GCM-SHA256:kEDH+AESGCM:ECDHE-RSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-ECDSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA:DHE-DSS-AES128-SHA256:DHE-RSA-AES256-SHA256:DHE-DSS-AES256-SHA:DHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128:AES256:HIGH:!SSLv2:!aNULL:!eNULL:!EXPORT:!DES:!MD5:!RC4:!ADH"},
+                {"OPENSSL_CIPHER_RC2_40", 0L}, {"OPENSSL_CIPHER_RC2_128", 1L}, {"OPENSSL_CIPHER_RC2_64", 2L},
+                {"OPENSSL_CIPHER_DES", 3L}, {"OPENSSL_CIPHER_3DES", 4L}, {"OPENSSL_CIPHER_AES_128_CBC", 5L},
+                {"OPENSSL_CIPHER_AES_192_CBC", 6L}, {"OPENSSL_CIPHER_AES_256_CBC", 7L}, {"OPENSSL_KEYTYPE_RSA", 0L},
+                {"OPENSSL_KEYTYPE_DSA", 1L}, {"OPENSSL_KEYTYPE_DH", 2L}, {"OPENSSL_KEYTYPE_EC", 3L},
+                {"OPENSSL_KEYTYPE_X25519", 4L}, {"OPENSSL_KEYTYPE_ED25519", 5L}, {"OPENSSL_KEYTYPE_X448", 6L},
+                {"OPENSSL_KEYTYPE_ED448", 7L}, {"OPENSSL_RAW_DATA", 1L}, {"OPENSSL_ZERO_PADDING", 2L},
+                {"OPENSSL_DONT_ZERO_PAD_KEY", 4L}, {"OPENSSL_TLSEXT_SERVER_NAME", 1L}, {"OPENSSL_ENCODING_DER", 0L},
+                {"OPENSSL_ENCODING_SMIME", 1L}, {"OPENSSL_ENCODING_PEM", 2L},
+        };
+    }
+
+    /** ext/zlib's constants (the reference build's zlib 1.3.1), in php-src's order. */
+    private static Object[][] zlibTable() {
+        return new Object[][]{
+                {"FORCE_GZIP", 31L}, {"FORCE_DEFLATE", 15L}, {"ZLIB_ENCODING_RAW", -15L},
+                {"ZLIB_ENCODING_GZIP", 31L}, {"ZLIB_ENCODING_DEFLATE", 15L}, {"ZLIB_NO_FLUSH", 0L},
+                {"ZLIB_PARTIAL_FLUSH", 1L}, {"ZLIB_SYNC_FLUSH", 2L}, {"ZLIB_FULL_FLUSH", 3L}, {"ZLIB_BLOCK", 5L},
+                {"ZLIB_FINISH", 4L}, {"ZLIB_FILTERED", 1L}, {"ZLIB_HUFFMAN_ONLY", 2L}, {"ZLIB_RLE", 3L},
+                {"ZLIB_FIXED", 4L}, {"ZLIB_DEFAULT_STRATEGY", 0L}, {"ZLIB_VERSION", "1.3.1"}, {"ZLIB_VERNUM", 4880L},
+                {"ZLIB_OK", 0L}, {"ZLIB_STREAM_END", 1L}, {"ZLIB_NEED_DICT", 2L}, {"ZLIB_ERRNO", -1L},
+                {"ZLIB_STREAM_ERROR", -2L}, {"ZLIB_DATA_ERROR", -3L}, {"ZLIB_MEM_ERROR", -4L},
+                {"ZLIB_BUF_ERROR", -5L}, {"ZLIB_VERSION_ERROR", -6L},
+        };
+    }
+
+    /** ext/session's constants. */
+    private static Object[][] sessionTable() {
+        return new Object[][]{
+                {"PHP_SESSION_DISABLED", 0L}, {"PHP_SESSION_NONE", 1L}, {"PHP_SESSION_ACTIVE", 2L},
+        };
+    }
+
     private static final Map<String, Object> BASE = build(TABLE);
     private static final Map<String, Object> SOCKET = build(socketTable());
+    /**
+     * The constants of the extensions B1 loads and Truffle PHP does not (ext/openssl, ext/zlib, ext/session): not in
+     * {@link #base()} or {@link #value}, which both backends read; B1 reads them through {@link #b1Value}.
+     */
+    private static final Map<String, Object> B1_EXTENSIONS = build(b1ExtensionTable());
+
+    private static Object[][] b1ExtensionTable() {
+        Object[][][] parts = {opensslTable(), zlibTable(), sessionTable()};
+        int length = 0;
+        for (Object[][] part : parts) {
+            length += part.length;
+        }
+        Object[][] all = new Object[length][];
+        int at = 0;
+        for (Object[][] part : parts) {
+            System.arraycopy(part, 0, all, at, part.length);
+            at += part.length;
+        }
+        return all;
+    }
 
     private static Map<String, Object> build(Object[][] table) {
         Map<String, Object> constants = new LinkedHashMap<>();
@@ -326,6 +397,15 @@ public final class CoreConstants {
         }
         value = SOCKET.get(name);
         return value != null ? value : xmlConstant(name);
+    }
+
+    /**
+     * A predefined constant's value in the engine B1 is: {@link #value}'s, else one of the extensions only B1 loads
+     * (ext/openssl, ext/zlib, ext/session); null when unknown (names are case-sensitive).
+     */
+    public static Object b1Value(String name) {
+        Object value = value(name);
+        return value != null ? value : B1_EXTENSIONS.get(name);
     }
 
     /** ext/libxml and ext/dom predefined scalar constants (Long or String), or null. */
@@ -390,6 +470,9 @@ public final class CoreConstants {
     public static String deprecation(String name) {
         if (name.equals("FILTER_SANITIZE_STRING") || name.equals("FILTER_SANITIZE_STRIPPED")) {
             return "Constant " + name + " is deprecated since 8.1, use htmlspecialchars() instead";
+        }
+        if (name.equals("SID")) {
+            return "Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated";
         }
         return null;
     }

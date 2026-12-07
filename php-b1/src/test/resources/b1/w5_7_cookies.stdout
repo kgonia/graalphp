@@ -1,0 +1,26 @@
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+array(0) {
+}
+ValueError: setcookie(): Argument #1 ($name) must not be empty
+ValueError: setcookie(): Argument #1 ($name) cannot contain "=", ",", ";", " ", "\t", "\r", "\n", "\013", or "\014"
+ValueError: setcookie(): Argument #1 ($name) cannot contain "=", ",", ";", " ", "\t", "\r", "\n", "\013", or "\014"
+ValueError: setrawcookie(): Argument #2 ($value) cannot contain ",", ";", " ", "\t", "\r", "\n", "\013", or "\014"
+ValueError: setcookie(): "path" option cannot contain ",", ";", " ", "\t", "\r", "\n", "\013", or "\014"
+ValueError: setcookie(): "domain" option cannot contain ",", ";", " ", "\t", "\r", "\n", "\013", or "\014"
+ValueError: setcookie(): "expires" option cannot have a year greater than 9999
+ValueError: setcookie(): "partitioned" option cannot be used without "secure" option
+ValueError: setcookie(): option array cannot have numeric keys
+ValueError: setcookie(): option "bogus" is invalid
+ArgumentCountError: setcookie(): Expects exactly 3 arguments when argument #3 ($expires_or_options) is an array
+TypeError: setcookie(): Argument #3 ($expires_or_options) must be of type array|int, string given
+out
+
+Warning: Cannot modify header information - headers already sent by (output started at /fixtures/w5_7_cookies.php:25) in /fixtures/w5_7_cookies.php on line 27
+
+Warning: Cannot modify header information - headers already sent by (output started at /fixtures/w5_7_cookies.php:25) in /fixtures/w5_7_cookies.php on line 27
+bool(false)
+NULL

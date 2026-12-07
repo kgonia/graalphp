@@ -1,0 +1,50 @@
+assign Error: Cannot modify private(set) property R3::$x from global scope
+inc Error: Cannot indirectly modify private(set) property R3::$x from global scope
+preinc Error: Cannot indirectly modify private(set) property R3::$x from global scope
+op Error: Cannot indirectly modify private(set) property R3::$x from global scope
+coalesce Error: Cannot modify private(set) property R3::$o from global scope
+dim Error: Cannot indirectly modify protected(set) property R3::$a from global scope
+dimkey Error: Cannot indirectly modify protected(set) property R3::$a from global scope
+ref Error: Cannot indirectly modify private(set) property R3::$x from global scope
+byref Error: Cannot indirectly modify private(set) property R3::$x from global scope
+foreachref Error: Cannot indirectly modify protected(set) property R3::$a from global scope
+list Error: Cannot modify private(set) property R3::$x from global scope
+read 1 0
+read ok
+isset true
+isset ok
+bump 2
+bump ok
+sub a ok 2
+Error: Cannot modify private(set) property R3::$x from scope S3
+Error: Cannot modify private(set) property R3::$ from scope S3
+6
+sub ok
+protread Error: Cannot access protected property R3::$p
+2 ["in","sub"]
+100
+50
+7
+objprop ok
+8
+objpropinc ok
+bindref Error: Cannot indirectly modify private(set) property R4::$x from global scope
+nested Error: Cannot indirectly modify private(set) property R4::$l from global scope
+1
+readnested ok
+unsetdim Error: Cannot indirectly modify private(set) property R4::$l from global scope
+bool(true)
+issetdim ok
+dyn Error: Cannot modify private(set) property R4::$x from global scope
+dynname Error: Cannot modify private(set) property R4::$x from global scope
+dyninc Error: Cannot indirectly modify private(set) property R4::$x from global scope
+inherited Error: Cannot modify private(set) property R4::$x from global scope
+next Error: Cannot indirectly modify private(set) property R4::$l from global scope
+sort Error: Cannot indirectly modify private(set) property R4::$l from global scope
+callref Error: Cannot indirectly modify private(set) property R4::$l from global scope
+foreachval ok
+Cannot indirectly modify private(set) property R4::$ from scope S4
+Cannot indirectly modify private(set) property R4::$ from scope S4
+Cannot modify private(set) property R4::$x from scope S4
+sub ok
+1[[1]]

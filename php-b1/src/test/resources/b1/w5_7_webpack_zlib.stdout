@@ -1,0 +1,19 @@
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+string(22) "789c4b4c4a0600024d0127"
+string(10) "4b4c4a0600"
+bool(true)
+
+Warning: gzuncompress(): insufficient memory in /fixtures/w5_7_webpack_zlib.php on line 8
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+gzcompress(): Argument #2 ($level) must be between -1 and 9

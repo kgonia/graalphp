@@ -478,6 +478,9 @@ final class B1ArrayBuiltins extends B1Module {
     /** A callable argument checked as zend_parse_arg_func does, with php-src's reasons. */
     static B1Callable callback(B1RequestContext ctx, B1Builtin fn, Object callback, int index, boolean nullable) {
         if (callback == null && nullable) return null;
+        // 'self::m', 'parent::m', 'static::m' (or as an array): the caller's scope and called class, deprecated
+        B1RequestContext.ResolvedCallable relative = ctx.resolveRelativeCallable(fn, callback, index, nullable);
+        if (relative != null) return relative.target();
         Object checked = check(ctx, callback);
         if (checked instanceof B1Callable target) return target;
         throw ctx.error("TypeError", fn.name + "(): Argument #" + (index + 1) + " ($" + fn.paramName(index)
@@ -506,7 +509,8 @@ final class B1ArrayBuiltins extends B1Module {
             return "first array member is not a valid class name or object";
         if (!(method instanceof B1Bytes || method instanceof String)) return "second array member is not a valid method";
         String owner = target instanceof B1Object obj ? ctx.typeName(obj) : target instanceof B1Closure ? "Closure" : target.toString();
-        B1RequestContext.ClassDef cls = ctx.classDefinition(ctx.folded(owner));
+        // a leading backslash names the same class ('\M::m'); php-src's "not found" message keeps the name as given
+        B1RequestContext.ClassDef cls = ctx.classDefinition(ctx.folded(owner.startsWith("\\") ? owner.substring(1) : owner));
         if (cls == null) return "class \"" + owner + "\" not found";
         B1Callable found = cls.methods().get(ctx.folded(method.toString()));
         if (found == null) return "class " + cls.name() + " does not have a method \"" + method + "\"";

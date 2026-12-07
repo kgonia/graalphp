@@ -1,0 +1,33 @@
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 11
+
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 11
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 11
+ABobjc
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 12
+[1,5]
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 13
+{"1":5,"2":3}
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 14
+TypeError: preg_replace_callback_array(): Argument #1 ($pattern) must contain only valid callbacks
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 15
+TypeError: array_udiff(): Argument #3 must be a valid callback, class M does not have a method "nope"
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_r1_callbacks.php on line 17
+
+Warning: unserialize(): Function self::bad() hasn't defined the class it was called for in /fixtures/w5_7_r1_callbacks.php on line 17
+object(__PHP_Incomplete_Class)#2 (1) {
+  ["__PHP_Incomplete_Class_Name"]=>
+  string(7) "Missing"
+}
+TypeError: array_udiff(): Argument #3 must be a valid callback, cannot access "self" when no class scope is active
+TypeError: preg_replace_callback_array(): Argument #1 ($pattern) must contain only valid callbacks
+["X"]
+TypeError: array_map(): Argument #1 ($callback) must be a valid callback or null, class M does not have a method "missing"
+TypeError: array_map(): Argument #1 ($callback) must be a valid callback or null, non-static method M::inst() cannot be called statically
+TypeError: array_map(): Argument #1 ($callback) must be a valid callback or null, class "\Nope" not found

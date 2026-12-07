@@ -68,7 +68,10 @@ final class B1ArrayExtraBuiltins extends B1Module {
      * pinned at once, its TypeError without a parameter name.
      */
     private static Checked callbackAt(B1RequestContext ctx, B1Builtin fn, Object callback, int index) {
-        Object checked = B1ArrayBuiltins.check(ctx, callback);
+        // 'self::m' and the like resolve in the caller's scope, with their deprecation
+        Object relative = ctx.relativeCallable(callback);
+        if (relative instanceof B1RequestContext.ResolvedCallable r) return new Checked(r.target(), B1Object.pin(r.self()), callback);
+        Object checked = relative != null ? relative : B1ArrayBuiltins.check(ctx, callback);
         if (!(checked instanceof B1Callable target)) throw ctx.error("TypeError", fn.name + "(): Argument #"
                 + (index + 1) + " must be a valid callback, " + checked);
         return pinned(ctx, target, callback);

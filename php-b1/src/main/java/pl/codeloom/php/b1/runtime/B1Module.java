@@ -122,6 +122,11 @@ abstract class B1Module extends B1BuiltinRegistry.Module {
      * the pin up through {@link #unpinned}.
      */
     static Checked checked(B1RequestContext ctx, B1Builtin fn, Object callback, int index, boolean nullable) {
+        if (callback != null) {
+            // a relative callable binds the caller's $this when it is one of the class's (zend_is_callable_check_class)
+            B1RequestContext.ResolvedCallable relative = ctx.resolveRelativeCallable(fn, callback, index, nullable);
+            if (relative != null) return new Checked(relative.target(), B1Object.pin(relative.self()), callback);
+        }
         B1Callable target = B1ArrayBuiltins.callback(ctx, fn, callback, index, nullable);
         return target == null ? null : pinned(ctx, target, callback);
     }

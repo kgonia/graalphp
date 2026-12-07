@@ -394,6 +394,8 @@ abstract class B1Reflection {
             case "jsonexception", "jsonserializable" -> "json";
             case "__php_incomplete_class" -> "standard";
             case "hashcontext" -> "hash";
+            case "deflatecontext", "inflatecontext" -> "zlib";
+            case "opensslasymmetrickey", "opensslcertificate", "opensslcertificatesigningrequest" -> "openssl";
             case "simplexmlelement" -> "SimpleXML";
             default -> lower.startsWith("dom") ? "dom" : lower.startsWith("mysqli") ? "mysqli"
                     : lower.startsWith("curl") ? "curl" : lower.startsWith("random\\") ? "random"
@@ -403,6 +405,14 @@ abstract class B1Reflection {
     static String extensionOfFunction(B1Callable body, ClassDef declaring) {
         if (declaring != null) return extensionOfClass(declaring);
         if (!(body instanceof B1Builtin b)) return "Core";
+        // gzread, gzwrite, ... are ext/zlib's aliases of the file functions
+        if (b.module instanceof B1ZlibBuiltins || b.name.startsWith("gz")) return "zlib";
+        if (b.module instanceof B1OpenSslBuiltins) return "openssl";
+        if (b.module instanceof B1SessionBuiltins) return "session";
+        // php -S's own functions
+        if (b.name.equals("getallheaders") || b.name.equals("apache_request_headers")
+                || b.name.equals("apache_response_headers")) return "cli_server";
+        if (b.name.equals("get_defined_constants") || b.name.equals("get_loaded_extensions")) return "Core";
         if (b.name.startsWith("spl_") || b.name.startsWith("class_implements") || b.name.startsWith("class_parents")
                 || b.name.startsWith("class_uses") || b.name.startsWith("iterator_")) return "SPL";
         if (b.module instanceof B1ClassBuiltins || b.name.equals("strlen") || b.name.equals("strcmp")

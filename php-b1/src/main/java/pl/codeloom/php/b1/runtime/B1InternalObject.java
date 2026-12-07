@@ -43,7 +43,23 @@ public final class B1InternalObject extends B1Object {
     @Override boolean allowDynamicProperties() {
         return !(internal instanceof B1RequestContext.SensitiveValueState)
                 && !(internal instanceof B1WeakClasses.WeakMapState)
-                && !(internal instanceof B1WeakClasses.WeakRefState);
+                && !(internal instanceof B1WeakClasses.WeakRefState)
+                && !notComparable();
+    }
+
+    /**
+     * zend_objects_not_comparable's classes, which also forbid dynamic properties: DeflateContext, InflateContext,
+     * OpenSSLAsymmetricKey.
+     */
+    boolean notComparable() {
+        return internal instanceof pl.codeloom.php.core.ZlibDeflate
+                || internal instanceof pl.codeloom.php.core.ZlibCore.InflateState
+                || internal instanceof pl.codeloom.php.core.OpenSslKeys.Key;
+    }
+
+    /** Whether value is an object PHP never compares ({@link #notComparable}). */
+    static boolean notComparable(Object value) {
+        return value instanceof B1InternalObject o && o.notComparable();
     }
 
     /** Attaches the builtin's state during an internal class's constructor. */

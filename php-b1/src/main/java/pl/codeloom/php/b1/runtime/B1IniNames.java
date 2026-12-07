@@ -4,8 +4,9 @@ import java.util.Set;
 
 /**
  * The settings the reference php-cli (PHP 8.5.13, {@code ini_get_all()}) has for the engine and the extensions B1
- * registers. ini_get() of any other name is false, as in PHP (a setting of an extension B1 does not register, such
- * as session.*, does not exist in the engine B1 is); B1 stops on one of these it does not model.
+ * registers (W5-7: zlib, openssl and session too). ini_get() of any other name is false, as in PHP (a setting of an
+ * extension B1 does not register, such as soap.*, does not exist in the engine B1 is); B1 stops on one of these it
+ * does not model.
  */
 final class B1IniNames {
     private B1IniNames() {
@@ -41,6 +42,16 @@ final class B1IniNames {
             user_ini.filename variables_order xmlrpc_error_number xmlrpc_errors zend.assertions zend.detect_unicode
             zend.enable_gc zend.exception_ignore_args zend.exception_string_param_max_len zend.max_allowed_stack_size
             zend.multibyte zend.reserved_stack_size zend.script_encoding zend.signal_check
+            openssl.cafile openssl.capath openssl.libctx
+            zlib.output_compression zlib.output_compression_level zlib.output_handler
+            session.auto_start session.cache_expire session.cache_limiter session.cookie_domain
+            session.cookie_httponly session.cookie_lifetime session.cookie_partitioned session.cookie_path
+            session.cookie_samesite session.cookie_secure session.gc_divisor session.gc_maxlifetime
+            session.gc_probability session.lazy_write session.name session.referer_check session.save_handler
+            session.save_path session.serialize_handler session.sid_bits_per_character session.sid_length
+            session.upload_progress.cleanup session.upload_progress.enabled session.upload_progress.freq
+            session.upload_progress.min_freq session.upload_progress.name session.upload_progress.prefix
+            session.use_cookies session.use_only_cookies session.use_strict_mode session.use_trans_sid
             """;
 
     private static final Set<String> SET = Set.of(NAMES.trim().split("\\s+"));

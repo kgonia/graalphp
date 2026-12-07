@@ -241,9 +241,14 @@ class W3SharedBuiltinsTest {
 
     /** B1 is a php-cli built without the reference's extensions it registers nothing of: not loaded, as there. */
     @Test void unmodeledExtensionsAreNotLoaded() {
-        for (String name : List.of("iconv", "Zend OPcache", "fileinfo", "openssl", "session", "zlib", "gd")) {
+        for (String name : List.of("iconv", "Zend OPcache", "fileinfo", "gd")) {
             assertEquals("bool(false)\nbool(false)\n", run("ext.php",
                     "<?php var_dump(extension_loaded('" + name + "'), phpversion('" + name + "'));"), name);
+        }
+        // W5-7: the web production pack loads zlib, openssl and session (bundled: their version is PHP's)
+        for (String name : List.of("openssl", "session", "zlib")) {
+            assertEquals("bool(true)\nbool(true)\n", run("ext.php",
+                    "<?php var_dump(extension_loaded('" + name + "'), phpversion('" + name + "') === PHP_VERSION);"), name);
         }
         // mysqli's driver is mysqlnd (mysqli_get_client_info() names it), whose version is its client info
         assertEquals("bool(true)\nbool(true)\n", run("mysqlnd.php",

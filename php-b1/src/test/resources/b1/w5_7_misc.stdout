@@ -1,0 +1,89 @@
+bool(true)
+bool(true)
+string(7) "onetwo
+"
+ValueError: TCP/IP option is not available for error logging
+bool(true)
+string(18) "onetwo
+[T] logged
+"
+int(0)
+NULL
+sleep(): Argument #1 ($seconds) must be greater than or equal to 0
+usleep(): Argument #1 ($microseconds) must be greater than or equal to 0
+array(3) {
+  ["PHP_SESSION_DISABLED"]=>
+  int(0)
+  ["PHP_SESSION_NONE"]=>
+  int(1)
+  ["PHP_SESSION_ACTIVE"]=>
+  int(2)
+}
+int(15)
+int(1)
+bool(false)
+array(3) {
+  [0]=>
+  string(4) "Core"
+  [1]=>
+  string(4) "date"
+  [2]=>
+  string(7) "openssl"
+}
+array(2) {
+  ["W57_A"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    [1]=>
+    string(1) "x"
+  }
+  ["W57_B"]=>
+  float(2.5)
+}
+array(2) {
+  ["W57_A"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    [1]=>
+    string(1) "x"
+  }
+  ["W57_B"]=>
+  float(2.5)
+}
+int(30719)
+string(1) "
+"
+int(9223372036854775807)
+float(3.141592653589793)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+string(9) "PHPSESSID"
+string(1) "0"
+string(1) "0"
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_misc.php on line 3) in /fixtures/w5_7_misc.php on line 26
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_misc.php on line 3) in /fixtures/w5_7_misc.php on line 26
+bool(false)
+bool(false)
+bool(false)
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_misc.php on line 3) in /fixtures/w5_7_misc.php on line 27
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_misc.php on line 3) in /fixtures/w5_7_misc.php on line 27
+
+Warning: ini_set(): Session ini settings cannot be changed after headers have already been sent (sent from /fixtures/w5_7_misc.php on line 3) in /fixtures/w5_7_misc.php on line 27
+bool(false)
+bool(false)
+bool(false)
+string(9) "PHPSESSID"

@@ -6,8 +6,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 import static pl.codeloom.php.core.SerializeCore.CLASS_ALLOWS_DYNAMIC;
 import static pl.codeloom.php.core.SerializeCore.CLASS_ENUM;
@@ -242,6 +245,127 @@ final class Unserializer {
             PhpHost.propagate(host.released(result, pending));
         }
         return result;
+    }
+
+    /**
+     * PS_SERIALIZER_DECODE_FUNC(php): name|value pairs read with one numbering of values (php_var_unserialize into a
+     * var_tmp_var each, no warning for malformed data). php_session_normalize_vars hands each value read (owned, a
+     * reference when R: made it one) to put under its name, in the order the names first appear (a name met again
+     * replaces its value and keeps its place, as zend_hash_update), before the delayed __wakeup() and __unserialize()
+     * calls. Returns false when a name has no '|' or a value is malformed (the pairs before it are put).
+     */
+    static boolean decodeSession(PhpHost host, byte[] buf, BiConsumer<byte[], Object> put) {
+        State state = host.state().serialize;
+        Data data = init(host, state);
+        LinkedHashMap<String, Root> vars = new LinkedHashMap<>();
+        boolean ok = true;
+        Throwable pending = null;
+        try {
+            int p = 0;
+            while (p < buf.length) {
+                int q = p;
+                while (buf[q] != '|') {
+                    if (++q >= buf.length) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) {
+                    break;
+                }
+                String name = new String(buf, p, q - p, StandardCharsets.ISO_8859_1);
+                Root root = new Root();
+                data.dtor(root, 0);
+                int first = data.used;
+                Reader reader = new Reader(host, state, data, buf);
+                reader.p = q + 1;
+                boolean read = false;
+                try {
+                    read = reader.read(root);
+                } catch (RuntimeException | Error ex) {
+                    pending = ex;
+                }
+                if (!read) {
+                    data.forbid(first);
+                    reader.unwind();
+                    ok = false;
+                    break;
+                }
+                vars.put(name, root);
+                p = reader.p;
+            }
+        } catch (RuntimeException | Error ex) {
+            pending = ex;
+        }
+        for (Map.Entry<String, Root> var : vars.entrySet()) {
+            Root root = var.getValue();
+            Object value = root.value;
+            root.value = null;
+            try {
+                put.accept(var.getKey().getBytes(StandardCharsets.ISO_8859_1), value);
+            } catch (RuntimeException | Error ex) {
+                pending = host.chained(ex, pending);
+            }
+        }
+        pending = destroy(host, state, data, pending);
+        PhpHost.propagate(pending);
+        return ok;
+    }
+
+    /**
+     * PS_SERIALIZER_DECODE_FUNC(php_serialize)'s php_var_unserialize: the value (owned; null for "N;") or
+     * {@link PhpHost#MISSING} when the data is malformed, without unserialize()'s warnings.
+     */
+    static Object decodeWhole(PhpHost host, byte[] buf) {
+        State state = host.state().serialize;
+        Data data = init(host, state);
+        Root root = new Root();
+        boolean read = false;
+        Throwable pending = null;
+        boolean nested = state.unserializeLevel > 1;
+        try {
+            if (nested) {
+                data.dtor(root, 0);
+            }
+            int first = data.used;
+            Reader reader = new Reader(host, state, data, buf);
+            try {
+                read = reader.read(root);
+            } catch (RuntimeException | Error ex) {
+                pending = ex;
+            }
+            if (!read) {
+                data.forbid(first);
+                reader.unwind();
+            }
+        } catch (RuntimeException | Error ex) {
+            pending = ex;
+        }
+        Object result = null;
+        if (!read && !nested) {
+            pending = free(host, root, pending);
+        } else if (read && nested) {
+            result = host.retained(root.value);
+        }
+        pending = destroy(host, state, data, pending);
+        if (read && nested && host.isReference(result)) {
+            Object reference = result;
+            result = host.retained(host.deref(reference));
+            pending = host.released(reference, pending);
+        } else if (read && !nested) {
+            Object value = root.value;
+            root.value = null;
+            if (host.isReference(value)) {
+                result = host.retained(host.deref(value));
+                pending = host.unheld(value, pending);
+            } else {
+                result = value;
+            }
+        }
+        if (pending != null) {
+            PhpHost.propagate(host.released(result, pending));
+        }
+        return read ? result : PhpHost.MISSING;
     }
 
     /** The allowed_classes and max_depth options, checked as php_unserialize_with_options checks them. */

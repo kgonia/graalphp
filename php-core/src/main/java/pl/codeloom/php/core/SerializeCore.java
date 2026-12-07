@@ -96,6 +96,32 @@ public final class SerializeCore {
         return Unserializer.unserialize(host, data, options);
     }
 
+    /**
+     * PS_SERIALIZER_ENCODE_FUNC(php): name|value for each string key of the session array (held by the caller), the
+     * values written with one numbering; live(key) reads the session variable as php_get_session_var does (the raw
+     * element, or {@link PhpHost#MISSING}). A numeric key is skipped with php-src's warning; a name holding '|' ends
+     * the encoding with its warning and null. function is php_error_docref's prefix for the warnings
+     * ("session_encode(): ", "PHP Request Shutdown: ").
+     */
+    public static Object encodeSession(PhpHost host, Object vars, java.util.function.Function<Object, Object> live,
+            String function) {
+        return Serializer.encodeSession(host, vars, live, function);
+    }
+
+    /** PS_SERIALIZER_DECODE_FUNC(php): see {@link Unserializer#decodeSession}. */
+    public static boolean decodeSession(PhpHost host, byte[] data,
+            java.util.function.BiConsumer<byte[], Object> put) {
+        return Unserializer.decodeSession(host, data, put);
+    }
+
+    /**
+     * PS_SERIALIZER_DECODE_FUNC(php_serialize)'s read: the owned value (null for "N;"), or {@link PhpHost#MISSING} for
+     * malformed data (no warning).
+     */
+    public static Object decodeWhole(PhpHost host, byte[] data) {
+        return Unserializer.decodeWhole(host, data);
+    }
+
     // ---- helpers both directions share ----
 
     /** A name as php-src's %s prints it: up to an anonymous class's NUL. */
@@ -312,6 +338,54 @@ public final class SerializeCore {
             pending = unheld(host, value, pending);
             PhpHost.propagate(pending);
             return host.string(serializer.out.toByteArray());
+        }
+
+        /** PS_SERIALIZER_ENCODE_FUNC(php): see {@link SerializeCore#encodeSession}. */
+        static Object encodeSession(PhpHost host, Object vars, java.util.function.Function<Object, Object> live,
+                String function) {
+            State state = host.state().serialize;
+            SerializeData data = serializeInit(state);
+            Serializer serializer = new Serializer(host, state, data);
+            boolean failed = false;
+            Throwable pending = null;
+            try {
+                for (int p = host.first(vars); p >= 0; p = host.next(vars, p)) {
+                    Object key = host.keyAt(vars, p);
+                    if (key instanceof Long index) {
+                        host.warning(function + "Skipping numeric key " + index);
+                        continue;
+                    }
+                    Object struc = live.apply(key);
+                    if (struc == PhpHost.MISSING) {
+                        continue;
+                    }
+                    byte[] name = key instanceof String text ? keyBytes(text) : host.bytes(key);
+                    serializer.out.write(name);
+                    if (indexOf(name, (byte) '|') >= 0) {
+                        failed = true;
+                        host.warning(function + "Failed to write session data. Data contains invalid key \""
+                                + cString(new String(name, StandardCharsets.ISO_8859_1)) + "\"");
+                        break;
+                    }
+                    serializer.out.write('|');
+                    serializer.run(serializer.unshared(struc));
+                }
+            } catch (RuntimeException | Error ex) {
+                pending = ex;
+            }
+            pending = serializer.release(pending);
+            pending = serializeDestroy(host, state, data, pending);
+            PhpHost.propagate(pending);
+            return failed ? null : host.string(serializer.out.toByteArray());
+        }
+
+        private static int indexOf(byte[] bytes, byte b) {
+            for (int i = 0; i < bytes.length; i++) {
+                if (bytes[i] == b) {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         /** php_var_serialize_intern of the root, and of everything nested in it. */

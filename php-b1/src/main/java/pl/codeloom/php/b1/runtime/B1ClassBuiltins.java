@@ -306,16 +306,20 @@ final class B1ClassBuiltins extends B1Module {
             }
             case SPL_AUTOLOAD_REGISTER -> register(ctx, fn, args);
             case SPL_AUTOLOAD_UNREGISTER -> {
-                B1ArrayBuiltins.callback(ctx, fn, args[0], 0, false);
-                List<Object> loaders = ctx.classRuntime.autoloaders;
-                for (int i = 0; i < loaders.size(); i++) {
-                    if (sameLoader(ctx, loaders.get(i), args[0])) {
-                        Object removed = loaders.remove(i);
-                        B1Object.release(ctx, removed);
-                        yield true;
+                B1BoundCallable bound = B1BoundCallable.resolved(ctx, fn, args[0], 0, false);
+                if (bound == null) B1ArrayBuiltins.callback(ctx, fn, args[0], 0, false);
+                Object callback = bound != null ? bound : args[0];
+                try {
+                    List<Object> loaders = ctx.classRuntime.autoloaders;
+                    for (int i = 0; i < loaders.size(); i++) {
+                        if (sameLoader(ctx, loaders.get(i), callback)) {
+                            Object removed = loaders.remove(i);
+                            B1Object.release(ctx, removed);
+                            yield true;
+                        }
                     }
-                }
-                yield false;
+                    yield false;
+                } finally { B1Object.release(ctx, bound); }
             }
             case SPL_AUTOLOAD_FUNCTIONS -> {
                 List<Object> loaders = ctx.classRuntime.autoloaders;
@@ -407,16 +411,21 @@ final class B1ClassBuiltins extends B1Module {
     private static Object register(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         Object callback = has(args, 0) ? args[0] : null;
         if (callback == null) throw ctx.unsupported("spl_autoload_register() without a callback (spl_autoload)");
-        B1ArrayBuiltins.callback(ctx, fn, callback, 0, true);
-        if (has(args, 1) && !bool(ctx, fn, args[1], 1))
-            ctx.diagnostic("Notice", "spl_autoload_register(): Argument #2 ($do_throw) has been ignored, "
-                    + "spl_autoload_register() will always throw");
-        boolean prepend = has(args, 2) && bool(ctx, fn, args[2], 2);
-        List<Object> loaders = ctx.classRuntime.autoloaders;
-        for (Object loader : loaders) if (sameLoader(ctx, loader, callback)) return true;
-        B1Object.retain(callback);
-        if (prepend) loaders.addFirst(callback); else loaders.add(callback);
-        return true;
+        // autoload_func_info keeps the fcall_info_cache: a relative callable stays resolved
+        B1BoundCallable bound = B1BoundCallable.resolved(ctx, fn, callback, 0, true);
+        if (bound == null) B1ArrayBuiltins.callback(ctx, fn, callback, 0, true);
+        else callback = bound;
+        try {
+            if (has(args, 1) && !bool(ctx, fn, args[1], 1))
+                ctx.diagnostic("Notice", "spl_autoload_register(): Argument #2 ($do_throw) has been ignored, "
+                        + "spl_autoload_register() will always throw");
+            boolean prepend = has(args, 2) && bool(ctx, fn, args[2], 2);
+            List<Object> loaders = ctx.classRuntime.autoloaders;
+            for (Object loader : loaders) if (sameLoader(ctx, loader, callback)) return true;
+            B1Object.retain(callback);
+            if (prepend) loaders.addFirst(callback); else loaders.add(callback);
+            return true;
+        } finally { B1Object.release(ctx, bound); }
     }
     /** autoload_func_info_equals: the same function, bound to the same object (or closure). */
     private static boolean sameLoader(B1RequestContext ctx, Object a, Object b) {

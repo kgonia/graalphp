@@ -7,6 +7,8 @@ import pl.codeloom.php.core.SprintfCore;
 import pl.codeloom.php.core.StreamContextCore;
 import pl.codeloom.php.core.StreamCore;
 
+import java.util.List;
+
 /**
  * ext/standard's stream functions on B1 (file.c, streamsfuncs.c): zend_parse_parameters here (a stream parameter
  * first, as php-src checks it before the others), the shared core's {@link StreamCore}, {@link StreamContextCore}
@@ -27,16 +29,25 @@ final class B1StreamBuiltins extends B1Module {
     /** The ids below are a stream's functions: their first parameter is checked first. */
     private static final int STREAM_FUNCTIONS = 29;
 
+    /** The functions by id (an id is the position). */
+    private static final List<String> NAMES = List.of("fopen", "fclose", "fread", "fwrite", "fputs", "fgets", "fgetc",
+        "fgetcsv", "fputcsv", "feof", "fseek", "ftell", "rewind", "fflush", "ftruncate", "flock", "fpassthru", "fstat", "tmpfile",
+        "stream_get_contents", "stream_get_meta_data", "stream_set_blocking", "stream_set_timeout",
+        "stream_is_local", "stream_get_wrappers", "fprintf", "vfprintf", "get_resource_type", "get_resource_id",
+        "file_get_contents", "file_put_contents", "file", "readfile", "stream_context_create",
+        "stream_context_get_options", "stream_context_set_option", "stream_context_set_options",
+        "stream_context_get_default", "stream_context_set_default", "str_getcsv", "stream_isatty");
+
     static void register(B1BuiltinRegistry.Builder b) {
         B1StreamBuiltins m = new B1StreamBuiltins();
-        String[] names = {"fopen", "fclose", "fread", "fwrite", "fputs", "fgets", "fgetc", "fgetcsv", "fputcsv", "feof",
-            "fseek", "ftell", "rewind", "fflush", "ftruncate", "flock", "fpassthru", "fstat", "tmpfile",
-            "stream_get_contents", "stream_get_meta_data", "stream_set_blocking", "stream_set_timeout",
-            "stream_is_local", "stream_get_wrappers", "fprintf", "vfprintf", "get_resource_type", "get_resource_id",
-            "file_get_contents", "file_put_contents", "file", "readfile", "stream_context_create",
-            "stream_context_get_options", "stream_context_set_option", "stream_context_set_options",
-            "stream_context_get_default", "stream_context_set_default", "str_getcsv", "stream_isatty"};
-        for (int id = 0; id < names.length; id++) b.add(names[id], m, id);
+        for (int id = 0; id < NAMES.size(); id++) b.add(NAMES.get(id), m, id);
+    }
+
+    /** Registers another extension's alias (ZEND_FALIAS, as ext/zlib's gzread of fread) of one of these functions. */
+    static void registerAlias(B1BuiltinRegistry.Builder b, String alias, String target) {
+        int id = NAMES.indexOf(target);
+        if (id < 0) throw new IllegalStateException("no stream function " + target);
+        b.add(alias, new B1StreamBuiltins(), id);
     }
 
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {

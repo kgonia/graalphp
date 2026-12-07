@@ -403,7 +403,7 @@ public final class B1HttpMain {
         server.put("PHP_SELF", "/" + script.getFileName());
         ctx.beginHttpRequest(server, System.getenv(), new byte[0], php(script.getParent()));
         Object handler = ctx.runRequest(() -> B1Compiler.runScript(ctx, script, config.budget()));
-        ctx.finishWorkerRequest();
+        ctx.finishWorkerBoot();
         if (worker.out.size() > 0) {
             System.err.println("B1HttpMain worker " + worker.id + " boot output: "
                     + worker.out.toString(StandardCharsets.UTF_8));
@@ -581,8 +581,10 @@ public final class B1HttpMain {
             if (supervisor != null) return supervised(worker, script, server, body);
             return config.mode() == Mode.FPM ? fpm(worker, script, server, body) : worker(worker, server, body);
         } catch (RuntimeException | Error ex) {
-            // the context may be anywhere in its code (a StackOverflowError too): it is replaced before the next request
+            // the context may be anywhere in its code (a StackOverflowError too): it is replaced before the next request,
+            // and its session's file lock is let go now, so no other worker waits for it meanwhile
             worker.broken = true;
+            release(worker);
             throw ex;
         } finally {
             idle.add(worker);
@@ -602,6 +604,7 @@ public final class B1HttpMain {
         } catch (TimeoutException ex) {
             requestTimeouts.incrementAndGet();
             worker.broken = true;
+            release(worker);
             System.err.println("B1HttpMain worker " + worker.id + ": " + server.get("REQUEST_METHOD") + " " + server.get("REQUEST_URI")
                     + " exceeded --request-timeout-ms=" + config.requestTimeout().toMillis() + "; the worker is replaced");
             return plain(500, "Internal Server Error");
@@ -614,8 +617,15 @@ public final class B1HttpMain {
             // close() stops the request threads: the request ended (structured), its worker is replaced
             Thread.currentThread().interrupt();
             worker.broken = true;
+            release(worker);
             return plain(503, "Service Unavailable");
         }
+    }
+
+    /** A broken worker's open session file and lock, let go before the worker is back in the idle queue. */
+    private static void release(Worker worker) {
+        B1RequestContext ctx = worker.ctx;
+        if (ctx != null) ctx.releaseSession();
     }
 
     /** One php-fpm style request: the clean image, the script, php_request_shutdown. */

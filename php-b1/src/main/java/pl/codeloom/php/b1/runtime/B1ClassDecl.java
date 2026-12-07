@@ -964,8 +964,9 @@ public final class B1ClassDecl {
                 B1RequestContext.Property p = e.getValue();
                 if (!p.isStatic()) continue;
                 String owner = p.owner() == null ? parentLower : p.owner();
+                // the set visibility goes with it: Child::$name is checked as the declaring class's
                 properties.put(e.getKey(), new B1RequestContext.Property(p.type(), true, p.initialized(), p.initial(),
-                        owner, p.visibility()));
+                        owner, p.visibility(), p.isReadonly(), p.access()));
             }
         }
         void declareProperty(Prop p, List<B1Linkage.Slot> slots, Map<String, B1RequestContext.Property> properties) {
@@ -975,7 +976,8 @@ public final class B1ClassDecl {
             if (p.isStatic()) {
                 B1RequestContext.Property inherited = properties.get(p.name());
                 if (inherited != null && inherited.visibility() != 4) {
-                    checkRedeclared(p, inherited.visibility(), inherited.type(), inherited.isReadonly(), inherited.owner());
+                    checkRedeclared(p, inherited.visibility(), inherited.type(), inherited.isReadonly(), inherited.owner(),
+                            inherited.access());
                     overridingProps.add(p.name());
                 }
                 int slot = lastSlot(slots, p.name());
@@ -998,7 +1000,8 @@ public final class B1ClassDecl {
                     return;
                 }
                 checkRedeclared(p, old.visibility(), old.declaration() == null ? null : old.declaration().type(),
-                        old.declaration() != null && old.declaration().isReadonly(), old.owner());
+                        old.declaration() != null && old.declaration().isReadonly(), old.owner(),
+                        old.declaration() == null ? null : old.declaration().access());
                 overridingProps.add(p.name());
                 IrUnit.PropertyAccess access = inheritedHooks(p.access(), old.declaration() == null ? null : old.declaration().access());
                 if (access != p.access()) declaration = new B1RequestContext.Property(p.type(), false, p.initialized(),
@@ -1016,12 +1019,29 @@ public final class B1ClassDecl {
             return new IrUnit.PropertyAccess(own.setVisibility(), own.get() || parent.get(), own.set() || parent.set(),
                     own.virtual() && parent.virtual());
         }
-        void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean parentReadonly, String parentOwner) {
+        /** do_inherit_property's checks of a redeclared (not private) parent property, in php-src's order. */
+        void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean parentReadonly, String parentOwner,
+                             IrUnit.PropertyAccess parentAccess) {
             String parentName = displayOf(parentOwner);
+            int parentSet = setVisibility(parentAccess, parentReadonly);
+            // private(set) is implicitly final
+            if (parentSet == 4)
+                throw fatal("Cannot override final property " + parentName + "::$" + p.name(), at);
             if (p.isReadonly() != parentReadonly)
                 throw fatal("Cannot redeclare " + (p.isReadonly() ? "non-readonly" : "readonly") + " property "
                         + parentName + "::$" + p.name() + " as " + (p.isReadonly() ? "readonly " : "non-readonly ")
                         + displayName() + "::$" + p.name(), at);
+            int childSet = setVisibility(p.access(), p.isReadonly());
+            // a get-only virtual parent property has no set visibility to keep
+            boolean getOnlyVirtual = parentAccess != null && parentAccess.virtual() && parentAccess.get() && !parentAccess.set();
+            if (childSet != 0 && !getOnlyVirtual) {
+                // adding set protection is fine up to the parent's (its full visibility when it has none)
+                int limit = parentSet != 0 ? parentSet : parentVisibility;
+                if (childSet > limit)
+                    throw fatal("Set access level of " + displayName() + "::$" + p.name() + " must be "
+                            + (parentSet == 2 ? "protected(set)" : "omitted") + " (as in class " + parentName + ")"
+                            + (parentSet != 0 ? " or weaker" : ""), at);
+            }
             if (p.visibility() > parentVisibility)
                 throw fatal("Access level to " + displayName() + "::$" + p.name() + " must be " + (parentVisibility == 1 ? "public"
                         : "protected") + " (as in class " + parentName + ")" + (parentVisibility == 2 ? " or weaker" : ""), at);
@@ -1029,6 +1049,13 @@ public final class B1ClassDecl {
                 if (parentType == null) throw fatal("Type of " + displayName() + "::$" + p.name() + " must not be defined (as in class " + parentName + ")", at);
                 throw fatal("Type of " + displayName() + "::$" + p.name() + " must be " + parentType + " (as in class " + parentName + ")", at);
             }
+        }
+        /** A property's set visibility flag (ZEND_ACC_PPP_SET_MASK): 2 protected(set), 4 private(set), 0 none; an explicit
+         * public(set) counts as none; readonly without one is implicitly protected(set). */
+        static int setVisibility(IrUnit.PropertyAccess access, boolean readonly) {
+            int set = access == null ? 0 : access.setVisibility();
+            if (set == 1) return 0;
+            return set == 0 && readonly ? 2 : set;
         }
         String displayOf(String ownerLower) {
             if (ownerLower == null) return parentDef == null ? name : parentDef.name();

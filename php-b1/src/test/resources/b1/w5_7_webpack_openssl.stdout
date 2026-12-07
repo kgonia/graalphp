@@ -1,0 +1,23 @@
+string(24) "IWuSSK862Gf9IyPnxU/EEw=="
+string(14) "secret message"
+string(32) "e75da5c7a18662107b4c7c60cfbd72da"
+bool(false)
+string(16) "bde79554469dd970"
+string(32) "aa70298af51e19a37695e1a70d257875"
+string(8) "gcm text"
+bool(false)
+int(16)
+int(12)
+int(16)
+int(2048)
+bool(true)
+bool(true)
+bool(true)
+int(256)
+int(1)
+int(0)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+string(64) "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

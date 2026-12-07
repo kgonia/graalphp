@@ -1,0 +1,28 @@
+1,2,3
+2,4,6
+8
+a<b>c
+42
+10
+1,2,3,4
+X
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+
+Deprecated: Use of "self" in callables is deprecated in /fixtures/w5_7_string_callbacks.php on line 10
+2,4|
+Deprecated: Use of "static" in callables is deprecated in /fixtures/w5_7_string_callbacks.php on line 11
+9|
+Deprecated: Use of "parent" in callables is deprecated in /fixtures/w5_7_string_callbacks.php on line 14
+10|101
+{"b":1,"a":2}
+array_map(): Argument #1 ($callback) must be a valid callback or null, class M does not have a method "nope"
+array_map(): Argument #1 ($callback) must be a valid callback or null, class "Nope" not found
+usort(): Argument #2 ($callback) must be a valid callback, cannot access private method M::priv()
+TypeError: array_map(): Argument #1 ($callback) must be a valid callback or null, non-static method M::inst() cannot be called statically
+14
+load Zzz
+6

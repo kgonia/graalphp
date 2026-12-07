@@ -1,0 +1,76 @@
+array(1) {
+  [0]=>
+  int(5)
+}
+Cannot use [] for reading
+array(2) {
+  [0]=>
+  string(1) "h"
+  ["k"]=>
+  array(1) {
+    [0]=>
+    string(1) "h"
+  }
+}
+array(1) {
+  ["child"]=>
+  array(1) {
+    ["a"]=>
+    array(1) {
+      ["b"]=>
+      array(1) {
+        [0]=>
+        &array(2) {
+          ["x"]=>
+          int(1)
+          ["child"]=>
+          array(1) {
+            ["a"]=>
+            array(1) {
+              ["b"]=>
+              array(1) {
+                [0]=>
+                &array(1) {
+                  ["x"]=>
+                  int(1)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+array(2) {
+  [0]=>
+  &int(1)
+  ["z"]=>
+  array(1) {
+    [0]=>
+    &int(2)
+  }
+}
+ErrorCannot use [] for readingarray(0) {
+}
+1
+2
+array(2) {
+  [0]=>
+  &int(1)
+  [1]=>
+  string(1) "h"
+}
+object(stdClass)#5 (1) {
+  ["l"]=>
+  array(1) {
+    [0]=>
+    &string(1) "o"
+  }
+}
+[] operator not supported for strings
+array(1) {
+  [0]=>
+  &int(3)
+}
+Cannot use [] for reading

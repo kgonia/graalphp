@@ -217,6 +217,9 @@ public final class PhpContext implements AutoCloseable {
         } catch (Exception ex) {
             broken = true;
             throw new IllegalStateException("PHP code failed in the host", ex);
+        } finally {
+            // an abandoned request's session file lock goes now, not when the host gets round to close()
+            if (broken) request.releaseSession();
         }
         int status = timedOut ? 255 : request.exitStatus();
         if (!timedOut && (status != 0 || request.endedUncaught())) ended = true;

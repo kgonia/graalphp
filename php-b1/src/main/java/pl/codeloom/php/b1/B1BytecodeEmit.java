@@ -541,12 +541,13 @@ final class B1BytecodeEmit {
                     if (p.name() != null) c.ldc(p.name()); else expr(p.dynamicName());
                     c.astore(prop);
                     expr(value); c.astore(v);
-                    c.aload(0).aload(cls).aload(prop).invokevirtual(CTX, "staticPropertyDyn", sig(REF, CD_Object, CD_Object))
+                    c.aload(0).aload(cls).aload(prop).invokevirtual(CTX, "staticPropertyDynAssign", sig(REF, CD_Object, CD_Object))
                             .aload(0).aload(v).invokevirtual(REF, "setProperty", sig(CD_void, CTX, CD_Object));
                 } else {
                     int v = ref();
                     expr(value); c.astore(v);
-                    place(p); c.aload(0).aload(v)
+                    c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticPropertyAssign", sig(REF, CD_String, CD_String));
+                    c.aload(0).aload(v)
                             .invokevirtual(REF,"setProperty",sig(CD_void,CTX,CD_Object));
                 }
             }
@@ -1516,7 +1517,9 @@ final class B1BytecodeEmit {
             case ArrayValue a -> array(a,-1);
             case QuietRead(int id) -> slots.quietCv(id);
             case Dim(Expr base, Expr key, boolean quiet) -> {
-                if (!fragment && (longCvs.pure(key) || longCvs.exact(key))) {
+                // $a[] read: only a by-value argument sends one (FETCH_DIM_FUNC_ARG's "Cannot use [] for reading")
+                if (key == null) c.aload(0).invokevirtual(CTX, "appendRead", sig(CD_Object));
+                else if (!fragment && (longCvs.pure(key) || longCvs.exact(key))) {
                     int bLocal = ref();
                     expr(base); c.astore(bLocal);
                     if (longCvs.exact(key)) {
@@ -1757,7 +1760,18 @@ final class B1BytecodeEmit {
                     } else {
                         c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX,"quietStaticProperty",sig(CD_Object,CD_String,CD_String));
                     }
-                } else { place(p); c.aload(0).invokevirtual(REF,"readProperty",sig(CD_Object,CTX)); }
+                } else {
+                    // FETCH_STATIC_PROP_R: no set visibility check
+                    c.aload(0);
+                    if (p.isDynamic()) {
+                        if (p.owner() != null) c.ldc(p.owner()); else expr(p.dynamicOwner());
+                        if (p.name() != null) c.ldc(p.name()); else expr(p.dynamicName());
+                        c.invokevirtual(CTX, "staticPropertyDyn", sig(REF, CD_Object, CD_Object));
+                    } else {
+                        c.ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticProperty", sig(REF, CD_String, CD_String));
+                    }
+                    c.aload(0).invokevirtual(REF,"readProperty",sig(CD_Object,CTX));
+                }
             }
             case QuietProperty(Expr recv, String name) -> {
                 if (inConstExpr) {
@@ -1934,13 +1948,14 @@ final class B1BytecodeEmit {
             }
             case StoreTemp t -> place(t.value());
             case StaticProperty p -> {
+                // a place is fetched for writing (FETCH_STATIC_PROP_W/RW/UNSET): its set visibility is checked
                 if (p.isDynamic()) {
                     c.aload(0);
                     if (p.owner() != null) c.ldc(p.owner()); else expr(p.dynamicOwner());
                     if (p.name() != null) c.ldc(p.name()); else expr(p.dynamicName());
-                    c.invokevirtual(CTX, "staticPropertyDyn", sig(REF, CD_Object, CD_Object));
+                    c.invokevirtual(CTX, "staticPropertyDynW", sig(REF, CD_Object, CD_Object));
                 } else {
-                    c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX,"staticProperty",sig(REF,CD_String,CD_String));
+                    c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX,"staticPropertyW",sig(REF,CD_String,CD_String));
                 }
             }
             case Read local -> slots.placeCv(local.local());
@@ -2033,6 +2048,8 @@ final class B1BytecodeEmit {
             }
             case StoreTemp t -> refPlace(t.value(),false);
             case Read local when foreachSource -> slots.placeRW(local.local());
+            // a new element ($x = &$a[]) is the append place, as in a by-reference argument
+            case Dim dim when dim.key() == null -> place(dim);
             case Dim dim -> {
                 place(dim.base()); c.aload(0); expr(dim.key());
                 c.invokevirtual(REF,"childRef",sig(REF,CTX,CD_Object));
@@ -2179,12 +2196,13 @@ final class B1BytecodeEmit {
                     if (p.name() != null) c.ldc(p.name()); else expr(p.dynamicName());
                     c.astore(prop);
                     expr(value); c.astore(v);
-                    c.aload(0).aload(cls).aload(prop).invokevirtual(CTX, "staticPropertyDyn", sig(REF, CD_Object, CD_Object))
+                    c.aload(0).aload(cls).aload(prop).invokevirtual(CTX, "staticPropertyDynAssign", sig(REF, CD_Object, CD_Object))
                             .aload(0).aload(v).invokevirtual(REF, "setPropertyValue", sig(CD_Object, CTX, CD_Object));
                 } else {
                     int v = ref();
                     expr(value); c.astore(v);
-                    place(p); c.aload(0).aload(v)
+                    c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticPropertyAssign", sig(REF, CD_String, CD_String));
+                    c.aload(0).aload(v)
                             .invokevirtual(REF, "setPropertyValue", sig(CD_Object, CTX, CD_Object));
                 }
             }

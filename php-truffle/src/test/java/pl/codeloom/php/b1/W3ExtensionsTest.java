@@ -155,8 +155,8 @@ class W3ExtensionsTest {
      * What B1 can't answer as PHP does it declines: a built-in class (or enum) of the reference PHP that B1 doesn't
      * define, B1's exception objects (their properties aren't php-src's), a setting php-src would parse as a
      * quantity with a warning, reading an incomplete object's property (php-src's warning), new
-     * __PHP_Incomplete_Class, foreach over a property named with a mangled key (foreach unmangles it), and a
-     * "Class::method" unserialize_callback_func.
+     * __PHP_Incomplete_Class and foreach over a property named with a mangled key (foreach unmangles it). (A
+     * "Class::method" unserialize_callback_func runs since W5-7.)
      */
     @org.junit.jupiter.api.Test void serializeDeclinesWhatB1DoesNotModel() {
         String[][] cases = {
@@ -169,12 +169,15 @@ class W3ExtensionsTest {
             {"new.php", "<?php\n$o = new __PHP_Incomplete_Class();\n", "new __PHP_Incomplete_Class"},
             {"foreach.php", "<?php\nforeach (unserialize('O:8:\"stdClass\":1:{s:4:\"' . \"\\0*\\0b\" . '\";i:1;}') as $k => $v) echo $k;\n",
                     "foreach over a property unserialize() named with a mangled key"},
-            {"callback.php", "<?php\nini_set('unserialize_callback_func', 'A::load');\nunserialize('O:1:\"M\":0:{}');\n", "Class::method"},
         };
         for (String[] c : cases) {
             String message = serializeDeclined(c[0], c[1]);
             assertTrue(message.contains(c[2]), c[0] + ": " + message);
         }
+        // W5-7: a "Class::method" unserialize_callback_func runs; an undefined class is php-src's Error
+        assertEquals("Error: Invalid callback A::load, class \"A\" not found\n", run("callback.php",
+                "<?php\nini_set('unserialize_callback_func', 'A::load');\ntry { unserialize('O:1:\"M\":0:{}'); }\n"
+                + "catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), \"\\n\"; }\n"));
     }
 
     /**

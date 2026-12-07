@@ -1562,6 +1562,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (value instanceof B1Ref ref) ref.bind();
         else if (value instanceof B1Closure c) c.retain();
         else if (value instanceof pl.codeloom.php.core.PhpResource r) r.retain();
+        else if (value instanceof B1BoundCallable b) b.count++;
     }
 
     /** <= 18 B (C2 MaxInlineSize). */
@@ -1590,6 +1591,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         else if (value instanceof B1PropertyRefCursor it) release(ctx, it.object);
         else if (value instanceof B1WeakClasses.WeakMapRefCursor it) it.release(ctx);
         else if (value instanceof B1ArgCollector col) col.release(ctx);
+        else if (value instanceof B1BoundCallable b) { if (--b.count == 0) release(ctx, b.self); }
     }
 
     private void drop(B1RequestContext ctx) {

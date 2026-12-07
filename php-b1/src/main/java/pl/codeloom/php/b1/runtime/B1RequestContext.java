@@ -560,11 +560,54 @@ public final class B1RequestContext {
         defaults.put("filter.default", "unsafe_raw");
         defaults.put("filter.default_flags", "");
 
+        // W5-7 web production pack: ext/zlib, ext/openssl, ext/session (php-cli 8.5.13's values)
+        defaults.put("zlib.output_compression", "0");
+        defaults.put("zlib.output_compression_level", "-1");
+        defaults.put("zlib.output_handler", "");
+        defaults.put("openssl.capath", "");
+        defaults.put("openssl.libctx", "custom");
+        defaults.put("session.auto_start", "0");
+        defaults.put("session.cache_expire", "180");
+        defaults.put("session.cache_limiter", "nocache");
+        defaults.put("session.cookie_domain", "");
+        defaults.put("session.cookie_httponly", "0");
+        defaults.put("session.cookie_lifetime", "0");
+        defaults.put("session.cookie_partitioned", "0");
+        defaults.put("session.cookie_path", "/");
+        defaults.put("session.cookie_samesite", "");
+        defaults.put("session.cookie_secure", "0");
+        defaults.put("session.gc_divisor", "100");
+        defaults.put("session.gc_maxlifetime", "1440");
+        defaults.put("session.gc_probability", "1");
+        defaults.put("session.lazy_write", "1");
+        defaults.put("session.name", "PHPSESSID");
+        defaults.put("session.referer_check", "");
+        defaults.put("session.save_handler", "files");
+        defaults.put("session.save_path", "");
+        defaults.put("session.serialize_handler", "php");
+        defaults.put("session.sid_bits_per_character", "4");
+        defaults.put("session.sid_length", "32");
+        defaults.put("session.upload_progress.cleanup", "1");
+        defaults.put("session.upload_progress.enabled", "0");
+        defaults.put("session.upload_progress.freq", "1%");
+        defaults.put("session.upload_progress.min_freq", "1");
+        defaults.put("session.upload_progress.name", "PHP_SESSION_UPLOAD_PROGRESS");
+        defaults.put("session.upload_progress.prefix", "upload_progress_");
+        defaults.put("session.use_cookies", "1");
+        defaults.put("session.use_only_cookies", "1");
+        defaults.put("session.use_strict_mode", "0");
+        defaults.put("session.use_trans_sid", "0");
+
         return Map.copyOf(defaults);
     }
     private Map<String, String> ini;
     /** The settings the request started with beyond php-cli's defaults (a snapshot's ini_set()s), for ini_restore(). */
     private Map<String, String> iniStart = Map.of();
+    /**
+     * A booted worker's session.* settings ({@link #finishWorkerBoot}): each of its requests starts from them, as
+     * FrankenPHP resets the session INI between worker requests; null before the boot, then iniStart's are used.
+     */
+    private Map<String, String> workerSessionIni;
     /** ini_get(): the request's value, false for a setting PHP doesn't have (B1IniNames); B1 stops on one it doesn't
      * model. */
     Object iniGet(String name) {
@@ -589,6 +632,19 @@ public final class B1RequestContext {
         if (serialize == 0) return Boolean.FALSE;
         if (serialize > 0) { if (ini == null) ini = new HashMap<>(); ini.put(name, value); return old; }
         if (old == Boolean.FALSE) return Boolean.FALSE; // php_ini: a setting PHP doesn't have is not set
+        // W5-7: ext/session's OnUpdate handlers; openssl.* are PHP_INI_PERDIR; zlib's output compression B1 does not do
+        if (name.startsWith("session.")) {
+            if (!B1SessionBuiltins.iniUpdate(this, "ini_set", name, value)) return Boolean.FALSE;
+            storeIni(name, value);
+            return old;
+        }
+        if (name.startsWith("openssl.")) return Boolean.FALSE;
+        if (name.equals("zlib.output_compression_level") || name.equals("zlib.output_handler")
+                || name.equals("zlib.output_compression") && !iniBool(value.trim())) {
+            storeIni(name, value);
+            return old;
+        }
+        if (name.equals("zlib.output_compression")) throw unsupported("ini_set(\"zlib.output_compression\") on");
         if (name.equals("display_errors") && (value.equalsIgnoreCase("stderr") || iniBytes(value) == 2))
             throw unsupported("sending display_errors to stderr");
         // B1 writes no error log: logging may stay off (error_log is read only while it is on)
@@ -605,6 +661,11 @@ public final class B1RequestContext {
         if (ini == null) ini = new HashMap<>();
         ini.put(name, value);
         return old;
+    }
+    /** zend_alter_ini_entry's store once a setting's OnUpdate handler took the value. */
+    void storeIni(String name, String value) {
+        if (ini == null) ini = new HashMap<>();
+        ini.put(name, value);
     }
     private boolean displaysErrors() {
         if (!displayErrors) return false;
@@ -744,6 +805,19 @@ public final class B1RequestContext {
      * {@code callback} does not name a relative class keyword.
      */
     ResolvedCallable resolveRelativeCallable(B1Builtin fn, Object callback, int index) {
+        return resolveRelativeCallable(fn, callback, index, false);
+    }
+    /** nullable: the parameter takes null too (Z_PARAM_FUNC_OR_NULL: "a valid callback or null"). */
+    ResolvedCallable resolveRelativeCallable(B1Builtin fn, Object callback, int index, boolean nullable) {
+        Object resolved = relativeCallable(callback);
+        if (resolved instanceof String reason) throw invalidCallback(fn, callback, index, nullable, reason);
+        return (ResolvedCallable) resolved;
+    }
+    /**
+     * zend_is_callable_ex of a relative callable: null when callback names no relative class, else the
+     * {@link ResolvedCallable} (its deprecation emitted), or the reason (a String) it is not callable here.
+     */
+    Object relativeCallable(Object callback) {
         String rawClass, method;
         if (callback instanceof B1Bytes || callback instanceof String) {
             String text = callback.toString();
@@ -765,18 +839,14 @@ public final class B1RequestContext {
         String scope = scope();
         ClassDef scopeDef = scope == null ? null : classDefinition(scope);
         if (scopeDef == null) {
-            throw invalidCallback(fn, index, "cannot access \"" + rel + "\" when no class scope is active");
+            return "cannot access \"" + rel + "\" when no class scope is active";
         }
         ClassDef currentCalled = classRuntime.calledOrNull();
+        if (rel.equals("parent") && scopeDef.parent() == null)
+            return "cannot access \"parent\" when current class scope has no parent";
         ClassDef def = switch (rel) {
             case "self" -> scopeDef;
-            case "parent" -> {
-                ClassDef parent = scopeDef.parent();
-                if (parent == null) {
-                    throw invalidCallback(fn, index, "cannot access \"parent\" when current class scope has no parent");
-                }
-                yield parent;
-            }
+            case "parent" -> scopeDef.parent();
             default -> currentCalled != null ? currentCalled : scopeDef;
         };
         diagnostic("Deprecated", "Use of \"" + rel + "\" in callables is deprecated");
@@ -793,21 +863,21 @@ public final class B1RequestContext {
         if (found == null) {
             B1Linkage.Abstract abs = def.link().abstracts.get(foldedMethod);
             if (abs != null) {
-                throw invalidCallback(fn, index, "cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()");
+                return "cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()";
             }
             ResolvedCallable magic = relativeMagic(def, method, recv, calledScope);
             if (magic != null) return magic;
-            throw invalidCallback(fn, index, "class " + def.name() + " does not have a method \"" + method + "\"");
+            return "class " + def.name() + " does not have a method \"" + method + "\"";
         }
         if (!callableFromScope(found)) {
             ResolvedCallable magic = relativeMagic(def, method, recv, calledScope);
             if (magic != null) return magic;
-            throw invalidCallback(fn, index, "cannot access "
-                    + (found.visibility == 2 ? "protected" : "private") + " method " + found.display + "()");
+            return "cannot access "
+                    + (found.visibility == 2 ? "protected" : "private") + " method " + found.display + "()";
         }
         if (!found.isStatic) {
             if (recv != null) return new ResolvedCallable(found, recv);
-            throw invalidCallback(fn, index, "non-static method " + found.display + "() cannot be called statically");
+            return "non-static method " + found.display + "() cannot be called statically";
         }
         return new ResolvedCallable(B1CalledCallable.of(found, calledScope), null);
     }
@@ -822,9 +892,14 @@ public final class B1RequestContext {
         return null;
     }
 
-    private B1Thrown invalidCallback(B1Builtin fn, int index, String reason) {
+    /** fn null: zend_call_function's "Invalid callback" of a callable it was given as a value (no parameter). */
+    private B1Thrown invalidCallback(B1Builtin fn, Object callback, int index, boolean nullable, String reason) {
+        if (fn == null) {
+            String name = callback instanceof B1Array pair ? pair.get(0L) + "::" + pair.get(1L) : callback.toString();
+            return error("Error", "Invalid callback " + name + ", " + reason);
+        }
         return error("TypeError", fn.name + "(): Argument #" + (index + 1) + " ($" + fn.paramName(index)
-                + ") must be a valid callback, " + reason);
+                + ") must be a valid callback" + (nullable ? " or null" : "") + ", " + reason);
     }
 
     /** Forwards an owned argument array directly to a pre-resolved callable and receiver. */
@@ -1109,6 +1184,7 @@ public final class B1RequestContext {
                 if (fn != null) return fn;
             }
         }
+        if (value instanceof B1BoundCallable bound) return bound.target;
         throw error("Error", "Value of type " + typeName(value) + " is not callable");
     }
     /** 'Class::method' or [Class, 'method'] of a static method (the class autoloads): zend_is_callable's errors. */
@@ -1134,6 +1210,7 @@ public final class B1RequestContext {
     public B1Object receiver(Object value) {
         if (value instanceof B1Closure closure) return closure.self;
         if (value instanceof B1Object obj) return obj;
+        if (value instanceof B1BoundCallable bound) return bound.self;
         return value instanceof B1Array pair && pair.get(0L) instanceof B1Object obj ? obj : null;
     }
     public B1Object allocateDynamic(Object name) {
@@ -1574,6 +1651,7 @@ public final class B1RequestContext {
             }
             Object casted;
             if (value instanceof Boolean) casted = Boolean.TRUE;
+            else if (value != null && B1InternalObject.notComparable(object)) return 1;
             else if (value instanceof B1Bytes || value instanceof String) {
                 if (!(object instanceof B1Object obj) || obj.method(this, "__tostring") == null) return lhs ? 1 : -1;
                 casted = B1Bytes.of(stringBytes(object));
@@ -1585,6 +1663,8 @@ public final class B1RequestContext {
             return lhs ? order(casted, value) : order(value, casted);
         }
         if (a == b) return 0;
+        // zend_objects_not_comparable
+        if (B1InternalObject.notComparable(a) || B1InternalObject.notComparable(b)) return 1;
         if (a instanceof B1Closure ca && b instanceof B1Closure cb) return ca.fakeEquals(cb) ? 0 : 1;
         if (a instanceof B1Object x && b instanceof B1Object y && B1DateState.handlesCompare(x, y))
             return B1DateState.compare(this, x, y);
@@ -2154,7 +2234,7 @@ public final class B1RequestContext {
         return key instanceof String || key instanceof B1Bytes ? "\"" + key + "\"" : String.valueOf(key);
     }
 
-    private Map<String,Object> constants = new HashMap<>();
+    private Map<String,Object> constants = new LinkedHashMap<>();
     private final IdentityHashMap<B1Callable,LinkedHashMap<String,B1Ref>> staticVariables = new IdentityHashMap<>();
     /** Restored function statics ({@link B1Snapshot#staticKey}) whose function has not run in this request yet. */
     private Map<String,Map<String,Object>> unboundStatics = new HashMap<>();
@@ -2222,7 +2302,7 @@ public final class B1RequestContext {
         // zend_register_constant: the namespace part of the name is case-insensitive
         name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
         if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.standardStream(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
-                || pl.codeloom.php.core.CoreConstants.value(name) != null) {
+                || pl.codeloom.php.core.CoreConstants.b1Value(name) != null || name.equals("SID") && builtins.session.sid != null) {
             diagnostic("Warning","Constant " + name + " already defined, this will be an error in PHP 9");
             return false;
         }
@@ -2249,9 +2329,14 @@ public final class B1RequestContext {
         if (name.startsWith("\\")) name = name.substring(1);
         name = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
         if (constants.containsKey(name) || pl.codeloom.php.ir.PhpIrLowerer.standardStream(name) || pl.codeloom.php.ir.PhpIrLowerer.foldedConstant(name)
-                || pl.codeloom.php.core.CoreConstants.value(name) != null) return true;
+                || pl.codeloom.php.core.CoreConstants.b1Value(name) != null
+                || name.equals("SID") && builtins.session.sid != null) return true;
         if (pl.codeloom.php.ir.PhpIrLowerer.builtinConstant(name)) throw unsupported("defined() of the engine constant " + name);
         return false;
+    }
+    /** A by-value argument $a[] (zend_use_undef_in_read_context_helper): the Error, before the call. */
+    public Object appendRead() {
+        throw error("Error", "Cannot use [] for reading");
     }
     /** (array) and (float) casts. The result is owned by the caller. */
     public Object convert(Object value, String type) {
@@ -2310,9 +2395,94 @@ public final class B1RequestContext {
             return standardStreams[fd];
         }
         if (name.equals("PHP_SAPI")) return B1Bytes.ofUtf8(sapiName());
-        Object value = pl.codeloom.php.core.CoreConstants.value(name);
+        if (name.equals("SID")) {
+            byte[] sid = builtins.session.sid;
+            return sid == null ? null : B1Bytes.wrap(sid.clone());
+        }
+        Object value = pl.codeloom.php.core.CoreConstants.b1Value(name);
         return value instanceof String text ? B1Bytes.ofUtf8(text) : value;
     }
+    /** The number of constants the request defined (define(), const): where ext/session's SID comes in the list. */
+    int userConstantCount() { return constants.size(); }
+
+    /**
+     * php_session_reset_id's SID: a constant the script defined first gets the value; otherwise the session's own
+     * (deprecated) SID, listed after the user constants defined so far.
+     */
+    void sessionSid(byte[] value) {
+        if (constants.containsKey("SID")) {
+            Object old = constants.put("SID", B1Bytes.wrap(value.clone()));
+            B1Object.release(this, old);
+            return;
+        }
+        B1SessionState session = builtins.session;
+        if (session.sid == null) session.sidPosition = constants.size();
+        session.sid = value.clone();
+    }
+
+    /**
+     * get_defined_constants(categorize): the reference php-cli's predefined constants of the extensions B1 loads, in
+     * its order and categories ({@link pl.codeloom.php.core.DefinedConstants}), with B1's value where B1 has one and
+     * the reference build's otherwise (listing them is all a script can do with those: reading one still stops),
+     * then ext/session's SID and the request's own constants ("user").
+     */
+    B1Array definedConstants(boolean categorize) {
+        List<pl.codeloom.php.core.DefinedConstants.Entry> entries = pl.codeloom.php.core.DefinedConstants.entries();
+        LinkedHashMap<String,B1Array> groups = categorize ? new LinkedHashMap<>() : null;
+        B1Array flat = categorize ? null : new B1Array(entries.size() + constants.size() + 1);
+        for (pl.codeloom.php.core.DefinedConstants.Entry entry : entries) {
+            Object value = listedConstant(entry);
+            B1Array target = categorize ? groups.computeIfAbsent(entry.category(), c -> new B1Array(0)) : flat;
+            target.put(this, B1Bytes.ofUtf8(entry.name()), value);
+        }
+        byte[] sid = builtins.session.sid;
+        if (sid != null && categorize) groups.computeIfAbsent("session", c -> new B1Array(0)).put(this, B1Bytes.ofUtf8("SID"), B1Bytes.wrap(sid.clone()));
+        B1Array user = categorize ? null : flat;
+        int position = 0;
+        for (Map.Entry<String,Object> constant : constants.entrySet()) {
+            if (!categorize && sid != null && position == builtins.session.sidPosition) flat.put(this, B1Bytes.ofUtf8("SID"), B1Bytes.wrap(sid.clone()));
+            if (user == null) user = groups.computeIfAbsent("user", c -> new B1Array(0));
+            user.put(this, B1Bytes.ofUtf8(constant.getKey()), constant.getValue());
+            position++;
+        }
+        if (!categorize) {
+            if (sid != null && position <= builtins.session.sidPosition) flat.put(this, B1Bytes.ofUtf8("SID"), B1Bytes.wrap(sid.clone()));
+            return flat;
+        }
+        B1Array result = new B1Array(groups.size());
+        for (Map.Entry<String,B1Array> group : groups.entrySet()) {
+            try { result.put(this, B1Bytes.ofUtf8(group.getKey()), group.getValue()); }
+            finally { group.getValue().release(this); }
+        }
+        return result;
+    }
+    private Object listedConstant(pl.codeloom.php.core.DefinedConstants.Entry entry) {
+        String name = entry.name();
+        if (name.equals("TRUE") || name.equals("FALSE") || name.equals("NULL")) return entry.value();
+        Object engine = engineConstant(name);
+        if (engine != null || entry.value() == pl.codeloom.php.core.DefinedConstants.RESOURCE) return engine;
+        Object value = entry.value();
+        return value instanceof String text ? B1Bytes.wrap(text.getBytes(StandardCharsets.ISO_8859_1)) : value;
+    }
+
+    /** SG(request_info).path_translated: the script the request runs. */
+    String scriptPathTranslated() { return entryFile != null ? entryFile : scriptPath; }
+
+    /**
+     * The SAPI's log_message (error_log() type 4, type 0 without an error_log file): the host's error log, else
+     * the process's standard error, as php-cli writes it (the message and a newline).
+     */
+    void sapiLog(byte[] message) {
+        if (errorLog != null) {
+            errorLog.accept(new String(message, StandardCharsets.UTF_8));
+            return;
+        }
+        byte[] line = Arrays.copyOf(message, message.length + 1);
+        line[message.length] = '\n';
+        System.err.write(line, 0, line.length);
+        System.err.flush();
+    }
+
     /** PHP_SAPI and php_sapi_name(): php -S's "cli-server" under a web SAPI host (B1HttpMain), else php-cli's. */
     String sapiName() { return builtins.httpSapi ? "cli-server" : "cli"; }
     /** constant(): a user constant, a predefined one, or the Error PHP throws for an undefined name. */
@@ -3848,6 +4018,8 @@ public final class B1RequestContext {
     }
     /** A superglobal first used in the request: $_SERVER describes the CLI request, the others start empty. */
     private void initializeSuperglobal(String name, B1Ref slot) {
+        // $_SESSION is an auto global without a value until session_start() binds it (php_session_track_init)
+        if (name.equals("_SESSION")) return;
         B1Array value = new B1Array(0);
         try {
             if (name.equals("_SERVER") || name.equals("_ENV"))
@@ -4083,7 +4255,7 @@ public final class B1RequestContext {
         Object result = null;
         try {
             B1Bytes text = B1Bytes.ofUtf8(message), where = B1Bytes.ofUtf8(file);
-            result = callInternal(handler, new Object[] {(long) type, text, where, (long) line});
+            result = callKept(handler, new Object[] {(long) type, text, where, (long) line});
             return !Boolean.FALSE.equals(result);
         } finally {
             if (errorHandlerEpoch == epoch) { errorHandler = handler; errorHandlerLevels = levels; }
@@ -4091,6 +4263,15 @@ public final class B1RequestContext {
             updateDiagnosticsRunCode();
             B1Object.release(this, result);
         }
+    }
+    /**
+     * zend_call_function of a callable kept as it was given (EG(user_error_handler), EG(user_exception_handler)):
+     * resolved where it runs, so a relative one ('self::h') resolves in that scope, with its deprecation, or is an
+     * "Invalid callback" Error. Arguments are borrowed; the result is owned.
+     */
+    private Object callKept(Object handler, Object[] args) {
+        ResolvedCallable relative = resolveRelativeCallable(null, handler, 0, false);
+        return relative != null ? callInternal(relative.target(), relative.self(), args) : callInternal(handler, args);
     }
     /** The levels a user handler may take (zend_error_impl sends the others straight to php_error_cb). */
     private static final int HANDLEABLE = ErrorLevels.E_WARNING | ErrorLevels.E_NOTICE | ErrorLevels.E_USER_ERROR
@@ -4144,6 +4325,7 @@ public final class B1RequestContext {
 
     /** register_shutdown_function's entries: the callable and its arguments, all owned. */
     private final List<Object[]> shutdownFunctions = new ArrayList<>();
+    /** callback: the function to call, held (a relative one resolved, {@link B1BoundCallable}); args borrowed. */
     void registerShutdownFunction(Object callback, Object[] args) {
         Object[] entry = new Object[args.length + 1];
         entry[0] = B1Object.retain(callback);
@@ -4271,6 +4453,47 @@ public final class B1RequestContext {
         String name = nameVal instanceof String s ? s : propertyName(nameVal);
         return staticPropertyOf(cls, name);
     }
+    /**
+     * Class::$name fetched for writing (FETCH_STATIC_PROP_W/RW/UNSET: a compound or ++ operation, a dimension
+     * write or unset, a reference, a by-reference argument): a set visibility the scope lacks is
+     * "Cannot indirectly modify", unless the property holds an object (only the object is written).
+     */
+    public B1Ref staticPropertyW(String owner, String name) {
+        ClassDef cls = classRuntime.reference(owner, true);
+        return checkStaticSet(cls, name, staticPropertyOf(cls, name), false);
+    }
+    public B1Ref staticPropertyDynW(Object clsVal, Object nameVal) {
+        ClassDef cls = clsVal instanceof String s ? classRuntime.reference(s, true) : dynamicClass(clsVal);
+        String name = nameVal instanceof String s ? s : propertyName(nameVal);
+        return checkStaticSet(cls, name, staticPropertyOf(cls, name), false);
+    }
+    /** Class::$name = value (ZEND_ASSIGN_STATIC_PROP): a set visibility the scope lacks is "Cannot modify". */
+    public B1Ref staticPropertyAssign(String owner, String name) {
+        ClassDef cls = classRuntime.reference(owner, true);
+        return checkStaticSet(cls, name, staticPropertyOf(cls, name), true);
+    }
+    public B1Ref staticPropertyDynAssign(Object clsVal, Object nameVal) {
+        ClassDef cls = clsVal instanceof String s ? classRuntime.reference(s, true) : dynamicClass(clsVal);
+        String name = nameVal instanceof String s ? s : propertyName(nameVal);
+        return checkStaticSet(cls, name, staticPropertyOf(cls, name), true);
+    }
+    /**
+     * zend_asymmetric_visibility_property_modification_error of a static property (cls::$name, its slot accessible):
+     * the declaring class's name and the property's name as php-src keeps it, mangled (so empty) unless public.
+     */
+    private B1Ref checkStaticSet(ClassDef cls, String name, B1Ref slot, boolean direct) {
+        Property declaration = cls.properties().get(name);
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = declaration.access();
+        if (access == null || access.setVisibility() <= 1) return slot;
+        String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
+        if (classRuntime.visibleFrom(access.setVisibility(), declaring, scope())) return slot;
+        if (!direct && slot.defined() && (slot.get() instanceof B1Object || slot.get() instanceof B1Closure)) return slot;
+        ClassDef owner = cls;
+        while (owner.parent() != null && !owner.lower().equals(declaring)) owner = owner.parent();
+        throw error("Error", "Cannot " + (direct ? "modify " : "indirectly modify ")
+                + (access.setVisibility() == 4 ? "private" : "protected") + "(set) property " + owner.name() + "::$"
+                + (declaration.visibility() == 1 ? name : "") + " from " + scopeName());
+    }
     @HotPath
     private B1Ref staticPropertyOf(ClassDef cls, String name) {
         Property declaration = cls.properties().get(name);
@@ -4380,6 +4603,7 @@ public final class B1RequestContext {
         B1Ref old = staticProperties.get(key);
         if (old == null) throw error("Error", "Access to undeclared static property " + cls.name() + "::$" + name);
         updateStatics(cls);
+        checkStaticSet(cls, name, old, false); // ZEND_ASSIGN_STATIC_PROP_REF fetches the property for writing
         if (source instanceof B1Ref ref) {
             if (declaration.type() != null) {
                 if (ref.defined()) {
@@ -4485,7 +4709,7 @@ public final class B1RequestContext {
         staticProperties = nextStatics;
         pendingStatics = nextPending;
         unboundStatics = new HashMap<>(snapshot.staticVariables());
-        constants = new HashMap<>(snapshot.constants());
+        constants = new LinkedHashMap<>(snapshot.constants());
         included.clear();
         included.addAll(snapshot.included());
         B1Snapshot.Settings settings = snapshot.settings();
@@ -4635,7 +4859,10 @@ public final class B1RequestContext {
      * response and headers_list(), a request starts with response code 200, and an uncaught fatal error with
      * display_errors off answers 500. Call it before the first request.
      */
-    public void useHttpSapi() { builtins.httpSapi = true; }
+    public void useHttpSapi() {
+        if (!builtins.httpSapi) functions.putAll(B1BuiltinRegistry.sapiTable());
+        builtins.httpSapi = true;
+    }
 
     /**
      * php_request_startup of an embedding host's php-cli request on this idle context
@@ -4699,11 +4926,43 @@ public final class B1RequestContext {
         builtins.requestMethod = serverVars.get("REQUEST_METHOD");
         builtins.protocolNumber = protocolNumber(serverVars.get("SERVER_PROTOCOL"));
         builtins.requestBody = body == null ? new byte[0] : body.clone();
+        // OpenSSL's error queue is the request's: nothing a request before queued is read by this one
+        builtins.openssl.reset();
         if (workingDirectory != null) builtins.core.files.currentDirectory = B1FileSystem.phpPath(workingDirectory);
         if (iniFlag("expose_php"))
             builtins.responseHeaders.add(("X-Powered-By: PHP/" + pl.codeloom.php.core.CoreConstants.PHP_VERSION)
                     .getBytes(StandardCharsets.ISO_8859_1));
+        builtins.requestHeaders = requestHeaders(serverVars);
         installCgiRequest(serverVars, envVars, body);
+    }
+
+    /**
+     * getallheaders() of a request (php-fpm's add_request_header over the request's variables): HTTP_X_Y as
+     * "X-Y" with each word capitalized, CONTENT_TYPE and CONTENT_LENGTH as Content-Type and Content-Length.
+     */
+    private static List<byte[][]> requestHeaders(Map<String, String> serverVars) {
+        List<byte[][]> headers = new ArrayList<>();
+        for (Map.Entry<String, String> variable : serverVars.entrySet()) {
+            String name = variable.getKey();
+            String header;
+            if (name.length() > 5 && name.startsWith("HTTP_")) {
+                StringBuilder sb = new StringBuilder(name.length() - 5);
+                sb.append(name.charAt(5));
+                for (int i = 6; i < name.length(); i++) {
+                    char c = name.charAt(i);
+                    if (c == '_') {
+                        sb.append('-');
+                        if (i + 1 < name.length()) sb.append(name.charAt(++i));
+                    } else sb.append(c >= 'A' && c <= 'Z' ? (char) (c - 'A' + 'a') : c);
+                }
+                header = sb.toString();
+            } else if (name.equals("CONTENT_TYPE")) header = "Content-Type";
+            else if (name.equals("CONTENT_LENGTH")) header = "Content-Length";
+            else continue;
+            String value = variable.getValue() == null ? "" : variable.getValue();
+            headers.add(new byte[][]{header.getBytes(StandardCharsets.ISO_8859_1), value.getBytes(StandardCharsets.ISO_8859_1)});
+        }
+        return headers;
     }
 
     /**
@@ -4751,11 +5010,63 @@ public final class B1RequestContext {
      * are flushed to the SAPI and its headers sent; the worker's globals, objects and shutdown functions stay.
      */
     public void finishWorkerRequest() {
+        finishWorkerRequest(false);
+    }
+
+    /**
+     * {@link #finishWorkerRequest} of the request that booted a worker (its script up to the request loop): the
+     * session.* settings it left are the ones each request of the worker starts from.
+     */
+    public void finishWorkerBoot() {
+        finishWorkerRequest(true);
+    }
+
+    private void finishWorkerRequest(boolean boot) {
         if (current != null || leaf != null) throw new IllegalStateException("Cannot finish a request during PHP execution");
         scriptEnded();
         try { B1OutputBuiltins.endAll(this); }
         catch (Throwable ex) { B1Thrown.propagate(outputEndFailure(ex, null, false)); }
-        finally { sendHttpHeaders(); }
+        finally {
+            sendHttpHeaders();
+            // ext/session's RSHUTDOWN at the worker request's end: no session data crosses into the next request
+            Throwable pending = B1SessionBuiltins.requestShutdown(this, null);
+            B1Ref session = removeGlobal("_SESSION");
+            if (session != null) {
+                try { session.unbind(this); } catch (Throwable ex) { pending = B1Thrown.chain(this, ex, pending); }
+            }
+            builtins.requestHeaders = List.of();
+            // nothing of the request's OpenSSL errors or session settings reaches the next request
+            builtins.openssl.reset();
+            if (boot) workerSessionIni = sessionIni(ini);
+            else restoreSessionIni();
+            if (pending != null) B1Thrown.propagate(pending);
+        }
+    }
+
+    /**
+     * Lets go of the request's open session file and its lock (ps_files_close) without writing it: a host failure or
+     * a timeout abandoned the request, and another request may wait for the lock. Callable while PHP code is on the
+     * stack of an abandoned request.
+     */
+    public void releaseSession() {
+        builtins.session.reset();
+    }
+
+    /** The session.* entries of a settings map. */
+    private static Map<String, String> sessionIni(Map<String, String> settings) {
+        Map<String, String> session = new HashMap<>();
+        if (settings != null) {
+            for (Map.Entry<String, String> entry : settings.entrySet())
+                if (entry.getKey().startsWith("session.")) session.put(entry.getKey(), entry.getValue());
+        }
+        return Map.copyOf(session);
+    }
+
+    /** The session.* settings back at the worker's (else the request's start): ini_set() and session_*() undone. */
+    private void restoreSessionIni() {
+        Map<String, String> start = workerSessionIni != null ? workerSessionIni : sessionIni(iniStart);
+        if (ini != null) ini.keySet().removeIf(name -> name.startsWith("session.") && !start.containsKey(name));
+        for (Map.Entry<String, String> entry : start.entrySet()) storeIni(entry.getKey(), entry.getValue());
     }
 
     /**
@@ -5416,8 +5727,22 @@ public final class B1RequestContext {
         exceptionHandlers.add(installed);
         exceptionHandler = null;
         B1Thrown fromHandler = null;
+        String frameless = null;
         try {
-            B1Object.release(this, callInternal(installed, new Object[] {thrown.exception}));
+            ResolvedCallable relative;
+            try { relative = resolveRelativeCallable(null, installed, 0, false); }
+            catch (B1Thrown invalid) {
+                if (frame() != null) throw invalid;
+                // zend_throw_error with no frame running (the script has ended) is zend_error(E_ERROR)
+                frameless = ctxString(invalid.exception.read("message"));
+                B1Object.release(this, invalid.exception);
+                relative = null;
+            }
+            if (frameless == null) {
+                Object[] args = {thrown.exception};
+                B1Object.release(this, relative != null ? callInternal(relative.target(), relative.self(), args)
+                        : callInternal(installed, args));
+            }
         } catch (B1Thrown ex) {
             fromHandler = ex;
         } finally {
@@ -5429,12 +5754,31 @@ public final class B1RequestContext {
                 else B1Object.release(this, releasing.exception);
             }
         }
+        if (frameless != null) {
+            framelessFatal(frameless);
+            if (fromHandler != null) B1Object.release(this, fromHandler.exception);
+            return true;
+        }
         if (fromHandler != null) {
             if (!cli) throw fromHandler;
             uncaught(fromHandler);
             return true;
         }
         return false;
+    }
+
+    /** php_error_cb of an E_ERROR raised with no PHP code running: "Unknown", line 0, the empty backtrace. */
+    private void framelessFatal(String message) {
+        builtins.lastErrorLevel = "Fatal error";
+        builtins.lastErrorMessage = message;
+        builtins.lastErrorFile = "Unknown";
+        builtins.lastErrorLine = 0;
+        fatalErrorStatus();
+        if (errorLog != null) errorLog.accept("PHP Fatal error:  " + message + " in Unknown on line 0\nStack trace:\n#0 {main}");
+        if (displaysErrors()) echo("\nFatal error: " + message + " in Unknown on line 0\nStack trace:\n#0 {main}\n");
+        abortDestructors = true;
+        uncaughtFatal = true;
+        exitStatus = 255;
     }
 
     /** zend_exception_error: the "Uncaught" fatal error (its __toString, then where it was thrown). An uncaught
@@ -5588,6 +5932,7 @@ public final class B1RequestContext {
         // constants are still there. An object a handler makes and leaves in one of them is never destructed:
         // zend_deactivate frees it with the executor off (EG(active)), so no PHP code runs for it.
         try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = outputEndFailure(ex, pending, true); }
+        pending = B1SessionBuiltins.requestShutdown(this, pending);
         pending = abandonDestructors(pending);
         while (!globals.isEmpty()) {
             B1Ref slot = globals.pollLastEntry().getValue();

@@ -1,0 +1,137 @@
+bool(false)
+int(1)
+bool(false)
+string(0) ""
+bool(true)
+
+Deprecated: Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated in /fixtures/w5_7_session.php on line 9
+int(2)
+string(10) "abcdef0123"
+string(9) "PHPSESSID"
+string(0) ""
+
+Warning: session_encode(): Skipping numeric key 5 in /fixtures/w5_7_session.php on line 12
+string(69) "a|i:1;b|a:1:{s:1:"x";s:1:"y";}o|O:8:"stdClass":1:{s:1:"p";i:1;}r|r:4;"
+
+Warning: ini_set(): Session ini settings cannot be changed when a session is active (started from /fixtures/w5_7_session.php on line 8) in /fixtures/w5_7_session.php on line 13
+bool(false)
+
+Warning: session_name(): Session name cannot be changed when a session is active (started from /fixtures/w5_7_session.php on line 8) in /fixtures/w5_7_session.php on line 14
+bool(false)
+
+Warning: session_write_close(): Skipping numeric key 5 in /fixtures/w5_7_session.php on line 15
+bool(true)
+string(69) "a|i:1;b|a:1:{s:1:"x";s:1:"y";}o|O:8:"stdClass":1:{s:1:"p";i:1;}r|r:4;"
+int(1)
+bool(true)
+int(1)
+bool(true)
+array(4) {
+  ["a"]=>
+  int(1)
+  ["b"]=>
+  array(1) {
+    ["x"]=>
+    string(1) "y"
+  }
+  ["o"]=>
+  object(stdClass)#2 (1) {
+    ["p"]=>
+    int(1)
+  }
+  ["r"]=>
+  object(stdClass)#2 (1) {
+    ["p"]=>
+    int(1)
+  }
+}
+int(1)
+
+Warning: session_decode(): Session data cannot be decoded when there is no active session in /fixtures/w5_7_session.php on line 20
+bool(false)
+
+Warning: session_decode(): Failed to decode session object. Session has been destroyed in /fixtures/w5_7_session.php on line 22
+bool(false)
+array(0) {
+}
+
+Warning: session_destroy(): Trying to destroy uninitialized session in /fixtures/w5_7_session.php on line 24
+bool(false)
+bool(false)
+string(0) ""
+array(7) {
+  ["lifetime"]=>
+  int(0)
+  ["path"]=>
+  string(1) "/"
+  ["domain"]=>
+  string(0) ""
+  ["secure"]=>
+  bool(false)
+  ["partitioned"]=>
+  bool(false)
+  ["httponly"]=>
+  bool(false)
+  ["samesite"]=>
+  string(0) ""
+}
+
+Warning: session_set_cookie_params(): Argument #1 ($lifetime_or_options) contains an unrecognized key "bogus" in /fixtures/w5_7_session.php on line 26
+bool(true)
+int(10)
+string(7) "nocache"
+int(180)
+string(5) "files"
+bool(true)
+
+Warning: session_create_id(): Prefix cannot contain special characters. Only the A-Z, a-z, 0-9, "-", and "," characters are allowed in /fixtures/w5_7_session.php on line 29
+int(32)
+int(36)
+bool(false)
+
+Deprecated: ini_set(): session.sid_length INI setting is deprecated in /fixtures/w5_7_session.php on line 30
+string(2) "32"
+string(2) "32"
+string(2) "40"
+
+Warning: ini_set(): Session save handler "user" cannot be set by ini_set() in /fixtures/w5_7_session.php on line 31
+
+Warning: ini_set(): Serialization handler "nope" cannot be found in /fixtures/w5_7_session.php on line 31
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+int(40)
+bool(true)
+int(40)
+int(0)
+bool(true)
+bool(true)
+bool(false)
+array(0) {
+}
+string(92) "a:2:{s:1:"q";a:2:{i:0;i:1;i:1;s:3:"two";}i:3;s:38:"numeric keys are kept by php_serialize";}"
+int(3)
+bool(true)
+array(3) {
+  ["q"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    [1]=>
+    string(3) "two"
+  }
+  [3]=>
+  string(38) "numeric keys are kept by php_serialize"
+  ["more"]=>
+  bool(true)
+}
+bool(true)
+array(2) {
+  ["SID"]=>
+  string(0) ""
+  ["AFTER"]=>
+  int(1)
+}
+int(1)
+bool(true)

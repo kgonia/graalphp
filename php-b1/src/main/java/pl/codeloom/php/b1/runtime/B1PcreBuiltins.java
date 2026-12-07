@@ -49,6 +49,11 @@ final class B1PcreBuiltins extends B1Module {
 
         /** preg_replace_callback_array's zend_is_callable_ex of one pair's callback: pinned, or null. */
         @Override public Object resolve(Object callable) {
+            // 'self::m' and the like resolve in the caller's scope, with their deprecation
+            Object relative = ctx.relativeCallable(callable);
+            if (relative instanceof B1RequestContext.ResolvedCallable r)
+                return track(new Checked(r.target(), B1Object.pin(r.self()), callable));
+            if (relative != null) return null;
             return B1ArrayBuiltins.check(ctx, callable) instanceof B1Callable target ? track(pinned(ctx, target, callable)) : null;
         }
 
