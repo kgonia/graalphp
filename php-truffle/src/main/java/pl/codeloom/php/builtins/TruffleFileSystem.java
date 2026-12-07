@@ -93,6 +93,17 @@ final class TruffleFileSystem implements PhpFileSystem {
         return LOCKS;
     }
 
+    /** The basic attributes stat() reads. */
+    private static final List<TruffleFile.AttributeDescriptor<?>> BASIC_STAT = List.of(TruffleFile.SIZE,
+            TruffleFile.LAST_MODIFIED_TIME, TruffleFile.LAST_ACCESS_TIME, TruffleFile.IS_DIRECTORY,
+            TruffleFile.IS_SYMBOLIC_LINK);
+    /** stat()'s attributes on a unix file system: the basic ones and the numeric unix ones (no owner or group). */
+    private static final List<TruffleFile.AttributeDescriptor<?>> UNIX_STAT = List.of(TruffleFile.SIZE,
+            TruffleFile.LAST_MODIFIED_TIME, TruffleFile.LAST_ACCESS_TIME, TruffleFile.IS_DIRECTORY,
+            TruffleFile.IS_SYMBOLIC_LINK, TruffleFile.UNIX_MODE, TruffleFile.UNIX_DEV, TruffleFile.UNIX_INODE,
+            TruffleFile.UNIX_NLINK, TruffleFile.UNIX_UID, TruffleFile.UNIX_GID, TruffleFile.UNIX_RDEV,
+            TruffleFile.UNIX_CTIME);
+
     private static LinkOption[] links(boolean follow) {
         return follow ? new LinkOption[0] : new LinkOption[] {LinkOption.NOFOLLOW_LINKS};
     }
@@ -191,58 +202,50 @@ final class TruffleFileSystem implements PhpFileSystem {
         }
 
         /**
-         * stat(2) from the file's attributes: the unix ones where the file system has them; otherwise inode, device,
-         * owner and change time are 0 (the change time the modification time), and the mode is the file's type with
-         * its POSIX permissions (0644 without them).
+         * stat(2) from the file's attributes, read in one {@link TruffleFile#getAttributes} call (one stat of the
+         * file on the default file system): the unix ones where the file system has them, numeric only (uid and gid,
+         * never the owner and group principals, whose names would cost NSS lookups); otherwise the basic ones, with
+         * inode, device, owner and change time 0 (the change time the modification time), and the mode the file's
+         * type with its POSIX permissions (0644 without them).
          */
         @Override
         @TruffleBoundary
         public long[] stat(boolean follow) throws IOException {
             checked();
             LinkOption[] options = links(follow);
-            if (!file.exists(options)) {
+            TruffleFile.Attributes unix = null;
+            TruffleFile.Attributes basic;
+            try {
+                unix = file.getAttributes(UNIX_STAT, options);
+                basic = unix;
+            } catch (UnsupportedOperationException | IllegalArgumentException e) {
+                // no unix attributes (a file system without the view): the basic ones
+                basic = file.getAttributes(BASIC_STAT, options);
+            } catch (NoSuchFileException e) {
                 throw new NoSuchFileException(file.getPath());
             }
-            boolean directory = file.isDirectory(options);
-            boolean link = !follow && file.isSymbolicLink();
-            long size = file.size(options);
-            long mtime = file.getLastModifiedTime(options).toMillis() / 1000;
-            long atime = file.getLastAccessTime(options).toMillis() / 1000;
-            long dev = 0;
-            long ino = 0;
-            long mode = -1;
-            long nlink = 1;
-            long uid = 0;
-            long gid = 0;
-            long rdev = 0;
-            long ctime = mtime;
+            boolean directory = basic.get(TruffleFile.IS_DIRECTORY);
+            boolean link = !follow && basic.get(TruffleFile.IS_SYMBOLIC_LINK);
+            long size = basic.get(TruffleFile.SIZE);
+            long mtime = basic.get(TruffleFile.LAST_MODIFIED_TIME).toMillis() / 1000;
+            long atime = basic.get(TruffleFile.LAST_ACCESS_TIME).toMillis() / 1000;
+            if (unix != null) {
+                return new long[] {unix.get(TruffleFile.UNIX_DEV), unix.get(TruffleFile.UNIX_INODE),
+                    unix.get(TruffleFile.UNIX_MODE), unix.get(TruffleFile.UNIX_NLINK), unix.get(TruffleFile.UNIX_UID),
+                    unix.get(TruffleFile.UNIX_GID), unix.get(TruffleFile.UNIX_RDEV), size, atime, mtime,
+                    unix.get(TruffleFile.UNIX_CTIME).toMillis() / 1000, 4096, (size + 511) / 512};
+            }
+            long type = directory ? 0040000 : link ? 0120000 : 0100000;
+            long bits;
             try {
-                mode = file.getAttribute(TruffleFile.UNIX_MODE, options);
-                dev = file.getAttribute(TruffleFile.UNIX_DEV, options);
-                ino = file.getAttribute(TruffleFile.UNIX_INODE, options);
-                nlink = file.getAttribute(TruffleFile.UNIX_NLINK, options);
-                uid = file.getAttribute(TruffleFile.UNIX_UID, options);
-                gid = file.getAttribute(TruffleFile.UNIX_GID, options);
-                rdev = file.getAttribute(TruffleFile.UNIX_RDEV, options);
-                ctime = file.getAttribute(TruffleFile.UNIX_CTIME, options).toMillis() / 1000;
-            } catch (UnsupportedOperationException | IllegalArgumentException e) {
-                // no unix attributes: the defaults above
-            }
-            if (mode < 0) {
-                long type = directory ? 0040000 : link ? 0120000 : 0100000;
-                long bits = 0644;
-                try {
-                    bits = 0;
-                    for (PosixFilePermission permission : file.getPosixPermissions(options)) {
-                        bits |= 1L << (8 - permission.ordinal());
-                    }
-                } catch (UnsupportedOperationException e) {
-                    bits = 0644;
+                bits = 0;
+                for (PosixFilePermission permission : file.getPosixPermissions(options)) {
+                    bits |= 1L << (8 - permission.ordinal());
                 }
-                mode = type | bits;
+            } catch (UnsupportedOperationException e) {
+                bits = 0644;
             }
-            return new long[] {dev, ino, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime, 4096,
-                (size + 511) / 512};
+            return new long[] {0, 0, type | bits, 1, 0, 0, 0, size, atime, mtime, mtime, 4096, (size + 511) / 512};
         }
 
         @Override

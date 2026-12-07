@@ -80,6 +80,21 @@ public final class HttpMain {
         this.port = port;
     }
 
+    /** The JDK server's TCP_NODELAY switch, which {@link #main} defaults to true (as B1HttpMain does). */
+    static final String NODELAY = "sun.net.httpserver.nodelay";
+
+    /**
+     * TCP_NODELAY on the JDK server's connections unless the command line sets {@link #NODELAY}: the server writes
+     * a response's headers and its body separately, and Nagle's algorithm would hold the body until the client's
+     * delayed ACK of the headers (40 ms on Linux, on every keep-alive request). The JDK reads the property once,
+     * when its ServerConfig loads: call this before the first HttpServer.create.
+     */
+    static void defaultNoDelay() {
+        if (System.getProperty(NODELAY) == null) {
+            System.setProperty(NODELAY, "true");
+        }
+    }
+
     public static void main(String[] args) throws IOException {
         PhpMain.compilerDefaults();
         String host = "127.0.0.1";
@@ -120,6 +135,7 @@ public final class HttpMain {
                 System.exit(2);
             }
         }
+        defaultNoDelay();
         // the JDK server's time limit for receiving a request (seconds; read when the server class loads)
         System.setProperty("sun.net.httpserver.maxReqTime", System.getProperty("sun.net.httpserver.maxReqTime", "30"));
         // the language's experimental options (php.Parser) come as system properties, as PhpMain's

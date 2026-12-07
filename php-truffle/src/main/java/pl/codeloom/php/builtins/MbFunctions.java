@@ -99,8 +99,14 @@ final class MbFunctions {
             return StringFunctions.substr(text, start, length);
         }
         byte[] s = Str.readBytes(text);
-        int[] range = MbCore.substrRange(s, start, length, encoding);
-        return Str.of(s, range[0], range[1] - range[0]);
+        // the range packed in a long (from << 32 | to): no int[] per call
+        long range = MbCore.substrRangePacked(s, start, length, encoding);
+        int from = (int) (range >>> 32);
+        int to = (int) range;
+        if (from == 0 && to == s.length) {
+            return text; // the whole string: the immutable TruffleString itself, no copy
+        }
+        return Str.of(s, from, to - from);
     }
 
     @TruffleBoundary

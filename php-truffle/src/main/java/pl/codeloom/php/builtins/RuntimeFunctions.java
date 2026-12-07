@@ -4,6 +4,9 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.object.DynamicObjectLibrary;
 import com.oracle.truffle.api.strings.TruffleString;
 import pl.codeloom.php.PhpContext;
+import pl.codeloom.php.core.CookieCore;
+import pl.codeloom.php.core.CoreArgs;
+import pl.codeloom.php.core.DefinedConstants;
 import pl.codeloom.php.core.SystemCore;
 import pl.codeloom.php.bytecode.NamedExtras;
 import pl.codeloom.php.bytecode.SpreadArguments;
@@ -38,7 +41,8 @@ final class RuntimeFunctions {
 
     /** The extensions whose functions Truffle PHP provides (extension_loaded, get_loaded_extensions). */
     static final java.util.Set<String> EXTENSIONS = new java.util.TreeSet<>(java.util.List.of("core", "standard",
-            "date", "pcre", "json", "mbstring", "ctype", "hash", "spl", "random", "mysqli", "curl", "filter"));
+            "date", "pcre", "json", "mbstring", "ctype", "hash", "spl", "random", "mysqli", "curl", "filter",
+            "openssl", "zlib"));
 
     private static final Callables.Parameter CALL_USER_FUNC = new Callables.Parameter("call_user_func", 1, false);
     private static final Callables.Parameter CALL_USER_FUNC_ARRAY =
@@ -189,7 +193,9 @@ final class RuntimeFunctions {
                     false));
             return PhpNull.NULL;
         });
-        r.fn("get_defined_constants", (context, a) -> context.constantsArray());
+        r.fn("get_defined_constants", (context, a) -> Args.has(a, 0) && CoreArgs.bool(TruffleCoreHost.of(context),
+                Args.get(a, 0), "get_defined_constants", 1, "categorize") ? categorizedConstants(context)
+                : context.constantsArray());
         r.fn("gc_collect_cycles", a -> 0L);
         // php-src's gc_enable/gc_disable alter zend.enable_gc; the cycle collector's numbers (gc_status) need not
         // match (D18, answer 2): no collection has run
@@ -412,47 +418,56 @@ final class RuntimeFunctions {
 
     /**
      * setcookie()/setrawcookie(name, value = "", expires_or_options = 0, path = "", domain = "", secure = false,
-     * httponly = false): php-src's php_setcookie_common. The options array takes expires, path, domain, secure,
-     * httponly, samesite and partitioned (case-insensitive); the parts are checked before any header is set, under
-     * php-cli too (which sends no headers).
+     * httponly = false): php-src's php_setcookie_common over the shared core's {@link CookieCore} (php_setcookie's
+     * line and ValueErrors, the code B1 runs). The options array takes expires, path, domain, secure, httponly,
+     * samesite and partitioned (case-insensitive); the parts are checked before any header is set, under php-cli too
+     * (which sends no headers).
      */
     @TruffleBoundary
     private static Object cookie(PhpContext context, Object[] a, boolean raw) {
         String function = raw ? "setrawcookie" : "setcookie";
-        CgiSapi.Cookie cookie = new CgiSapi.Cookie(Str.bytes(Args.str(a, 0)),
-                Args.has(a, 1) ? Str.bytes(Args.str(a, 1)) : null);
-        if (Args.get(a, 2, PhpNull.NULL) instanceof PhpArray options) {
+        TruffleCoreHost host = TruffleCoreHost.of(context);
+        byte[] name = CoreArgs.string(host, Args.get(a, 0), function, 1, "name");
+        byte[] value = Args.has(a, 1) ? CoreArgs.string(host, Args.get(a, 1), function, 2, "value") : null;
+        PhpArray options = Args.has(a, 2) && Args.get(a, 2) instanceof PhpArray array ? array : null;
+        long expires = Args.has(a, 2) && options == null
+                ? CoreArgs.integer(host, Args.get(a, 2), function, 3, "expires_or_options", "array|int") : 0L;
+        byte[] path = Args.has(a, 3) ? CoreArgs.string(host, Args.get(a, 3), function, 4, "path") : null;
+        byte[] domain = Args.has(a, 4) ? CoreArgs.string(host, Args.get(a, 4), function, 5, "domain") : null;
+        boolean secure = Args.has(a, 5) && CoreArgs.bool(host, Args.get(a, 5), function, 6, "secure");
+        boolean httpOnly = Args.has(a, 6) && CoreArgs.bool(host, Args.get(a, 6), function, 7, "httponly");
+        byte[] sameSite = null;
+        boolean partitioned = false;
+        if (options != null) {
             if (Args.count(a) > 3) {
                 throw new PhpError("ArgumentCountError", function + "(): Expects exactly 3 arguments when "
                         + "argument #3 ($expires_or_options) is an array");
             }
+            // php_head_parse_cookie_options_array
             for (int p = options.firstPosition(); p >= 0; p = options.nextPosition(p)) {
                 if (!(options.keyAt(p) instanceof TruffleString key)) {
                     throw new PhpError("ValueError", function + "(): option array cannot have numeric keys");
                 }
                 Object option = options.valueAt(p);
                 switch (Str.lower(Str.java(key))) {
-                    case "expires" -> cookie.expires = Convert.toLong(option);
-                    case "path" -> cookie.path = Str.bytes(Convert.toStr(option));
-                    case "domain" -> cookie.domain = Str.bytes(Convert.toStr(option));
-                    case "secure" -> cookie.secure = Convert.toBool(option);
-                    case "httponly" -> cookie.httpOnly = Convert.toBool(option);
-                    case "samesite" -> cookie.sameSite = Str.bytes(Convert.toStr(option));
-                    case "partitioned" -> cookie.partitioned = Convert.toBool(option);
+                    case "expires" -> expires = Convert.toLong(option);
+                    case "path" -> path = Str.bytes(Convert.toStr(option));
+                    case "domain" -> domain = Str.bytes(Convert.toStr(option));
+                    case "secure" -> secure = Convert.toBool(option);
+                    case "httponly" -> httpOnly = Convert.toBool(option);
+                    case "samesite" -> sameSite = Str.bytes(Convert.toStr(option));
+                    case "partitioned" -> partitioned = Convert.toBool(option);
                     default -> throw new PhpError("ValueError", function + "(): option \"" + Str.java(key)
                             + "\" is invalid");
                 }
             }
-        } else {
-            cookie.expires = Args.lng(a, 2, 0);
-            cookie.path = Args.has(a, 3) ? Str.bytes(Args.str(a, 3)) : null;
-            cookie.domain = Args.has(a, 4) ? Str.bytes(Args.str(a, 4)) : null;
-            cookie.secure = Args.bool(a, 5, false);
-            cookie.httpOnly = Args.bool(a, 6, false);
         }
-        String header = cookie.header(function, !raw);
-        if (header.indexOf('\0') >= 0 || header.indexOf('\r') >= 0 || header.indexOf('\n') >= 0) {
-            return Boolean.FALSE; // sapi_header_op: "Header may not contain NUL bytes" (or a new line)
+        byte[] line = CookieCore.setCookieLine(host, function, new CookieCore.Cookie(name, value, expires, path,
+                domain, secure, httpOnly, sameSite, partitioned), !raw, System.currentTimeMillis() / 1000);
+        for (byte b : line) {
+            if (b == 0 || b == '\r' || b == '\n') {
+                return Boolean.FALSE; // sapi_header_op: "Header may not contain NUL bytes" (or a new line)
+            }
         }
         if (context.response() == null) {
             return Boolean.TRUE;
@@ -460,8 +475,46 @@ final class RuntimeFunctions {
         if (!headersNotSent(context, "Cannot modify header information")) {
             return Boolean.FALSE;
         }
-        context.response().header(header, false, 0);
+        // the response keeps a header's bytes as ISO-8859-1 chars (CgiSapi.Response.block)
+        context.response().header(new String(line, java.nio.charset.StandardCharsets.ISO_8859_1), false, 0);
         return Boolean.TRUE;
+    }
+
+    /** The reference php-cli's extension (module name) of each predefined constant ({@link DefinedConstants}). */
+    private static final class ConstantCategories {
+        static final Map<String, String> BY_NAME = load();
+
+        private static Map<String, String> load() {
+            Map<String, String> categories = new java.util.HashMap<>();
+            for (DefinedConstants.Entry entry : DefinedConstants.entries()) {
+                categories.putIfAbsent(entry.name(), entry.category());
+            }
+            return categories;
+        }
+    }
+
+    /**
+     * get_defined_constants(true): the constants grouped by the extension that registered them, the groups in the
+     * order their first constant was defined (as php-src walks EG(zend_constants)); a predefined constant takes the
+     * reference php-cli's module name ("Core" for one it doesn't list), anything the script defined is "user".
+     */
+    @TruffleBoundary
+    private static PhpArray categorizedConstants(PhpContext context) {
+        PhpArray all = context.constantsArray();
+        Builtins.Table table = context.getLanguage().builtins();
+        Map<String, PhpArray> groups = new java.util.LinkedHashMap<>();
+        for (int p = all.firstPosition(); p >= 0; p = all.nextPosition(p)) {
+            String name = Str.java((TruffleString) all.keyAt(p));
+            boolean predefined = table.constant(name) != null || name.equals("STDIN") || name.equals("STDOUT")
+                    || name.equals("STDERR");
+            String category = predefined ? ConstantCategories.BY_NAME.getOrDefault(name, "Core") : "user";
+            groups.computeIfAbsent(category, c -> new PhpArray()).put(all.keyAt(p), all.valueAt(p));
+        }
+        PhpArray result = new PhpArray();
+        for (Map.Entry<String, PhpArray> group : groups.entrySet()) {
+            result.put(Str.of(group.getKey()), group.getValue());
+        }
+        return result;
     }
 
     /**

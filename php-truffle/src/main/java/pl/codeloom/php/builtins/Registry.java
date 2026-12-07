@@ -64,12 +64,57 @@ public final class Registry {
         fn(name, refMask, (Builtin) arguments -> body.call(PhpContext.get(null), arguments));
     }
 
+    /**
+     * A built-in function whose by-reference mask and argument counts come from php-src's arginfo (params.txt,
+     * {@link BuiltinMetadata#signature}), for the extensions arity.txt predates (ext/zlib, ext/openssl): their
+     * calls are checked as zend_parse_parameters checks them.
+     */
+    public void fnArginfo(String name, ContextBuiltin body) {
+        BuiltinMetadata.Signature signature = BuiltinMetadata.signature(Str.lower(name));
+        if (signature == null) {
+            throw new IllegalStateException("no arginfo for " + name);
+        }
+        int[] arity = arity(name);
+        int min = arity != null ? arity[0] : signature.required();
+        int max = arity != null ? arity[1] : signature.max();
+        functions.add(make(name, name, signature.refMask(),
+                (Builtin) arguments -> body.call(PhpContext.get(null), arguments), false, false, min, max));
+    }
+
+    /**
+     * php-src's ZEND_FALIAS: a function under another name running target's body (registered before), with the
+     * alias's own arginfo (params.txt). A message the target's body spells with its own name keeps that name.
+     */
+    public void alias(String alias, String target) {
+        String key = Str.lower(target);
+        Builtin body = null;
+        for (PhpFunction function : functions) {
+            if (function.getBuiltin() != null && key.equals(Str.lower(function.getName()))) {
+                body = function.getBuiltin();
+            }
+        }
+        BuiltinMetadata.Signature signature = BuiltinMetadata.signature(Str.lower(alias));
+        if (body == null || signature == null) {
+            throw new IllegalStateException("no function " + target + " or no arginfo for " + alias);
+        }
+        int[] arity = arity(alias);
+        functions.add(make(alias, alias, signature.refMask(), body, false, false,
+                arity != null ? arity[0] : signature.required(), arity != null ? arity[1] : signature.max()));
+    }
+
     /** A built-in method, declared by className in php-src, for built-in classes to add in each context. */
     public PhpFunction method(String className, String name, boolean isStatic, Builtin body) {
         return make(className + "::" + name, name, "", body, isStatic, true);
     }
 
     private PhpFunction make(String key, String name, String refMask, Builtin body, boolean isStatic, boolean method) {
+        int[] arity = arity(key);
+        return make(key, name, refMask, body, isStatic, method, arity == null ? 0 : arity[0],
+                arity == null ? Integer.MAX_VALUE : arity[1]);
+    }
+
+    private PhpFunction make(String key, String name, String refMask, Builtin body, boolean isStatic, boolean method,
+                             int min, int max) {
         boolean variadicRef = refMask.endsWith("*");
         String mask = variadicRef ? refMask.substring(0, refMask.length() - 1) : refMask;
         int count = mask.length() + (variadicRef ? 1 : 0);
@@ -81,9 +126,6 @@ public final class Registry {
         if (variadicRef) {
             params[count - 1] = new PhpFunction.Param("rest", true, true, Boolean.TRUE, null, true, null);
         }
-        int[] arity = arity(key);
-        int min = arity == null ? 0 : arity[0];
-        int max = arity == null ? Integer.MAX_VALUE : arity[1];
         PhpFunction function = new PhpFunction(name, params, false, isStatic, true, false,
                 () -> new BuiltinRootNode(language, name, body, method, min, max).getCallTarget());
         function.setBuiltin(body);

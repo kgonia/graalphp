@@ -4,6 +4,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import pl.codeloom.php.PhpContext;
 import pl.codeloom.php.runtime.Convert;
 import pl.codeloom.php.runtime.PhpArray;
+import pl.codeloom.php.runtime.PhpError;
 import pl.codeloom.php.runtime.PhpNull;
 import pl.codeloom.php.runtime.PhpRef;
 import pl.codeloom.php.runtime.SourceLocation;
@@ -103,6 +104,14 @@ public final class Ini {
         directives.put("unserialize_max_depth", new Directive("4096", ALL, "standard"));
         // ext/curl's PHP_INI_BEGIN
         directives.put("curl.cainfo", new Directive("", SYSTEM, "curl"));
+        // ext/openssl's PHP_INI_BEGIN
+        directives.put("openssl.cafile", new Directive(null, PERDIR, "openssl"));
+        directives.put("openssl.capath", new Directive(null, PERDIR, "openssl"));
+        directives.put("openssl.libctx", new Directive("custom", PERDIR, "openssl"));
+        // ext/zlib's
+        directives.put("zlib.output_compression", new Directive("0", ALL, "zlib"));
+        directives.put("zlib.output_compression_level", new Directive("-1", ALL, "zlib"));
+        directives.put("zlib.output_handler", new Directive("", ALL, "zlib"));
         // ext/filter's
         directives.put("filter.default", new Directive("unsafe_raw", SYSTEM | PERDIR, "filter"));
         directives.put("filter.default_flags", new Directive(null, SYSTEM | PERDIR, "filter"));
@@ -258,6 +267,13 @@ public final class Ini {
             case "unserialize_max_depth" -> unserializeMaxDepth = quantity(name, value); // OnUpdateLong
             case "unserialize_callback_func" -> unserializeCallbackFunc = value;
             // UpdateDefaultFilter: a filter's name, any case; anything else is FILTER_DEFAULT
+            // OnUpdate_zlib_output_compression: "off", "on" or a quantity; output compression isn't supported
+            case "zlib.output_compression" -> {
+                if (value != null && !value.equalsIgnoreCase("off")
+                        && (value.equalsIgnoreCase("on") || atol(value) != 0)) {
+                    throw new PhpError("zlib.output_compression is not supported");
+                }
+            }
             case "filter.default" -> defaultFilter = FilterFunctions.idOfName(value);
             // OnUpdateFlags: atoi, FILTER_FLAG_NO_ENCODE_QUOTES when unset
             case "filter.default_flags" -> defaultFilterFlags = value == null ? 0x80 : (int) atol(value);

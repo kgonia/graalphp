@@ -6,6 +6,7 @@ import pl.codeloom.php.PhpContext;
 import pl.codeloom.php.core.CurlNative;
 import pl.codeloom.php.PhpLanguage;
 import pl.codeloom.php.core.CoreConstants;
+import pl.codeloom.php.core.DefinedConstants;
 import pl.codeloom.php.runtime.Backtrace;
 import pl.codeloom.php.runtime.ByteBuilder;
 import pl.codeloom.php.runtime.Convert;
@@ -117,6 +118,8 @@ public final class Builtins {
         ExecFunctions.register(registry);
         MailFunctions.register(registry);
         DnsFunctions.register(registry);
+        ZlibFunctions.register(registry);
+        OpenSslFunctions.register(registry);
         // ext/curl is loaded when libcurl is (as an extension php was built without isn't)
         boolean curl = CurlNative.available();
         CurlFunctions.Methods curlMethods = null;
@@ -161,7 +164,28 @@ public final class Builtins {
         }
         SocketFunctions.constants(constants);
         StringFunctions.langinfoConstants(constants);
+        extensionConstants(constants);
         return Collections.unmodifiableMap(constants);
+    }
+
+    /** The extensions whose constants php-core keeps out of {@link CoreConstants#base()} (B1's): ext/openssl, ext/zlib. */
+    private static final java.util.Set<String> EXTENSION_CONSTANTS = java.util.Set.of("openssl", "zlib");
+
+    /**
+     * ext/openssl's and ext/zlib's constants in php-src's registration order (the reference php-cli's list,
+     * {@link DefinedConstants}), with the shared core's value of each.
+     */
+    private static void extensionConstants(Map<String, Object> constants) {
+        for (DefinedConstants.Entry entry : DefinedConstants.entries()) {
+            if (EXTENSION_CONSTANTS.contains(entry.category())) {
+                Object value = CoreConstants.b1Value(entry.name());
+                if (value == null) {
+                    value = entry.value();
+                }
+                constants.putIfAbsent(entry.name(), value instanceof String text
+                        ? Str.of(text.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)) : value);
+            }
+        }
     }
 
     private static void classes(PhpContext context, Table table) {
@@ -202,6 +226,8 @@ public final class Builtins {
         declare(context, "mysqli", null, false);
         declare(context, "mysqli_result", null, false);
         declare(context, "mysqli_stmt", null, false);
+        ZlibFunctions.declareClasses(context);
+        OpenSslFunctions.declareClasses(context);
         if (table.curlMethods != null) {
             CurlFunctions.declareClasses(context, table.curlMethods);
         }

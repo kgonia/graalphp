@@ -137,6 +137,24 @@ public final class TruffleCoreHost implements PhpHost {
         return capacity <= 0 ? new PhpArray() : PhpArray.ofCapacity(capacity);
     }
 
+    /**
+     * The empty array the core hands out unchanged (preg_match's $matches when nothing matched): one frozen array,
+     * as php-src's immutable empty array; a write through the slot that receives it copies it first, as it copies
+     * a frozen literal `[]`.
+     */
+    private static final PhpArray EMPTY = frozenEmpty();
+
+    private static PhpArray frozenEmpty() {
+        PhpArray empty = new PhpArray();
+        empty.freeze();
+        return empty;
+    }
+
+    @Override
+    public Object emptyArray() {
+        return EMPTY;
+    }
+
     @Override
     public Object newHash(int capacity) {
         return PhpArray.ofHashCapacity(capacity);

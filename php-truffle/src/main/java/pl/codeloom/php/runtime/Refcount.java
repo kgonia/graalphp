@@ -469,7 +469,8 @@ public final class Refcount {
      * free_obj for the mysqli classes (mysqli_stmt_free_storage, mysqli_result_free_storage,
      * mysqli_link_free_storage), before the properties as php-src's free handlers end in zend_object_std_dtor: a
      * statement closes on the server and gives up its bound variables, an unbuffered result is read off the wire, a
-     * link's connection closes, so the connection is usable again. A destructor that releasing a binding runs may
+     * link's connection closes, so the connection is usable again; an InflateContext ends its JDK Inflater
+     * (inflate_context_free_obj's inflateEnd). A destructor that releasing a binding runs may
      * throw: that goes on chained onto the pending throw. The cURL handles stay with their cleaner (Truffle PHP
      * counts no holders of their callbacks, so closing them at a count of zero would give up values never taken).
      */
@@ -478,7 +479,8 @@ public final class Refcount {
         Object internal = object.getInternal();
         if (internal instanceof pl.codeloom.php.core.MysqlStatement.Stmt
                 || internal instanceof pl.codeloom.php.core.MysqlResult.Result
-                || internal instanceof pl.codeloom.php.core.MysqlCore.Link) {
+                || internal instanceof pl.codeloom.php.core.MysqlCore.Link
+                || internal instanceof pl.codeloom.php.core.ZlibCore.InflateState) {
             try { ((AutoCloseable) internal).close(); }
             catch (PhpThrowable next) {
                 if (thrown instanceof PhpThrowable previous) next.duringUnwind(previous);

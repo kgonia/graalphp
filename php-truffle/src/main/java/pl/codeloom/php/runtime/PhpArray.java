@@ -435,6 +435,48 @@ public final class PhpArray implements TruffleObject {
         return copy;
     }
 
+    /**
+     * `$a + $b` on arrays (add_function_array): a copy of this array (zend_array_dup), then other's elements under
+     * the keys this one lacks (zend_hash_merge with zval_add_ref: a reference something else holds too stays a
+     * reference, as {@link #copiedAt} keeps it). Fast paths that give what the merge would: an empty other (or
+     * `$a + $a`) is the copy alone; an empty $a and a packed other is other's copy, with the internal pointer at the
+     * start and the next index one past other's last key, or $a's own next index when that is larger.
+     */
+    @TruffleBoundary
+    public PhpArray union(PhpArray other) {
+        if (other.size == 0 || other == this) {
+            return copy();
+        }
+        if (size == 0) {
+            PhpArray result;
+            if (!(other.store instanceof Hash) && iterations == 0 && other.iterations == 0) {
+                // a packed copy keeps other's layout; no foreach by reference follows either array into it
+                result = other.copy();
+                result.nextIndex = hasIntegerKey ? Math.max(nextIndex, other.size) : other.size;
+                result.hasIntegerKey = true;
+            } else {
+                result = copy();
+                result.mergeMissing(other);
+            }
+            // zend_array_dup of an empty array starts its internal pointer at the first element to come
+            result.pointer = 0;
+            return result;
+        }
+        PhpArray result = copy();
+        result.mergeMissing(other);
+        return result;
+    }
+
+    /** zend_hash_merge(this, other, zval_add_ref, 0): other's elements under the keys this array lacks. */
+    private void mergeMissing(PhpArray other) {
+        for (int p = other.firstPosition(); p >= 0; p = other.nextPosition(p)) {
+            Object key = other.keyAt(p);
+            if (!containsKey(key)) {
+                putCopied(key, other.copiedAt(p));
+            }
+        }
+    }
+
     public boolean isIterated() {
         return iterations != 0;
     }

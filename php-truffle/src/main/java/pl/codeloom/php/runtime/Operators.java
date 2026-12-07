@@ -458,16 +458,11 @@ public final class Operators {
                 site == null ? SourceLocation.current() : SourceLocation.of(site));
     }
 
-    /** `$a + $b` on arrays: $a's entries, then $b's entries whose keys $a lacks. */
-    @TruffleBoundary
+    /**
+     * `$a + $b` on arrays: $a's entries, then $b's entries whose keys $a lacks, references kept as php-src's
+     * zend_hash_merge keeps them ({@link PhpArray#union}).
+     */
     public static PhpArray union(PhpArray a, PhpArray b) {
-        PhpArray result = a.copy();
-        for (int p = b.firstPosition(); p >= 0; p = b.nextPosition(p)) {
-            Object key = b.keyAt(p);
-            if (!result.containsKey(key)) {
-                result.put(key, b.valueAt(p));
-            }
-        }
-        return result;
+        return a.union(b);
     }
 }

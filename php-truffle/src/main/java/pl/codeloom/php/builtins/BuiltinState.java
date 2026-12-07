@@ -32,6 +32,8 @@ public final class BuiltinState {
     final FilterFunctions.Input filterInput = new FilterFunctions.Input();
     /** The default filter that failed while the SAPI registered the request's variables, else 0: no script runs. */
     long startupFailure;
+    /** ext/openssl's error queues and random source; a context is one request, so each request starts empty. */
+    private OpenSslFunctions.State openssl;
 
     /** cgi: the SAPI, whose defaults php.ini starts from; ini: the php.Ini option's settings. */
     public BuiltinState(boolean cgi, java.util.Map<String, String> ini) {
@@ -54,6 +56,16 @@ public final class BuiltinState {
     /** This context's PCRE2 engine (the shared core's, over the language's compiled patterns). */
     pl.codeloom.php.core.PcreCore pcre(PhpContext context) {
         return core.pcre(host(context), context.getLanguage().pcrePatterns(), PcreFunctions.PROBE);
+    }
+
+    /** This context's ext/openssl state, made on first use. */
+    OpenSslFunctions.State openssl() {
+        OpenSslFunctions.State made = openssl;
+        if (made == null) {
+            made = new OpenSslFunctions.State();
+            openssl = made;
+        }
+        return made;
     }
 
     /** The shared core's state of this context. */
