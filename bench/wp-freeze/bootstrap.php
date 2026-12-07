@@ -38,6 +38,11 @@ if (!defined('ABSPATH')) {
     define('ABSPATH', getcwd() . '/');
 }
 
+// Enable themes so template-loader.php renders full pages in resume.php.
+if (!defined('WP_USE_THEMES')) {
+    define('WP_USE_THEMES', true);
+}
+
 // WP_START_TIMESTAMP records the boot start for timers.
 if (!defined('WP_START_TIMESTAMP')) {
     define('WP_START_TIMESTAMP', microtime(true));
