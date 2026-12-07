@@ -79,6 +79,9 @@ public final class B1ClassDecl {
     final UnaryOperator<B1Bytes> intern;
     /** The class's own #[...] attributes, resolved names and unevaluated arguments (ReflectionClass::getAttributes). */
     public final List<IrUnit.Attribute> attributes;
+    /** The functions of the unit that declared this class, by IR id: a constant expression's static closure
+     * (B1RequestContext.constClosure). Set once by B1Compiler's template, before the class is declared. */
+    public List<B1Callable> unitFunctions;
     /** Own constants' attributes by name; a constant without attributes is absent. */
     public final Map<String, List<IrUnit.Attribute>> constantAttributes;
     /** For an enum: "int", "string", or null (unit enum). */
@@ -268,6 +271,12 @@ public final class B1ClassDecl {
             }
             for (B1RequestContext.ClassDef trait : traitDefs)
                 if (!trait.isTrait()) throw fatal(name + " cannot use " + trait.name() + " - it is not a trait", at);
+            for (B1RequestContext.ClassDef trait : traitDefs) {
+                // zend_use_of_deprecated_trait: a #[\Deprecated] trait (ZEND_ACC_DEPRECATED)
+                String deprecated = trait.link().decl == null ? null : IrUnit.Attribute.suffix(trait.link().decl.attributes, "deprecated");
+                if (deprecated != null) diagnostics.add(new B1Linkage.Diagnostic("Deprecated", "Trait " + trait.name()
+                        + " used by " + displayName() + " is deprecated" + deprecated, at));
+            }
 
             // Compute ancestor hierarchy first so covariance/contravariance checks know this class's supertypes.
             ancestors.add(lower);
@@ -297,7 +306,6 @@ public final class B1ClassDecl {
                 inherit();
             }
             implementInterfaces();
-            if (!isInterface() && !isTrait() && (flags & B1Linkage.ABSTRACT) == 0 && !abstracts.isEmpty()) verifyAbstract();
 
             // the instance layout and the static properties
             List<B1Linkage.Slot> slots = new ArrayList<>();
@@ -307,6 +315,12 @@ public final class B1ClassDecl {
             List<Prop> own = new ArrayList<>(props);
             for (Prop p : traitProps(own)) own.add(p);
             for (Prop p : own) declareProperty(p, slots, properties);
+            if (!isTrait()) {
+                interfaceProperties(slots, properties);
+                implementedHooks(slots);
+            }
+            // zend_verify_abstract_class runs once the properties are inherited (abstract hooks count)
+            if (!isInterface() && !isTrait() && (flags & B1Linkage.ABSTRACT) == 0 && !abstracts.isEmpty()) verifyAbstract();
             if (!isTrait()) checkOverrides(own);
             if (!overriding.isEmpty()) {
                 for (String m : overriding) {
@@ -414,7 +428,8 @@ public final class B1ClassDecl {
                 return;
             }
             if (parent.isFinal())
-                throw fatal("Cannot override final method " + parentName + "::" + parent.name() + "()", child.at());
+                throw fatal("Cannot override final " + (parent.name().startsWith("$") ? "property hook " : "method ")
+                        + parentName + "::" + parent.name() + "()", child.at());
             if (parent.isStatic() && !child.isStatic())
                 throw fatal("Cannot make static method " + parentName + "::" + parent.name() + "() non static in class " + name, child.at());
             if (!parent.isStatic() && child.isStatic())
@@ -772,7 +787,9 @@ public final class B1ClassDecl {
                     return;
                 }
                 if (!abstracts.containsKey(m)) {
-                    abstracts.put(m, new B1Linkage.Abstract(trait.name(), sig.name(), sig.flags(), sig.params(), sig.returnType()));
+                    // a trait's property (and its abstract hooks) is copied into the class
+                    abstracts.put(m, new B1Linkage.Abstract(m.startsWith("$") ? name : trait.name(), sig.name(), sig.flags(),
+                            sig.params(), sig.returnType()));
                     names.put(m, sig.name());
                     sigs.put(m, sig);
                 }
@@ -1032,6 +1049,7 @@ public final class B1ClassDecl {
                 B1Linkage.Slot old = slots.get(i);
                 if (old.visibility() == 4) {
                     // a parent's private property stays; this one gets its own slot (ZEND_ACC_CHANGED)
+                    declaration = verifiedHooks(p, declaration);
                     slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, true));
                     return;
                 }
@@ -1042,34 +1060,72 @@ public final class B1ClassDecl {
                 IrUnit.PropertyAccess access = inheritedHooks(p.access(), old.declaration() == null ? null : old.declaration().access());
                 if (access != p.access()) declaration = new B1RequestContext.Property(p.type(), false, p.initialized(),
                         p.initial(), lower, p.visibility(), p.isReadonly(), access);
+                declaration = verifiedHooks(p, declaration);
                 slots.set(i, new B1Linkage.Slot(p.name(), p.visibility(), lower, name, old.root(), declaration, old.changed()));
                 return;
             }
-            slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, false));
+            slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, verifiedHooks(p, declaration), false));
+        }
+        /** zend_verify_hooked_property for an own hooked property of a class with a parent (a class without one had it
+         * when compiled): its virtual-ness is now known; one that stays backed without a type or default is null. */
+        B1RequestContext.Property verifiedHooks(Prop p, B1RequestContext.Property declaration) {
+            IrUnit.PropertyAccess access = declaration.access();
+            if (parentDef == null || access == null || !props.contains(p)) return declaration;
+            boolean hooked = access.get() || access.set() || access.virtual()
+                    || access.is(IrUnit.PropertyAccess.ABSTRACT_GET | IrUnit.PropertyAccess.ABSTRACT_SET);
+            if (!hooked) return declaration;
+            String error = pl.codeloom.php.ir.PhpIrLowerer.hookedPropertyError(displayName(), p.name(), access, p.initialized());
+            if (error != null) throw fatal(error, at);
+            if (access.virtual() || declaration.type() != null || declaration.initialized()) return declaration;
+            return new B1RequestContext.Property(declaration.type(), false, true, null, declaration.owner(),
+                    declaration.visibility(), declaration.isReadonly(), access);
         }
         /** zend_do_inheritance of property hooks: a redeclaration keeps the parent's hooks it doesn't declare itself;
          * a plain redeclaration is backed. */
         IrUnit.PropertyAccess inheritedHooks(IrUnit.PropertyAccess own, IrUnit.PropertyAccess parent) {
-            if (parent == null || !parent.get() && !parent.set()) return own;
-            if (own == null) return new IrUnit.PropertyAccess(0, parent.get(), parent.set(), false);
+            if (parent == null || !parent.get() && !parent.set()
+                    && !parent.is(IrUnit.PropertyAccess.ABSTRACT_GET) && !parent.is(IrUnit.PropertyAccess.ABSTRACT_SET)) {
+                // a redeclaration of a backed property is backed (do_inherit_property)
+                if (own != null && own.virtual() && (parent == null || !parent.virtual()))
+                    return new IrUnit.PropertyAccess(own.setVisibility(), own.get(), own.set(), false, own.flags());
+                return own;
+            }
+            if (own == null) {
+                int flags = parent.flags() & (IrUnit.PropertyAccess.ABSTRACT_GET | IrUnit.PropertyAccess.ABSTRACT_SET | IrUnit.PropertyAccess.ABSTRACT);
+                return new IrUnit.PropertyAccess(0, parent.get(), parent.set(), false, flags);
+            }
+            int flags = own.flags();
+            if (!own.get() && parent.is(IrUnit.PropertyAccess.ABSTRACT_GET) && !own.is(IrUnit.PropertyAccess.ABSTRACT_GET))
+                flags |= IrUnit.PropertyAccess.ABSTRACT_GET;
+            if (!own.set() && parent.is(IrUnit.PropertyAccess.ABSTRACT_SET) && !own.is(IrUnit.PropertyAccess.ABSTRACT_SET))
+                flags |= IrUnit.PropertyAccess.ABSTRACT_SET;
+            if ((flags & (IrUnit.PropertyAccess.ABSTRACT_GET | IrUnit.PropertyAccess.ABSTRACT_SET)) != 0)
+                flags |= IrUnit.PropertyAccess.ABSTRACT;
             return new IrUnit.PropertyAccess(own.setVisibility(), own.get() || parent.get(), own.set() || parent.set(),
-                    own.virtual() && parent.virtual());
+                    own.virtual() && parent.virtual(), flags);
         }
         /** do_inherit_property's checks of a redeclared (not private) parent property, in php-src's order. */
         void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean parentReadonly, String parentOwner,
                              IrUnit.PropertyAccess parentAccess) {
-            String parentName = displayOf(parentOwner);
+            checkRedeclared(p, parentVisibility, parentType, parentReadonly, parentAccess, displayOf(parentOwner), parentOwner);
+        }
+        void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean parentReadonly,
+                             IrUnit.PropertyAccess parentAccess, String parentName, String parentOwner) {
             int parentSet = setVisibility(parentAccess, parentReadonly);
             // private(set) is implicitly final
-            if (parentSet == 4)
+            if (parentSet == 4 || parentAccess != null && parentAccess.is(IrUnit.PropertyAccess.FINAL))
                 throw fatal("Cannot override final property " + parentName + "::$" + p.name(), at);
-            if (p.isReadonly() != parentReadonly)
+            // an abstract property may be implemented by a readonly one and the other way round
+            boolean parentAbstract = parentAccess != null && parentAccess.is(IrUnit.PropertyAccess.ABSTRACT);
+            if (p.isReadonly() != parentReadonly && !parentAbstract)
                 throw fatal("Cannot redeclare " + (p.isReadonly() ? "non-readonly" : "readonly") + " property "
                         + parentName + "::$" + p.name() + " as " + (p.isReadonly() ? "readonly " : "non-readonly ")
                         + displayName() + "::$" + p.name(), at);
             int childSet = setVisibility(p.access(), p.isReadonly());
             // a get-only virtual parent property has no set visibility to keep
-            boolean getOnlyVirtual = parentAccess != null && parentAccess.virtual() && parentAccess.get() && !parentAccess.set();
+            boolean parentGet = parentAccess != null && (parentAccess.get() || parentAccess.is(IrUnit.PropertyAccess.ABSTRACT_GET));
+            boolean parentSetHook = parentAccess != null && (parentAccess.set() || parentAccess.is(IrUnit.PropertyAccess.ABSTRACT_SET));
+            boolean getOnlyVirtual = parentAccess != null && parentAccess.virtual() && parentGet && !parentSetHook;
             if (childSet != 0 && !getOnlyVirtual) {
                 // adding set protection is fine up to the parent's (its full visibility when it has none)
                 int limit = parentSet != 0 ? parentSet : parentVisibility;
@@ -1083,8 +1139,63 @@ public final class B1ClassDecl {
                         : "protected") + " (as in class " + parentName + ")" + (parentVisibility == 2 ? " or weaker" : ""), at);
             if (!java.util.Objects.equals(p.type(), parentType)) {
                 if (parentType == null) throw fatal("Type of " + displayName() + "::$" + p.name() + " must not be defined (as in class " + parentName + ")", at);
-                throw fatal("Type of " + displayName() + "::$" + p.name() + " must be " + parentType + " (as in class " + parentName + ")", at);
+                // prop_get_variance: a virtual property's type is covariant without a set hook, contravariant without get
+                String variance = getOnlyVirtual ? "subtype of "
+                        : parentAccess != null && parentAccess.virtual() && parentSetHook && !parentGet ? "supertype of " : "";
+                boolean compatible = p.type() != null && switch (variance) {
+                    case "subtype of " -> isSubtype(p.type(), lower, parentType, parentOwner);
+                    case "supertype of " -> isSubtype(parentType, parentOwner, p.type(), lower);
+                    default -> false;
+                };
+                if (!compatible) throw fatal("Type of " + displayName() + "::$" + p.name() + " must be " + variance + parentType
+                        + " (as in class " + parentName + ")", at);
             }
+        }
+        /** do_interface_implementation's properties: an interface's property a class (or interface) declares, itself
+         * or through its parent or traits, is checked as a redeclared parent property; one it does not declare is
+         * inherited (its abstract hooks keep the class abstract). */
+        void interfaceProperties(List<B1Linkage.Slot> slots, Map<String, B1RequestContext.Property> properties) {
+            for (B1RequestContext.ClassDef iface : interfacesToImplement()) {
+                B1RequestContext.MethodSites s = iface.sites();
+                for (int k = 0; k < s.names.length; k++) {
+                    String prop = s.names[k];
+                    B1RequestContext.Property required = s.declarations[k];
+                    B1RequestContext.Property staticProp = properties.get(prop);
+                    if (staticProp != null && staticProp.isStatic() && staticProp.visibility() != 4)
+                        throw fatal("Cannot redeclare static " + displayOf(staticProp.owner()) + "::$" + prop
+                                + " as non static " + iface.name() + "::$" + prop, at);
+                    int i = lastSlot(slots, prop);
+                    B1Linkage.Slot slot = i < 0 ? null : slots.get(i);
+                    if (slot != null && !(slot.visibility() == 4 && !lower.equals(slot.owner()))) {
+                        B1RequestContext.Property d = slot.declaration();
+                        Prop declared = new Prop(prop, slot.visibility(), false, d == null ? null : d.type(),
+                                d == null ? null : d.initial(), d == null || d.initialized(), List.of(),
+                                d != null && d.isReadonly(), d == null ? null : d.access());
+                        checkRedeclared(declared, required.visibility(), required.type(), required.isReadonly(),
+                                required.access(), iface.name(), iface.lower());
+                        overridingProps.add(prop);
+                        continue;
+                    }
+                    slots.add(new B1Linkage.Slot(prop, required.visibility(), iface.lower(), iface.name(), iface.lower(),
+                            required, false));
+                }
+            }
+        }
+        /** inherit_property_hook's abstract hooks a property implements without a hook of its own: a backed property
+         * always implements get, and set unless it is readonly (property_has_operation). */
+        void implementedHooks(List<B1Linkage.Slot> slots) {
+            abstracts.entrySet().removeIf(e -> {
+                String m = e.getValue().name();
+                int sep = m.lastIndexOf("::");
+                if (!m.startsWith("$") || sep < 0) return false;
+                int i = lastSlot(slots, m.substring(1, sep));
+                if (i < 0) return false;
+                B1RequestContext.Property d = slots.get(i).declaration();
+                if (d == null || d.isStatic()) return d == null;
+                IrUnit.PropertyAccess access = d.access();
+                boolean backed = access == null || !access.virtual();
+                return backed && (AsciiCase.lower(m).endsWith("::get") || !d.isReadonly());
+            });
         }
         /** A property's set visibility flag (ZEND_ACC_PPP_SET_MASK): 2 protected(set), 4 private(set), 0 none; an explicit
          * public(set) counts as none; readonly without one is implicitly protected(set). */
@@ -1120,6 +1231,21 @@ public final class B1ClassDecl {
                     && inherited.visibility != 4;
             return parentAbstract != null;
         }
+        /** inherit_property_hook: a hook's #[\Override] also matches a parent property with the hook's operation
+         * (property_has_operation: a backed property gets, and sets unless it is readonly). */
+        private boolean inheritedOperation(String method) {
+            int sep = method.indexOf("::");
+            if (parentDef == null || !method.startsWith("$") || sep < 0) return false;
+            String prop = method.substring(1, sep);
+            B1RequestContext.MethodSites s = parentDef.sites();
+            for (int k = s.names.length - 1; k >= 0; k--) {
+                B1RequestContext.Property p = s.declarations[k];
+                if (!s.names[k].equals(prop) || p == null || p.visibility() == 4) continue;
+                if (p.access() != null && p.access().virtual()) return false;
+                return AsciiCase.lower(method).endsWith("::get") || !p.isReadonly();
+            }
+            return false;
+        }
         /** The class's own and trait methods, then its own and trait properties, with #[\Override] and nothing to
          * override: PHP's compile error, at the method's declaration (a property's: the class's). */
         void checkOverrides(List<Prop> ownProps) {
@@ -1127,7 +1253,7 @@ public final class B1ClassDecl {
             String display = nul >= 0 ? name.substring(0, nul) : name;
             for (Map.Entry<String, Sig> e : sigs.entrySet()) {
                 Sig sig = e.getValue();
-                if (sig.override() && lower.equals(sig.owner()) && !overriding.contains(e.getKey()))
+                if (sig.override() && lower.equals(sig.owner()) && !overriding.contains(e.getKey()) && !inheritedOperation(sig.name()))
                     throw fatal(display + "::" + sig.name() + "() has #[\\Override] attribute, but no matching parent method exists",
                             sig.at());
             }
@@ -1147,7 +1273,9 @@ public final class B1ClassDecl {
                 for (B1Linkage.ConstDef c : trait.link().constants.values()) {
                     B1Linkage.ConstDef own = consts.get(c.name());
                     if (own != null) continue;
-                    consts.put(c.name(), new B1Linkage.ConstDef(c.name(), lower, name, c.visibility(), c.isFinal(), c.value(), c.expr(), c.type()));
+                    java.util.List<B1Callable> closureFns = c.closureFunctions() != null ? c.closureFunctions()
+                            : trait.link().decl != null && trait.link().decl.unitFunctions != null ? trait.link().decl.unitFunctions : null;
+                    consts.put(c.name(), new B1Linkage.ConstDef(c.name(), lower, name, c.visibility(), c.isFinal(), c.value(), c.expr(), c.type(), closureFns));
                     if (!c.evaluated()) deferred = true;
                 }
             if (parentDef != null) for (B1Linkage.ConstDef c : parentDef.link().constants.values()) {
@@ -1211,7 +1339,7 @@ public final class B1ClassDecl {
             case IrUnit.Literal(String s) -> "'" + (s.length() > 10 ? s.substring(0, 10) + "..." : s) + "'";
             case IrUnit.ArrayValue a -> a.items().isEmpty() ? "[]" : "[...]";
             case IrUnit.Constant(String n, String fallback) -> n;
-            case IrUnit.ClassConstant(IrUnit.Expr cls, String n) when cls instanceof IrUnit.Literal(String c) -> c + "::" + n;
+            case IrUnit.ClassConstant(IrUnit.Expr cls, String n, IrUnit.Expr d) when d == null && cls instanceof IrUnit.Literal(String c) -> c + "::" + n;
             default -> "<expression>";
         };
     }

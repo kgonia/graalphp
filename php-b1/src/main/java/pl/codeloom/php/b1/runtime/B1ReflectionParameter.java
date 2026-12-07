@@ -67,14 +67,14 @@ final class B1ReflectionParameter extends B1Reflection {
     private static String constantName(IrUnit.Expr expr) {
         return switch (expr) {
             case IrUnit.Constant(String n, String fallback) -> n;
-            case IrUnit.ClassConstant(IrUnit.Literal(Object cls), String n) -> cls + "::" + n;
+            case IrUnit.ClassConstant(IrUnit.Literal(Object cls), String n, IrUnit.Expr d) when d == null -> cls + "::" + n;
             default -> null;
         };
     }
     static String constantText(IrUnit.Expr expr) {
         return switch (expr) {
             case IrUnit.Constant(String n, String fallback) -> n;
-            case IrUnit.ClassConstant(IrUnit.Literal(Object cls), String n) -> {
+            case IrUnit.ClassConstant(IrUnit.Literal(Object cls), String n, IrUnit.Expr d) when d == null -> {
                 String c = cls.toString();
                 yield (c.indexOf('\\') >= 0 && !c.startsWith("\\") ? "\\" + c : c) + "::" + n;
             }

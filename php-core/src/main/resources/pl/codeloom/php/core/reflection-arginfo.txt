@@ -1275,6 +1275,7 @@ SensitiveParameterValue::__debugInfo	1	0	array
 Override::__construct	1	0
 Deprecated::__construct	1	0		?string message n	?string since n
 NoDiscard::__construct	1	0		?string message n
+DelayedTargetValidation::__construct	1	0
 Fiber::__construct	1	1		callable callback
 Fiber::start	1	0	mixed	mixed ...args
 Fiber::resume	1	0	mixed	mixed value n

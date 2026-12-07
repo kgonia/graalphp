@@ -43,6 +43,17 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         id = ctx.acquireObjectId();
         captures = new Object[count];
     }
+    /** Closure in a constant expression: scope and called bind to the declaring class, not the caller's. */
+    B1Closure(B1RequestContext ctx, B1Callable function, String scopeOwner, B1RequestContext.ClassDef calledDef) {
+        B1Callable body = function.canonical();
+        this.fake = false;
+        this.self = null;
+        this.body = body;
+        this.scope = body.scope != null && scopeOwner != null ? scopeOwner : body.scope;
+        this.called = calledDef;
+        this.id = ctx.acquireObjectId();
+        this.captures = new Object[0];
+    }
     /** First-class callable fake closure wrapping a resolved function, method, static method or magic handler. */
     public B1Closure(B1RequestContext ctx, B1Callable function, B1Object self, B1RequestContext.ClassDef called, boolean fake) {
         B1Callable body = function.canonical();

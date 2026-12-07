@@ -393,16 +393,33 @@ public final class PhpIrLowerer {
 
     /** The class being lowered is a trait: self and parent in its methods resolve in the using class at run time. */
     private boolean traitBody;
+    /** The property whose default, attributes or hooks are being lowered (B1 level): __PROPERTY__ in a constant
+     * expression there; null elsewhere. */
+    private String currentProperty;
     /** The class being lowered is a readonly class (every declared property is implicitly readonly). */
     private boolean readonlyClassBody;
     /** While lowering a class's members (B1 level): its properties, which promoted constructor parameters join. */
     private List<PropertyDef> promotedProps;
+    /** With promotedProps: the class's methods and signatures, which a promoted property's hooks join. */
+    private List<Integer> promotedMethods;
+    private List<MethodSignature> promotedSignatures;
     /** The declared parent of the class being lowered (null: none), for parent:: in its methods. */
     private String parentOfBody;
 
     private static String displayClassName(String name) {
         int nul = name.indexOf('\0');
         return nul >= 0 ? name.substring(0, nul) : name;
+    }
+
+    /** zend_assert_valid_class_name, on a declaration's unqualified name: a reserved name is a compile error, "_"
+     * deprecated. */
+    private void assertValidClassName(String unqualified, int kind, Ast decl) {
+        String type = (kind & ZEND_ACC_ENUM) != 0 ? "an enum name" : (kind & ZEND_ACC_INTERFACE) != 0 ? "an interface name"
+                : (kind & ZEND_ACC_TRAIT) != 0 ? "a trait name" : "a class name";
+        if (Names.reservedClassName(AsciiCase.lower(unqualified)))
+            throw new PhpCompileFatal("Cannot use \"" + unqualified + "\" as " + type + " as it is reserved", at(decl), "#0 {main}");
+        if (unqualified.equals("_"))
+            diagnostics.add(new Diagnostic("Deprecated", "Using \"_\" as " + type + " is deprecated since 8.4", at(decl)));
     }
 
     private static final Set<String> FORBIDDEN_ENUM_MAGIC = Set.of(
@@ -414,16 +431,20 @@ public final class PhpIrLowerer {
     /** anonymous: the generated name of an anonymous class (new class {...}), else null. */
     private void classDeclB1(Ast decl, String anonymous) {
         int kind = anonymous == null ? decl.flags : decl.flags & ~ZEND_ACC_ANON_CLASS;
+        if (anonymous == null) assertValidClassName(name(decl), kind, decl);
         String name = anonymous != null ? anonymous : names.declared(name(decl));
         String display = displayClassName(name);
         boolean isInterface = (kind & ZEND_ACC_INTERFACE) != 0, isTrait = (kind & ZEND_ACC_TRAIT) != 0;
         boolean isEnum = (kind & ZEND_ACC_ENUM) != 0;
         boolean isReadonlyClass = (kind & ZEND_ACC_READONLY_CLASS) != 0;
-        String parent = decl.get("extends") instanceof Ast ext && ext.is("AST_NAME") ? className(ext) : null;
+        String parent = decl.get("extends") instanceof Ast ext && ext.is("AST_NAME") ? classReference(ext, "class name") : null;
         boolean outerTrait = traitBody;
         boolean outerReadonly = readonlyClassBody;
         List<PropertyDef> outerPromoted = promotedProps;
+        List<Integer> outerPromotedMethods = promotedMethods;
+        List<MethodSignature> outerPromotedSignatures = promotedSignatures;
         String outerParent = parentOfBody;
+        String outerClassProperty = currentProperty;
         List<PropertyDef> props = new ArrayList<>();
         List<Integer> methods = new ArrayList<>();
         List<MethodSignature> signatures = new ArrayList<>();
@@ -448,7 +469,6 @@ public final class PhpIrLowerer {
                     | (isInterface ? IrClass.CLASS_INTERFACE : 0) | (isTrait ? IrClass.CLASS_TRAIT : 0)
                     | (isReadonlyClass ? IrClass.CLASS_READONLY : 0)
                     | (isEnum ? IrClass.CLASS_ENUM : 0);
-            check(!Names.reservedClassName(AsciiCase.lower(name)), decl, "reserved name");
             if (isEnum && decl.node("type") != null) {
                 backingType = typeNameB1(decl.node("type"), false);
                 if (!"int".equals(backingType) && !"string".equals(backingType)) {
@@ -459,7 +479,7 @@ public final class PhpIrLowerer {
             if (decl.get("extends") != null && parent == null) parent = className(decl.node("extends"));
             parentOfBody = parent;
             if (decl.get("implements") != null) for (Object item : decl.node("implements").children()) {
-                String ifaceName = className(node(item));
+                String ifaceName = classReference(node(item), "interface name");
                 if (isEnum) {
                     String lo = AsciiCase.lower(ifaceName.startsWith("\\") ? ifaceName.substring(1) : ifaceName);
                     if (lo.equals("unitenum")) {
@@ -480,6 +500,9 @@ public final class PhpIrLowerer {
             Set<String> seen = new HashSet<>();
             Set<String> seenConsts = new HashSet<>();
             promotedProps = props;
+            promotedMethods = methods;
+            currentProperty = null;
+            promotedSignatures = signatures;
             for (Object item : decl.node("stmts").children()) {
                 Ast member = node(item);
                 switch (member.kind) {
@@ -519,14 +542,28 @@ public final class PhpIrLowerer {
                     }
                     case "AST_PROP_GROUP" -> {
                         if (isEnum) throw new PhpCompileFatal("Enum " + display + " cannot include properties", at(member), "#0 {main}");
-                        check(!isInterface, member, "interface property");
                         int pflags = member.flags;
                         int setVisibility = (pflags >>> 10) & 7;
                         // no get visibility (static $x, protected(set) $x, readonly $x) is public, as zend_compile_prop_decl
-                        if ((pflags & ~(7 | 16 | ZEND_ACC_READONLY | (7 << 10))) != 0 || Integer.bitCount(pflags & 7) > 1
-                                || Integer.bitCount(setVisibility) > 1)
-                            throw unsupported(member, (pflags & ZEND_ACC_ABSTRACT) != 0 ? "abstract"
-                                    : (pflags & ZEND_ACC_FINAL) != 0 ? "final" : "modifiers", "flags " + pflags);
+                        if ((pflags & ~(7 | 16 | ZEND_ACC_READONLY | ZEND_ACC_FINAL | ZEND_ACC_ABSTRACT | (7 << 10))) != 0
+                                || Integer.bitCount(pflags & 7) > 1 || Integer.bitCount(setVisibility) > 1)
+                            throw unsupported(member, "modifiers", "flags " + pflags);
+                        // zend_compile_prop_decl's group checks, in its order
+                        if ((pflags & ZEND_ACC_FINAL) != 0 && (pflags & 4) != 0)
+                            throw new PhpCompileFatal("Property cannot be both final and private", at(member), "#0 {main}");
+                        if ((pflags & ZEND_ACC_ABSTRACT) != 0 && (pflags & ZEND_ACC_FINAL) != 0)
+                            throw new PhpCompileFatal("Cannot use the abstract modifier on a final property", at(member), "#0 {main}");
+                        if (isInterface) {
+                            if ((pflags & ZEND_ACC_FINAL) != 0)
+                                throw new PhpCompileFatal("Property in interface cannot be final", at(member), "#0 {main}");
+                            if ((pflags & 6) != 0) throw new PhpCompileFatal("Property in interface cannot be protected or private",
+                                    at(member), "#0 {main}");
+                            if (setVisibility > 1) throw new PhpCompileFatal("Property in interface cannot have an asymmetric set visibility",
+                                    at(member), "#0 {main}");
+                            if ((pflags & ZEND_ACC_ABSTRACT) != 0) throw new PhpCompileFatal("Property in interface cannot be "
+                                    + "explicitly abstract. All interface members are implicitly abstract", at(member), "#0 {main}");
+                            pflags |= ZEND_ACC_ABSTRACT;
+                        }
                         int propVisibility = (pflags & 7) == 0 ? 1 : pflags & 7;
                         boolean propStatic = (pflags & 16) != 0;
                         boolean propReadonly = (pflags & ZEND_ACC_READONLY) != 0 || isReadonlyClass;
@@ -538,7 +575,21 @@ public final class PhpIrLowerer {
                         for (Object element : member.node("props").children()) {
                             Ast prop = node(element);
                             String propName = name(prop);
-                            PropertyAccess access = propertyAccess(prop, declared, name, setVisibility, methods, signatures);
+                            if (prop.get("hooks") == null) {
+                                if (isInterface) throw new PhpCompileFatal("Interfaces may only include hooked properties",
+                                        at(prop), "#0 {main}");
+                                if ((pflags & ZEND_ACC_ABSTRACT) != 0) throw new PhpCompileFatal(
+                                        "Only hooked properties may be declared abstract", at(prop), "#0 {main}");
+                            }
+                            String outerProperty = currentProperty;
+                            currentProperty = propName;
+                            PropertyAccess access;
+                            try {
+                                access = propertyAccess(prop, declared, name, display, pflags, setVisibility, isInterface,
+                                        propReadonly, methods, signatures);
+                            } finally {
+                                currentProperty = outerProperty;
+                            }
                             if (props.stream().anyMatch(p -> p.name().equals(propName)))
                                 throw new PhpCompileFatal("Cannot redeclare " + display + "::$" + propName, at(prop), "#0 {main}");
                             Object value = prop.get("default");
@@ -557,11 +608,22 @@ public final class PhpIrLowerer {
                                     + display + "::$" + propName + " must have type", at(prop), "#0 {main}");
                             if (setVisibility != 0 && propVisibility > setVisibility) throw new PhpCompileFatal("Visibility of property "
                                     + display + "::$" + propName + " must not be weaker than set visibility", at(prop), "#0 {main}");
-                            Expr initial = value == null ? new Literal(null) : constExpr(value, name);
-                            // zend_compile_prop_decl compiles each property's own copy of the group's attributes
-                            List<Attribute> propAttributes = attributesB1(member, TARGET_PROPERTY, 0, name, at(prop), 0, null);
+                            Expr initial;
+                            List<Attribute> propAttributes;
+                            {
+                                initial = value == null ? new Literal(null) : constExpr(value, name);
+                                // zend_compile_prop_decl compiles each property's own copy of the group's attributes
+                                propAttributes = attributesB1(member, TARGET_PROPERTY, 0, name, at(prop), 0, null);
+                            }
+                            boolean hooked = access != null && (access.get() || access.set() || access.virtual()
+                                    || access.is(PropertyAccess.ABSTRACT_GET | PropertyAccess.ABSTRACT_SET));
+                            if (hooked && parent == null) verifyHookedProperty(display, propName, access, value != null, at(prop));
+                            // a hooked property has no implicit null default: one that stays backed gets it once its class
+                            // is linked (zend_verify_hooked_property)
+                            boolean initialized = hooked ? value != null || parent == null && !access.virtual() && type == null
+                                    : type == null || value != null;
                             props.add(new PropertyDef(propName, propVisibility, propStatic, type,
-                                    initial, type == null || value != null, propAttributes, at(prop), propReadonly, access));
+                                    initial, initialized, propAttributes, at(prop), propReadonly, access));
                         }
                     }
                     case "AST_CLASS_CONST_GROUP" -> {
@@ -605,18 +667,18 @@ public final class PhpIrLowerer {
                     case "AST_USE_TRAIT" -> {
                         check(!isInterface, member, "interface trait use");
                         List<String> used = new ArrayList<>();
-                        for (Object t : member.node("traits").children()) used.add(className(node(t)));
+                        for (Object t : member.node("traits").children()) used.add(classReference(node(t), "trait name"));
                         List<TraitRule> rules = new ArrayList<>();
                         Ast adaptations = member.node("adaptations");
                         if (adaptations != null) for (Object a : adaptations.children()) {
                             Ast rule = node(a);
                             Ast ref = rule.node("method");
-                            String trait = ref.get("class") == null ? null : className(ref.node("class"));
+                            String trait = ref.get("class") == null ? null : classReference(ref.node("class"), "trait name");
                             check(ref.get("method") instanceof String, ref, "method");
                             String method = (String) ref.get("method");
                             if (rule.is("AST_TRAIT_PRECEDENCE")) {
                                 List<String> instead = new ArrayList<>();
-                                for (Object t : rule.node("insteadof").children()) instead.add(className(node(t)));
+                                for (Object t : rule.node("insteadof").children()) instead.add(classReference(node(t), "trait name"));
                                 rules.add(new TraitRule(trait, method, List.copyOf(instead), null, 0));
                             } else {
                                 check(rule.is("AST_TRAIT_ALIAS"), rule);
@@ -632,7 +694,10 @@ public final class PhpIrLowerer {
             traitBody = outerTrait;
             readonlyClassBody = outerReadonly;
             promotedProps = outerPromoted;
+            promotedMethods = outerPromotedMethods;
+            promotedSignatures = outerPromotedSignatures;
             parentOfBody = outerParent;
+            currentProperty = outerClassProperty;
         }
         // zend_compile_class_decl links a class with no parent, interfaces (__toString adds Stringable) or traits as
         // it compiles it, nested or not: zend_inheritance_check_override's error is then a compile error
@@ -649,22 +714,75 @@ public final class PhpIrLowerer {
                 backingType, List.copyOf(enumCases)));
     }
 
-    private PropertyAccess propertyAccess(Ast prop, Ast type, String owner, int setVisibility,
+    /**
+     * zend_compile_property_hooks at the B1 level: a property's hooks become methods named $prop::get and $prop::set
+     * (an abstract one, of an interface or an abstract property, a bodiless signature), after PHP's checks in its
+     * order. pflags: the property's ZEND_ACC_* flags (an interface's with abstract added); owner and display: the
+     * class's name and its displayed name. Null for a property without hooks, set visibility or final modifier.
+     */
+    private PropertyAccess propertyAccess(Ast prop, Ast type, String owner, String display, int pflags, int setVisibility,
+                                          boolean isInterface, boolean readonly,
                                           List<Integer> methods, List<MethodSignature> signatures) {
         Ast hooks = prop.node("hooks");
-        if (hooks == null) return setVisibility == 0 ? null : new PropertyAccess(setVisibility, false, false, false);
-        boolean get = false, set = false, virtual = true;
+        boolean propAbstract = (pflags & ZEND_ACC_ABSTRACT) != 0;
+        int flags = ((pflags & ZEND_ACC_FINAL) != 0 ? PropertyAccess.FINAL : 0) | (propAbstract ? PropertyAccess.ABSTRACT : 0);
+        if (hooks == null) return setVisibility == 0 && flags == 0 ? null : new PropertyAccess(setVisibility, false, false, false, flags);
+        if (readonly) throw new PhpCompileFatal("Hooked properties cannot be readonly", at(prop), "#0 {main}");
+        if (hooks.children().isEmpty()) throw new PhpCompileFatal("Property hook list must not be empty", at(prop), "#0 {main}");
+        boolean get = false, set = false, concreteGet = false, concreteSet = false;
         String property = name(prop);
+        // zend_property_is_virtual: an interface's are; otherwise virtual unless a hook body uses the backing value
+        boolean virtual = true;
+        if (!isInterface) for (Object child : hooks.children()) {
+            Ast hook = node(child);
+            Ast body = hook.node("stmts");
+            if (body == null) continue;
+            boolean shortSet = AsciiCase.lower(name(hook)).equals("set") && body.is("AST_PROPERTY_HOOK_SHORT_BODY");
+            if (shortSet || usesBacking(body, property)) virtual = false;
+        }
+        // non-private hooks are public (zend_compile_property_hooks)
+        int hookVisibility = (pflags & 7) == 4 ? 4 : 1;
         for (Object child : hooks.children()) {
             Ast hook = node(child);
+            IrSourceSpan hookAt = at(hook);
+            if ((pflags & 16) != 0) throw new PhpCompileFatal("Cannot declare hooks for static property", hookAt, "#0 {main}");
+            boolean hookFinal = (hook.flags & ZEND_ACC_FINAL) != 0;
+            if (hookFinal && hookVisibility == 4)
+                throw new PhpCompileFatal("Property hook cannot be both final and private", hookAt, "#0 {main}");
+            Ast params = hook.node("params"), body = hook.node("stmts");
+            boolean hookAbstract = isInterface || propAbstract && body == null;
+            if (hookAbstract) {
+                if (body != null) throw new PhpCompileFatal("Abstract property hook cannot have body", hookAt, "#0 {main}");
+                if (hookVisibility == 4)
+                    throw new PhpCompileFatal("Property hook cannot be both abstract and private", hookAt, "#0 {main}");
+                if (hookFinal) throw new PhpCompileFatal("Property hook cannot be both abstract and final", hookAt, "#0 {main}");
+            } else if (body == null) {
+                throw new PhpCompileFatal("Non-abstract property hook must have a body", hookAt, "#0 {main}");
+            }
             String kind = AsciiCase.lower(name(hook));
             boolean getter = kind.equals("get");
-            check(getter || kind.equals("set"), hook, "unknown hook");
-            Ast params = hook.node("params"), body = hook.node("stmts");
-            check(body != null, hook, "abstract");
+            if (!getter && !kind.equals("set")) throw new PhpCompileFatal("Unknown hook \"" + name(hook) + "\" for property "
+                    + display + "::$" + property + ", expected \"get\" or \"set\"", hookAt, "#0 {main}");
+            if (getter && params != null) throw new PhpCompileFatal("get hook of property " + display + "::$" + property
+                    + " must not have a parameter list", hookAt, "#0 {main}");
+            if (!getter && params != null) {
+                if (params.size() != 1) throw new PhpCompileFatal(name(hook) + " hook of property " + display + "::$" + property
+                        + " must accept exactly one parameters", hookAt, "#0 {main}");
+                Ast value = node(params.child(0));
+                String prefix = "Parameter $" + name(value) + " of " + name(hook) + " hook " + display + "::$" + property;
+                if ((value.flags & 8) != 0) throw new PhpCompileFatal(prefix + " must not be pass-by-reference", hookAt, "#0 {main}");
+                if ((value.flags & 16) != 0) throw new PhpCompileFatal(prefix + " must not be variadic", hookAt, "#0 {main}");
+                if (value.get("default") != null)
+                    throw new PhpCompileFatal(prefix + " must not have a default value", hookAt, "#0 {main}");
+                // the parameter's type must be contravariant (a supertype) of the property type; untyped (= mixed)
+                // is always contravariant; full contravariance is checked at link time
+
+            }
             if (getter && get || !getter && set)
-                throw new PhpCompileFatal("Cannot redeclare property hook \"" + kind + "\"", at(hook), "#0 {main}");
+                throw new PhpCompileFatal("Cannot redeclare property hook \"" + kind + "\"", hookAt, "#0 {main}");
             if (getter) get = true; else set = true;
+            if (hookAbstract) flags |= getter ? PropertyAccess.ABSTRACT_GET : PropertyAccess.ABSTRACT_SET;
+            if (hookFinal) flags |= getter ? PropertyAccess.FINAL_GET : PropertyAccess.FINAL_SET;
             if (params == null) {
                 java.util.Map<String, Object> param = new java.util.LinkedHashMap<>();
                 param.put("name", "value");
@@ -672,7 +790,7 @@ public final class PhpIrLowerer {
                 params = new Ast("AST_PARAM_LIST", 0, hook.line, hook.line,
                         getter ? List.of() : List.of(new Ast("AST_PARAM", 0, hook.line, hook.line, null, param)), null);
             }
-            if (body.is("AST_PROPERTY_HOOK_SHORT_BODY")) {
+            if (body != null && body.is("AST_PROPERTY_HOOK_SHORT_BODY")) {
                 Object value = body.get("expr");
                 Ast statement;
                 if (getter) statement = new Ast("AST_RETURN", 0, hook.line, hook.line, null, java.util.Map.of("expr", value));
@@ -683,20 +801,53 @@ public final class PhpIrLowerer {
                 }
                 body = new Ast("AST_STMT_LIST", 0, hook.line, hook.line, List.of(statement), null);
             }
-            virtual &= !usesBacking(body, property);
             String method = "$" + property + "::" + kind;
             java.util.Map<String, Object> fields = new java.util.LinkedHashMap<>();
             fields.put("name", method);
             fields.put("params", params);
-            fields.put("stmts", body);
+            if (body != null) fields.put("stmts", body);
             fields.put("returnType", getter ? type : null);
-            Ast decl = new Ast("AST_METHOD", 1, hook.line, hook.endLine, null, fields);
-            int id = function(decl, owner, null, List.of());
+            boolean byRef = getter && (hook.flags & ZEND_ACC_RETURN_REFERENCE) != 0;
+            int methodFlags = hookVisibility | (hookFinal ? ZEND_ACC_FINAL : 0);
+            Ast decl = new Ast("AST_METHOD", methodFlags | (byRef ? ZEND_ACC_RETURN_REFERENCE : 0), hook.line, hook.endLine,
+                    null, fields);
+            // the hook's own attributes target a method (zend_compile_func_decl for the hook)
+            List<Attribute> hookAttributes = hook.node("attributes") == null ? List.of()
+                    : attributesB1(hook, TARGET_METHOD, 0, owner, at(hook), 0, null);
+            int override = Attribute.any(hookAttributes, "override") ? MethodSignature.OVERRIDE : 0;
+            if (hookAbstract) {
+                signatures.add(signature(decl, owner, methodFlags | ZEND_ACC_ABSTRACT | override
+                        | (byRef ? MethodSignature.RETURNS_BY_REF : 0), hookAttributes));
+                continue;
+            }
+            if (getter) concreteGet = true; else concreteSet = true;
+            int id = function(decl, owner, null, hookAttributes);
             methods.add(id);
             IrFunction fn = functions.get(id);
-            signatures.add(new MethodSignature(method, 1, fn.params(), fn.returnType(), fn.at()));
+            signatures.add(new MethodSignature(method, methodFlags | override | (byRef ? MethodSignature.RETURNS_BY_REF : 0),
+                    fn.params(), fn.returnType(), fn.at(), hookAttributes));
         }
-        return new PropertyAccess(setVisibility, get, set, virtual);
+        return new PropertyAccess(setVisibility, concreteGet, concreteSet, virtual, flags);
+    }
+
+    /** zend_verify_hooked_property's checks of a property whose virtual-ness its class's parent cannot change any more
+     * (a class without a parent: when it is compiled; else when it is linked). */
+    public static String hookedPropertyError(String display, String property, PropertyAccess access, boolean hasDefault) {
+        if (access.virtual() && hasDefault)
+            return "Cannot specify default value for virtual hooked property " + display + "::$" + property;
+        if (access.is(PropertyAccess.ABSTRACT) && !access.is(PropertyAccess.ABSTRACT_GET | PropertyAccess.ABSTRACT_SET))
+            return "Abstract property " + display + "::$" + property + " must specify at least one abstract hook";
+        boolean hasGet = access.get() || access.is(PropertyAccess.ABSTRACT_GET);
+        boolean hasSet = access.set() || access.is(PropertyAccess.ABSTRACT_SET);
+        if (access.virtual() && access.setVisibility() != 0 && (!hasGet || !hasSet))
+            return (hasGet ? "get-only" : "set-only") + " virtual property " + display + "::$" + property
+                    + " must not specify asymmetric visibility";
+        return null;
+    }
+    private void verifyHookedProperty(String display, String property, PropertyAccess access, boolean hasDefault,
+                                      IrSourceSpan where) {
+        String error = hookedPropertyError(display, property, access, hasDefault);
+        if (error != null) throw new PhpCompileFatal(error, where, "#0 {main}");
     }
 
     private static boolean usesBacking(Object raw, String property) {
@@ -717,19 +868,25 @@ public final class PhpIrLowerer {
     private static final String[] TARGET_NAMES = {"class", "function", "method", "property", "class constant",
             "parameter", "constant"};
     /** PHP 8.5's internal attributes that zend_compile_attributes validates, by folded name: their targets. None is
-     * repeatable; #[\Attribute] and #[\AllowDynamicProperties] have validators. */
+     * repeatable; #[\Attribute], #[\AllowDynamicProperties], #[\Deprecated] (a class only when it is a trait) and
+     * #[\NoDiscard] (not on a property hook) have validators. #[\Deprecated] (a deprecation at each call,
+     * class-constant, enum-case or constant fetch and trait use) and #[\NoDiscard] (a warning when a direct or
+     * dynamic call discards the result) are implemented: B1RequestContext.attributedCall, B1ClassRuntime.constant,
+     * B1ClassDecl's trait binding and the "#deprecated" registration a const declaration lowers to. */
     private static final java.util.Map<String,Integer> INTERNAL_ATTRIBUTES = java.util.Map.of(
             "attribute", TARGET_CLASS,
             "returntypewillchange", TARGET_METHOD,
             "allowdynamicproperties", TARGET_CLASS,
             "sensitiveparameter", TARGET_PARAMETER,
-            "override", TARGET_METHOD | TARGET_PROPERTY);
-    /** Internal attributes that change what code does in ways B1 does not implement: #[\DelayedTargetValidation]
-     * (moves the target checks to run time). A unit using one is declined. #[\Deprecated] (a deprecation at each
-     * call, class-constant, enum-case or constant fetch) and #[\NoDiscard] (a warning when a direct or dynamic call
-     * discards the result) are implemented: B1RequestContext.attributedCall, B1ClassRuntime.constant and the
-     * "#deprecated" registration a const declaration lowers to. */
-    private static final Set<String> DECLINED_ATTRIBUTES = Set.of("delayedtargetvalidation");
+            "override", TARGET_METHOD | TARGET_PROPERTY,
+            "deprecated", TARGET_CLASS | TARGET_FUNCTION | TARGET_METHOD | TARGET_CLASS_CONST | TARGET_CONST,
+            "nodiscard", TARGET_FUNCTION | TARGET_METHOD,
+            "delayedtargetvalidation", TARGET_CLASS | TARGET_FUNCTION | TARGET_METHOD | TARGET_PROPERTY
+                    | TARGET_CLASS_CONST | TARGET_PARAMETER | TARGET_CONST);
+    /** The targets (Attribute::TARGET_*) of the internal attribute class of this folded name, else 0. */
+    public static int internalAttributeTargets(String folded) {
+        return INTERNAL_ATTRIBUTES.getOrDefault(folded, 0);
+    }
     /** The php-ast kinds zend_is_allowed_in_const_expr accepts (and the names and lists inside them). */
     private static final Set<String> CONSTANT_KINDS = Set.of("AST_BINARY_OP", "AST_GREATER", "AST_GREATER_EQUAL",
             "AST_AND", "AST_OR", "AST_UNARY_OP", "AST_UNARY_PLUS", "AST_UNARY_MINUS", "AST_CONDITIONAL", "AST_DIM",
@@ -777,35 +934,58 @@ public final class PhpIrLowerer {
                 resolved = names.className(written, cls.flags);
                 if (resolved.startsWith("\\")) resolved = resolved.substring(1);
             }
-            String folded = AsciiCase.lower(resolved);
-            if (DECLINED_ATTRIBUTES.contains(folded)) throw unsupported(attribute, folded);
             out.add(new Attribute(resolved, attributeArgs(attribute.node("args"), owner, at), at));
         }
-        // the secondary loop (zend_compile_attributes): internal attributes only
+        // the secondary loop (zend_compile_attributes): internal attributes only; #[\DelayedTargetValidation] turns
+        // a wrong target into ReflectionAttribute::newInstance()'s error (without the validator) and a validator's
+        // error into the attribute's validationError
+        boolean delayed = Attribute.any(out, "delayedtargetvalidation");
         for (int i = 0; i < out.size(); i++) {
             Attribute a = out.get(i);
             String folded = AsciiCase.lower(a.name());
             Integer targets = INTERNAL_ATTRIBUTES.get(folded);
             if (targets == null) continue;
-            if ((targets & (target | promoted)) == 0) throw new PhpCompileFatal("Attribute \"" + a.name()
+            boolean targeted = (targets & (target | promoted)) != 0;
+            if (!targeted && !delayed) throw new PhpCompileFatal("Attribute \"" + a.name()
                     + "\" cannot target " + targetNames(target) + " (allowed targets: " + targetNames(targets) + ")", at, "#0 {main}");
             for (int j = 0; j < out.size(); j++) if (j != i && out.get(j).is(folded))
                 throw new PhpCompileFatal("Attribute \"" + a.name() + "\" must not be repeated", at, "#0 {main}");
-            if (scope == null) continue;
-            String applied = (kind & ZEND_ACC_TRAIT) != 0 ? "trait" : (kind & ZEND_ACC_INTERFACE) != 0 ? "interface" : null;
-            if (folded.equals("allowdynamicproperties")) {
-                if (applied == null && (kind & ZEND_ACC_READONLY_CLASS) != 0) applied = "readonly class";
-                if (applied == null && (kind & ZEND_ACC_ENUM) != 0) applied = "enum";
-                if (applied != null) throw new PhpCompileFatal("Cannot apply #[\\AllowDynamicProperties] to " + applied
-                        + " " + scope, at, "#0 {main}");
-            } else if (folded.equals("attribute")) {
-                if (applied == null && (kind & ZEND_ACC_ENUM) != 0) applied = "enum";
-                if (applied == null && (kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0) applied = "abstract class";
-                if (applied != null) throw new PhpCompileFatal("Cannot apply #[\\Attribute] to " + applied + " " + scope,
-                        at, "#0 {main}");
-            }
+            String error = targeted ? validatorError(folded, target, kind, scope) : null;
+            if (error == null) continue;
+            if (!delayed) throw new PhpCompileFatal(error, at, "#0 {main}");
+            out.set(i, new Attribute(a.name(), a.args(), a.at(), error));
         }
         return List.copyOf(out);
+    }
+
+    /** An internal attribute's validator (zend_attribute_validator) on its target: its error, else null. scope: the
+     * class's display name when the target is a class. */
+    private String validatorError(String folded, int target, int kind, String scope) {
+        if (folded.equals("nodiscard")) {
+            // a property hook's own attributes lower while its property is current (closures target functions)
+            return target == TARGET_METHOD && currentProperty != null ? "#[\\NoDiscard] is not supported for property hooks" : null;
+        }
+        if (scope == null) return null;
+        String applied = (kind & ZEND_ACC_TRAIT) != 0 ? "trait" : (kind & ZEND_ACC_INTERFACE) != 0 ? "interface" : null;
+        switch (folded) {
+            case "allowdynamicproperties" -> {
+                if (applied == null && (kind & ZEND_ACC_READONLY_CLASS) != 0) applied = "readonly class";
+                if (applied == null && (kind & ZEND_ACC_ENUM) != 0) applied = "enum";
+                return applied == null ? null : "Cannot apply #[\\AllowDynamicProperties] to " + applied + " " + scope;
+            }
+            case "attribute" -> {
+                if (applied == null && (kind & ZEND_ACC_ENUM) != 0) applied = "enum";
+                if (applied == null && (kind & ZEND_ACC_EXPLICIT_ABSTRACT_CLASS) != 0) applied = "abstract class";
+                return applied == null ? null : "Cannot apply #[\\Attribute] to " + applied + " " + scope;
+            }
+            case "deprecated" -> {
+                // zend_get_object_type_case: only a trait may be deprecated
+                if ((kind & ZEND_ACC_TRAIT) != 0) return null;
+                String type = applied != null ? applied : (kind & ZEND_ACC_ENUM) != 0 ? "enum" : "class";
+                return "Cannot apply #[\\Deprecated] to " + type + " " + scope;
+            }
+            default -> { return null; }
+        }
     }
 
     /** An attribute's arguments: zend_compile_attributes' argument checks, each value a constant expression. */
@@ -1131,6 +1311,9 @@ public final class PhpIrLowerer {
             throw new PhpCompileFatal("Constant expression contains invalid operations", at, "#0 {main}");
         }
         boolean call = n.is("AST_CALL") || n.is("AST_STATIC_CALL");
+        // PHP 8.5: a static closure and f(...) / Cls::m(...) (constExpr checks and lowers them)
+        if ((n.is("AST_CLOSURE") || call && n.node("args") != null && n.node("args").is("AST_CALLABLE_CONVERT")))
+            return value;
         if (NOT_CONSTANT_KINDS.contains(n.kind) || call && n.node("args") != null && n.node("args").is("AST_ARG_LIST"))
             throw new PhpCompileFatal("Constant expression contains invalid operations", at, "#0 {main}");
         if (!CONSTANT_KINDS.contains(n.kind)) throw unsupported(n, "attribute argument");
@@ -1282,8 +1465,13 @@ public final class PhpIrLowerer {
                 try { yield scalar(n); } catch (UnsupportedIr unknown) { yield constantRef(n); }
             }
             case "AST_CLASS_CONST" -> {
-                check(n.get("const") instanceof String, n, "dynamic");
-                yield new ClassConstant(new Literal(classRef(n.node("class"), owner, false)), (String) n.get("const"));
+                // zend_resolve_class_name_ast: a literal other than a name (a folded [] included) is no class name
+                if (n.get("class") instanceof Ast cls && cls.is("AST_ARRAY"))
+                    throw new PhpCompileFatal("Class name must be a valid object or a string", at(n), "#0 {main}");
+                String ref = classRef(n.node("class"), owner, false);
+                if (n.get("const") instanceof String constName) yield new ClassConstant(new Literal(ref), constName);
+                check(extended, n, "dynamic");
+                yield new ClassConstant(new Literal(ref), null, constExpr(n.get("const"), owner, allowNew));
             }
             case "AST_CLASS_NAME" -> {
                 String cls = classRef(n.node("class"), owner, false);
@@ -1417,10 +1605,76 @@ public final class PhpIrLowerer {
                     check(extended, n);
                     yield traitBody && owner != null ? owner : "";
                 }
+                case 353 -> {
+                    check(extended, n);
+                    yield currentProperty == null ? "" : currentProperty;
+                }
                 default -> throw unsupported(n);
             });
+            case "AST_CLOSURE" -> {
+                // zend_compile_const_expr_closure (PHP 8.5): a static closure using no variables, scoped to owner
+                check(extended, n, "constant expression");
+                checkConstClosure(n);
+                if ((n.flags & ~(16 | ZEND_ACC_GENERATOR | ZEND_ACC_RETURN_REFERENCE)) != 0) throw unsupported(n, modifiers(n.flags));
+                yield new Closure(function(n, owner, new Body(owner)), List.of());
+            }
+            case "AST_CALL", "AST_STATIC_CALL" -> {
+                check(extended, n, "constant expression");
+                yield constCallableConvert(n, owner);
+            }
             default -> throw unsupported(n, "constant expression");
         };
+    }
+    /** zend_compile_const_expr_fcc (PHP 8.5): f(...) or Cls::m(...) with a name as written; the function or method
+     * resolves when the expression evaluates (B1RequestContext.constCallableConvert). */
+    private Expr constCallableConvert(Ast n, String owner) {
+        checkConstCallable(n);
+        if (n.is("AST_CALL")) {
+            if (n.get("expr") instanceof String written) return new CallableConvert(new Target(Dispatch.FUNCTION, written, null), at(n));
+            Ast name = n.node("expr");
+            String[] resolved = names.functionName(name(name), name.flags);
+            return new CallableConvert(new Target(Dispatch.FUNCTION, resolved[0], resolved[1] == null ? null : new Literal(resolved[1])), at(n));
+        }
+        return new CallableConvert(new Target(Dispatch.STATIC, (String) n.get("method"),
+                new Literal(classRef(n.node("class"), owner, false))), at(n));
+    }
+    /** zend_compile_const_expr_closure's checks (PHP 8.5): static, using no variables. */
+    private void checkConstClosure(Ast n) {
+        if ((n.flags & 16) == 0)
+            throw new PhpCompileFatal("Closures in constant expressions must be static", at(n), "#0 {main}");
+        if (n.node("uses") != null)
+            throw new PhpCompileFatal("Cannot use(...) variables in constant expression", at(n), "#0 {main}");
+    }
+    /** zend_compile_const_expr_fcc's checks (PHP 8.5): a call is f(...) or Cls::m(...) with names as written. */
+    private void checkConstCallable(Ast n) {
+        if (n.node("args") == null || !n.node("args").is("AST_CALLABLE_CONVERT"))
+            throw new PhpCompileFatal("Constant expression contains invalid operations", at(n), "#0 {main}");
+        if (n.is("AST_CALL")) {
+            Object callee = n.get("expr");
+            if (callee instanceof String) return;
+            if (!(callee instanceof Ast name)) throw new PhpCompileFatal("Illegal function name", at(n), "#0 {main}");
+            if (!name.is("AST_NAME"))
+                throw new PhpCompileFatal("Cannot use dynamic function name in constant expression", at(n), "#0 {main}");
+            return;
+        }
+        if (!(n.get("class") instanceof Ast cls) || !cls.is("AST_NAME"))
+            throw new PhpCompileFatal("Cannot use dynamic class name in constant expression", at(n), "#0 {main}");
+        if (!(n.get("method") instanceof String))
+            throw new PhpCompileFatal("Cannot use dynamic method name in constant expression", at(n), "#0 {main}");
+        if (isUnqualifiedStatic(cls))
+            throw new PhpCompileFatal("\"static\" is not allowed in compile-time constants", at(n), "#0 {main}");
+    }
+    /** zend_compile_const_decl's value checks that its define() lowering would not raise: operations no constant
+     * expression contains, and PHP 8.5's closures and first-class callables (a closure's body is not one). */
+    private void checkConstValue(Object value) {
+        if (!(value instanceof Ast n)) return;
+        if (n.is("AST_CLOSURE")) { checkConstClosure(n); return; }
+        if (n.is("AST_CALL") || n.is("AST_STATIC_CALL")) { checkConstCallable(n); return; }
+        if (NOT_CONSTANT_KINDS.contains(n.kind) || n.is("AST_CLASS"))
+            throw new PhpCompileFatal("Constant expression contains invalid operations", at(n), "#0 {main}");
+        if (n.is("AST_NEW")) return;
+        for (Object child : n.children()) checkConstValue(child);
+        for (Object child : n.namedValues()) checkConstValue(child);
     }
     /** B1 level: a constant by name. PHP's predefined constants of the shared table fold as Truffle's translator
      * folds them (CoreConstants); the other engine constants are declined. In a namespace an unqualified name falls
@@ -1545,18 +1799,21 @@ public final class PhpIrLowerer {
         for (Object item : decl.node("params").children()) {
             Ast param = node(item);
             Ast type = param.node("type");
-            if (extended && ((param.flags & ~(7 | 24 | ZEND_ACC_READONLY)) != 0 || Integer.bitCount(param.flags & 7) > 1))
+            int propertyFlags = param.flags & (7 | ZEND_ACC_READONLY | ZEND_ACC_FINAL | (7 << 10));
+            if (extended && ((param.flags & ~(24 | propertyFlags)) != 0 || Integer.bitCount(param.flags & 7) > 1
+                    || Integer.bitCount((param.flags >>> 10) & 7) > 1))
                 throw unsupported(param, (param.flags & 7) != 0 ? "promoted"
                         : (param.flags & ZEND_ACC_READONLY) != 0 ? "readonly" : "modifiers", "flags " + param.flags);
-            boolean promotes = extended && (param.flags & (7 | ZEND_ACC_READONLY)) != 0;
+            boolean promotes = extended && (propertyFlags != 0 || param.get("hooks") != null);
             if (promotes && (!method || promotedProps == null || !"__construct".equalsIgnoreCase(name(decl))))
                 throw new PhpCompileFatal("Cannot declare promoted property outside a constructor", at(param), "#0 {main}");
+            if (promotes && (propertyFlags & ZEND_ACC_FINAL) != 0 && (propertyFlags & 4) != 0)
+                throw new PhpCompileFatal("Property cannot be both final and private", at(param), "#0 {main}");
             // a promoted parameter's attributes are its property's too: either target is valid for them
             List<Attribute> paramAttributes = extended
                     ? attributesB1(param, TARGET_PARAMETER, promotes ? TARGET_PROPERTY : 0, owner, at(param), 0, null) : List.of();
             // B1 level: a constructor's promoted parameter (visibility and/or readonly) declares its property here
             if (promotes) {
-                check(param.get("hooks") == null, param, "hooks");
                 if ((param.flags & 16) != 0)
                     throw new PhpCompileFatal("Cannot declare variadic promoted property", at(param), "#0 {main}");
                 check((param.flags & 8) == 0, param, "by-ref promoted");
@@ -1578,8 +1835,28 @@ public final class PhpIrLowerer {
                 if (propType != null && !allowsNull(propType) && isLiteralNull(param.get("default")))
                     throw new PhpCompileFatal("Cannot use null as default value for parameter $" + pname + " of type " + propType,
                             at(param), "#0 {main}");
-                promotedProps.add(new PropertyDef(pname, pvis, false, propType, new Literal(null), propType == null,
-                        paramAttributes, at(param), propReadonly));
+                // the property's own checks (zend_declare_typed_property, zend_compile_property_hooks), as a property
+                // group's: asymmetric visibility, then hooks
+                int setVisibility = (param.flags >>> 10) & 7;
+                if (setVisibility != 0 && type == null) throw new PhpCompileFatal("Property with asymmetric visibility "
+                        + ownerDisplay + "::$" + pname + " must have type", at(param), "#0 {main}");
+                if (setVisibility != 0 && pvis > setVisibility) throw new PhpCompileFatal("Visibility of property "
+                        + ownerDisplay + "::$" + pname + " must not be weaker than set visibility", at(param), "#0 {main}");
+                String outerProperty = currentProperty;
+                currentProperty = pname;
+                PropertyAccess access;
+                try {
+                    access = propertyAccess(param, type, owner, ownerDisplay, propertyFlags | (pvis == 1 ? 1 : 0),
+                            setVisibility, false, propReadonly, promotedMethods, promotedSignatures);
+                } finally {
+                    currentProperty = outerProperty;
+                }
+                boolean hooked = access != null && (access.get() || access.set() || access.virtual());
+                if (hooked && parentOfBody == null) verifyHookedProperty(ownerDisplay, pname, access, false, at(param));
+                // no explicit default: uninitialized when typed, null when untyped (a hooked one's once it stays backed)
+                boolean initialized = hooked ? parentOfBody == null && !access.virtual() && propType == null : propType == null;
+                promotedProps.add(new PropertyDef(pname, pvis, false, propType, new Literal(null), initialized,
+                        paramAttributes, at(param), propReadonly, access));
                 promotions.add(param);
             }
             // Flags beyond by-reference (8) and variadic (16): promoted constructor parameters, readonly.
@@ -1869,6 +2146,7 @@ public final class PhpIrLowerer {
                 for (Object child : n.children()) {
                     Ast element = node(child);
                     if (element.is("AST_ATTRIBUTE_LIST")) continue;
+                    checkConstValue(element.get("value"));
                     code.add(statement(defineCall(element)));
                     if (deprecated != null) {
                         ReleaseTemps none = new ReleaseTemps(List.of());
@@ -2800,6 +3078,9 @@ public final class PhpIrLowerer {
                     // T_LINE, T_FILE, T_DIR; T_CLASS_C, T_METHOD_C, T_FUNC_C; T_TRAIT_C.
                     if (extended && n.flags == 354) yield new Literal(names.namespace());
                     if (extended && n.flags == 350) yield new Literal(traitBody && owner != null ? owner : "");
+                    // __PROPERTY__: the property of the hook being compiled (not in a closure inside it)
+                    if (extended && n.flags == 353) yield new Literal(!closure && functionName.startsWith("$")
+                            && functionName.indexOf("::") > 0 ? functionName.substring(1, functionName.indexOf("::")) : "");
                     // a trait's __CLASS__ is the using class's name (ZEND_FETCH_CLASS_NAME at run time), in methods and closures
                     if (extended && n.flags == 349 && traitBody) yield new ClassConstant(new Literal("self"), "#scope");
                     if (extended && closure && (n.flags == 352 || n.flags == 351)) yield new Literal(closureName);
@@ -2827,8 +3108,13 @@ public final class PhpIrLowerer {
                 }
                 case "AST_CLASS_CONST" -> {
                     check(extended, n);
-                    check(n.get("const") instanceof String, n, "dynamic");
                     Ast cls = n.node("class");
+                    if (!(n.get("const") instanceof String)) {
+                        // Class::{expr} (ZEND_FETCH_CLASS_CONSTANT with a TMP name): the class operand, then the name's
+                        Expr fetched = cls == null ? operand(literalClass(n)) : !cls.is("AST_NAME") ? operand(expr(cls, false))
+                                : new Literal(classRef(cls, owner, scopeKnown()));
+                        yield new ClassConstant(fetched, null, operand(expr(n.get("const"), false)));
+                    }
                     String constant = (String) n.get("const");
                     if (cls == null) yield new ClassConstant(operand(literalClass(n)), constant);
                     if (!cls.is("AST_NAME")) yield new ClassConstant(operand(expr(cls, false)), constant);
@@ -2941,6 +3227,11 @@ public final class PhpIrLowerer {
                 case "AST_PRE_INC", "AST_PRE_DEC", "AST_POST_INC", "AST_POST_DEC" -> {
                     Ast v = n.node("var");
                     if (extended) refuseNullsafeTarget(v, n);
+                    // zend_compile_var(BP_VAR_RW) of a call
+                    if (extended && (v.is("AST_METHOD_CALL") || v.is("AST_STATIC_CALL")))
+                        throw new PhpCompileFatal("Can't use method return value in write context", at(n), "#0 {main}");
+                    if (extended && v.is("AST_CALL"))
+                        throw new PhpCompileFatal("Can't use function return value in write context", at(n), "#0 {main}");
                     if (v.is("AST_PROP") || v.is("AST_DIM") || v.is("AST_STATIC_PROP")) yield new IncrementPlace(expr(v,false),n.kind.endsWith("INC"),n.kind.startsWith("AST_PRE"));
                     if (!v.is("AST_VAR")) throw unsupported(n, "on " + v.kind);
                     yield new Increment(local(name(v)), n.kind.endsWith("INC"), n.kind.startsWith("AST_PRE"));
@@ -3194,14 +3485,27 @@ public final class PhpIrLowerer {
                 String type = staticClass(cls);
                 target = new Target(Dispatch.STATIC, method, new Literal(type));
             } else if (extended && n.is("AST_STATIC_CALL") && n.node("class") != null && n.node("class").is("AST_STATIC_PROP")
+                    && (n.node("class").flags & 1) == 0
                     && n.node("class").node("class") != null && n.node("class").node("class").is("AST_NAME")
                     && "parent".equalsIgnoreCase(name(n.node("class").node("class")))
                     && n.node("class").get("prop") instanceof String property && n.get("method") instanceof String hook
-                    && (hook.equalsIgnoreCase("get") || hook.equalsIgnoreCase("set"))) {
-                // parent::$prop::get() / ::set($v) in a property hook (ZEND_INIT_PARENT_PROPERTY_HOOK_CALL): the
-                // parent's hook method, called on $this
-                target = new Target(Dispatch.STATIC, "$" + property + "::" + AsciiCase.lower(hook),
-                        new Literal(staticClass(n.node("class").node("class"))));
+                    && (AsciiCase.lower(hook).equals("get") || AsciiCase.lower(hook).equals("set"))) {
+                // parent::$prop::get() / ::set($v) in a property hook (zend_compile_parent_property_hook_call): the
+                // parent's hook, or B1RequestContext's trampoline for a plain parent property, called on $this; any
+                // other method name is a plain static call on the class parent::$prop names
+                Literal parentClass = new Literal(staticClass(n.node("class").node("class")));
+                String kind = AsciiCase.lower(hook);
+                String written = "parent::$" + property + "::" + hook + "()";
+                int sep = functionName.indexOf("::");
+                if (closure || !functionName.startsWith("$") || sep < 0)
+                    throw new PhpCompileFatal("Must not use " + written + " outside a property hook", at(n), "#0 {main}");
+                String active = functionName.substring(1, sep);
+                if (!active.equals(property))
+                    throw new PhpCompileFatal("Must not use " + written + " in a different property ($" + active + ")", at(n), "#0 {main}");
+                if (!functionName.substring(sep + 2).equals(kind))
+                    throw new PhpCompileFatal("Must not use " + written + " in a different property hook ("
+                            + functionName.substring(sep + 2) + ")", at(n), "#0 {main}");
+                target = new Target(Dispatch.STATIC, "$" + property + "::" + kind, parentClass);
             } else if (extended && n.is("AST_STATIC_CALL") && n.node("class") != null && !n.node("class").is("AST_NAME") && n.get("method") instanceof String method) {
                 // $class::method(): the class operand (a name string or an object) is held for the call
                 target = new Target(Dispatch.STATIC, method, new StoreTemp(slot(TempKind.RECEIVER), expr(n.get("class"), false)));
@@ -3758,6 +4062,16 @@ public final class PhpIrLowerer {
     private IrSourceSpan at(Ast n) { return new IrSourceSpan(file, n.line); }
     private static boolean plainDeclaration(Ast n) {
         return n.get("attributes") == null && n.get("docComment") == null;
+    }
+    /** zend_resolve_const_class_name_reference: a class a declaration extends, implements or uses (type: "class
+     * name", "interface name" or "trait name") cannot be self, parent or static. */
+    private String classReference(Ast n, String type) {
+        if (n.is("AST_NAME")) {
+            String folded = AsciiCase.lower(name(n));
+            if (folded.equals("self") || folded.equals("parent") || folded.equals("static"))
+                throw new PhpCompileFatal("Cannot use \"" + name(n) + "\" as " + type + ", as it is reserved", at(n), "#0 {main}");
+        }
+        return className(n);
     }
     private String className(Ast n) {
         // An anonymous class (new class {...}) reports itself as AST_CLASS(anonymous).

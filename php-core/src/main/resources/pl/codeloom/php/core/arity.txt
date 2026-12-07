@@ -255,6 +255,7 @@ SensitiveParameterValue::__debugInfo 0 0
 Override::__construct 0 0
 Deprecated::__construct 0 2
 NoDiscard::__construct 0 1
+DelayedTargetValidation::__construct 0 0
 UnitEnum::cases 0 0
 BackedEnum::from 1 1
 BackedEnum::tryFrom 1 1

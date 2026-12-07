@@ -64,7 +64,9 @@ final class B1ReflectionMember extends B1Reflection {
         if (set == 0 && prop != null && prop.isReadonly() && visibility == 1) set = 2;
         // ZEND_ACC_PROTECTED_SET / ZEND_ACC_PRIVATE_SET (private(set) implies final), ZEND_ACC_VIRTUAL
         return visibility | (isStatic() ? 16 : 0) | (prop != null && prop.isReadonly() ? 128 : 0)
-                | (set == 2 ? 2048 : set == 4 ? 4096 | 32 : 0) | (access != null && access.virtual() ? 512 : 0);
+                | (set == 2 ? 2048 : set == 4 ? 4096 | 32 : 0) | (access != null && access.virtual() ? 512 : 0)
+                | (access != null && access.is(IrUnit.PropertyAccess.FINAL) ? 32 : 0)
+                | (access != null && access.is(IrUnit.PropertyAccess.ABSTRACT) ? 64 : 0);
     }
     @Override Object query(B1RequestContext ctx, String op, Args args) {
         return switch (op) {
@@ -75,14 +77,22 @@ final class B1ReflectionMember extends B1Reflection {
             case "isDefault" -> !dynamic;
             case "isDynamic" -> dynamic;
             case "isVirtual" -> prop != null && prop.access() != null && prop.access().virtual();
-            case "hasHooks" -> prop != null && prop.access() != null && (prop.access().set() || prop.access().get());
-            case "isEnumCase" -> false;
+            case "hasHooks" -> prop != null && prop.access() != null && (prop.access().set() || prop.access().get()
+                    || prop.access().is(IrUnit.PropertyAccess.ABSTRACT_GET) || prop.access().is(IrUnit.PropertyAccess.ABSTRACT_SET));
+            case "isEnumCase" -> constant != null && constant.isEnumCase();
             case "getHooks" -> {
                 // ReflectionProperty::getHooks: the hooks' methods by kind, get first
                 B1Array hooks = new B1Array(2);
                 IrUnit.PropertyAccess access = prop == null ? null : prop.access();
-                if (access != null && access.get()) insert(ctx, hooks, "get", B1ReflectionFunction.method(ctx, declaring, "$" + name + "::get").object(ctx));
-                if (access != null && access.set()) insert(ctx, hooks, "set", B1ReflectionFunction.method(ctx, declaring, "$" + name + "::set").object(ctx));
+                try {
+                    if (access != null && (access.get() || access.is(IrUnit.PropertyAccess.ABSTRACT_GET)))
+                        insert(ctx, hooks, "get", B1ReflectionFunction.method(ctx, declaring, "$" + name + "::get").object(ctx));
+                    if (access != null && (access.set() || access.is(IrUnit.PropertyAccess.ABSTRACT_SET)))
+                        insert(ctx, hooks, "set", B1ReflectionFunction.method(ctx, declaring, "$" + name + "::set").object(ctx));
+                } catch (Throwable ex) {
+                    try { hooks.release(ctx); } catch (Throwable x) { ex = B1Thrown.chain(ctx, x, ex); }
+                    B1Thrown.propagate(ex);
+                }
                 yield hooks;
             }
             case "isProtectedSet" -> (modifiers() & 2048) != 0;
@@ -149,8 +159,8 @@ final class B1ReflectionMember extends B1Reflection {
             Object val = ctx.classRuntime.value(constant);
             String vtype = val == null ? "null" : val instanceof Boolean ? "bool" : val instanceof Long ? "int"
                     : val instanceof Double ? "float" : val instanceof String || val instanceof B1Bytes ? "string"
-                    : val instanceof B1Array ? "array" : ctx.typeName(val);
-            String vstr = val instanceof B1Array ? "Array" : ctx.string(val);
+                    : val instanceof B1Array ? "array" : val instanceof B1Closure ? "Closure" : ctx.typeName(val);
+            String vstr = val instanceof B1Array ? "Array" : val instanceof B1Object || val instanceof B1Closure ? "Object" : ctx.string(val);
             return "Constant [ " + (constant.isFinal() ? "final " : "") + visibilityName(visibility) + " " + vtype + " "
                     + name + " ] { " + vstr + " }\n";
         }

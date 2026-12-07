@@ -255,6 +255,7 @@ SensitiveParameterValue::__debugInfo
 Override::__construct
 Deprecated::__construct	message=N%3B	since=N%3B
 NoDiscard::__construct	message=N%3B
+DelayedTargetValidation::__construct
 UnitEnum::cases
 BackedEnum::from	value
 BackedEnum::tryFrom	value

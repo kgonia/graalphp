@@ -1,0 +1,28 @@
+float(100)
+float(212)
+string(9) "label=100"
+float(0)
+ValueError: below absolute zero
+Property Temperature::$label is read-only
+bool(true)
+bool(true)
+Cannot unset hooked property Temperature::$fahrenheit
+
+Deprecated: strtoupper(): Passing null to parameter #1 ($string) of type string is deprecated in /fixtures/w5_9_hooks.php on line 34
+string(0) ""
+set 42
+int(42)
+Base::$id::set
+Child::$id::get
+Base::$id::get
+string(7) "<child>"
+string(6) "A hook"
+string(6) "B hook"
+string(6) "hooked"
+set hook: 1
+__set(other)
+celsius: hooks=true virtual=false kinds=set
+fahrenheit: hooks=true virtual=false kinds=get,set
+label: hooks=true virtual=true kinds=get
+bool(false)
+bool(false)

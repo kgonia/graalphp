@@ -221,7 +221,8 @@ final class B1GeneratorLowerer {
             case Assign a -> new Assign(a.local(),expression(a.value()));
             case InstanceOf i -> new InstanceOf(expression(i.value()),i.className(),
                     i.dynamicClass() == null ? null : expression(i.dynamicClass()));
-            case ClassConstant k -> new ClassConstant(expression(k.cls()),k.name());
+            case ClassConstant k -> new ClassConstant(expression(k.cls()),k.name(),
+                    k.dynamicName() == null ? null : expression(k.dynamicName()));
             case Clone k -> new Clone(expression(k.value()));
             case NamedProperty p -> new NamedProperty(expression(p.receiver()),expression(p.name()),p.quiet());
             case Convert c -> new Convert(expression(c.value()),c.type());

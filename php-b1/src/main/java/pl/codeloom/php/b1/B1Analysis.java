@@ -113,7 +113,7 @@ final class B1Analysis {
             }
             case Assign a -> walk(a.value(), v);
             case InstanceOf i -> walk(i.value(), v) && walk(i.dynamicClass(), v);
-            case ClassConstant k -> walk(k.cls(), v);
+            case ClassConstant k -> walk(k.cls(), v) && walk(k.dynamicName(), v);
             case Clone c -> walk(c.value(), v);
             case NamedProperty p -> walk(p.receiver(), v) && walk(p.name(), v);
             case UpdatePlace u -> walk(u.root(), v) && walk(u.keys(), v) && walk(u.value(), v);
@@ -601,7 +601,7 @@ final class B1Analysis {
     private static final Visitor CALLED_FREE = new Visitor() {
         @Override public boolean expr(Expr e) {
             return switch (e) {
-                case ClassConstant(Literal(Object cls), String name) -> !"static".equals(cls);
+                case ClassConstant(Literal(Object cls), String name, _) -> !"static".equals(cls);
                 case Allocate a -> !"static".equals(a.className());
                 case StaticProperty p -> !"static".equals(p.owner());
                 case InstanceOf i -> !"static".equals(i.className());
@@ -1033,7 +1033,8 @@ final class B1Analysis {
             case Binary(Operator op, Expr l, Expr r) -> op == Operator.ADD || mayKeepExpr(l, residual, plainThis, arrayCvs) || mayKeepExpr(r, residual, plainThis, arrayCvs);
             case InstanceOf(Expr v, _, Expr d) ->
                     mayKeepExpr(v, residual, plainThis, arrayCvs) || mayKeepExpr(d, residual, plainThis, arrayCvs);
-            case ClassConstant(Expr cls, _) -> mayKeepExpr(cls, residual, plainThis, arrayCvs);
+            case ClassConstant(Expr cls, _, Expr d) ->
+                    mayKeepExpr(cls, residual, plainThis, arrayCvs) || mayKeepExpr(d, residual, plainThis, arrayCvs);
             case Forward(Expr fn, Expr args, Expr off, Expr len) ->
                     mayKeepExpr(fn, residual, plainThis, arrayCvs) || mayKeepExpr(args, residual, plainThis, arrayCvs)
                             || mayKeepExpr(off, residual, plainThis, arrayCvs) || mayKeepExpr(len, residual, plainThis, arrayCvs);

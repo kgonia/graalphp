@@ -110,18 +110,14 @@ final class B1ReflectionAttribute extends B1Reflection {
         if ((flags & location) == 0) throw ctx.error("Error", "Attribute \"" + name + "\" cannot target "
                 + targets(location) + " (allowed targets: " + targets(flags) + ")");
         if (repeated && (flags & 128) == 0) throw ctx.error("Error", "Attribute \"" + name + "\" must not be repeated");
+        // a validator's error #[\DelayedTargetValidation] kept from compile time
+        if (attribute.validationError() != null) throw ctx.error("Error", attribute.validationError());
         B1Array values = arguments(ctx);
         try { return B1ReflectionClass.construct(ctx, cls, values, attribute); } finally { values.release(ctx); }
     }
 
     static int builtinTargets(String lower) {
-        return switch (lower) {
-            case "attribute", "allowdynamicproperties" -> 1;
-            case "sensitiveparameter" -> 32;
-            case "returntypewillchange" -> 4;
-            case "override" -> 4 | 8;
-            default -> 0;
-        };
+        return pl.codeloom.php.ir.PhpIrLowerer.internalAttributeTargets(lower);
     }
 
     private static String targets(int flags) {

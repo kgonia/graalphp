@@ -1,0 +1,11 @@
+ABCABC
+UPPER
+1,234,567
+4
+hidden
+xxy
+bool(true)
+bool(false)
+bool(true)
+Call to private method Rules::double() from scope Other
+Call to undefined method Rules::nope()
