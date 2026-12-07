@@ -45,6 +45,7 @@ final class B1UnitCode {
     private final MethodHandles.Lookup definer;
     private final B1Symbols symbols;
     private final Set<Integer> plainFinalMethods;
+    private final Map<Integer, Set<String>> scalarMethodsByFunc;
     private final AtomicInteger classes = new AtomicInteger(), helpers = new AtomicInteger(), maxCode = new AtomicInteger();
     /** Every defined class's method sizes, in definition order, when recorded (recordSizes). Guarded by itself. */
     private final List<B1Compiler.MethodSize> sizes = new ArrayList<>();
@@ -55,7 +56,9 @@ final class B1UnitCode {
     /** definer: the unit lives in a code cache, its classes are defined strong (see {@link #define}). */
     B1UnitCode(IrUnit unit, Set<Integer> statementBound, int budget, boolean eval, boolean extended,
                MethodHandles.Lookup definer, boolean lint, boolean recordSizes, B1Symbols symbols) {
-        this.functions = unit.functions();
+        B1IrInliner.Result inlined = B1IrInliner.inline(unit);
+        this.functions = inlined.functions();
+        this.scalarMethodsByFunc = inlined.scalarMethodsByFunc();
         this.statementBound = statementBound;
         this.budget = budget;
         this.eval = eval;
@@ -183,7 +186,7 @@ final class B1UnitCode {
         private void define(B1RequestContext ctx) {
             B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
             boolean plainThis = plainThis();
-            B1Analysis.Facts facts = B1Analysis.facts(cfg);
+            B1Analysis.Facts facts = B1Analysis.facts(cfg, scalarMethods());
             B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(cfg, budget, symbols, plainThis, facts);
             MethodHandles.Lookup lookup = define(ctx, emission);
             fast = emission.fast();
@@ -241,6 +244,10 @@ final class B1UnitCode {
         }
 
         private boolean plainThis() { return !function.closure() && plainFinalMethods.contains(function.id()); }
+        private Set<String> scalarMethods() {
+            if (function.closure()) return Set.of();
+            return scalarMethodsByFunc.getOrDefault(function.id(), Set.of());
+        }
         private boolean[] byRef() {
             boolean[] refs = new boolean[function.params().size()];
             for (int i = 0; i < refs.length; i++) refs[i] = function.params().get(i).byRef();
@@ -275,6 +282,31 @@ final class B1UnitCode {
             callable.extendedLanguage = extended;
             B1Compiler.attributes(callable, f);
             callable.takesOwned = true;
+            detectTrivialGetter(callable, f);
+        }
+
+        private static void detectTrivialGetter(B1Callable callable, IrUnit.IrFunction f) {
+            if (f.owner() == null || f.closure() || f.generator() || f.isStatic() || f.returnsByRef()
+                    || !f.params().isEmpty() || B1Analysis.propertyHook(f) || B1Analysis.callAttributed(f)) {
+                return;
+            }
+            int typeKind = B1RequestContext.MethodSites.getterTypeKind(f.returnType());
+            if (typeKind == 0) return;
+            List<IrUnit.Statement> body = f.body();
+            boolean validSize = body.size() == 1
+                    || (body.size() == 2 && body.get(1) instanceof IrUnit.Region(_, IrUnit.Return(IrUnit.CheckedReturn(IrUnit.Expr v, boolean missing)), _, _)
+                    && missing && v == null);
+            if (!validSize || !(body.getFirst() instanceof IrUnit.Region(_, IrUnit.Return(IrUnit.Expr val), _, _))) {
+                return;
+            }
+            if (val instanceof IrUnit.CheckedReturn(IrUnit.Expr inner, boolean ref)) {
+                if (ref || inner == null) return;
+                val = inner;
+            }
+            if (val instanceof IrUnit.Property(IrUnit.This _, String prop)) {
+                callable.trivialGetterProp = prop;
+                callable.trivialGetterType = typeKind;
+            }
         }
     }
 
