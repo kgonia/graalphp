@@ -3177,7 +3177,7 @@ public final class B1RequestContext {
      */
     private boolean requestLinks;
     /** The anonymous classes of the installed units, declared by their first new (ZEND_DECLARE_ANON_CLASS). */
-    private final Map<String, B1ClassDecl> anonymousClasses = new HashMap<>();
+    final Map<String, B1ClassDecl> anonymousClasses = new HashMap<>();
     private ClassDef declareAnonymous(String lower) {
         B1ClassDecl template = anonymousClasses.get(lower);
         if (template == null) return null;

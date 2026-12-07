@@ -209,6 +209,7 @@ public final class B1BootstrapSnapshot {
     private final Map<String, B1Callable> bootstrapFunctions;
     private final Map<String, B1RequestContext.ClassDef> bootstrapClasses;
     private final Map<String, String> classAliases;
+    private final Map<String, B1ClassDecl> anonymousClasses;
     private final Set<String> included;
     private final B1Snapshot.Settings settings;
     private final Object encodedErrorHandler;
@@ -442,6 +443,8 @@ public final class B1BootstrapSnapshot {
             }
         });
 
+        Map<String, B1ClassDecl> anonymousClassDecls = Map.copyOf(ctx.anonymousClasses);
+
         Set<String> includedFiles = new LinkedHashSet<>(ctx.includedFiles());
 
         Map<String, String> iniValues = ctx.iniSnapshot();
@@ -483,7 +486,7 @@ public final class B1BootstrapSnapshot {
         long nanos = System.nanoTime() - start;
         return new B1BootstrapSnapshot(objectPlans, closurePlans, refPlans, arrayPlans, dateTemplates,
                 encodedGlobals, encodedStatics, encodedStaticVars, encodedConstants,
-                bootstrapFunctions, bootstrapClasses, classAliases, includedFiles, settings,
+                bootstrapFunctions, bootstrapClasses, classAliases, anonymousClassDecls, includedFiles, settings,
                 encodedErrorHandler, errorHandlerLevels, encodedErrorHandlerStack, errorHandlerStackLevels,
                 encodedExceptionHandler, encodedExceptionHandlerStack, encodedAutoloaders,
                 symbols, mysqliReportMode, systemLocales, libxmlUseInternalErrors,
@@ -611,7 +614,7 @@ public final class B1BootstrapSnapshot {
                                 Map<String, Object> globals, Map<String, Object> staticProps,
                                 Map<String, Map<String, Object>> staticVariables, Map<String, Object> constants,
                                 Map<String, B1Callable> bootstrapFunctions, Map<String, B1RequestContext.ClassDef> bootstrapClasses,
-                                Map<String, String> classAliases,
+                                Map<String, String> classAliases, Map<String, B1ClassDecl> anonymousClasses,
                                 Set<String> included, B1Snapshot.Settings settings,
                                 Object encodedErrorHandler, long errorHandlerLevels,
                                 List<Object> encodedErrorHandlerStack, List<Long> errorHandlerStackLevels,
@@ -632,6 +635,7 @@ public final class B1BootstrapSnapshot {
         this.bootstrapFunctions = Map.copyOf(bootstrapFunctions);
         this.bootstrapClasses = Map.copyOf(bootstrapClasses);
         this.classAliases = Map.copyOf(classAliases);
+        this.anonymousClasses = Map.copyOf(anonymousClasses);
         this.included = Set.copyOf(included);
         this.settings = settings;
         this.encodedErrorHandler = encodedErrorHandler;
@@ -660,6 +664,8 @@ public final class B1BootstrapSnapshot {
         ctx.useSymbols(symbols);
 
         // install classes and functions first so allocate() can find ClassDefs and callables
+        ctx.anonymousClasses.clear();
+        ctx.anonymousClasses.putAll(anonymousClasses);
         bootstrapClasses.forEach((lower, def) -> {
             ctx.classes.put(lower, def);
             ctx.runtimeClasses.add(lower);
