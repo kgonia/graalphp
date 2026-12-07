@@ -264,7 +264,7 @@ final class B1Analysis {
         // A weak string return check can invoke __toString after fetching its operand.
         if ("string".equals(cfg.function().returnType()) && !walk(cfg.function().body(), new Visitor() {
             @Override public boolean expr(Expr e) {
-                return !(e instanceof CheckedReturn(Expr v, _) && v != null && !scalar(v, facts.scalarCvs()));
+                return !(e instanceof CheckedReturn(Expr v, _) && v != null && !scalar(v, facts.scalarCvs(), facts.scalarMethods()));
             }
         })) return false;
         BitSet[] arrays = leafArrayGuards(cfg, facts);
@@ -681,7 +681,23 @@ final class B1Analysis {
             "unlink", "mkdir", "rmdir", "rename", "copy", "chmod",
             "http_response_code", "headers_sent", "ob_get_level", "ob_get_length",
             "ob_get_contents", "ob_get_clean", "ob_end_clean", "ob_end_flush", "ob_start",
-            "spl_object_id", "spl_object_hash");
+            "spl_object_id", "spl_object_hash",
+            "hash", "hash_hmac", "hash_equals", "hash_pbkdf2", "hash_file", "hash_hmac_file",
+            "array_key_first", "array_key_last", "array_sum", "array_product", "array_push", "array_unshift",
+            "strstr", "stristr", "strchr", "strrchr", "strpbrk", "substr_compare",
+            "number_format", "wordwrap", "chunk_split", "htmlspecialchars_decode", "http_build_query",
+            "dechex", "decbin", "decoct", "hexdec", "bindec", "octdec", "base_convert",
+            "mt_rand", "rand", "random_int", "random_bytes", "uniqid",
+            "gzencode", "gzdecode", "gzcompress", "gzuncompress", "gzdeflate", "gzinflate",
+            "password_hash", "password_verify", "password_needs_rehash",
+            "sort", "rsort", "asort", "arsort", "ksort", "krsort", "usort", "uasort", "uksort",
+            "natsort", "natcasesort", "shuffle",
+            "gc_collect_cycles", "gc_enabled", "memory_get_usage", "memory_get_peak_usage",
+            "ini_get", "error_reporting", "define", "extension_loaded", "php_sapi_name", "phpversion",
+            "fclose", "fflush", "feof", "ftell", "fseek", "rewind", "fwrite", "fputs", "fread",
+            "fgets", "fgetc", "ftruncate", "touch",
+            "session_id", "session_name", "session_status", "session_start", "session_write_close",
+            "session_destroy", "session_unset", "setcookie", "setrawcookie", "header", "header_remove");
 
     private static boolean scalarBuiltin(Call call) {
         Target t = call.target();
@@ -691,27 +707,98 @@ final class B1Analysis {
                 && pl.codeloom.php.b1.runtime.B1BuiltinRegistry.table().containsKey(name);
     }
 
+    private static boolean isIntGuardedValue(Expr test, Expr yes) {
+        if (!(yes instanceof LoadTemp) && !(yes instanceof Read)) return false;
+        if (!(test instanceof Call call) || call.usesCollector() || call.args().size() != 1) return false;
+        Target t = call.target();
+        return t.kind() == Dispatch.FUNCTION && t.receiver() == null && t.dynamicName() == null
+                && t.name() != null && "is_int".equals(lower(t.name()))
+                && call.args().getFirst().value().equals(yes);
+    }
+
+    private static boolean isThisReceiver(Expr e) {
+        while (e instanceof StoreTemp(_, Expr v)) e = v;
+        return e instanceof This;
+    }
+
+    private static boolean isSelfReceiver(Expr e) {
+        while (e instanceof StoreTemp(_, Expr v)) e = v;
+        return e instanceof Literal(Object v) && v instanceof String s && s.equalsIgnoreCase("self");
+    }
+
+    private static boolean scalarMethodCall(Call call, Set<String> scalarMethods) {
+        if (scalarMethods.isEmpty()) return false;
+        Target t = call.target();
+        if (t.dynamicName() != null || t.name() == null) return false;
+        if (!scalarMethods.contains(lower(t.name()))) return false;
+        return (t.kind() == Dispatch.METHOD && isThisReceiver(t.receiver()))
+                || (t.kind() == Dispatch.STATIC && isSelfReceiver(t.receiver()));
+    }
+
     /** An expression whose value is never counted (null, bool, int, float or string): retaining or releasing it
      * does nothing, so a temporary holding only such values needs neither. */
-    static boolean scalar(Expr e) { return scalar(e, Set.of()); }
-    static boolean scalar(Expr e, Set<Integer> scalarCvs) {
+    static boolean scalar(Expr e) { return scalar(e, Set.of(), Set.of()); }
+    static boolean scalar(Expr e, Set<Integer> scalarCvs) { return scalar(e, scalarCvs, Set.of()); }
+    static boolean scalar(Expr e, Set<Integer> scalarCvs, Set<String> scalarMethods) {
         return switch (e) {
             case Literal _, IsSet _, Not _, BitNot _, InstanceOf _, Cast _, Increment _, IncrementPlace _ -> true;
             case Read(int id) -> scalarCvs.contains(id);
             case QuietRead(int id) -> scalarCvs.contains(id);
-            case StoreTemp(_, Expr value) -> scalar(value, scalarCvs);
+            case StoreTemp(_, Expr value) -> scalar(value, scalarCvs, scalarMethods);
+            case Prepared(_, Expr result) -> scalar(result, scalarCvs, scalarMethods);
+            case Silence(Expr value) -> scalar(value, scalarCvs, scalarMethods);
+            case Convert c -> "float".equals(c.type());
+            case CheckedReturn(Expr value, boolean ref) -> !ref && value != null && scalar(value, scalarCvs, scalarMethods);
             // + also unions arrays; ?? and ?: pass an operand through.
             case Binary b -> (b.op() != Operator.ADD && !b.preservesValue())
-                    || (scalar(b.left(), scalarCvs) && scalar(b.right(), scalarCvs));
-            case Update u -> scalar(u.value(), scalarCvs);
-            case Assign a -> scalar(a.value(), scalarCvs);
-            case Choose c -> scalar(c.yes(), scalarCvs) && scalar(c.no(), scalarCvs);
-            case Call call -> scalarBuiltin(call);
-            case Nullsafe ns when ns.isset() -> true;
-            case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _,
-                 CheckedReturn _, PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _,
-                 Allocate _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, ConstNew _, StaticProperty _,
-                 QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> false;
+                    || (scalar(b.left(), scalarCvs, scalarMethods) && scalar(b.right(), scalarCvs, scalarMethods));
+            case Update u -> scalar(u.value(), scalarCvs, scalarMethods);
+            case Assign a -> scalar(a.value(), scalarCvs, scalarMethods);
+            case Choose c -> (scalar(c.yes(), scalarCvs, scalarMethods) || isIntGuardedValue(c.test(), c.yes()))
+                    && scalar(c.no(), scalarCvs, scalarMethods);
+            case Match m -> {
+                if (m.defaultBody() != null && !scalar(m.defaultBody(), scalarCvs, scalarMethods)) yield false;
+                for (MatchArm arm : m.arms()) {
+                    if (!scalar(arm.body(), scalarCvs, scalarMethods)) yield false;
+                }
+                yield true;
+            }
+            case Nullsafe ns -> ns.isset() || scalar(ns.chain(), scalarCvs, scalarMethods);
+            case ClassConstant(_, String name) -> "class".equals(name) || "#called".equals(name)
+                    || "#scope".equals(name) || "#getclass".equals(name) || "#getparent".equals(name)
+                    || "#parent".equals(name);
+            case Call call -> scalarBuiltin(call) || scalarMethodCall(call, scalarMethods);
+            case Yield _, This _, Property _, ArrayValue _, LoadTemp _, Dim _,
+                 PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _,
+                 Allocate _, UpdatePlace _, ByReference _, Constant _, Include _, GlobalVar _, ListDim _,
+                 AssignAction _, CoalesceAssign _, MatchError _, CallableConvert _, ThrowExpr _, ConstNew _,
+                 StaticProperty _, QuietProperty _, Clone _, NamedProperty _ -> false;
+        };
+    }
+
+    /** An expression whose runtime value needs neither retain nor release: every {@link #scalar} expression plus
+     * frozen literal arrays from {@link B1LiteralBlob}. */
+    static boolean uncounted(Expr e, Set<Integer> scalarCvs, Set<String> scalarMethods) {
+        return switch (e) {
+            case ArrayValue a -> B1LiteralBlob.useBlob(a);
+            case StoreTemp(_, Expr value) -> uncounted(value, scalarCvs, scalarMethods);
+            case Prepared(_, Expr result) -> uncounted(result, scalarCvs, scalarMethods);
+            case Silence(Expr value) -> uncounted(value, scalarCvs, scalarMethods);
+            case Assign a -> uncounted(a.value(), scalarCvs, scalarMethods);
+            case CheckedReturn(Expr value, boolean ref) -> !ref && value != null && uncounted(value, scalarCvs, scalarMethods);
+            case Choose c -> (uncounted(c.yes(), scalarCvs, scalarMethods) || isIntGuardedValue(c.test(), c.yes()))
+                    && uncounted(c.no(), scalarCvs, scalarMethods);
+            case Binary b when b.preservesValue() -> uncounted(b.left(), scalarCvs, scalarMethods)
+                    && uncounted(b.right(), scalarCvs, scalarMethods);
+            case Match m -> {
+                if (m.defaultBody() != null && !uncounted(m.defaultBody(), scalarCvs, scalarMethods)) yield false;
+                for (MatchArm arm : m.arms()) {
+                    if (!uncounted(arm.body(), scalarCvs, scalarMethods)) yield false;
+                }
+                yield true;
+            }
+            case Nullsafe ns -> ns.isset() || uncounted(ns.chain(), scalarCvs, scalarMethods);
+            default -> scalar(e, scalarCvs, scalarMethods);
         };
     }
 
@@ -775,7 +862,7 @@ final class B1Analysis {
                 }
                 default -> scalar(e);
             };
-            counted = !scalar(e);
+            counted = !uncounted(e, Set.of(), Set.of());
             return rooted;
         }
 
@@ -1143,21 +1230,100 @@ final class B1Analysis {
      * the temporaries actually used by any read/release, the CVs that can hold a binding (B1Ref), the CVs that
      * only ever hold uncounted scalars, the CVs that only ever hold B1Arrays (or UNDEF), per block the CVs
      * definitely assigned on entry, and the float CVs. */
-    record Facts(Set<Integer> counted, Set<Integer> usedTemps, Set<Integer> loadedTemps, Set<Integer> boxable,
-                 Set<Integer> scalarCvs, Set<Integer> arrayCvs, BitSet[] defined, BitSet[] liveOut, Doubles doubles, Longs longs) {
+    record Facts(Set<Integer> counted, Set<Integer> frozenTemps, Set<Integer> usedTemps, Set<Integer> loadedTemps, Set<Integer> boxable,
+                 Set<Integer> scalarCvs, Set<Integer> arrayCvs, BitSet[] defined, BitSet[] mayBeAssigned,
+                 BitSet[] liveOut, Set<String> scalarMethods, Doubles doubles, Longs longs) {
         /** Frame-backed bodies keep every CV and temporary in the frame and use none of these. */
-        static final Facts NONE = new Facts(Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), null, null, Doubles.NONE, Longs.NONE);
+        static final Facts NONE = new Facts(Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
+                null, null, null, Set.of(), Doubles.NONE, Longs.NONE);
     }
 
-    static Facts facts(B1Cfg cfg) {
+    static Facts facts(B1Cfg cfg) { return facts(cfg, Set.of()); }
+
+    static Facts facts(B1Cfg cfg, Set<String> scalarMethods) {
+        Set<String> methods = scalarMethods == null || scalarMethods.isEmpty() ? Set.of() : scalarMethods;
         Uses uses = uses(cfg.function());
         BitSet[] defined = definedCvs(cfg);
+        BitSet[] mayBeAssigned = mayBeAssignedCvs(cfg);
         BitSet[] liveOut = liveOutCvs(cfg);
-        Set<Integer> scalarCvs = scalarCvs(cfg, uses);
+        Set<Integer> scalarCvs = scalarCvs(cfg, uses, methods);
         Set<Integer> arrayCvs = arrayCvs(cfg, uses);
+        RefinedTemps refined = refineTemps(cfg.function(), uses, scalarCvs, methods);
         Doubles doubles = doubleCvs(cfg, uses, defined);
         Longs longs = longCvs(cfg, uses, defined, doubles.cvs());
-        return new Facts(uses.counted, uses.usedTemps, Set.copyOf(uses.loaded), uses.boxable, scalarCvs, arrayCvs, defined, liveOut, doubles, longs);
+        return new Facts(refined.counted, refined.frozenTemps, refined.usedTemps, Set.copyOf(uses.loaded), uses.boxable,
+                scalarCvs, arrayCvs, defined, mayBeAssigned, liveOut, methods, doubles, longs);
+    }
+
+    private record RefinedTemps(Set<Integer> counted, Set<Integer> frozenTemps, Set<Integer> usedTemps) {}
+
+    /** Recomputes counted and used temporaries after scalarCvs and scalarMethods are known so scalar/frozen-literal
+     * VALUE, SEND and static RECEIVER temporaries skip retain, releaseOwned and unwindOwned. */
+    private static RefinedTemps refineTemps(IrFunction f, Uses uses, Set<Integer> scalarCvs, Set<String> scalarMethods) {
+        Set<Integer> counted = new HashSet<>();
+        Set<Integer> needsRc = new HashSet<>();
+        Set<Integer> usedTemps = new HashSet<>(uses.loaded);
+        for (int i = 0; i < f.temps().size(); i++) {
+            if (f.temps().get(i) == TempKind.CONSTRUCTION) {
+                counted.add(i);
+                needsRc.add(i);
+                usedTemps.add(i);
+            }
+        }
+        walk(f.body(), new Visitor() {
+            @Override public boolean statement(Statement s) {
+                if (s instanceof Each e) {
+                    counted.add(e.iterator());
+                    needsRc.add(e.iterator());
+                    usedTemps.add(e.iterator());
+                }
+                return true;
+            }
+            @Override public boolean expr(Expr e) {
+                switch (e) {
+                    case StoreTemp t -> {
+                        if (t.value() instanceof Match || t.value() instanceof Nullsafe) usedTemps.add(t.id());
+                        if (!scalar(t.value(), scalarCvs, scalarMethods)) counted.add(t.id());
+                        if (!uncounted(t.value(), scalarCvs, scalarMethods)) {
+                            needsRc.add(t.id());
+                            usedTemps.add(t.id());
+                        }
+                    }
+                    case Match m -> {
+                        if (m.subject() instanceof StoreTemp st) {
+                            usedTemps.add(st.id());
+                            if (!scalar(st.value(), scalarCvs, scalarMethods)) counted.add(st.id());
+                            if (!uncounted(st.value(), scalarCvs, scalarMethods)) needsRc.add(st.id());
+                        }
+                    }
+                    case Nullsafe ns -> {
+                        usedTemps.add(ns.object().id());
+                        if (!scalar(ns.object().value(), scalarCvs, scalarMethods)) counted.add(ns.object().id());
+                        if (!uncounted(ns.object().value(), scalarCvs, scalarMethods)) needsRc.add(ns.object().id());
+                    }
+                    case Call call -> {
+                        if (!intrinsicCall(call) && call.target().kind() == Dispatch.CONSTRUCTOR
+                                && call.target().receiver() instanceof StoreTemp st) {
+                            usedTemps.add(st.id());
+                            counted.add(st.id());
+                            needsRc.add(st.id());
+                        }
+                    }
+                    default -> {}
+                }
+                return true;
+            }
+            @Override public boolean argument(Argument a) {
+                if (uses.intrinsicArgs.contains(a)) return true;
+                usedTemps.add(a.slot());
+                if (a.bindVariable() || !scalar(a.value(), scalarCvs, scalarMethods)) counted.add(a.slot());
+                if (a.bindVariable() || !uncounted(a.value(), scalarCvs, scalarMethods)) needsRc.add(a.slot());
+                return true;
+            }
+        });
+        Set<Integer> frozenTemps = new HashSet<>(counted);
+        frozenTemps.removeAll(needsRc);
+        return new RefinedTemps(counted, frozenTemps.isEmpty() ? Set.of() : Set.copyOf(frozenTemps), usedTemps);
     }
 
     static final class Uses implements Visitor {
@@ -1212,7 +1378,13 @@ final class B1Analysis {
         }
         @Override public boolean expr(Expr e) {
             switch (e) {
-                case StoreTemp t -> { if (!scalar(t.value())) { counted.add(t.id()); usedTemps.add(t.id()); } }
+                case StoreTemp t -> {
+                    if (t.value() instanceof Match || t.value() instanceof Nullsafe) {
+                        loaded.add(t.id());
+                        usedTemps.add(t.id());
+                    }
+                    if (!scalar(t.value())) { counted.add(t.id()); usedTemps.add(t.id()); }
+                }
                 case Assign a -> write(a.local(), a.value());
                 case Update u -> write(u.local(), u.value());
                 case LoadTemp t -> { loaded.add(t.id()); usedTemps.add(t.id()); }
@@ -1288,7 +1460,7 @@ final class B1Analysis {
     }
 
     /** Non-boxable CVs that only ever hold uncounted scalars (or UNDEF). */
-    private static Set<Integer> scalarCvs(B1Cfg cfg, Uses uses) {
+    private static Set<Integer> scalarCvs(B1Cfg cfg, Uses uses, Set<String> scalarMethods) {
         IrFunction f = cfg.function();
         Set<Integer> candidates = new HashSet<>();
         for (int i = 0; i < f.locals().size(); i++) candidates.add(i);
@@ -1305,7 +1477,7 @@ final class B1Analysis {
             Set<Integer> current = Set.copyOf(candidates);
             boolean changed = candidates.removeIf(id -> {
                 List<Expr> ws = uses.writes.get(id);
-                return ws != null && !ws.stream().allMatch(e -> scalar(e, current));
+                return ws != null && !ws.stream().allMatch(e -> scalar(e, current, scalarMethods));
             });
             if (!changed) return current;
         }
@@ -1453,6 +1625,142 @@ final class B1Analysis {
         if (next.equals(in[target])) return;
         in[target] = next;
         if (!queued[target]) { queued[target] = true; work.add(target); }
+    }
+
+    /** Forward may-analysis: per block, the CVs that may already hold a non-UNDEF value on entry. Any CV absent from
+     * {@code mayBeAssigned[b]} is guaranteed UNDEF on entry to block {@code b}, so its first write skips releasing UNDEF. */
+    static BitSet[] mayBeAssignedCvs(B1Cfg cfg) {
+        List<B1Cfg.Block> blocks = cfg.blocks();
+        int n = blocks.size(), cvs = cfg.function().locals().size();
+        for (B1Cfg.Block block : blocks) {
+            if (block.op() instanceof B1Cfg.Suspend || block.op() instanceof B1Cfg.Resume || block.op() instanceof B1Cfg.Cancel) {
+                return null;
+            }
+        }
+        BitSet[] in = new BitSet[n];
+        for (int i = 0; i < n; i++) in[i] = new BitSet(cvs);
+        BitSet[] gen = new BitSet[n];
+        for (int i = 0; i < n; i++) {
+            gen[i] = new BitSet(cvs);
+            B1Cfg.Op op = blocks.get(i).op();
+            if (op instanceof B1Cfg.Enter) {
+                IrFunction f = cfg.function();
+                for (int p = 0; p < f.params().size(); p++) gen[i].set(p);
+                for (Capture capture : f.captures()) gen[i].set(capture.inner());
+            } else {
+                for (int cv : cvAnyWrites(op)) gen[i].set(cv);
+            }
+        }
+        ArrayDeque<Integer> work = new ArrayDeque<>();
+        boolean[] queued = new boolean[n];
+        for (int i = 0; i < n; i++) work.add(i);
+        Arrays.fill(queued, true);
+        while (!work.isEmpty()) {
+            int id = work.poll();
+            queued[id] = false;
+            B1Cfg.Block block = blocks.get(id);
+            BitSet out = (BitSet) in[id].clone();
+            out.or(gen[id]);
+            if (block.normal() >= 0) flowMay(in, block.normal(), out, work, queued);
+            if (block.exceptional() >= 0) flowMay(in, block.exceptional(), out, work, queued);
+            if (block.op() instanceof B1Cfg.TestBranch(_, int no)) flowMay(in, no, out, work, queued);
+            else if (block.op() instanceof B1Cfg.NextEach(_, int end)) flowMay(in, end, in[id], work, queued);
+        }
+        return in;
+    }
+
+    private static void flowMay(BitSet[] in, int target, BitSet state, ArrayDeque<Integer> work, boolean[] queued) {
+        BitSet prev = in[target];
+        BitSet next = (BitSet) prev.clone();
+        next.or(state);
+        if (next.equals(prev)) return;
+        in[target] = next;
+        if (!queued[target]) { queued[target] = true; work.add(target); }
+    }
+
+    /** Whether evaluating {@code expr} may write CV {@code targetCv} as a side effect. */
+    static boolean writesCv(Expr expr, int targetCv) {
+        boolean[] found = {false};
+        walk(expr, new Visitor() {
+            @Override public boolean action(Action a) {
+                switch (a) {
+                    case Write(int cv, _) -> { if (cv == targetCv) found[0] = true; }
+                    case Bind(int cv, Expr src) -> { if (cv == targetCv || writesPlace(src, targetCv)) found[0] = true; }
+                    case BindRef(Expr target, Expr source) -> { if (writesPlace(target, targetCv) || writesPlace(source, targetCv)) found[0] = true; }
+                    case Global(int cv) -> { if (cv == targetCv) found[0] = true; }
+                    case StaticVar(int cv, _) -> { if (cv == targetCv) found[0] = true; }
+                    case CoalesceDim(int cv, _, _) -> { if (cv == targetCv) found[0] = true; }
+                    case Unset(Expr root, _) -> { if (writesPlace(root, targetCv)) found[0] = true; }
+                    case WriteDim(Expr root, _, _) -> { if (writesPlace(root, targetCv)) found[0] = true; }
+                    default -> {}
+                }
+                return !found[0];
+            }
+            @Override public boolean expr(Expr e) {
+                switch (e) {
+                    case Assign(int cv, _) -> { if (cv == targetCv) found[0] = true; }
+                    case Update(int cv, _) -> { if (cv == targetCv) found[0] = true; }
+                    case Increment(int cv, _, _) -> { if (cv == targetCv) found[0] = true; }
+                    case IncrementPlace(Expr root, _, _) -> { if (writesPlace(root, targetCv)) found[0] = true; }
+                    case UpdatePlace(Expr root, _, _, _) -> { if (writesPlace(root, targetCv)) found[0] = true; }
+                    case ByReference(Expr place) -> { if (writesPlace(place, targetCv)) found[0] = true; }
+                    case Call call -> {
+                        if (intrinsicCall(call)) {
+                            int[] spec = INTRINSICS.get(lower(call.target().name()));
+                            if (spec[1] == 1 && !call.args().isEmpty() && writesPlace(call.args().getFirst().value(), targetCv)) {
+                                found[0] = true;
+                            }
+                        }
+                    }
+                    default -> {}
+                }
+                return !found[0];
+            }
+            @Override public boolean argument(Argument a) {
+                if (a.bindVariable() && writesPlace(a.value(), targetCv)) found[0] = true;
+                return !found[0];
+            }
+        });
+        return found[0];
+    }
+
+    private static boolean writesPlace(Expr e, int targetCv) {
+        Set<Integer> roots = new HashSet<>();
+        placeRoot(e, roots);
+        return roots.contains(targetCv);
+    }
+
+    /** Conservative set of all CVs an operation may write (including by-ref arguments and mutating intrinsics). */
+    private static Set<Integer> cvAnyWrites(B1Cfg.Op op) {
+        Set<Integer> written = cvWrites(op);
+        Visitor extra = new Visitor() {
+            @Override public boolean action(Action a) {
+                if (a instanceof BindRef(Expr target, Expr source)) {
+                    placeRoot(target, written);
+                    placeRoot(source, written);
+                }
+                return true;
+            }
+            @Override public boolean expr(Expr e) {
+                if (e instanceof ByReference(Expr place)) placeRoot(place, written);
+                else if (e instanceof Call call && intrinsicCall(call)) {
+                    int[] spec = INTRINSICS.get(lower(call.target().name()));
+                    if (spec[1] == 1 && !call.args().isEmpty()) placeRoot(call.args().getFirst().value(), written);
+                }
+                return true;
+            }
+            @Override public boolean argument(Argument a) {
+                if (a.bindVariable()) placeRoot(a.value(), written);
+                return true;
+            }
+        };
+        switch (op) {
+            case B1Cfg.Execute x -> walk(x.action(), extra);
+            case B1Cfg.TestBranch t -> walk(t.test().value(), extra);
+            case B1Cfg.StartEach s -> walk(s.each().source().value(), extra);
+            default -> {}
+        }
+        return written;
     }
 
     /** Backward liveness: per block, the CVs that may be read on any normal or exceptional path after the block. */

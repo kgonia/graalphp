@@ -24,6 +24,9 @@ public abstract class B1Callable implements Cloneable {
     public B1Callable[] siblings;
     public java.util.Map<Integer,B1ClassDecl> statementClasses = java.util.Map.of();
     public String display;
+    /** Non-null for trivial 0-arg 1-property getters ({@code return $this->prop;}): property name and TYPE_* kind. */
+    public String trivialGetterProp;
+    public int trivialGetterType;
     /** Immutable cached backtrace metadata (file, function, optional class) safely published across workers. */
     record TraceMeta(B1Bytes file, B1Bytes func, B1Bytes cls) {}
     private static final B1Bytes EVAL_BYTES = B1Bytes.ofUtf8("eval").sealed();
@@ -140,6 +143,8 @@ public abstract class B1Callable implements Cloneable {
         sensitiveParams = from.sensitiveParams;
         refTail = from.refTail;
         functionCode = from.functionCode;
+        trivialGetterProp = from.trivialGetterProp;
+        trivialGetterType = from.trivialGetterType;
         traceMeta = null;
     }
 

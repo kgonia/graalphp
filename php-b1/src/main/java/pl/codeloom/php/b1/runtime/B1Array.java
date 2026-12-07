@@ -33,6 +33,10 @@ public final class B1Array extends B1Counted implements B1GcNode {
     int version;
     private boolean hasIntegerKey;
     private boolean hasCounted;
+    /** Invariant: {@code hasCounted && gcState >= 0} (false while scalar-only or already buffered in GC roots). */
+    private boolean trackDrop;
+    private void markCounted() { hasCounted = true; if (gcState >= 0) trackDrop = true; }
+    void syncTrackDrop(long state) { trackDrop = hasCounted && state >= 0; }
     /** True when values[] is shared read-only with a cursor-clone (advanceCopy): any mutation clones values first. */
     private boolean sharedValues;
     /** Cached request-local frozen view with cursor+1 for packed primitive arrays (invalidated on any mutation). */
@@ -164,7 +168,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     static B1Array variadic1(B1RequestContext ctx, Object extra0) {
         B1Array array = ctx.borrowSmallArray();
         array.values[0] = extra0;
-        if (B1Object.retainCheck(extra0)) array.hasCounted = true;
+        if (B1Object.retainCheck(extra0)) array.markCounted();
         array.size = 1;
         array.next = 1;
         array.hasIntegerKey = true;
@@ -225,7 +229,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         if (size == values.length) grow();
         keys[size] = canonical;
         values[size] = value;
-        if (B1Object.retainCheck(value)) hasCounted = true;
+        if (B1Object.retainCheck(value)) markCounted();
         if (canonical instanceof Long n && (!hasIntegerKey || n >= next)) {
             next = n == Long.MAX_VALUE ? n : n + 1;
             hasIntegerKey = true;
@@ -299,7 +303,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         ownValues();
         Object old = values[pos];
         values[pos] = owned;
-        if (counted(owned)) hasCounted = true;
+        if (counted(owned)) markCounted();
         B1Object.release(ctx, old);
     }
     /** Fast sameAt for unboxed long key + long value (avoids CoW when unchanged). */
@@ -706,7 +710,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
             if (size == values.length) grow();
             else ownValues();
             values[size++] = value;
-            if (B1Object.retainCheck(value)) hasCounted = true;
+            if (B1Object.retainCheck(value)) markCounted();
             hasIntegerKey = true;
             next++;
             return this;
@@ -775,7 +779,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         Object old = values[pos];
         if (old instanceof B1Ref ref) { ref.set(ctx,value); return this; }
         values[pos] = value;
-        if (B1Object.retainCheck(value)) hasCounted = true;
+        if (B1Object.retainCheck(value)) markCounted();
         B1Object.release(ctx, old);
         return this;
     }
@@ -793,7 +797,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         Object old = values[pos];
         if (old instanceof B1Ref ref) return ref.setValue(ctx, value);
         values[pos] = value;
-        if (B1Object.retainCheck(value)) hasCounted = true;
+        if (B1Object.retainCheck(value)) markCounted();
         B1Object.release(ctx, old);
         return value;
     }
@@ -803,7 +807,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         nextCursor = null;
         Object old = values[pos];
         values[pos] = owned;
-        if (counted(owned)) hasCounted = true;
+        if (counted(owned)) markCounted();
         B1Object.release(ctx, old);
     }
     /** put() with an integer key, without boxing it on packed arrays (compact fast path for C2 inlining). */
@@ -814,7 +818,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
             if (!(old instanceof B1Ref)) {
                 nextCursor = null;
                 values[idx] = value;
-                if (B1Object.retainCheck(value)) hasCounted = true;
+                if (B1Object.retainCheck(value)) markCounted();
                 B1Object.release(ctx, old);
                 return this;
             }
@@ -827,7 +831,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
             if (k == size && size < values.length) {
                 nextCursor = null;
                 values[size++] = value;
-                if (B1Object.retainCheck(value)) hasCounted = true;
+                if (B1Object.retainCheck(value)) markCounted();
                 if (!hasIntegerKey || k >= next) { next = k == Long.MAX_VALUE ? k : k + 1; hasIntegerKey = true; }
                 return this;
             }
@@ -837,7 +841,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
                 if (!(old instanceof B1Ref)) {
                     nextCursor = null;
                     values[idx] = value;
-                    if (B1Object.retainCheck(value)) hasCounted = true;
+                    if (B1Object.retainCheck(value)) markCounted();
                     B1Object.release(ctx, old);
                     return this;
                 }
@@ -865,7 +869,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         Object old = values[pos];
         if (old instanceof B1Ref ref) { ref.set(ctx,value); return this; }
         values[pos] = value;
-        if (B1Object.retainCheck(value)) hasCounted = true;
+        if (B1Object.retainCheck(value)) markCounted();
         B1Object.release(ctx, old);
         return this;
     }
@@ -956,7 +960,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         ownValues();
         Object old = values[pos];
         values[pos] = B1Object.retain(value);
-        if (counted(value)) hasCounted = true;
+        if (counted(value)) markCounted();
         B1Object.release(ctx, old);
         return this;
     }
@@ -967,18 +971,15 @@ public final class B1Array extends B1Counted implements B1GcNode {
         for (int i = 0; i < size; i++) visit.accept(values[i]);
     }
     void retain() { if (!frozen) owners++; }
-    /** Kept <= 31 B (C2 MaxInlineSize): live arrays already in GC roots return immediately. */
+    /** Kept <= 35 B (C2 MaxInlineSize): frozen, scalar-only, or already-buffered live arrays return inline. */
     void release(B1RequestContext ctx) {
-        if (frozen || (--owners > 0 && gcState < 0)) return;
-        released(ctx, owners);
+        if (frozen || (--owners > 0 && !trackDrop)) return;
+        released(ctx);
     }
-    private void released(B1RequestContext ctx, int remaining) {
+    private void released(B1RequestContext ctx) {
+        int remaining = owners;
         if (remaining != 0) {
-            // a scalar array can't be on a cycle: only its stamp is kept
-            if (ctx != null) {
-                if (hasCounted) ctx.cycles.dropped(ctx, this, remaining);
-                else ctx.cycles.scalarDropped(this);
-            }
+            if (gcState >= 0 && ctx != null) ctx.cycles.dropped(ctx, this, remaining);
             return;
         }
         if (gcState != 0 && ctx != null) ctx.cycles.dropped(ctx, this, 0);
@@ -987,7 +988,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
             if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen
                     && gcState == 0 && walks == null && comparing == 0) {
                 size = 0; next = 0; cursor = 0; version++;
-                hasIntegerKey = false; hasCounted = false; holes = false; nextCursor = null; owners = 1;
+                hasIntegerKey = false; hasCounted = false; trackDrop = false; holes = false; nextCursor = null; owners = 1;
                 ctx.recycleSmallArray(this);
             }
             return;
@@ -996,7 +997,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
                 && walks == null && comparing == 0) {
             for (int i = 0; i < size; i++) values[i] = null;
             size = 0; next = 0; cursor = 0; version++;
-            hasIntegerKey = false; hasCounted = false; holes = false; nextCursor = null; owners = 1;
+            hasIntegerKey = false; hasCounted = false; trackDrop = false; holes = false; nextCursor = null; owners = 1;
             ctx.recycleSmallArray(this);
         }
     }
@@ -1087,7 +1088,14 @@ public final class B1Array extends B1Counted implements B1GcNode {
             if (longValues == null && doubleValues == null && size > 0) System.arraycopy(values, 0, copy.values, 0, size);
             return copy;
         }
-        for (int i = 0; i < size; i++) copy.values[i] = B1Object.retain(values[i] instanceof B1Ref ref && !ref.shared() ? ref.get() : values[i]);
+        boolean anyCounted = false;
+        for (int i = 0; i < size; i++) {
+            Object v = values[i] instanceof B1Ref ref && !ref.shared() ? ref.get() : values[i];
+            if (B1Object.retainCheck(v)) anyCounted = true;
+            copy.values[i] = v;
+        }
+        copy.hasCounted = anyCounted;
+        copy.trackDrop = anyCounted;
         return copy;
     }
 
@@ -1113,6 +1121,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         copy.cursor = cursor;
         copy.hasIntegerKey = hasIntegerKey;
         copy.hasCounted = hasCounted;
+        copy.trackDrop = hasCounted;
         if (size > 0 && keys != null) {
             copy.keys = Arrays.copyOf(keys, cap);
             if (table != null && size > SMALL_HASH_LIMIT) {
@@ -1140,7 +1149,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         ref.set(ctx,values[pos]);
         B1Object.release(ctx,values[pos]);
         values[pos] = ref;
-        hasCounted = true;
+        markCounted();
         return ref;
     }
 
@@ -1454,7 +1463,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
             else ownValues();
             if (size > 0) System.arraycopy(values, 0, values, 1, size);
             values[0] = value;
-            if (B1Object.retainCheck(value)) hasCounted = true;
+            if (B1Object.retainCheck(value)) markCounted();
             size++;
             next = size;
             hasIntegerKey = true;
@@ -1499,7 +1508,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         System.arraycopy(keys,0,keys,1,size);
         System.arraycopy(hashes,0,hashes,1,size);
         values[0] = B1Object.retain(value);
-        if (counted(value)) hasCounted = true;
+        if (counted(value)) markCounted();
         size++;
         long n = 0;
         boolean packed = true;

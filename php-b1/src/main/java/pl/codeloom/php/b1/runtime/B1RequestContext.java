@@ -47,13 +47,35 @@ public final class B1RequestContext {
     /** WeakMap / WeakReference registry keyed by live target object id (cleared on notifyDead / restore). */
     HashMap<Long, B1WeakClasses.WeakEntry> weakObjects;
     long acquireObjectId() { return freeObjectCount == 0 ? nextObjectId++ : freeObjectIds[--freeObjectCount]; }
+    /** Fast inline path (<= 35 B, C2 MaxInlineSize) when no WeakMap/WeakReference is active and free list has room. */
     void releaseObjectId(long id) {
+        int n = freeObjectCount;
+        long[] ids = freeObjectIds;
+        if (weakObjects == null && n < ids.length) {
+            ids[n] = id;
+            freeObjectCount = n + 1;
+            return;
+        }
+        releaseObjectIdSlow(id);
+    }
+    private void releaseObjectIdSlow(long id) {
         try {
             if (weakObjects != null) B1WeakClasses.notifyDead(this, id);
         } finally {
             if (freeObjectCount == freeObjectIds.length) freeObjectIds = Arrays.copyOf(freeObjectIds, freeObjectCount * 2);
             freeObjectIds[freeObjectCount++] = id;
         }
+    }
+    /** Clears a caller's discard marker targeting fn on a frameless fast path (B1GetterCallable), returning true if discarded. */
+    boolean clearDiscard(B1Callable fn) {
+        B1Frame caller = current;
+        return caller != null && caller.hasDiscard() && caller.takeDiscard(fn);
+    }
+    /** Transfers move/discard call flags from a wrapper callable to its delegate before invoking the delegate. */
+    void forwardCallState(B1Callable from, B1Callable to) {
+        if (moved == from) moved = to;
+        B1Frame caller = current;
+        if (caller != null && caller.takeDiscard(from)) caller.discardCallResult(to);
     }
     /** The innermost materialized PHP frame. Read it through {@link #frame()}: a deferred leaf call is above it. */
     private B1Frame current;
@@ -3259,6 +3281,10 @@ public final class B1RequestContext {
         final byte[] typeKind;
         static final int TYPE_OTHER = 0, TYPE_MIXED = 1, TYPE_INT = 2, TYPE_FLOAT = 3, TYPE_STRING = 4, TYPE_BOOL = 5,
                 TYPE_ARRAY = 6, TYPE_NULLABLE = 8;
+        public static int getterTypeKind(String type) {
+            if (type == null || type.equals("mixed")) return TYPE_MIXED;
+            return typeKind(type);
+        }
         private static byte typeKind(String type) {
             if (type == null) return TYPE_OTHER;
             boolean nullable = type.startsWith("?");
@@ -3296,6 +3322,8 @@ public final class B1RequestContext {
         final boolean distinctNames;
         /** True when any declared slot is readonly (guards __clone() reinitable scans). */
         final boolean hasReadonly;
+        /** True when the class (or an ancestor) defines {@code __destruct}. */
+        final boolean hasDestructor;
         /** The declared slots' B1Ref declarations, built on first use for the class whose layout this is;
          * published copy-on-write via volatile holder so concurrent workers sharing ClassDef observe full slots. */
         private record RefDecls(ClassDef owner, B1Ref.Decl[] decls) {}
@@ -3380,6 +3408,7 @@ public final class B1RequestContext {
         public MethodSites(List<B1Linkage.Slot> slots, java.util.function.UnaryOperator<B1Bytes> intern,
                            Map<String, B1Callable> methodTable) {
             this.methodMap = methodTable.isEmpty() ? MethodMap.EMPTY : MethodMap.of(methodTable);
+            this.hasDestructor = methodTable.containsKey("__destruct");
             int n = slots.size();
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
             owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];

@@ -61,21 +61,65 @@ public final class B1MethodSite {
     private B1Callable miss(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls) {
         B1Callable target = cls.methodAt(ctx, lower, symbol);
         if (target != null && target.access == 1) {
-            cache(cls, null, target);
-            return target;
+            B1Callable cached = maybeGetter(ctx, obj, cls, target);
+            cache(cls, null, cached);
+            return cached;
         }
         B1Callable resolved = ctx.resolve(obj, lower, name, symbol).linked(ctx);
+        B1Callable cached = maybeGetter(ctx, obj, cls, resolved);
         if (!(target == null && obj instanceof B1InternalObject)) {
             if (target == null && resolved instanceof B1MagicCall && !hasAncestorPrivate(cls, lower)) {
-                cache(cls, null, resolved);
+                cache(cls, null, cached);
             } else {
                 String scope = ctx.scope();
                 if (scope == null || isClassOrAncestor(cls, scope)) {
-                    cache(cls, scope == null ? GLOBAL_SCOPE : scope.intern(), resolved);
+                    cache(cls, scope == null ? GLOBAL_SCOPE : scope.intern(), cached);
                 }
             }
         }
-        return resolved;
+        return cached;
+    }
+
+    private static B1Callable maybeGetter(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls, B1Callable fn) {
+        String prop = fn.trivialGetterProp;
+        if (prop == null || fn.trivialGetterType == 0 || fn.isStatic || fn.arity() != 0 || fn.returnsByRef
+                || obj.getClass() != B1Object.class || fn instanceof B1LazyCallable) {
+            return fn;
+        }
+        int slot = resolveGetterSlot(ctx, cls, prop, fn.scope);
+        return slot >= 0 ? new B1GetterCallable(fn, slot, fn.trivialGetterType) : fn;
+    }
+
+    private static final int SHADOWED_PRIVATE = 8;
+
+    private static int resolveGetterSlot(B1RequestContext ctx, B1RequestContext.ClassDef cls, String prop, String scope) {
+        B1RequestContext.MethodSites layout = cls.sites();
+        int i = layout.slotOf(prop);
+        if (i < 0) return -1;
+        int access = layout.access[i];
+        String type = cls.lower();
+        if ((access & SHADOWED_PRIVATE) != 0 && scope != null && !scope.equals(type)) {
+            for (int j = 0; j < layout.names.length; j++) {
+                if (layout.visibility[j] == 4 && layout.names[j].equals(prop)) {
+                    String jOwner = layout.owners[j] == null ? type : layout.owners[j];
+                    if (jOwner.equals(scope)) {
+                        i = j;
+                        access = layout.access[i];
+                        break;
+                    }
+                }
+            }
+        }
+        if ((access & B1RequestContext.MethodSites.SPECIAL) != 0) return -1;
+        int vis = access & 7;
+        if (vis == 1) return i;
+        String owner = layout.owners[i] == null ? type : layout.owners[i];
+        if (owner.equals(scope)) return i;
+        if (vis == 2 && scope != null) {
+            String root = layout.roots[i] == null ? owner : layout.roots[i];
+            if (ctx.classRuntime.visibleFrom(2, root, scope)) return i;
+        }
+        return -1;
     }
 
     private B1Callable nonObject(B1RequestContext ctx, Object rawRecv) {

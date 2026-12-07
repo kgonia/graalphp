@@ -9,6 +9,7 @@ sealed interface B1GcNode permits B1Array, B1Closure, B1Object, B1Ref {
     }
     static void state(B1GcNode node, long state) {
         ((B1Counted) node).gcState = state;
+        if (node instanceof B1Array array) array.syncTrackDrop(state);
     }
     static int count(B1GcNode node) {
         if (node instanceof B1Array a) return a.gcCount();

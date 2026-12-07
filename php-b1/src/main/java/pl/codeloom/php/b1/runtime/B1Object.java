@@ -1604,7 +1604,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         else if (remaining < 0 || gcState >= 0) dropNonZero(ctx, remaining);
     }
     private void dropZero(B1RequestContext ctx) {
-        if (!hasCounted && pins == 0 && gcState >= 0 && getClass() == B1Object.class && !definition.magic(B1Linkage.MAGIC_DESTRUCT)) {
+        if (!hasCounted && pins == 0 && gcState >= 0 && getClass() == B1Object.class && !layout.hasDestructor) {
             ctx.releaseObjectId(id);
             return;
         }
@@ -1746,7 +1746,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     void destruct(B1RequestContext ctx) {
         if (destructed) return;
         destructed = true;
-        if (getClass() == B1Object.class && !definition.magic(B1Linkage.MAGIC_DESTRUCT)) return;
+        if (getClass() == B1Object.class && !layout.hasDestructor) return;
         ctx.forget(this);
         if (constructing || ctx.destructorsAborted()) return;
         var destructor = method(ctx,"__destruct");

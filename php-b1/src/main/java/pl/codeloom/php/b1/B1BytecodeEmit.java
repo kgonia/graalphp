@@ -67,6 +67,8 @@ final class B1BytecodeEmit {
     final Doubles doubles;
     final Longs longCvs;
     final Set<Integer> scalarCvs, arrayCvs;
+    final Set<String> scalarMethods;
+    final BitSet[] mayBeAssigned;
     /** The blocks outside this chunk that it jumps to: each returns its pc to the region dispatcher. */
     final Set<Integer> edges = new TreeSet<>();
     /** The current block (or helper) is fragmented: its expression trees are emitted as helper methods. */
@@ -113,6 +115,8 @@ final class B1BytecodeEmit {
         pending = ref();
         scalarCvs = facts.scalarCvs();
         arrayCvs = facts.arrayCvs();
+        scalarMethods = facts.scalarMethods();
+        mayBeAssigned = facts.mayBeAssigned();
         liveOut = facts.liveOut();
         keptBase = B1Analysis.mayKeep(cfg, fragments.plainThis, arrayCvs) ? c.allocateLocal(TypeKind.INT) : -1;
         labels = new Label[chunk != null && chunk.end() == 0 ? 0 : cfg.blocks().size()];
@@ -511,6 +515,11 @@ final class B1BytecodeEmit {
             c.aload(0).iload(keptBase).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
     }
 
+    boolean cvMayBeAssigned(int id, Expr rhs) {
+        return slots instanceof Cold || mayBeAssigned == null || currentBlock < 0
+                || mayBeAssigned[currentBlock].get(id) || B1Analysis.writesCv(rhs, id);
+    }
+
     // ================================================================ statements
 
     void action(Action action) {
@@ -523,13 +532,17 @@ final class B1BytecodeEmit {
                 else if (slots instanceof JvmLocal jl && !(slots instanceof Leaf leaf && leaf.pure)
                         && !jl.boxable.contains(id) && !scalarCvs.contains(id)
                         && value instanceof StoreTemp(int t, Expr inner) && B1Analysis.owned(inner)
-                        && jl.counted.contains(t) && !facts.loadedTemps().contains(t)) {
+                        && jl.rcTemp(t) && !facts.loadedTemps().contains(t)) {
                     // Transfer owned temp directly into non-boxable CV: skips retain + releaseOwned + cycles.dropped.
                     expr(value);
                     slots.forgetTemp(t);
-                    c.aload(jl.cvs[id]).astore(jl.scratchOld);
-                    jl.setCv(id);
-                    c.aload(0).aload(jl.scratchOld).invokestatic(FRAME, "releaseOwned", sig(CD_void, CTX, CD_Object));
+                    if (cvMayBeAssigned(id, value)) {
+                        c.aload(jl.cvs[id]).astore(jl.scratchOld);
+                        jl.setCv(id);
+                        c.aload(0).aload(jl.scratchOld).invokestatic(FRAME, "releaseOwned", sig(CD_void, CTX, CD_Object));
+                    } else {
+                        jl.setCv(id);
+                    }
                 }
                 else slots.writeCv(id, value, () -> expr(value));
             }
@@ -770,7 +783,7 @@ final class B1BytecodeEmit {
                 }
                 if (slots instanceof JvmLocal jl && !(slots instanceof Leaf leaf && leaf.pure)
                         && value instanceof StoreTemp(int t, Expr inner) && B1Analysis.owned(inner)
-                        && jl.counted.contains(t) && !facts.loadedTemps().contains(t)) {
+                        && jl.rcTemp(t) && !facts.loadedTemps().contains(t)) {
                     expr(value);
                     slots.forgetTemp(t);
                     c.astore(result);
@@ -793,7 +806,9 @@ final class B1BytecodeEmit {
                     break;
                 }
                 expr(value);
-                boolean scalarRet = B1Analysis.scalar(value, scalarCvs)
+                boolean scalarRet = (slots instanceof JvmLocal
+                        ? B1Analysis.uncounted(value, scalarCvs, scalarMethods)
+                        : B1Analysis.scalar(value, scalarCvs))
                         || (value instanceof CheckedReturn && B1Analysis.scalarType(f.returnType()));
                 if (!scalarRet) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
                 c.astore(result);
@@ -1904,7 +1919,7 @@ final class B1BytecodeEmit {
                 } else if (value instanceof Nullsafe ns) {
                     emitNullsafe(ns, id);
                 } else {
-                    slots.storeTemp(id, B1Analysis.owned(value) || B1Analysis.scalar(value, scalarCvs), () -> expr(value));
+                    slots.storeTemp(id, B1Analysis.owned(value) || B1Analysis.uncounted(value, scalarCvs, scalarMethods), () -> expr(value));
                     if (value instanceof Call call) cleanup(call.cleanup(), false);
                     if (value instanceof Binary b && b.preservesValue()) cleanup(b.consumed(),false);
                 }
@@ -2501,7 +2516,7 @@ final class B1BytecodeEmit {
                                 sig(CD_Object,CTX,CALLABLE,CD_int,CD_Object,CD_boolean));
             };
             if (stored) value.run();
-            else slots.storeTemp(arg.slot(), !arg.bindVariable() && B1Analysis.scalar(arg.value(), scalarCvs), value);
+            else slots.storeTemp(arg.slot(), !arg.bindVariable() && B1Analysis.uncounted(arg.value(), scalarCvs, scalarMethods), value);
             c.pop();
         }
         if (mark >= 0) c.aload(0).iload(mark).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
@@ -3206,7 +3221,7 @@ final class B1BytecodeEmit {
                 ConstArg a = args.get(i);
                 c.aload(vals).loadConstant(i);
                 expr(a.value());
-                if (!B1Analysis.owned(a.value()) && !B1Analysis.scalar(a.value())) {
+                if (!B1Analysis.owned(a.value()) && !B1Analysis.uncounted(a.value(), Set.of(), Set.of())) {
                     c.invokestatic(OBJ, "retain", sig(CD_Object, CD_Object));
                 }
                 c.aastore();
@@ -3726,13 +3741,15 @@ final class B1BytecodeEmit {
         final int scratchValue, scratchOld;
         /** Foreach over an array: each iterator temporary's position. */
         final Map<Integer,Integer> positions = new HashMap<>();
-        final Set<Integer> counted, usedTemps, boxable;
+        final Set<Integer> counted, frozenTemps, usedTemps, boxable;
+        boolean rcTemp(int id) { return counted.contains(id) && !frozenTemps.contains(id); }
         final BitSet[] defined;
         /** The CVs definitely assigned at the start of the current block. */
         BitSet here = new BitSet();
 
         JvmLocal(Facts facts) {
             counted = facts.counted();
+            frozenTemps = facts.frozenTemps();
             usedTemps = facts.usedTemps();
             Set<Integer> shared = new java.util.HashSet<>(facts.boxable());
             for (ColdBranch cb : coldEntries.values()) for (int id : cb.sharedCvs()) shared.add(id);
@@ -3852,7 +3869,7 @@ final class B1BytecodeEmit {
                     Label start = hold ? c.newBoundLabel() : null, end = null, handler = c.newLabel();
                     if (hold) lines.transparent.add(start);
                     emitConstExpr(p.defaultValue());
-                    if (!B1Analysis.owned(p.defaultValue()) && !B1Analysis.scalar(p.defaultValue()))
+                    if (!B1Analysis.owned(p.defaultValue()) && !B1Analysis.uncounted(p.defaultValue(), Set.of(), Set.of()))
                         c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
                     if (hold) { end = c.newBoundLabel(); lines.transparent.add(end); }
                     c.astore(cvs[i]);
@@ -4028,10 +4045,14 @@ final class B1BytecodeEmit {
             if (scalarCvs.contains(id)) { value.run(); setCv(id); return; }
             if (!boxable.contains(id)) {
                 value.run();
-                if (!B1Analysis.scalar(expr, scalarCvs)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
-                c.aload(cvs[id]).astore(scratchOld);
-                setCv(id);
-                c.aload(0).aload(scratchOld).invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
+                if (!B1Analysis.uncounted(expr, scalarCvs, scalarMethods)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+                if (cvMayBeAssigned(id, expr)) {
+                    c.aload(cvs[id]).astore(scratchOld);
+                    setCv(id);
+                    c.aload(0).aload(scratchOld).invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
+                } else {
+                    setCv(id);
+                }
                 return;
             }
             value.run(); storeCv(id);
@@ -4039,12 +4060,16 @@ final class B1BytecodeEmit {
         @Override void writeCv(int id, Runnable value) { value.run(); storeCv(id); }
         @Override void assignCv(int id, Expr expr, Runnable value) {
             if (scalarCvs.contains(id)) { value.run(); c.dup(); setCv(id); return; }
-            if (!boxable.contains(id) && B1Analysis.scalar(expr, scalarCvs)) {
+            if (!boxable.contains(id) && B1Analysis.uncounted(expr, scalarCvs, scalarMethods)) {
                 int value0 = ref();
                 value.run(); c.dup().astore(value0);
-                c.aload(cvs[id]).astore(scratchOld);
-                setCv(id);
-                c.aload(0).aload(scratchOld).invokestatic(FRAME, "releaseOwned", sig(CD_void, CTX, CD_Object));
+                if (cvMayBeAssigned(id, expr)) {
+                    c.aload(cvs[id]).astore(scratchOld);
+                    setCv(id);
+                    c.aload(0).aload(scratchOld).invokestatic(FRAME, "releaseOwned", sig(CD_void, CTX, CD_Object));
+                } else {
+                    setCv(id);
+                }
                 c.aload(value0);
                 return;
             }
@@ -4150,7 +4175,7 @@ final class B1BytecodeEmit {
 
         @Override void storeTemp(int id, boolean owned, Runnable value) {
             value.run();
-            if (!counted.contains(id)) {
+            if (!rcTemp(id)) {
                 if (temps[id] >= 0) c.dup().astore(temps[id]);
                 return;
             }
@@ -4165,27 +4190,27 @@ final class B1BytecodeEmit {
             c.aload(0);
             place(value);
             c.invokestatic(FRAME,"reference",sig(REF,CTX,REF));
-            if (counted.contains(slot)) c.iconst_0().invokestatic(FRAME,"temp",sig(CD_Object,CD_Object,CD_boolean));
+            if (rcTemp(slot)) c.iconst_0().invokestatic(FRAME,"temp",sig(CD_Object,CD_Object,CD_boolean));
             c.astore(temps[slot]).goto_(done);
             c.labelBinding(byValue);
-            if (deadMove && value instanceof Read(int id) && counted.contains(slot)) {
+            if (deadMove && value instanceof Read(int id) && rcTemp(slot)) {
                 Label keep = c.newLabel();
                 c.aload(cvs[id]).invokestatic(FRAME,"movable",sig(CD_boolean,CD_Object)).ifeq(keep);
                 c.aload(cvs[id]).astore(temps[slot]).getstatic(FRAME,"UNDEF",CD_Object).astore(cvs[id]).goto_(done);
                 c.labelBinding(keep);
             }
             expr(value);
-            if (counted.contains(slot) && !B1Analysis.scalar(value, scalarCvs))
+            if (rcTemp(slot) && !B1Analysis.uncounted(value, scalarCvs, scalarMethods))
                 c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
             c.astore(temps[slot]);
             c.labelBinding(done);
         }
         @Override void holdArray(int id) { c.dup().astore(temps[id]); }
         @Override void loadTemp(int id) { c.aload(temps[id]); }
-        @Override void forgetTemp(int id) { if (counted.contains(id)) c.aconst_null().astore(temps[id]); }
+        @Override void forgetTemp(int id) { if (rcTemp(id)) c.aconst_null().astore(temps[id]); }
         @Override void release(ReleaseTemps released, boolean unwind) {
             if (unwind) {
-                int[] ids = released.slots().stream().mapToInt(ReleaseTemp::id).filter(counted::contains).toArray();
+                int[] ids = released.slots().stream().mapToInt(ReleaseTemp::id).filter(this::rcTemp).toArray();
                 int i = 0;
                 while (i < ids.length) {
                     int n = Math.min(4, ids.length - i);
@@ -4206,7 +4231,7 @@ final class B1BytecodeEmit {
             }
             for (ReleaseTemp t : released.slots()) {
                 int id = t.id();
-                if (!counted.contains(id)) continue;
+                if (!rcTemp(id)) continue;
                 c.aload(0).aload(temps[id]).aconst_null().astore(temps[id]);
                 c.invokestatic(FRAME,"releaseOwned",sig(CD_void,CTX,CD_Object));
             }
