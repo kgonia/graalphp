@@ -37,6 +37,8 @@ final class B1DateClasses {
     static final int DI_CONSTRUCT = 80, DI_FROM_STRING = 81, DI_FORMAT = 82,
             DI_SERIALIZE = 83, DI_UNSERIALIZE = 84, DI_WAKEUP = 85, DI_SET_STATE = 86;
 
+    private static final byte[] NOW_BYTES = {'n', 'o', 'w'};
+
     static void registerClasses(B1BuiltinRegistry.Builder b) {
         b.addClass("DateTime", () -> dateTimeClass(false));
         b.addClass("DateTimeImmutable", () -> dateTimeClass(true));
@@ -48,8 +50,7 @@ final class B1DateClasses {
 
     /** Whether new Class allocates a B1InternalObject carrying a B1DateState (including user subclasses). */
     static boolean needsDateState(B1RequestContext.ClassDef cls) {
-        return cls.isA("datetimeinterface") || cls.isA("datetimezone") || cls.isA("dateinterval")
-                || cls.isA("dateperiod") || cls.lower().equals("internaliterator");
+        return (cls.link().kindFlags & B1Linkage.KIND_DATE_STATE) != 0;
     }
 
     /** Whether a builtin class is one of ext/date's serializable classes (B1CoreHost#serialFlags). */
@@ -66,11 +67,12 @@ final class B1DateClasses {
     }
 
     static B1DateState newUninitState(B1RequestContext ctx, B1RequestContext.ClassDef cls) {
-        if (cls.isA("datetimeimmutable")) return new B1DateState.DateObj(true);
-        if (cls.isA("datetime")) return new B1DateState.DateObj(false);
-        if (cls.isA("datetimezone")) return new B1DateState.ZoneObj();
-        if (cls.isA("dateinterval")) return new B1DateState.IntervalObj();
-        if (cls.isA("dateperiod")) return new B1DateState.PeriodObj(ctx);
+        int kinds = cls.link().kindFlags;
+        if ((kinds & B1Linkage.KIND_DATETIME_IMMUTABLE) != 0) return new B1DateState.DateObj(true);
+        if ((kinds & B1Linkage.KIND_DATETIME) != 0) return new B1DateState.DateObj(false);
+        if ((kinds & B1Linkage.KIND_DATETIMEZONE) != 0) return new B1DateState.ZoneObj();
+        if ((kinds & B1Linkage.KIND_DATEINTERVAL) != 0) return new B1DateState.IntervalObj();
+        if ((kinds & B1Linkage.KIND_DATEPERIOD) != 0) return new B1DateState.PeriodObj(ctx);
         throw ctx.error("Error", "Cannot manually construct InternalIterator");
     }
 
@@ -82,7 +84,7 @@ final class B1DateClasses {
         }
         ctx.updateStatics(cls);
         B1InternalObject obj = new B1InternalObject(ctx, ctx.acquireObjectId(), cls.lower(), cls, state);
-        if (cls.methods().containsKey("__destruct")) ctx.track(obj);
+        if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) ctx.track(obj);
         return obj;
     }
 
@@ -98,7 +100,7 @@ final class B1DateClasses {
         B1RequestContext.ClassDef cls = source.definition();
         B1InternalObject copy = new B1InternalObject(ctx, ctx.acquireObjectId(), source.type, cls,
                 state.copyState(ctx));
-        if (cls.methods().containsKey("__destruct")) ctx.track(copy);
+        if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) ctx.track(copy);
         source.copyMembers(ctx, copy);
         return copy;
     }
@@ -107,7 +109,7 @@ final class B1DateClasses {
         B1RequestContext.ClassDef cls = self.definition();
         B1InternalObject copy = new B1InternalObject(ctx, ctx.acquireObjectId(), self.type, cls,
                 new B1DateState.DateObj(true, next));
-        if (cls.methods().containsKey("__destruct")) ctx.track(copy);
+        if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) ctx.track(copy);
         self.copyMembers(ctx, copy);
         B1Callable cloneHook = copy.method(ctx, "__clone");
         if (cloneHook != null) {
@@ -298,12 +300,10 @@ final class B1DateClasses {
                 if (!(B1DateState.of(self) instanceof B1DateState.DateObj dt)) {
                     throw ctx.error("DateObjectError", "Invalid DateTime object");
                 }
-                byte[] timeBytes = held.at(0) == B1Callable.OMITTED ? "now".getBytes(StandardCharsets.US_ASCII)
+                byte[] timeBytes = held.at(0) == B1Callable.OMITTED ? NOW_BYTES
                         : stripTrailingAfterNul(held.string(ctx, m, 0, "string"));
                 String zone = optionalTimezoneArg(ctx, m.display, held.at(1), 2, "timezone");
-                long micros = DateCore.micros();
-                Object res = DateTimeCore.initialize(host, timeBytes, null, zone,
-                        Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L));
+                Object res = DateTimeCore.initialize(host, timeBytes, null, zone);
                 if (res instanceof String err) {
                     throw ctx.error("DateMalformedStringException", err);
                 }
@@ -314,7 +314,7 @@ final class B1DateClasses {
             case DT_FORMAT -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
                 byte[] fmt = held.string(ctx, m, 0, "string");
-                yield B1Bytes.wrap(DateTimeCore.format(host, fmt, dt.value).getBytes(StandardCharsets.ISO_8859_1));
+                yield B1Bytes.wrap(DateTimeCore.formatBytes(host, fmt, dt.value));
             }
             case DT_GET_TS -> dateState(ctx, self).value.sse();
             case DT_GET_US -> dateState(ctx, self).value.us();
@@ -403,9 +403,7 @@ final class B1DateClasses {
                 byte[] dtBytes = held.string(ctx, m, 1, "string");
                 checkNoNullBytes(ctx, m.display, dtBytes, 2, "datetime");
                 String zone = optionalTimezoneArg(ctx, m.display, held.at(2), 3, "timezone");
-                long micros = DateCore.micros();
-                Object res = DateTimeCore.initialize(host, dtBytes, fmt, zone,
-                        Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L));
+                Object res = DateTimeCore.initialize(host, dtBytes, fmt, zone);
                 if (!(res instanceof DateTimeCore.Value val)) {
                     yield Boolean.FALSE;
                 }

@@ -17,9 +17,22 @@ final class DateParser {
 
     /** timelib_error_container. */
     static final class Errors {
-        final List<Message> warnings = new ArrayList<>();
-        final List<Message> errors = new ArrayList<>();
+        static final Errors EMPTY = new Errors(List.of(), List.of());
+        final List<Message> warnings;
+        final List<Message> errors;
+
+        Errors() {
+            this(new ArrayList<>(2), new ArrayList<>(2));
+        }
+
+        private Errors(List<Message> warnings, List<Message> errors) {
+            this.warnings = warnings;
+            this.errors = errors;
+        }
     }
+
+    /** Shared immutable empty errors singleton: valid parses allocate neither Errors nor ArrayLists. */
+    static final Errors NO_ERRORS = Errors.EMPTY;
 
     static final int ERR_DOUBLE_TZ = 0x201, ERR_TZID_NOT_FOUND = 0x202, ERR_DOUBLE_TIME = 0x203,
             ERR_DOUBLE_DATE = 0x204, ERR_UNEXPECTED_CHARACTER = 0x205, ERR_EMPTY_STRING = 0x206,
@@ -71,12 +84,14 @@ final class DateParser {
     private final int len;
     private final DateCore.State state;
     final Timelib.Time time;
-    final Errors errors = new Errors();
+    Errors errors = NO_ERRORS;
     /** The current token's start and end (s->tok, s->cur); a token reads as a NUL-terminated string. */
     private int tok;
     private int cur;
     /** The action's read position in the token (ptr). */
     private int ptr;
+    /** Digit count scanned by the most recent {@link #getNrEx} call (avoids int[1] allocation). */
+    private int scannedLen;
     private boolean tzNotFound;
     private int behavior;
 
@@ -85,6 +100,13 @@ final class DateParser {
         this.len = len;
         this.state = state;
         this.time = time;
+    }
+
+    private Errors mutableErrors() {
+        if (errors == NO_ERRORS) {
+            errors = new Errors();
+        }
+        return errors;
     }
 
     private int at(int p) {
@@ -96,11 +118,11 @@ final class DateParser {
     }
 
     private void addWarning(int code, String message) {
-        errors.warnings.add(new Message(code, tok, at(tok), message));
+        mutableErrors().warnings.add(new Message(code, tok, at(tok), message));
     }
 
     private void addError(int code, String message) {
-        errors.errors.add(new Message(code, tok, tok < str.length ? str[tok] & 0xff : 0, message));
+        mutableErrors().errors.add(new Message(code, tok, tok < str.length ? str[tok] & 0xff : 0, message));
     }
 
     private static boolean isSpace(int c) {
@@ -128,6 +150,10 @@ final class DateParser {
 
     /** timelib_strtotime: the parts a string sets, its errors and warnings in the result's parser. */
     static DateParser strtotime(byte[] input, DateCore.State state) {
+        return strtotime(input, state, Timelib.Time.unset());
+    }
+
+    static DateParser strtotime(byte[] input, DateCore.State state, Timelib.Time time) {
         int s = 0;
         int e = input.length - 1;
         if (input.length > 0) {
@@ -139,17 +165,15 @@ final class DateParser {
             }
         }
         if (e - s < 0) {
-            Timelib.Time time = Timelib.Time.unset();
             time.isLocaltime = false;
             time.zoneType = 0;
             DateParser p = new DateParser(new byte[2], 0, state, time);
-            p.errors.errors.add(new Message(ERR_EMPTY_STRING, 0, 0, "Empty string"));
+            p.mutableErrors().errors.add(new Message(ERR_EMPTY_STRING, 0, 0, "Empty string"));
             return p;
         }
         int length = e + 1 - s;
         byte[] str = new byte[length + 2];
         System.arraycopy(input, s, str, 0, length);
-        Timelib.Time time = Timelib.Time.unset();
         time.relative.days = Timelib.UNSET;
         DateParser p = new DateParser(str, length, state, time);
         p.scan();
@@ -341,8 +365,8 @@ final class DateParser {
                 time.m = getNr(2);
                 time.d = getNr(2);
                 if (ch() == '/') {
-                    int[] length = new int[1];
-                    time.y = processYear(getNrEx(4, length), length[0]);
+                    long y = getNrEx(4);
+                    time.y = processYear(y, scannedLen);
                 }
             }
             case 16 -> { // iso8601date4 | iso8601dateslash | dateslash
@@ -357,11 +381,11 @@ final class DateParser {
                 if (!haveDate()) {
                     return;
                 }
-                int[] length = new int[1];
-                long y = getNrEx(4, length);
+                long y = getNrEx(4);
+                int yLen = scannedLen;
                 time.m = getNr(2);
                 time.d = getNr(2);
-                time.y = processYear(y, length[0]);
+                time.y = processYear(y, yLen);
             }
             case 18 -> { // iso8601datex
                 if (!haveDate()) {
@@ -375,18 +399,17 @@ final class DateParser {
                 if (!haveDate()) {
                     return;
                 }
-                int[] length = new int[1];
-                long y = getNrEx(4, length);
+                long y = getNrEx(4);
+                int yLen = scannedLen;
                 time.m = getNr(2);
                 time.d = 1;
-                time.y = processYear(y, length[0]);
+                time.y = processYear(y, yLen);
             }
             default -> throw new IllegalStateException("rule " + rule);
         }
     }
 
     private void actionLate(int rule) {
-        int[] length = new int[1];
         switch (rule) {
             case 21 -> { // datefull
                 if (!haveDate()) {
@@ -395,7 +418,8 @@ final class DateParser {
                 time.d = getNr(2);
                 skipDaySuffix();
                 time.m = getMonth();
-                time.y = processYear(getNrEx(4, length), length[0]);
+                long y = getNrEx(4);
+                time.y = processYear(y, scannedLen);
             }
             case 22 -> { // pointeddate4
                 if (!haveDate()) {
@@ -411,25 +435,28 @@ final class DateParser {
                 }
                 time.d = getNr(2);
                 time.m = getNr(2);
-                time.y = processYear(getNrEx(2, length), length[0]);
+                long y = getNrEx(2);
+                time.y = processYear(y, scannedLen);
             }
             case 24 -> { // datenoday
                 if (!haveDate()) {
                     return;
                 }
                 time.m = getMonth();
-                long y = getNrEx(4, length);
+                long y = getNrEx(4);
+                int yLen = scannedLen;
                 time.d = 1;
-                time.y = processYear(y, length[0]);
+                time.y = processYear(y, yLen);
             }
             case 25 -> { // datenodayrev
                 if (!haveDate()) {
                     return;
                 }
-                long y = getNrEx(4, length);
+                long y = getNrEx(4);
+                int yLen = scannedLen;
                 time.m = getMonth();
                 time.d = 1;
-                time.y = processYear(y, length[0]);
+                time.y = processYear(y, yLen);
             }
             case 26, 33 -> { // datetextual | datenoyear, pgtextshort
                 if (!haveDate()) {
@@ -437,7 +464,8 @@ final class DateParser {
                 }
                 time.m = getMonth();
                 time.d = getNr(2);
-                time.y = processYear(getNrEx(4, length), length[0]);
+                long y = getNrEx(4);
+                time.y = processYear(y, scannedLen);
             }
             case 27 -> { // datenoyearrev
                 if (!haveDate()) {
@@ -460,10 +488,11 @@ final class DateParser {
                 if (!haveDate()) {
                     return;
                 }
-                long y = getNrEx(4, length);
+                long y = getNrEx(4);
+                int yLen = scannedLen;
                 time.d = getNr(3);
                 time.m = 1;
-                time.y = processYear(y, length[0]);
+                time.y = processYear(y, yLen);
             }
             case 31, 32 -> { // isoweekday, isoweek
                 if (!haveDate()) {
@@ -481,10 +510,11 @@ final class DateParser {
                 if (!haveDate()) {
                     return;
                 }
-                long y = getNrEx(4, length);
+                long y = getNrEx(4);
+                int yLen = scannedLen;
                 time.m = getMonth();
                 time.d = getNr(2);
-                time.y = processYear(y, length[0]);
+                time.y = processYear(y, yLen);
             }
             case 35 -> clf();
             case 36 -> time.y = getNr(4); // year4
@@ -747,10 +777,11 @@ final class DateParser {
         return retval;
     }
 
-    /** timelib_get_nr_ex: the next number of up to maxLength digits (UNSET at the end), its digit count. */
-    private long getNrEx(int maxLength, int[] scanned) {
+    /** timelib_get_nr_ex: the next number of up to maxLength digits (UNSET at the end), digit count in {@link #scannedLen}. */
+    private long getNrEx(int maxLength) {
         while (!isDigit(ch())) {
             if (ch() == 0) {
+                scannedLen = 0;
                 return Timelib.UNSET;
             }
             ptr++;
@@ -761,14 +792,12 @@ final class DateParser {
             value = value * 10 + (ch() - '0');
             ptr++;
         }
-        if (scanned != null) {
-            scanned[0] = ptr - begin;
-        }
+        scannedLen = ptr - begin;
         return value;
     }
 
     private long getNr(int maxLength) {
-        return getNrEx(maxLength, null);
+        return getNrEx(maxLength);
     }
 
     private void skipDaySuffix() {
@@ -1113,12 +1142,11 @@ final class DateParser {
         DateParser p = new DateParser(str, name.length, state, t);
         p.cur = name.length;
         t.z = (int) p.parseZone(t);
-        String given = new String(name, java.nio.charset.StandardCharsets.ISO_8859_1);
         if (t.z >= 100 * 60 * 60 || t.z <= -100 * 60 * 60) {
-            return "Timezone offset is out of range (" + given + ")";
+            return "Timezone offset is out of range (" + new String(name, java.nio.charset.StandardCharsets.ISO_8859_1) + ")";
         }
         if (p.tzNotFound || p.ch() != 0) {
-            return "Unknown or bad timezone (" + given + ")";
+            return "Unknown or bad timezone (" + new String(name, java.nio.charset.StandardCharsets.ISO_8859_1) + ")";
         }
         return null;
     }
@@ -1126,17 +1154,20 @@ final class DateParser {
     // ------------------------------------------------------------------ timelib_parse_from_format
 
     private void addPbfError(int code, String message, int position) {
-        errors.errors.add(new Message(code, position, at(position), message));
+        mutableErrors().errors.add(new Message(code, position, at(position), message));
     }
 
     private void addPbfWarning(int code, String message, int position) {
-        errors.warnings.add(new Message(code, position, at(position), message));
+        mutableErrors().warnings.add(new Message(code, position, at(position), message));
     }
 
     /** timelib_parse_from_format with the default format map (date_parse_from_format, createFromFormat). */
     static DateParser fromFormat(byte[] format, byte[] string, DateCore.State state) {
+        return fromFormat(format, string, state, Timelib.Time.unset());
+    }
+
+    static DateParser fromFormat(byte[] format, byte[] string, DateCore.State state, Timelib.Time time) {
         byte[] str = java.util.Arrays.copyOf(string, string.length + 2);
-        Timelib.Time time = Timelib.Time.unset();
         DateParser p = new DateParser(str, string.length, state, time);
         p.cur = string.length;
         new FromFormat(p, format).run();
@@ -1236,13 +1267,12 @@ final class DateParser {
                     }
                 }
                 case 'y' -> {
-                    int[] length = new int[1];
                     checkNumber(begin);
-                    if ((t.y = s.getNrEx(2, length)) == Timelib.UNSET) {
+                    if ((t.y = s.getNrEx(2)) == Timelib.UNSET) {
                         s.addPbfError(0x20d, "A two digit year could not be found", begin);
                     } else {
                         t.haveDate = 1;
-                        t.y = processYear(t.y, length[0]);
+                        t.y = processYear(t.y, s.scannedLen);
                     }
                 }
                 case 'Y' -> {
@@ -1356,10 +1386,9 @@ final class DateParser {
         }
 
         private void twoDigits(boolean minute, int begin) {
-            int[] length = new int[1];
             checkNumber(begin);
-            long value = s.getNrEx(2, length);
-            if (value == Timelib.UNSET || length[0] != 2) {
+            long value = s.getNrEx(2);
+            if (value == Timelib.UNSET || s.scannedLen != 2) {
                 s.addPbfError(minute ? 0x213 : 0x214, minute ? "A two digit minute could not be found"
                         : "A two digit second could not be found", begin);
                 return;

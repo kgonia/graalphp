@@ -24,6 +24,13 @@ public final class DateCore {
     public static final class State {
         private String defaultName;
         private DateZones.Tz defaultTz;
+        /** 1-entry MRU cache of the last successfully parsed timezone string (eliminates DateParser alloc on format()). */
+        private String lastZoneName;
+        private int lastZoneType;
+        private DateZones.Tz lastZoneTz;
+        private int lastZoneOffset;
+        private int lastZoneDst;
+        private String lastZoneAbbr;
         DateParser.Errors lastErrors;
         /** A Time a short computation borrows ({@link #borrowTime}): none while one is out. */
         private Timelib.Time scratch;
@@ -32,16 +39,58 @@ public final class DateCore {
          * A nested borrow while one is out gets a fresh one. */
         Timelib.Time borrowTime() {
             Timelib.Time t = scratch;
-            if (t == null) return new Timelib.Time();
+            if (t == null) {
+                return new Timelib.Time();
+            }
             scratch = null;
             t.reset();
             return t;
         }
-        void giveBack(Timelib.Time t) { scratch = t; }
+
+        /** A borrowed Time reset to Timelib.UNSET (for DateParser). */
+        Timelib.Time borrowTimeUnset() {
+            Timelib.Time t = scratch;
+            if (t == null) {
+                return Timelib.Time.unset();
+            }
+            scratch = null;
+            t.resetUnset();
+            return t;
+        }
+
+        void giveBack(Timelib.Time t) {
+            scratch = t;
+        }
+
+        boolean applyCachedZone(String name, Timelib.Time t) {
+            String cached = lastZoneName;
+            if (cached == null || (cached != name && !cached.equals(name))) {
+                return false;
+            }
+            t.isLocaltime = true;
+            t.zoneType = lastZoneType;
+            t.tzInfo = lastZoneTz;
+            t.z = lastZoneOffset;
+            t.dst = lastZoneDst;
+            t.tzAbbr = lastZoneAbbr;
+            return true;
+        }
+
+        void cacheZone(String name, Timelib.Time t) {
+            lastZoneName = name;
+            lastZoneType = t.zoneType;
+            lastZoneTz = t.tzInfo;
+            lastZoneOffset = t.z;
+            lastZoneDst = t.zoneType == Timelib.ZONETYPE_ID ? 0 : t.dst;
+            lastZoneAbbr = t.tzAbbr;
+        }
 
         /** Resets request-local parse diagnostics on snapshot restore. */
         public void reset() {
             lastErrors = null;
+            lastZoneName = null;
+            lastZoneTz = null;
+            lastZoneAbbr = null;
         }
 
         /** php_date_parse_tzfile: the zone of a name, or null. */
@@ -128,7 +177,7 @@ public final class DateCore {
 
     /** time() (php_time). */
     public static long time() {
-        return Math.floorDiv(micros(), 1_000_000L);
+        return Math.floorDiv(System.currentTimeMillis(), 1000L);
     }
 
     /** microtime(): "0.12345600 1700000000", or the seconds as a float. */
@@ -188,8 +237,21 @@ public final class DateCore {
 
     /** date() (localtime) and gmdate(): php_format_date; a null timestamp is now. */
     public static Object date(PhpHost host, byte[] format, Long timestamp, boolean localtime) {
-        Timelib.Time t = broken(host, timestamp != null ? timestamp : time(), localtime);
-        return str(host, DateFormat.format(latin1(format), t, localtime));
+        State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try {
+            long ts = timestamp != null ? timestamp : time();
+            if (localtime) {
+                t.tzInfo = defaultTz(host);
+                t.zoneType = Timelib.ZONETYPE_ID;
+                Timelib.unixtime2local(t, ts);
+            } else {
+                Timelib.unixtime2gmt(t, ts);
+            }
+            return host.string(DateFormat.formatBytes(format, t, localtime));
+        } finally {
+            state.giveBack(t);
+        }
     }
 
     /** php_format_date(format, ts, localtime = 1) for the runtime's own callers (error_log, mail.log). */

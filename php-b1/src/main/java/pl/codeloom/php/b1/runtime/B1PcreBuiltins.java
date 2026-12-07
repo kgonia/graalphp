@@ -32,7 +32,8 @@ final class B1PcreBuiltins extends B1Module {
      */
     private static final class Callbacks implements PcreCore.Callbacks {
         private final B1RequestContext ctx;
-        private final java.util.ArrayList<Checked> pinned = new java.util.ArrayList<>();
+        private Checked first;
+        private java.util.ArrayList<Checked> extra;
 
         Callbacks(B1RequestContext ctx) {
             this.ctx = ctx;
@@ -43,7 +44,11 @@ final class B1PcreBuiltins extends B1Module {
             return track(B1Module.checked(ctx, fn, callback, index, false));
         }
         private Checked track(Checked checked) {
-            pinned.add(checked);
+            if (first == null) first = checked;
+            else {
+                if (extra == null) extra = new java.util.ArrayList<>(4);
+                extra.add(checked);
+            }
             return checked;
         }
 
@@ -63,9 +68,99 @@ final class B1PcreBuiltins extends B1Module {
 
         /** Gives up the pins; returns the throw to raise. */
         Throwable unpinned(Throwable pending) {
-            for (Checked checked : pinned) pending = B1Module.unpinned(ctx, checked, pending);
-            pinned.clear();
+            if (first != null) {
+                pending = B1Module.unpinned(ctx, first, pending);
+                first = null;
+            }
+            if (extra != null) {
+                for (int i = 0; i < extra.size(); i++) pending = B1Module.unpinned(ctx, extra.get(i), pending);
+                extra.clear();
+            }
             return pending;
+        }
+    }
+
+    @Override protected Object run0(B1RequestContext ctx, B1Builtin fn) {
+        PcreCore pcre = state(ctx).pcre();
+        return switch (fn.id) {
+            case LAST_ERROR -> B1Frame.boxLong(pcre.lastError());
+            case LAST_ERROR_MSG -> text(pcre.lastErrorMessage());
+            default -> super.run0(ctx, fn);
+        };
+    }
+
+    @Override protected Object run1(B1RequestContext ctx, B1Builtin fn, Object a) {
+        if (fn.id == QUOTE) return text(PcreCore.quote(str(ctx, fn, a, 0), null));
+        return super.run1(ctx, fn, a);
+    }
+
+    @Override protected Object run2(B1RequestContext ctx, B1Builtin fn, Object a, Object b) {
+        PcreCore pcre = state(ctx).pcre();
+        switch (fn.id) {
+            case MATCH, MATCH_ALL:
+                return pcre.match(string(ctx, fn, a, 0), str(ctx, fn, b, 1), null, 0L, 0L, fn.id == MATCH_ALL);
+            case SPLIT:
+                return pcre.split(string(ctx, fn, a, 0), str(ctx, fn, b, 1), -1L, 0L);
+            case QUOTE: {
+                byte[] s = str(ctx, fn, a, 0);
+                byte[] delimiter = b == null || b == B1Callable.OMITTED ? null
+                        : (b instanceof B1Bytes bb ? bb.raw()
+                        : CoreArgs.string(host(ctx), b, fn.name, 2, fn.paramName(1), "?string"));
+                return text(PcreCore.quote(s, delimiter));
+            }
+            case GREP:
+                if (a instanceof B1Bytes pattern && b instanceof B1Array input) {
+                    input.retain();
+                    Object result = null;
+                    Throwable pending = null;
+                    try { result = pcre.grep(pattern, input, 0L); }
+                    catch (Throwable ex) { pending = ex; }
+                    return finish(ctx, result, B1Thrown.released(ctx, input, pending));
+                }
+                return super.run2(ctx, fn, a, b);
+            default:
+                return super.run2(ctx, fn, a, b);
+        }
+    }
+
+    @Override protected Object run3(B1RequestContext ctx, B1Builtin fn, Object a, Object b, Object c) {
+        PcreCore pcre = state(ctx).pcre();
+        switch (fn.id) {
+            case MATCH, MATCH_ALL:
+                return pcre.match(string(ctx, fn, a, 0), str(ctx, fn, b, 1), c, 0L, 0L, fn.id == MATCH_ALL);
+            case SPLIT:
+                return pcre.split(string(ctx, fn, a, 0), str(ctx, fn, b, 1), lng(ctx, fn, c, 2), 0L);
+            case REPLACE, FILTER:
+                if (a instanceof B1Bytes && b instanceof B1Bytes && c instanceof B1Bytes) {
+                    return pcre.replace(fn.name, a, b, c, -1L, null, fn.id == FILTER);
+                }
+                return super.run3(ctx, fn, a, b, c);
+            case REPLACE_CALLBACK:
+                if (a instanceof B1Bytes && c instanceof B1Bytes) {
+                    B1Object.retain(b);
+                    Callbacks callbacks = new Callbacks(ctx);
+                    Object result = null;
+                    Throwable pending = null;
+                    try {
+                        Checked checked = callbacks.checked(fn, b, 1);
+                        result = pcre.replaceCallback(a, callbacks, checked, c, -1L, null, 0L);
+                    } catch (Throwable ex) { pending = ex; }
+                    pending = callbacks.unpinned(B1Thrown.released(ctx, b, pending));
+                    return finish(ctx, result, pending);
+                }
+                return super.run3(ctx, fn, a, b, c);
+            case GREP:
+                if (a instanceof B1Bytes pattern && b instanceof B1Array input) {
+                    input.retain();
+                    Object result = null;
+                    Throwable pending = null;
+                    try { result = pcre.grep(pattern, input, lng(ctx, fn, c, 2)); }
+                    catch (Throwable ex) { pending = ex; }
+                    return finish(ctx, result, B1Thrown.released(ctx, input, pending));
+                }
+                return super.run3(ctx, fn, a, b, c);
+            default:
+                return super.run3(ctx, fn, a, b, c);
         }
     }
 

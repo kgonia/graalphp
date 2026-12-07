@@ -20,6 +20,10 @@ import java.util.Set;
  */
 public final class B1Linkage {
     public static final int ABSTRACT = 1, FINAL = 2, INTERFACE = 4, TRAIT = 8, READONLY = 16, ENUM = 32;
+    /** Precomputed builtin-kind bits so allocation, SPL and DateTime checks take one AND instead of scanning ancestors. */
+    static final int KIND_SPL = 1, KIND_DATETIME_IFACE = 2, KIND_DATETIME = 4, KIND_DATETIME_IMMUTABLE = 8,
+            KIND_DATETIMEZONE = 16, KIND_DATEINTERVAL = 32, KIND_DATEPERIOD = 64, KIND_INTERNAL_ITERATOR = 128,
+            KIND_DATE_STATE = KIND_DATETIME_IFACE | KIND_DATETIMEZONE | KIND_DATEINTERVAL | KIND_DATEPERIOD | KIND_INTERNAL_ITERATOR;
     /** The magic hooks and the interfaces the engine calls (php-src's ce->__get, ce->get_iterator, ...): one test of
      * {@link #magic} guards each, so classes without them pay nothing on the paths they hook. */
     public static final int MAGIC_GET = 1, MAGIC_SET = 2, MAGIC_ISSET = 4, MAGIC_UNSET = 8, MAGIC_CALL = 16,
@@ -71,17 +75,27 @@ public final class B1Linkage {
     final int flags;
     final String lower;
     final Set<String> ancestors;
+    /** Open-addressed power-of-two table of interned ancestor folded names for O(1) instanceof / isA. */
+    private final String[] ancestorTable;
     /** Every implemented interface's declared name, in php-src's ce->interfaces order. */
     final List<String> interfaceNames;
     /** The traits the class uses directly, by declared name. */
     final List<String> traitNames;
     final Map<String, ConstDef> constants;
+    /** Open-addressed power-of-two constant table (interned keys), null when the class declares/inherits none. */
+    private final String[] constKeys;
+    private final ConstDef[] constDefs;
     final int magic;
+    final int kindFlags;
     final boolean throwable;
     /** Whether this class (or an ancestor) uses the internal object layout (XML, SPL, PDO, or Reflection). */
     final boolean internalObject;
     /** Plain concrete class: no abstract/interface/trait/enum, no __destruct, ordinary object layout. */
     final boolean fastNew;
+    /** Lazily built frozen B1Arrays for class_implements(), class_parents(), class_uses() (shared read-only across workers). */
+    private volatile B1Array cachedImplements;
+    private volatile B1Array cachedParents;
+    private volatile B1Array cachedUses;
     /** Method names as declared (folded name -> name), in php-src's function table order. */
     final Map<String, String> methodNames;
     final Map<String, Abstract> abstracts;
@@ -112,23 +126,135 @@ public final class B1Linkage {
         this.flags = flags;
         this.lower = lower.intern();
         this.ancestors = Set.copyOf(ancestors);
+        int an = this.ancestors.size();
+        int acap = Math.max(4, Integer.highestOneBit(Math.max(1, an) * 2) * 2);
+        String[] atab = new String[acap];
+        int amask = acap - 1;
+        for (String a : this.ancestors) {
+            String interned = a.intern();
+            int s = interned.hashCode() & amask;
+            while (atab[s] != null) s = (s + 1) & amask;
+            atab[s] = interned;
+        }
+        this.ancestorTable = atab;
         this.interfaceNames = List.copyOf(interfaceNames);
         this.traitNames = List.copyOf(traitNames);
         this.constants = Collections.unmodifiableMap(new LinkedHashMap<>(constants));
+        int cn = this.constants.size();
+        if (cn == 0) {
+            this.constKeys = null;
+            this.constDefs = null;
+        } else {
+            int ccap = Math.max(4, Integer.highestOneBit(cn * 2) * 2);
+            String[] cks = new String[ccap];
+            ConstDef[] cds = new ConstDef[ccap];
+            int cmask = ccap - 1;
+            for (Map.Entry<String, ConstDef> e : this.constants.entrySet()) {
+                String k = e.getKey().intern();
+                int s = k.hashCode() & cmask;
+                while (cks[s] != null) s = (s + 1) & cmask;
+                cks[s] = k;
+                cds[s] = e.getValue();
+            }
+            this.constKeys = cks;
+            this.constDefs = cds;
+        }
         this.magic = magic;
+        int kinds = 0;
+        if (isSplAncestors(ancestors)) kinds |= KIND_SPL;
+        if (hasAncestorInterned("datetimeinterface")) kinds |= KIND_DATETIME_IFACE;
+        if (hasAncestorInterned("datetime")) kinds |= KIND_DATETIME;
+        if (hasAncestorInterned("datetimeimmutable")) kinds |= KIND_DATETIME_IMMUTABLE;
+        if (hasAncestorInterned("datetimezone")) kinds |= KIND_DATETIMEZONE;
+        if (hasAncestorInterned("dateinterval")) kinds |= KIND_DATEINTERVAL;
+        if (hasAncestorInterned("dateperiod")) kinds |= KIND_DATEPERIOD;
+        if (this.lower == "internaliterator") kinds |= KIND_INTERNAL_ITERATOR;
+        this.kindFlags = kinds;
         this.throwable = throwable;
-        this.internalObject = isInternalXml(ancestors) || B1Reflection.internalLayout(ancestors);
+        this.internalObject = (kinds & KIND_SPL) != 0 || isInternalXmlOnly(ancestors) || B1Reflection.internalLayout(ancestors);
         this.fastNew = (flags & (ABSTRACT | INTERFACE | TRAIT | ENUM)) == 0 && (magic & MAGIC_DESTRUCT) == 0
-                && !throwable && !internalObject && !this.lower.equals("closure")
-                && !this.lower.equals("fiber") && !this.lower.equals("generator")
-                && !this.lower.equals("sensitiveparametervalue")
-                && !this.ancestors.contains("datetimeinterface") && !this.ancestors.contains("datetimezone")
-                && !this.ancestors.contains("dateinterval") && !this.ancestors.contains("dateperiod")
-                && !this.lower.equals("internaliterator");
+                && !throwable && !internalObject && (kinds & KIND_DATE_STATE) == 0
+                && this.lower != "closure" && this.lower != "fiber" && this.lower != "generator"
+                && this.lower != "sensitiveparametervalue";
         this.methodNames = Collections.unmodifiableMap(new LinkedHashMap<>(methodNames));
         this.abstracts = Collections.unmodifiableMap(new LinkedHashMap<>(abstracts));
         this.diagnostics = List.copyOf(diagnostics);
         this.deferred = deferred;
+    }
+
+    boolean hasAncestor(String lowerTarget) {
+        String[] tab = ancestorTable;
+        int mask = tab.length - 1;
+        int s = lowerTarget.hashCode() & mask;
+        for (String k; (k = tab[s]) != null; s = (s + 1) & mask) {
+            if (k == lowerTarget || k.equals(lowerTarget)) return true;
+        }
+        return false;
+    }
+
+    boolean hasAncestorInterned(String internedTarget) {
+        String[] tab = ancestorTable;
+        int mask = tab.length - 1;
+        int s = internedTarget.hashCode() & mask;
+        for (String k; (k = tab[s]) != null; s = (s + 1) & mask) {
+            if (k == internedTarget) return true;
+        }
+        return false;
+    }
+
+    ConstDef constant(String name) {
+        String[] ks = constKeys;
+        if (ks == null) return null;
+        int mask = ks.length - 1;
+        int s = name.hashCode() & mask;
+        for (String k; (k = ks[s]) != null; s = (s + 1) & mask) {
+            if (k == name || k.equals(name)) return constDefs[s];
+        }
+        return null;
+    }
+
+    B1Array implementsArray(B1RequestContext ctx) {
+        B1Array a = cachedImplements;
+        if (a != null) return a;
+        a = frozenNameMap(ctx, interfaceNames);
+        cachedImplements = a;
+        return a;
+    }
+
+    B1Array usesArray(B1RequestContext ctx) {
+        B1Array a = cachedUses;
+        if (a != null) return a;
+        a = frozenNameMap(ctx, traitNames);
+        cachedUses = a;
+        return a;
+    }
+
+    B1Array parentsArray(B1RequestContext ctx) {
+        B1Array a = cachedParents;
+        if (a != null) return a;
+        if (parent == null) {
+            cachedParents = B1Array.EMPTY_FROZEN;
+            return B1Array.EMPTY_FROZEN;
+        }
+        B1Array out = new B1Array(4);
+        for (B1RequestContext.ClassDef p = parent; p != null; p = p.parent()) {
+            B1Bytes b = B1Bytes.ofUtf8(p.name()).sealed();
+            out.put(ctx, b, b);
+        }
+        out.freeze();
+        cachedParents = out;
+        return out;
+    }
+
+    private static B1Array frozenNameMap(B1RequestContext ctx, List<String> names) {
+        if (names.isEmpty()) return B1Array.EMPTY_FROZEN;
+        B1Array out = new B1Array(names.size());
+        for (String n : names) {
+            B1Bytes b = B1Bytes.ofUtf8(n).sealed();
+            out.put(ctx, b, b);
+        }
+        out.freeze();
+        return out;
     }
 
     // ---------------------------------------------------------------- the builtin hierarchy
@@ -298,9 +424,7 @@ public final class B1Linkage {
     };
 
     static boolean isSplClass(B1RequestContext.ClassDef cls) {
-        if (cls == null || cls.link() == null) return false;
-        for (String name : SPL_INTERNAL) if (cls.link().ancestors.contains(name)) return true;
-        return false;
+        return cls != null && cls.link() != null && (cls.link().kindFlags & KIND_SPL) != 0;
     }
 
     private static boolean isSplAncestors(Set<String> ancestors) {
@@ -308,14 +432,13 @@ public final class B1Linkage {
         return false;
     }
 
-    private static boolean isInternalXml(Set<String> ancestors) {
-        if (ancestors.contains("domnode") || ancestors.contains("domimplementation")
+    private static boolean isInternalXmlOnly(Set<String> ancestors) {
+        return ancestors.contains("domnode") || ancestors.contains("domimplementation")
                 || ancestors.contains("domnodelist") || ancestors.contains("domnamednodemap")
                 || ancestors.contains("domxpath") || ancestors.contains("simplexmlelement")
                 || ancestors.contains("pdo") || ancestors.contains("pdostatement")
                 || ancestors.contains("domnamespacenode") || ancestors.contains("internaliterator")
-                || ancestors.contains("weakmap") || ancestors.contains("weakreference")) return true;
-        return isSplAncestors(ancestors);
+                || ancestors.contains("weakmap") || ancestors.contains("weakreference");
     }
 
     /** Links a builtin class with inheritance, interfaces, constants and methods (for DOM / SimpleXML hierarchies). */
@@ -414,7 +537,10 @@ public final class B1Linkage {
                 parentLowers, false, null, link);
     }
 
-    static Map<String, ConstDef> dateTimeInterfaceConstants() {
+    private static final Map<String, ConstDef> DATETIME_INTERFACE_CONSTANTS = buildDateTimeInterfaceConstants();
+    static final ConstDef DATETIME_RFC7231 = DATETIME_INTERFACE_CONSTANTS.get("RFC7231");
+
+    private static Map<String, ConstDef> buildDateTimeInterfaceConstants() {
         String[][] entries = {
                 {"ATOM", "Y-m-d\\TH:i:sP"}, {"COOKIE", "l, d-M-Y H:i:s T"},
                 {"ISO8601", "Y-m-d\\TH:i:sO"}, {"ISO8601_EXPANDED", "X-m-d\\TH:i:sP"},
@@ -426,9 +552,13 @@ public final class B1Linkage {
         Map<String, ConstDef> out = new LinkedHashMap<>();
         for (String[] e : entries) {
             out.put(e[0], new ConstDef(e[0], "datetimeinterface", "DateTimeInterface", 1, false,
-                    B1Bytes.ofUtf8(e[1]), null));
+                    B1Bytes.ofUtf8(e[1]).sealed(), null));
         }
         return Collections.unmodifiableMap(out);
+    }
+
+    static Map<String, ConstDef> dateTimeInterfaceConstants() {
+        return DATETIME_INTERFACE_CONSTANTS;
     }
 
     /** The builtin interfaces B1 declares: name, then per method its name, tentative return type and parameters. */

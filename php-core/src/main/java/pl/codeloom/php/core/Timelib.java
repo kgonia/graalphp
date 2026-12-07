@@ -98,6 +98,14 @@ public final class Timelib {
             zoneType = 0;
         }
 
+        /** Resets every part to timelib_strtotime's unset initial state. */
+        void resetUnset() {
+            reset();
+            y = m = d = h = i = s = us = UNSET;
+            z = (int) UNSET;
+            dst = (int) UNSET;
+        }
+
         /** timelib_time_clone. */
         public Time copy() {
             Time t = new Time();
@@ -590,10 +598,18 @@ public final class Timelib {
     /** timelib_unixtime2gmt. */
     public static void unixtime2gmt(Time tm, long ts) {
         long epochDays = ts / SECS_PER_DAY + (ts % SECS_PER_DAY < 0 ? -1 : 0);
-        long[] ymd = dateFromEpochDays(epochDays);
-        tm.y = ymd[0];
-        tm.m = ymd[1];
-        tm.d = ymd[2];
+        long days = epochDays + HINNANT_EPOCH_SHIFT;
+        long era = (days >= 0 ? days : days - DAYS_PER_ERA + 1) / DAYS_PER_ERA;
+        long dayOfEra = days - era * DAYS_PER_ERA;
+        long yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
+        long y = yearOfEra + era * YEARS_PER_ERA;
+        long dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+        long monthPortion = (5 * dayOfYear + 2) / 153;
+        long d = dayOfYear - (153 * monthPortion + 2) / 5 + 1;
+        long m = monthPortion + (monthPortion < 10 ? 3 : -9);
+        tm.y = y + (m <= 2 ? 1 : 0);
+        tm.m = m;
+        tm.d = d;
         long remainder = ts % SECS_PER_DAY;
         if (remainder < 0) {
             remainder += SECS_PER_DAY;

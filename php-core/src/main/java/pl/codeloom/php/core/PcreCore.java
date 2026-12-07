@@ -111,13 +111,24 @@ public final class PcreCore {
                             byte[] pattern, int options, boolean shared, boolean verbs) {
     }
 
+    private static final int FAST_REGEX_SIZE = 16;
+    private static final int FAST_REGEX_MASK = FAST_REGEX_SIZE - 1;
     /** This context's view of the compiled patterns, by regex string, with their match blocks. */
     private final Map<Object, Regex> regexes = new HashMap<>();
+    /** Direct-mapped + 1-entry MRU front cache for repeated constant patterns (avoids HashMap.getNode). */
+    private Object lastRegexKey;
+    private Regex lastRegex;
+    private final Object[] fastRegexKeys = new Object[FAST_REGEX_SIZE];
+    private final Regex[] fastRegexValues = new Regex[FAST_REGEX_SIZE];
     /** This context's match context and JIT stack (PCRE2 needs one stack per thread matching), made on first use. */
     private MemorySegment matchContext;
     private MemorySegment jitStack;
     /** Parsed preg_replace replacement strings. */
     private final Map<Object, Template> templates = new HashMap<>();
+    private Object lastTemplateKey;
+    private Template lastTemplate;
+    /** Reusable Matcher for non-nested calls (eliminates per-call Matcher allocation). */
+    private Matcher reusableMatcher;
     private final SubjectCache subjects = new SubjectCache();
     private int lastError;
 
@@ -186,6 +197,8 @@ public final class PcreCore {
      */
     private static final class SubjectCache {
         private static final int LARGE = 4096;
+        private static final int EMPTY_SLOT = Integer.MIN_VALUE;
+        private MemorySegment emptySubject;
         private MemorySegment[] scratch = new MemorySegment[4];
         private boolean[] scratchInUse = new boolean[4];
         private byte[][] subjects = new byte[8][];
@@ -197,6 +210,9 @@ public final class PcreCore {
 
         /** The entry holding the subject's native copy (copied in unless already there); release it after use. */
         int acquire(byte[] subject) {
+            if (subject.length == 0) {
+                return EMPTY_SLOT;
+            }
             if (subject.length < LARGE) {
                 return acquireScratch(subject);
             }
@@ -238,14 +254,35 @@ public final class PcreCore {
         }
 
         MemorySegment segment(int slot) {
+            if (slot == EMPTY_SLOT) {
+                MemorySegment empty = emptySubject;
+                if (empty == null) {
+                    empty = Arena.ofAuto().allocate(1);
+                    emptySubject = empty;
+                }
+                return empty;
+            }
             return slot >= 0 ? buffers[slot] : scratch[-1 - slot];
         }
 
         void release(int slot) {
+            if (slot == EMPTY_SLOT) {
+                return;
+            }
             if (slot >= 0) {
                 users[slot]--;
             } else {
                 scratchInUse[-1 - slot] = false;
+            }
+        }
+
+        /** Drops references to previous request's large byte[] subjects while keeping native buffers warm. */
+        void clearIdleSubjects() {
+            for (int i = 0; i < subjects.length; i++) {
+                if (users[i] == 0) {
+                    subjects[i] = null;
+                    valid[i] = false;
+                }
             }
         }
 
@@ -267,25 +304,46 @@ public final class PcreCore {
         }
     }
 
-    /** One preg call's view of a subject (its native copy) and the current match block. */
+    private Matcher acquireMatcher(Regex regex, byte[] subject) {
+        Matcher m = reusableMatcher;
+        if (m != null) {
+            reusableMatcher = null;
+        } else {
+            m = new Matcher(this);
+        }
+        try {
+            return m.init(regex, subject);
+        } catch (RuntimeException | Error e) {
+            if (reusableMatcher == null) {
+                reusableMatcher = m;
+            }
+            throw e;
+        }
+    }
+
+    /** One preg call's view of a subject (its native copy) and the current match block; reused across non-nested calls. */
     private static final class Matcher implements AutoCloseable {
-        final Regex regex;
-        final byte[] subject;
-        final MemorySegment nativeSubject;
-        final int subjectSlot;
-        final MemorySegment matchData;
-        final MemorySegment ovector;
-        final boolean ownsMatchData;
+        final PcreCore pcre;
         final SubjectCache subjects;
-        final MemorySegment matchContext;
-
         final Probe probe;
+        Regex regex;
+        byte[] subject;
+        MemorySegment nativeSubject;
+        int subjectSlot;
+        MemorySegment matchData;
+        MemorySegment ovector;
+        boolean ownsMatchData;
+        MemorySegment matchContext;
 
-        Matcher(PcreCore pcre, Regex regex, byte[] subject) {
+        Matcher(PcreCore pcre) {
+            this.pcre = pcre;
             this.probe = pcre.probe;
+            this.subjects = pcre.subjects;
+        }
+
+        Matcher init(Regex regex, byte[] subject) {
             this.regex = regex;
             this.subject = subject;
-            this.subjects = pcre.subjects;
             this.matchContext = pcre.matchContext();
             this.subjectSlot = subjects.acquire(subject);
             this.nativeSubject = subjects.segment(subjectSlot);
@@ -299,6 +357,10 @@ public final class PcreCore {
                 } catch (RuntimeException | Error e) {
                     Native.free(Native.MATCH_DATA_FREE, block);
                     subjects.release(subjectSlot);
+                    this.regex = null;
+                    this.subject = null;
+                    this.nativeSubject = null;
+                    this.matchContext = null;
                     throw e;
                 }
                 matchData = block;
@@ -308,6 +370,7 @@ public final class PcreCore {
                 matchData = regex.matchData;
                 ovector = regex.ovector;
             }
+            return this;
         }
 
         int match(long start, int options) {
@@ -347,12 +410,19 @@ public final class PcreCore {
 
         /**
          * The options for a call's first match: a /u pattern lets PCRE2 check the UTF-8, unless the subject is known
-         * valid and start isn't inside a character (php-src's is_known_valid_utf8). Later matches don't check.
+         * valid (cached large subject or pure ASCII short subject) and start isn't inside a character. Later matches
+         * don't check.
          */
         int firstOptions(long start) {
-            boolean known = regex.utf && subjectSlot >= 0 && subjects.valid[subjectSlot] && (start < subject.length
-                    ? (subject[(int) start] & 0xC0) != 0x80 : start == subject.length);
-            return regex.utf && !known ? 0 : NO_UTF_CHECK;
+            if (!regex.utf || subject.length == 0) {
+                return NO_UTF_CHECK;
+            }
+            if (subjectSlot >= 0) {
+                boolean known = subjects.valid[subjectSlot] && (start < subject.length
+                        ? (subject[(int) start] & 0xC0) != 0x80 : start == subject.length);
+                return known ? NO_UTF_CHECK : 0;
+            }
+            return Ascii.isAscii(subject) ? NO_UTF_CHECK : 0;
         }
 
         /** calc_unit_len: one byte, or one UTF-8 character in /u mode. */
@@ -375,6 +445,16 @@ public final class PcreCore {
                 regex.matchDataInUse = false;
             }
             subjects.release(subjectSlot);
+            regex = null;
+            subject = null;
+            nativeSubject = null;
+            matchData = null;
+            ovector = null;
+            matchContext = null;
+            ownsMatchData = false;
+            if (pcre.reusableMatcher == null) {
+                pcre.reusableMatcher = this;
+            }
         }
     }
 
@@ -396,6 +476,14 @@ public final class PcreCore {
 
     /** Frees this request's native memory: match blocks, the match context, patterns not shared. */
     public void close() {
+        lastRegexKey = null;
+        lastRegex = null;
+        Arrays.fill(fastRegexKeys, null);
+        Arrays.fill(fastRegexValues, null);
+        lastTemplateKey = null;
+        lastTemplate = null;
+        reusableMatcher = null;
+        subjects.clearIdleSubjects();
         for (Regex regex : regexes.values()) {
             Native.free(Native.MATCH_DATA_FREE, regex.matchData);
             if (!regex.compiled.shared()) {
@@ -421,6 +509,7 @@ public final class PcreCore {
     /** Sets preg_last_error(), for a request restored from another's state (CoreState.restore). */
     void restoreLastError(int error) {
         lastError = error;
+        subjects.clearIdleSubjects();
     }
 
     /** preg_last_error_msg(). */
@@ -430,6 +519,9 @@ public final class PcreCore {
 
     /** The parsed replacement string (cached; bounded, as one-off replacements would otherwise pile up). */
     private Template template(Object source) {
+        if (source == lastTemplateKey) {
+            return lastTemplate;
+        }
         Template cached = templates.get(source);
         if (cached == null) {
             cached = Template.parse(host.bytes(source));
@@ -438,6 +530,8 @@ public final class PcreCore {
             }
             templates.put(source, cached);
         }
+        lastTemplateKey = source;
+        lastTemplate = cached;
         return cached;
     }
 
@@ -462,8 +556,23 @@ public final class PcreCore {
 
     /** compile; for a pattern that doesn't compile, warning[0] gets the message of php-src's warning instead. */
     private Regex compile(Object regexString, String function, String[] warning) {
+        if (regexString == lastRegexKey) {
+            return lastRegex;
+        }
+        int slot = regexString.hashCode() & FAST_REGEX_MASK;
+        Object fk = fastRegexKeys[slot];
+        if (fk == regexString || (fk != null && fk.equals(regexString))) {
+            Regex hit = fastRegexValues[slot];
+            lastRegexKey = fk;
+            lastRegex = hit;
+            return hit;
+        }
         Regex cached = regexes.get(regexString);
         if (cached != null) {
+            fastRegexKeys[slot] = regexString;
+            fastRegexValues[slot] = cached;
+            lastRegexKey = regexString;
+            lastRegex = cached;
             return cached;
         }
         Patterns patterns = shared;
@@ -498,6 +607,10 @@ public final class PcreCore {
             throw e;
         }
         regexes.put(regexString, regex);
+        fastRegexKeys[slot] = regexString;
+        fastRegexValues[slot] = regex;
+        lastRegexKey = regexString;
+        lastRegex = regex;
         return regex;
     }
 
@@ -694,7 +807,7 @@ public final class PcreCore {
         if (regex == null) {
             return -1;
         }
-        try (Matcher m = new Matcher(this, regex, subject)) {
+        try (Matcher m = acquireMatcher(regex, subject)) {
             return m.match(0, 0) >= 0 ? 1 : 0;
         }
     }
@@ -716,7 +829,7 @@ public final class PcreCore {
             return Boolean.FALSE;
         }
         if (matches != null) {
-            host.assign(matches, host.newArray(0));
+            host.assign(matches, host.emptyArray());
         }
         long order = global ? PATTERN_ORDER : 0;
         if ((flags & 0xFF) != 0) {
@@ -733,7 +846,7 @@ public final class PcreCore {
         if (offset > subject.length) {
             lastError = 1;
             if (matches != null) {
-                host.assign(matches, host.newArray(0));
+                host.assign(matches, host.emptyArray());
             }
             return Boolean.FALSE;
         }
@@ -750,7 +863,7 @@ public final class PcreCore {
             setOrder = host.newArray(0);
         }
         long matched = 0;
-        try (Matcher m = new Matcher(this, regex, subject)) {
+        try (Matcher m = acquireMatcher(regex, subject)) {
             long start = offset;
             int rc = m.match(start, m.firstOptions(start));
             while (true) {
@@ -816,7 +929,7 @@ public final class PcreCore {
                 }
                 host.assign(matches, result);
             } else {
-                host.assign(matches, setOrder != null ? setOrder : single != null ? single : host.newArray(0));
+                host.assign(matches, setOrder != null ? setOrder : single != null ? single : host.emptyArray());
             }
         }
         return lastError == 0 ? (Object) matched : Boolean.FALSE;
@@ -986,7 +1099,7 @@ public final class PcreCore {
         byte[] subject = host.bytes(subjectString);
         Template template = callbacks != null ? null : template(str(replacement));
         ByteSink out = null;
-        try (Matcher m = new Matcher(this, regex, subject)) {
+        try (Matcher m = acquireMatcher(regex, subject)) {
             int lastEnd = 0;
             long start = 0;
             int rc = m.match(start, m.firstOptions(0));
@@ -1193,7 +1306,7 @@ public final class PcreCore {
         lastError = 0;
         Object result = host.newArray(0);
         int lastMatch = 0;
-        try (Matcher m = new Matcher(this, regex, subject)) {
+        try (Matcher m = acquireMatcher(regex, subject)) {
             long start = 0;
             int options = m.firstOptions(0);
             boolean retried = false;
@@ -1299,7 +1412,7 @@ public final class PcreCore {
             for (int p = host.first(input); p >= 0; p = host.next(input, p)) {
                 Object value = host.valueAt(input, p);
                 int rc;
-                try (Matcher m = new Matcher(this, regex, host.toBytes(value))) {
+                try (Matcher m = acquireMatcher(regex, host.toBytes(value))) {
                     rc = m.match(0, m.firstOptions(0));
                 }
                 if (rc < 0 && rc != ERROR_NOMATCH) {

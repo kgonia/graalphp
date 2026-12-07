@@ -20,6 +20,75 @@ final class B1FrameBuiltins extends B1Module {
         registry.add("debug_backtrace", module, TRACE);
     }
 
+    @Override protected Object run0(B1RequestContext ctx, B1Builtin fn) {
+        switch (fn.id) {
+            case COUNT -> {
+                boolean direct = ctx.takeDirectCall(fn);
+                B1Frame frame = ctx.frame();
+                if (frame == null || frame.isTop()) throw ctx.error("Error", "func_num_args() must be called from a function context");
+                forbidDynamic(ctx, fn, direct);
+                return B1Frame.boxLong(frame.argumentCount());
+            }
+            case ARGS -> {
+                boolean direct = ctx.takeDirectCall(fn);
+                B1Frame frame = ctx.frame();
+                if (frame == null || frame.isTop()) throw ctx.error("Error", "func_get_args() cannot be called from the global scope");
+                forbidDynamic(ctx, fn, direct);
+                int n = frame.argumentCount();
+                B1Array result = new B1Array(n);
+                for (int i = 0; i < n; i++) result.append(ctx, frame.argument(i));
+                return result;
+            }
+            case DEFINED -> {
+                boolean direct = ctx.takeDirectCall(fn);
+                B1Frame frame = ctx.frame();
+                forbidDynamic(ctx, fn, direct);
+                return frame.definedVariables(ctx);
+            }
+            case TRACE -> {
+                ctx.takeDirectCall(fn);
+                return B1Exception.trace(ctx, ctx.frame(), 1L, 0L);
+            }
+            default -> {
+                return super.run0(ctx, fn);
+            }
+        }
+    }
+
+    @Override protected Object run1(B1RequestContext ctx, B1Builtin fn, Object a) {
+        switch (fn.id) {
+            case ARG -> {
+                boolean direct = ctx.takeDirectCall(fn);
+                B1Frame frame = ctx.frame();
+                long i = lng(ctx, fn, a, 0);
+                if (i < 0) throw valueError(ctx, fn, 0, "must be greater than or equal to 0");
+                if (frame == null || frame.isTop()) throw ctx.error("Error", "func_get_arg() cannot be called from the global scope");
+                forbidDynamic(ctx, fn, direct);
+                if (i >= frame.argumentCount()) throw valueError(ctx, fn, 0,
+                        "must be less than the number of the arguments passed to the currently executed function");
+                return out(frame.argument((int) i));
+            }
+            case TRACE -> {
+                ctx.takeDirectCall(fn);
+                long options = a == B1Callable.OMITTED ? 1L : lng(ctx, fn, a, 0);
+                return B1Exception.trace(ctx, ctx.frame(), options, 0L);
+            }
+            default -> {
+                return super.run1(ctx, fn, a);
+            }
+        }
+    }
+
+    @Override protected Object run2(B1RequestContext ctx, B1Builtin fn, Object a, Object b) {
+        if (fn.id == TRACE) {
+            ctx.takeDirectCall(fn);
+            long options = a == B1Callable.OMITTED ? 1L : lng(ctx, fn, a, 0);
+            long limit = b == B1Callable.OMITTED ? 0L : lng(ctx, fn, b, 1);
+            return B1Exception.trace(ctx, ctx.frame(), options, limit);
+        }
+        return super.run2(ctx, fn, a, b);
+    }
+
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         // zend_forbid_dynamic_call: only a direct call site (B1BytecodeEmit.directFrameCall) reaches the caller's frame
         boolean direct = ctx.takeDirectCall(fn);
@@ -89,8 +158,8 @@ final class B1FrameBuiltins extends B1Module {
                 if (frame.calledThis != null) result.put(ctx, arg, frame.calledThis);
                 return;
             }
-            B1Ref slot = frame.findSymbol(ctx, name);
-            if (slot != null && slot.defined()) result.put(ctx, arg, slot.get());
+            Object val = frame.symbolValue(ctx, name);
+            if (val != B1Frame.UNDEF) result.put(ctx, arg, val);
             else ctx.diagnostic("Warning", "compact(): Undefined variable $" + name);
         } else ctx.diagnostic("Warning", "compact(): Argument #" + position
                 + " must be string or array of strings, " + ctx.typeName(arg) + " given");
@@ -125,8 +194,7 @@ final class B1FrameBuiltins extends B1Module {
                 String name = key.toString();
                 boolean receiver = name.equals("this");
                 if (receiver && (mode == 1 || mode == 5 || mode == 6)) continue;
-                B1Ref previous = frame.findSymbol(ctx, name);
-                boolean exists = previous != null && previous.defined();
+                boolean exists = frame.symbolValue(ctx, name) != B1Frame.UNDEF;
                 // php_extract_prefix_if_exists: an undefined compiled variable takes the value under its own name
                 boolean unprefixed = mode == 5 && !exists && frame.declaresSymbol(ctx, name);
                 if (mode == 1 && exists || (mode == 5 || mode == 6) && !exists && !unprefixed) continue;

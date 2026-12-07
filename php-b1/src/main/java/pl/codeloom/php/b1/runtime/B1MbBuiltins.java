@@ -31,6 +31,98 @@ final class B1MbBuiltins extends B1Module {
         b.add("iconv", m, ICONV);
     }
 
+    @Override protected Object run1(B1RequestContext ctx, B1Builtin fn, Object a) {
+        CoreState state = state(ctx).core;
+        switch (fn.id) {
+            case STRLEN:
+                return B1Frame.boxLong(MbCore.strlen(str(ctx, fn, a, 0), state.mbInternalEncoding));
+            case STRTOLOWER, STRTOUPPER: {
+                byte[] s = str(ctx, fn, a, 0);
+                return text(a, s, MbCore.changeCase(state, s, state.mbInternalEncoding, fn.id == STRTOUPPER));
+            }
+            case SCRUB: {
+                byte[] s = str(ctx, fn, a, 0);
+                return text(a, s, MbCore.scrub(state, s, state.mbInternalEncoding));
+            }
+            case ORD:
+                return MbCore.ord(host(ctx), str(ctx, fn, a, 0), state.mbInternalEncoding);
+            case CHR: {
+                byte[] character = MbCore.chr(lng(ctx, fn, a, 0), state.mbInternalEncoding);
+                return character == null ? Boolean.FALSE : text(character);
+            }
+            case CHECK_ENCODING: {
+                if (a == null || a == B1Callable.OMITTED) throw ctx.unsupported("mb_check_encoding() of the request's input");
+                Object value = a instanceof B1Array ? a : text(str(ctx, fn, a, 0));
+                return MbCore.checkEncoding(host(ctx), value, state.mbInternalEncoding);
+            }
+            case INTERNAL_ENCODING: {
+                if (a == null || a == B1Callable.OMITTED) return ascii(state.mbInternalEncoding);
+                state.mbInternalEncoding = encodingValue(ctx, fn, a, 0);
+                return Boolean.TRUE;
+            }
+            default:
+                return super.run1(ctx, fn, a);
+        }
+    }
+
+    @Override protected Object run2(B1RequestContext ctx, B1Builtin fn, Object a, Object b) {
+        CoreState state = state(ctx).core;
+        switch (fn.id) {
+            case SUBSTR:
+                return substr(ctx, fn, a, b, null, null);
+            case STRLEN:
+                return B1Frame.boxLong(MbCore.strlen(str(ctx, fn, a, 0), encodingValue(ctx, fn, b, 1)));
+            case STRTOLOWER, STRTOUPPER: {
+                byte[] s = str(ctx, fn, a, 0);
+                return text(a, s, MbCore.changeCase(state, s, encodingValue(ctx, fn, b, 1), fn.id == STRTOUPPER));
+            }
+            case SCRUB: {
+                byte[] s = str(ctx, fn, a, 0);
+                return text(a, s, MbCore.scrub(state, s, encodingValue(ctx, fn, b, 1)));
+            }
+            case ORD:
+                return MbCore.ord(host(ctx), str(ctx, fn, a, 0), encodingValue(ctx, fn, b, 1));
+            case CHR: {
+                byte[] character = MbCore.chr(lng(ctx, fn, a, 0), encodingValue(ctx, fn, b, 1));
+                return character == null ? Boolean.FALSE : text(character);
+            }
+            case CHECK_ENCODING: {
+                if (a == null || a == B1Callable.OMITTED) throw ctx.unsupported("mb_check_encoding() of the request's input");
+                Object value = a instanceof B1Array ? a : text(str(ctx, fn, a, 0));
+                return MbCore.checkEncoding(host(ctx), value, encodingValue(ctx, fn, b, 1));
+            }
+            default:
+                return super.run2(ctx, fn, a, b);
+        }
+    }
+
+    @Override protected Object run3(B1RequestContext ctx, B1Builtin fn, Object a, Object b, Object c) {
+        if (fn.id == SUBSTR) {
+            return substr(ctx, fn, a, b, c, null);
+        }
+        return super.run3(ctx, fn, a, b, c);
+    }
+
+    private static B1Bytes substr(B1RequestContext ctx, B1Builtin fn, Object raw, Object startArg,
+                                  Object lengthArg, Object encodingArg) {
+        byte[] s = str(ctx, fn, raw, 0);
+        long start = lng(ctx, fn, startArg, 1);
+        Long length = lengthArg == null || lengthArg == B1Callable.OMITTED ? null
+                : (lengthArg instanceof Long n ? n
+                : CoreArgs.integer(host(ctx), lengthArg, fn.name, 3, fn.paramName(2), "?int"));
+        String encoding = encodingArg == null || encodingArg == B1Callable.OMITTED
+                ? state(ctx).core.mbInternalEncoding
+                : encodingValue(ctx, fn, encodingArg, 3);
+        long packed = MbCore.substrRangePacked(s, start, length, encoding);
+        int from = (int) (packed >>> 32);
+        int to = (int) packed;
+        int sliceLen = to - from;
+        if (sliceLen == 0) return B1Bytes.EMPTY;
+        if (sliceLen == 1) return B1Bytes.single(s[from]);
+        if (from == 0 && to == s.length) return text(raw, s, s);
+        return text(java.util.Arrays.copyOfRange(s, from, to));
+    }
+
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         CoreState state = state(ctx).core;
         switch (fn.id) {
@@ -40,18 +132,18 @@ final class B1MbBuiltins extends B1Module {
                 if (!(value instanceof B1Array)) value = text(str(ctx, fn, value, 0));
                 return MbCore.checkEncoding(host(ctx), value, encoding(ctx, fn, args, 1));
             }
-            case SUBSTR: {
+            case SUBSTR:
+                return substr(ctx, fn, args[0], args[1], has(args, 2) ? args[2] : null, has(args, 3) ? args[3] : null);
+            case STRLEN:
+                return B1Frame.boxLong(MbCore.strlen(str(ctx, fn, args[0], 0), encoding(ctx, fn, args, 1)));
+            case STRTOLOWER, STRTOUPPER: {
                 byte[] s = str(ctx, fn, args[0], 0);
-                long start = lng(ctx, fn, args[1], 1);
-                Long length = nullableLng(ctx, fn, args, 2);
-                int[] range = MbCore.substrRange(s, start, length, encoding(ctx, fn, args, 3));
-                if (range[0] == 0 && range[1] == s.length) return text(args[0], s, s);
-                return text(java.util.Arrays.copyOfRange(s, range[0], range[1]));
+                return text(args[0], s, MbCore.changeCase(state, s, encoding(ctx, fn, args, 1), fn.id == STRTOUPPER));
             }
-            case STRLEN: return MbCore.strlen(str(ctx, fn, args[0], 0), encoding(ctx, fn, args, 1));
-            case STRTOLOWER, STRTOUPPER: return text(MbCore.changeCase(state, str(ctx, fn, args[0], 0),
-                    encoding(ctx, fn, args, 1), fn.id == STRTOUPPER));
-            case SCRUB: return text(MbCore.scrub(state, str(ctx, fn, args[0], 0), encoding(ctx, fn, args, 1)));
+            case SCRUB: {
+                byte[] s = str(ctx, fn, args[0], 0);
+                return text(args[0], s, MbCore.scrub(state, s, encoding(ctx, fn, args, 1)));
+            }
             case ORD: return MbCore.ord(host(ctx), str(ctx, fn, args[0], 0), encoding(ctx, fn, args, 1));
             case CHR: {
                 byte[] character = MbCore.chr(lng(ctx, fn, args[0], 0), encoding(ctx, fn, args, 1));
@@ -109,8 +201,13 @@ final class B1MbBuiltins extends B1Module {
 
     /** The ?string $encoding argument, normalized; null (or not passed) is mb_internal_encoding()'s. */
     private static String encoding(B1RequestContext ctx, B1Builtin fn, Object[] args, int index) {
-        byte[] name = nullableStr(ctx, fn, args, index);
-        if (name == null) return state(ctx).core.mbInternalEncoding;
+        return has(args, index) ? encodingValue(ctx, fn, args[index], index) : state(ctx).core.mbInternalEncoding;
+    }
+
+    private static String encodingValue(B1RequestContext ctx, B1Builtin fn, Object raw, int index) {
+        if (raw == null || raw == B1Callable.OMITTED) return state(ctx).core.mbInternalEncoding;
+        byte[] name = raw instanceof B1Bytes b ? b.raw()
+                : CoreArgs.string(host(ctx), raw, fn.name, index + 1, fn.paramName(index), "?string");
         String upper = new String(name, java.nio.charset.StandardCharsets.ISO_8859_1).toUpperCase(java.util.Locale.ROOT);
         String encoding = MbCore.encoding(upper);
         if (encoding == null) throw ctx.unsupported("mbstring encoding " + upper);

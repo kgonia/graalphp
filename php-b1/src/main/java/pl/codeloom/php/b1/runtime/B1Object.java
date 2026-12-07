@@ -108,14 +108,13 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
 
     B1RequestContext.ClassDef definition() { return definition; }
     @HotPath(lookup = true)
-    B1Callable method(B1RequestContext ctx, String folded) { return definition.methods().get(folded); }
+    B1Callable method(B1RequestContext ctx, String folded) { return layout.method(folded); }
 
     private static Object value(Object slot) { return slot instanceof B1Ref ref ? ref.get() : slot == UNINIT ? null : slot; }
     private static boolean defined(Object slot) { return slot instanceof B1Ref ref ? ref.defined() : slot != UNINIT; }
     /** The declared slot of a property name, or -1. */
     int slot(String name) {
-        Integer i = layout.index.get(name);
-        return i == null ? -1 : i;
+        return layout.slotOf(name);
     }
     private int dynamic(String name) {
         if (dynCount == 0) return -1;
@@ -820,9 +819,14 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         assign(ctx, slots, id, next);
     }
     B1Ref reflectedSlot(B1RequestContext ctx, String name, String declaring) {
-        for (int i = slots.length - 1; i >= 0; i--)
-            if (layout.names[i].equals(name) && (declaring == null || declaring.equals(owner(i))))
-                return box(slots, i);
+        for (int i = slots.length - 1; i >= 0; i--) {
+            String n = layout.names[i];
+            if (n == name || n.equals(name)) {
+                if (declaring == null) return box(slots, i);
+                String own = owner(i);
+                if (own == declaring || declaring.equals(own)) return box(slots, i);
+            }
+        }
         int d = dynamic(name);
         return d >= 0 ? box(dynValues, d) : null;
     }

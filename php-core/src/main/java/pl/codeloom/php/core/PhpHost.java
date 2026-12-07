@@ -65,6 +65,11 @@ public interface PhpHost {
     /** A new empty array, owned by the caller. */
     Object newArray(int capacity);
 
+    /** An empty array that the core will never mutate (only hand to the caller or assign); may be shared/frozen. */
+    default Object emptyArray() {
+        return newArray(0);
+    }
+
     /** A new empty array for about capacity entries under string keys (a hash from the start), owned. */
     default Object newHash(int capacity) {
         return newArray(capacity);

@@ -27,6 +27,11 @@ public final class B1CoreHost implements PhpHost {
     @Override public boolean isString(Object value) { return value instanceof B1Bytes || value instanceof String; }
     @Override public byte[] bytes(Object string) { return string instanceof B1Bytes b ? b.raw() : B1Bytes.bytes(string); }
     @Override public Object string(byte[] owned) { return B1Bytes.wrap(owned); }
+    @Override public Object string(byte[] source, int offset, int length) {
+        if (length == 0) return B1Bytes.EMPTY;
+        if (length == 1) return B1Bytes.single(source[offset]);
+        return B1Bytes.wrap(java.util.Arrays.copyOfRange(source, offset, offset + length));
+    }
 
     // ------------------------------------------------------------------ arrays
 
@@ -40,7 +45,12 @@ public final class B1CoreHost implements PhpHost {
         Object value = ((B1Array) array).getOrMissing(ctx.arrayKey(key));
         return value == B1Array.MISSING ? CoreValues.MISSING : value instanceof B1Ref ref ? ref.get() : value;
     }
-    @Override public Object newArray(int capacity) { return new B1Array(Math.max(capacity, 0)); }
+    @Override public Object newArray(int capacity) {
+        if (capacity <= 4) return ctx.borrowSmallArray();
+        return new B1Array(capacity);
+    }
+    @Override public Object emptyArray() { return B1Array.EMPTY_FROZEN; }
+    @Override public Object newHash(int capacity) { return B1Array.hashed(capacity); }
     @Override public void append(Object array, Object value) { ((B1Array) array).append(ctx, value); }
     @Override public void put(Object array, Object key, Object value) { ((B1Array) array).put(ctx, key, value); }
     @Override public void appendOwned(Object array, Object owned) {
@@ -282,13 +292,12 @@ public final class B1CoreHost implements PhpHost {
         B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
         String property = new String(name.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), java.nio.charset.StandardCharsets.UTF_8);
         B1RequestContext.MethodSites layout = def.sites();
-        Integer slot = layout.index.get(property);
-        if (slot == null) {
+        int i = layout.slotOf(property);
+        if (i < 0) {
             B1RequestContext.Property declared = def.properties().get(property);
             if (declared != null && declared.isStatic()) throw ctx.unsupported("unserialize() of a static property's name");
             return null;
         }
-        int i = slot;
         int visibility = layout.visibility[i];
         String owner = layout.ownerNames[i] == null ? def.name() : layout.ownerNames[i];
         if (visibility == 4 && layout.owners[i] != null && !layout.owners[i].equals(def.lower())) return null;
@@ -299,7 +308,7 @@ public final class B1CoreHost implements PhpHost {
     @Override public String virtualProperty(Object cls, String name) { return null; }
     @Override public Object enumCase(Object cls, String name) {
         B1RequestContext.ClassDef def = (B1RequestContext.ClassDef) cls;
-        B1Linkage.ConstDef c = def.link().constants.get(name);
+        B1Linkage.ConstDef c = def.link().constant(name);
         if (c == null) return null;
         if (!c.isEnumCase()) return MISSING;
         return ctx.classRuntime.enumCase(def, name, true);

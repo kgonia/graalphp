@@ -62,14 +62,292 @@ public final class DateFormat {
         };
     }
 
+    private static final byte[] EMPTY_BYTES = new byte[0];
+
     /** "+02:00" / "+0200": the offset's hours and minutes (seconds dropped), as the O, P and c formats. */
-    private static void offset(StringBuilder out, boolean localtime, int offset, boolean colon) {
-        out.append(localtime ? offset < 0 ? '-' : '+' : '+');
-        out.append(two(localtime ? Math.abs(offset / 3600) : 0));
+    private static void appendOffset(ByteSink out, boolean localtime, int offset, boolean colon) {
+        out.write(localtime && offset < 0 ? '-' : '+');
+        appendTwo(out, localtime ? Math.abs(offset / 3600) : 0);
         if (colon) {
-            out.append(':');
+            out.write(':');
         }
-        out.append(two(localtime ? Math.abs(offset % 3600 / 60) : 0));
+        appendTwo(out, localtime ? Math.abs(offset % 3600 / 60) : 0);
+    }
+
+    private static void appendAscii(ByteSink out, String s) {
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            out.write(s.charAt(i) & 0xff);
+        }
+    }
+
+    private static void appendTwo(ByteSink out, long value) {
+        if (value >= 0 && value < 100) {
+            int v = (int) value;
+            out.write('0' + (v / 10));
+            out.write('0' + (v % 10));
+            return;
+        }
+        appendLong(out, value);
+    }
+
+    private static void appendLong(ByteSink out, long value) {
+        if (value >= 0 && value < 10) {
+            out.write('0' + (int) value);
+            return;
+        }
+        if (value >= 10 && value < 100) {
+            int v = (int) value;
+            out.write('0' + (v / 10));
+            out.write('0' + (v % 10));
+            return;
+        }
+        if (value == Long.MIN_VALUE) {
+            appendAscii(out, "-9223372036854775808");
+            return;
+        }
+        long v = value;
+        if (v < 0) {
+            out.write('-');
+            v = -v;
+        }
+        long div = 1;
+        while (v / div >= 10) {
+            div *= 10;
+        }
+        while (div > 0) {
+            out.write('0' + (int) (v / div));
+            v %= div;
+            div /= 10;
+        }
+    }
+
+    private static void appendPad(ByteSink out, long value, int width) {
+        if (value >= 0) {
+            if (width == 2 && value < 100) {
+                int v = (int) value;
+                out.write('0' + (v / 10));
+                out.write('0' + (v % 10));
+                return;
+            }
+            if (width == 3 && value < 1000) {
+                int v = (int) value;
+                out.write('0' + (v / 100));
+                out.write('0' + ((v / 10) % 10));
+                out.write('0' + (v % 10));
+                return;
+            }
+            if (width == 4 && value < 10000) {
+                int v = (int) value;
+                out.write('0' + (v / 1000));
+                out.write('0' + ((v / 100) % 10));
+                out.write('0' + ((v / 10) % 10));
+                out.write('0' + (v % 10));
+                return;
+            }
+            if (width == 6 && value < 1_000_000) {
+                int v = (int) value;
+                out.write('0' + (v / 100_000));
+                out.write('0' + ((v / 10_000) % 10));
+                out.write('0' + ((v / 1_000) % 10));
+                out.write('0' + ((v / 100) % 10));
+                out.write('0' + ((v / 10) % 10));
+                out.write('0' + (v % 10));
+                return;
+            }
+        }
+        appendAscii(out, pad(value, width));
+    }
+
+    private static void appendUnsignedYear(ByteSink out, long y) {
+        if (y >= 0 && y < 10000) {
+            int v = (int) y;
+            out.write('0' + (v / 1000));
+            out.write('0' + ((v / 100) % 10));
+            out.write('0' + ((v / 10) % 10));
+            out.write('0' + (v % 10));
+            return;
+        }
+        appendAscii(out, unsignedYear(y));
+    }
+
+    /**
+     * php_date.c's date_format directly into Latin-1 bytes: computes timezone offset lazily only when the format
+     * contains a timezone specifier, avoiding String/StringBuilder/getBytes allocations.
+     */
+    public static byte[] formatBytes(byte[] format, Timelib.Time t, boolean localtime) {
+        int length = format.length;
+        if (length == 0) {
+            return EMPTY_BYTES;
+        }
+        DateZones.Offset offset = null;
+        long[] isoweek = null;
+        ByteSink out = new ByteSink(length + 16);
+        for (int i = 0; i < length; i++) {
+            int c = format[i] & 0xff;
+            switch (c) {
+                case 'd' -> appendTwo(out, t.d);
+                case 'D' -> appendAscii(out, DAY_SHORT[(int) Timelib.dayOfWeek(t.y, t.m, t.d)]);
+                case 'j' -> appendLong(out, t.d);
+                case 'l' -> appendAscii(out, DAY_FULL[(int) Timelib.dayOfWeek(t.y, t.m, t.d)]);
+                case 'S' -> appendAscii(out, englishSuffix(t.d));
+                case 'w' -> appendLong(out, Timelib.dayOfWeek(t.y, t.m, t.d));
+                case 'N' -> appendLong(out, Timelib.isoDayOfWeek(t.y, t.m, t.d));
+                case 'z' -> appendLong(out, Timelib.dayOfYear(t.y, t.m, t.d));
+                case 'W', 'o' -> {
+                    if (isoweek == null) {
+                        isoweek = Timelib.isoWeek(t.y, t.m, t.d);
+                    }
+                    if (c == 'W') {
+                        appendTwo(out, isoweek[0]);
+                    } else {
+                        appendLong(out, isoweek[1]);
+                    }
+                }
+                case 'F' -> appendAscii(out, MON_FULL[(int) t.m - 1]);
+                case 'm' -> appendTwo(out, t.m);
+                case 'M' -> appendAscii(out, MON_SHORT[(int) t.m - 1]);
+                case 'n' -> appendLong(out, t.m);
+                case 't' -> appendLong(out, Timelib.daysInMonth(t.y, t.m));
+                case 'L' -> out.write(Timelib.isLeap((int) t.y) ? '1' : '0');
+                case 'y' -> appendPad(out, (int) (t.y % 100), 2);
+                case 'Y' -> {
+                    if (t.y < 0) {
+                        out.write('-');
+                    }
+                    appendUnsignedYear(out, t.y);
+                }
+                case 'x' -> {
+                    if (t.y < 0) {
+                        out.write('-');
+                    } else if (t.y >= 10000) {
+                        out.write('+');
+                    }
+                    appendUnsignedYear(out, t.y);
+                }
+                case 'X' -> {
+                    out.write(t.y < 0 ? '-' : '+');
+                    appendUnsignedYear(out, t.y);
+                }
+                case 'a' -> {
+                    out.write(t.h >= 12 ? 'p' : 'a');
+                    out.write('m');
+                }
+                case 'A' -> {
+                    out.write(t.h >= 12 ? 'P' : 'A');
+                    out.write('M');
+                }
+                case 'B' -> appendPad(out, beat(t.sse), 3);
+                case 'g' -> appendLong(out, t.h % 12 != 0 ? (int) t.h % 12 : 12);
+                case 'G' -> appendLong(out, (int) t.h);
+                case 'h' -> appendTwo(out, t.h % 12 != 0 ? (int) t.h % 12 : 12);
+                case 'H' -> appendTwo(out, (int) t.h);
+                case 'i' -> appendTwo(out, (int) t.i);
+                case 's' -> appendTwo(out, (int) t.s);
+                case 'u' -> appendPad(out, (int) t.us, 6);
+                case 'v' -> appendPad(out, (int) (t.us / 1000), 3);
+                case 'I' -> {
+                    if (localtime && offset == null) {
+                        offset = offset(t);
+                    }
+                    out.write(localtime && offset.dst() ? '1' : '0');
+                }
+                case 'p' -> {
+                    if (!localtime) {
+                        out.write('Z');
+                    } else {
+                        if (offset == null) {
+                            offset = offset(t);
+                        }
+                        if ("UTC".equals(offset.abbr()) || "Z".equals(offset.abbr())
+                                || "GMT+0000".equals(offset.abbr())) {
+                            out.write('Z');
+                        } else {
+                            appendOffset(out, true, offset.offset(), true);
+                        }
+                    }
+                }
+                case 'P' -> {
+                    if (localtime && offset == null) {
+                        offset = offset(t);
+                    }
+                    appendOffset(out, localtime, localtime ? offset.offset() : 0, true);
+                }
+                case 'O' -> {
+                    if (localtime && offset == null) {
+                        offset = offset(t);
+                    }
+                    appendOffset(out, localtime, localtime ? offset.offset() : 0, false);
+                }
+                case 'T' -> {
+                    if (!localtime) {
+                        appendAscii(out, "GMT");
+                    } else {
+                        if (offset == null) {
+                            offset = offset(t);
+                        }
+                        appendAscii(out, String.valueOf(offset.abbr()));
+                    }
+                }
+                case 'e' -> {
+                    if (localtime && t.zoneType != Timelib.ZONETYPE_ID && offset == null) {
+                        offset = offset(t);
+                    }
+                    appendZoneName(out, t, localtime, offset);
+                }
+                case 'Z' -> {
+                    if (localtime && offset == null) {
+                        offset = offset(t);
+                    }
+                    appendLong(out, localtime ? offset.offset() : 0);
+                }
+                case 'c' -> {
+                    if (localtime && offset == null) {
+                        offset = offset(t);
+                    }
+                    appendPad(out, t.y, 4);
+                    out.write('-');
+                    appendTwo(out, (int) t.m);
+                    out.write('-');
+                    appendTwo(out, (int) t.d);
+                    out.write('T');
+                    appendTwo(out, (int) t.h);
+                    out.write(':');
+                    appendTwo(out, (int) t.i);
+                    out.write(':');
+                    appendTwo(out, (int) t.s);
+                    appendOffset(out, localtime, localtime ? offset.offset() : 0, true);
+                }
+                case 'r' -> {
+                    if (localtime && offset == null) {
+                        offset = offset(t);
+                    }
+                    appendAscii(out, DAY_SHORT[(int) Timelib.dayOfWeek(t.y, t.m, t.d)]);
+                    out.write(',');
+                    out.write(' ');
+                    appendTwo(out, (int) t.d);
+                    out.write(' ');
+                    appendAscii(out, MON_SHORT[(int) t.m - 1]);
+                    out.write(' ');
+                    appendPad(out, t.y, 4);
+                    out.write(' ');
+                    appendTwo(out, (int) t.h);
+                    out.write(':');
+                    appendTwo(out, (int) t.i);
+                    out.write(':');
+                    appendTwo(out, (int) t.s);
+                    out.write(' ');
+                    appendOffset(out, localtime, localtime ? offset.offset() : 0, false);
+                }
+                case 'U' -> appendLong(out, t.sse);
+                case '\\' -> {
+                    i++;
+                    out.write(i < length ? (format[i] & 0xff) : 0);
+                }
+                default -> out.write(c);
+            }
+        }
+        return out.toByteArray();
     }
 
     /**
@@ -77,104 +355,30 @@ public final class DateFormat {
      * prints the next byte (a trailing one prints the string's terminating NUL, as php-src does).
      */
     public static String format(String format, Timelib.Time t, boolean localtime) {
-        int length = format.length();
-        if (length == 0) {
+        if (format.isEmpty()) {
             return "";
         }
-        DateZones.Offset offset = localtime ? offset(t) : null;
-        long[] isoweek = null;
-        StringBuilder out = new StringBuilder(length + 16);
-        for (int i = 0; i < length; i++) {
-            char c = format.charAt(i);
-            switch (c) {
-                case 'd' -> out.append(two(t.d));
-                case 'D' -> out.append(DAY_SHORT[(int) Timelib.dayOfWeek(t.y, t.m, t.d)]);
-                case 'j' -> out.append(t.d);
-                case 'l' -> out.append(DAY_FULL[(int) Timelib.dayOfWeek(t.y, t.m, t.d)]);
-                case 'S' -> out.append(englishSuffix(t.d));
-                case 'w' -> out.append(Timelib.dayOfWeek(t.y, t.m, t.d));
-                case 'N' -> out.append(Timelib.isoDayOfWeek(t.y, t.m, t.d));
-                case 'z' -> out.append(Timelib.dayOfYear(t.y, t.m, t.d));
-                case 'W', 'o' -> {
-                    if (isoweek == null) {
-                        isoweek = Timelib.isoWeek(t.y, t.m, t.d);
-                    }
-                    out.append(c == 'W' ? two(isoweek[0]) : Long.toString(isoweek[1]));
-                }
-                case 'F' -> out.append(MON_FULL[(int) t.m - 1]);
-                case 'm' -> out.append(two(t.m));
-                case 'M' -> out.append(MON_SHORT[(int) t.m - 1]);
-                case 'n' -> out.append(t.m);
-                case 't' -> out.append(Timelib.daysInMonth(t.y, t.m));
-                case 'L' -> out.append(Timelib.isLeap((int) t.y) ? 1 : 0);
-                case 'y' -> out.append(pad((int) (t.y % 100), 2));
-                case 'Y' -> out.append(t.y < 0 ? "-" : "").append(unsignedYear(t.y));
-                case 'x' -> out.append(t.y < 0 ? "-" : t.y >= 10000 ? "+" : "").append(unsignedYear(t.y));
-                case 'X' -> out.append(t.y < 0 ? "-" : "+").append(unsignedYear(t.y));
-                case 'a' -> out.append(t.h >= 12 ? "pm" : "am");
-                case 'A' -> out.append(t.h >= 12 ? "PM" : "AM");
-                case 'B' -> out.append(pad(beat(t.sse), 3));
-                case 'g' -> out.append(t.h % 12 != 0 ? (int) t.h % 12 : 12);
-                case 'G' -> out.append((int) t.h);
-                case 'h' -> out.append(two(t.h % 12 != 0 ? (int) t.h % 12 : 12));
-                case 'H' -> out.append(two((int) t.h));
-                case 'i' -> out.append(two((int) t.i));
-                case 's' -> out.append(two((int) t.s));
-                case 'u' -> out.append(pad((int) t.us, 6));
-                case 'v' -> out.append(pad((int) (t.us / 1000), 3));
-                case 'I' -> out.append(localtime && offset.dst() ? 1 : 0);
-                case 'p' -> {
-                    if (!localtime || "UTC".equals(offset.abbr()) || "Z".equals(offset.abbr())
-                            || "GMT+0000".equals(offset.abbr())) {
-                        out.append('Z');
-                    } else {
-                        offset(out, true, offset.offset(), true);
-                    }
-                }
-                case 'P' -> offset(out, localtime, localtime ? offset.offset() : 0, true);
-                case 'O' -> offset(out, localtime, localtime ? offset.offset() : 0, false);
-                case 'T' -> out.append(localtime ? String.valueOf(offset.abbr()) : "GMT");
-                case 'e' -> zoneName(out, t, localtime, offset);
-                case 'Z' -> out.append(localtime ? offset.offset() : 0);
-                case 'c' -> {
-                    out.append(pad(t.y, 4)).append('-').append(two((int) t.m)).append('-').append(two((int) t.d))
-                            .append('T').append(two((int) t.h)).append(':').append(two((int) t.i)).append(':')
-                            .append(two((int) t.s));
-                    offset(out, localtime, localtime ? offset.offset() : 0, true);
-                }
-                case 'r' -> {
-                    out.append(DAY_SHORT[(int) Timelib.dayOfWeek(t.y, t.m, t.d)]).append(", ")
-                            .append(two((int) t.d)).append(' ').append(MON_SHORT[(int) t.m - 1]).append(' ')
-                            .append(pad(t.y, 4)).append(' ').append(two((int) t.h)).append(':')
-                            .append(two((int) t.i)).append(':').append(two((int) t.s)).append(' ');
-                    offset(out, localtime, localtime ? offset.offset() : 0, false);
-                }
-                case 'U' -> out.append(t.sse);
-                case '\\' -> {
-                    i++;
-                    out.append(i < length ? format.charAt(i) : '\0');
-                }
-                default -> out.append(c);
-            }
-        }
-        return out.toString();
+        return DateCore.latin1(formatBytes(DateCore.bytes(format), t, localtime));
     }
 
     /** The e format: the identifier, the abbreviation, or the offset with its seconds when it has any. */
-    private static void zoneName(StringBuilder out, Timelib.Time t, boolean localtime, DateZones.Offset offset) {
+    private static void appendZoneName(ByteSink out, Timelib.Time t, boolean localtime, DateZones.Offset offset) {
         if (!localtime) {
-            out.append("UTC");
+            appendAscii(out, "UTC");
             return;
         }
         switch (t.zoneType) {
-            case Timelib.ZONETYPE_ID -> out.append(t.tzInfo.name());
-            case Timelib.ZONETYPE_ABBR -> out.append(offset.abbr());
+            case Timelib.ZONETYPE_ID -> appendAscii(out, t.tzInfo.name());
+            case Timelib.ZONETYPE_ABBR -> appendAscii(out, offset.abbr());
             case Timelib.ZONETYPE_OFFSET -> {
                 int o = offset.offset();
-                out.append(o < 0 ? '-' : '+').append(two(Math.abs(o / 3600))).append(':')
-                        .append(two(Math.abs(o % 3600 / 60)));
+                out.write(o < 0 ? '-' : '+');
+                appendTwo(out, Math.abs(o / 3600));
+                out.write(':');
+                appendTwo(out, Math.abs(o % 3600 / 60));
                 if (o % 60 != 0) {
-                    out.append(':').append(two(Math.abs(o % 60)));
+                    out.write(':');
+                    appendTwo(out, Math.abs(o % 60));
                 }
             }
             default -> {
@@ -193,27 +397,25 @@ public final class DateFormat {
 
     /** php_idate over a time in the default zone: the format character's value, or -1 for an unknown one. */
     static long idate(char format, Timelib.Time t) {
-        DateZones.Offset offset = DateZones.info(t.tzInfo, t.sse);
-        long[] isoweek = Timelib.isoWeek(t.y, t.m, t.d);
         return switch (format) {
             case 'd', 'j' -> (int) t.d;
             case 'N' -> (int) Timelib.isoDayOfWeek(t.y, t.m, t.d);
             case 'w' -> (int) Timelib.dayOfWeek(t.y, t.m, t.d);
             case 'z' -> (int) Timelib.dayOfYear(t.y, t.m, t.d);
-            case 'W' -> (int) isoweek[0];
+            case 'W' -> (int) Timelib.isoWeek(t.y, t.m, t.d)[0];
             case 'm', 'n' -> (int) t.m;
             case 't' -> (int) Timelib.daysInMonth(t.y, t.m);
             case 'L' -> Timelib.isLeap((int) t.y) ? 1 : 0;
             case 'y' -> (int) (t.y % 100);
             case 'Y' -> (int) t.y;
-            case 'o' -> (int) isoweek[1];
+            case 'o' -> (int) Timelib.isoWeek(t.y, t.m, t.d)[1];
             case 'B' -> beat(t.sse);
             case 'g', 'h' -> (int) (t.h % 12 != 0 ? (int) t.h % 12 : 12);
             case 'H', 'G' -> (int) t.h;
             case 'i' -> (int) t.i;
             case 's' -> (int) t.s;
-            case 'I' -> offset.dst() ? 1 : 0;
-            case 'Z' -> offset.offset();
+            case 'I' -> DateZones.info(t.tzInfo, t.sse).dst() ? 1 : 0;
+            case 'Z' -> DateZones.info(t.tzInfo, t.sse).offset();
             case 'U' -> (int) t.sse;
             default -> -1;
         };

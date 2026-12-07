@@ -984,14 +984,16 @@ public final class B1Array extends B1Counted implements B1GcNode {
         if (gcState != 0 && ctx != null) ctx.cycles.dropped(ctx, this, 0);
         if (hasCounted) {
             clear(ctx);
-            if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen && gcState == 0) {
+            if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen
+                    && gcState == 0 && walks == null && comparing == 0) {
                 size = 0; next = 0; cursor = 0; version++;
                 hasIntegerKey = false; hasCounted = false; holes = false; nextCursor = null; owners = 1;
                 ctx.recycleSmallArray(this);
             }
             return;
         }
-        if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen) {
+        if (ctx != null && keys == null && values.length >= 2 && values.length <= 4 && !sharedValues && !frozen
+                && walks == null && comparing == 0) {
             for (int i = 0; i < size; i++) values[i] = null;
             size = 0; next = 0; cursor = 0; version++;
             hasIntegerKey = false; hasCounted = false; holes = false; nextCursor = null; owners = 1;
@@ -1070,8 +1072,16 @@ public final class B1Array extends B1Counted implements B1GcNode {
         return mutableCopy();
     }
 
+    boolean hasCounted() { return hasCounted; }
+    boolean hasWalks() { return walks != null; }
+    boolean hasIntegerKey() { return hasIntegerKey; }
+
     B1Array mutableCopy() {
-        B1Array copy = copyShape();
+        return mutableCopy(0);
+    }
+
+    B1Array mutableCopy(int extra) {
+        B1Array copy = copyShape(extra);
         if (walks != null) copyWalks(copy);
         if (!hasCounted) {
             if (longValues == null && doubleValues == null && size > 0) System.arraycopy(values, 0, copy.values, 0, size);
@@ -1082,13 +1092,20 @@ public final class B1Array extends B1Counted implements B1GcNode {
     }
 
     private B1Array copyShape() {
+        return copyShape(0);
+    }
+
+    private B1Array copyShape(int extra) {
+        int cap = size + Math.max(0, extra);
         B1Array copy = new B1Array(0);
-        if (longValues != null) {
-            copy.longValues = size == 0 ? null : Arrays.copyOf(longValues, size);
+        if (size == 0) {
+            copy.values = cap == 0 ? EMPTY : new Object[cap];
+        } else if (longValues != null) {
+            copy.longValues = Arrays.copyOf(longValues, cap);
         } else if (doubleValues != null) {
-            copy.doubleValues = size == 0 ? null : Arrays.copyOf(doubleValues, size);
+            copy.doubleValues = Arrays.copyOf(doubleValues, cap);
         } else {
-            copy.values = size == 0 ? EMPTY : new Object[size];
+            copy.values = new Object[cap];
         }
         copy.size = size;
         copy.holes = holes;
@@ -1097,12 +1114,16 @@ public final class B1Array extends B1Counted implements B1GcNode {
         copy.hasIntegerKey = hasIntegerKey;
         copy.hasCounted = hasCounted;
         if (size > 0 && keys != null) {
-            copy.keys = Arrays.copyOf(keys, size);
+            copy.keys = Arrays.copyOf(keys, cap);
             if (table != null && size > SMALL_HASH_LIMIT) {
-                copy.hashes = Arrays.copyOf(hashes, size);
-                if (table.length >= tableSize(size)) copy.table = table.clone();
-                else copy.rehash(size);
-                if (copy.table.length > tableSize(Math.max(size, 4)) * 2) copy.rehash(size);
+                copy.hashes = Arrays.copyOf(hashes, cap);
+                int ideal = tableSize(Math.max(size, 4));
+                int target = Math.max(cap, size);
+                if (table.length >= tableSize(target) && table.length <= ideal * 2) {
+                    copy.table = table.clone();
+                } else {
+                    copy.rehash(target);
+                }
             }
         }
         return copy;

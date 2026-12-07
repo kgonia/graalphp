@@ -20,21 +20,34 @@ public final class DateTimeCore {
     public record Value(long sse, long us, String zone) {
     }
 
-    /** timezone_initialize: a zone's name parsed onto t, or the warning php-src gives for a bad one. */
+    /** timezone_initialize: a zone's name parsed onto t (1-entry cached on DateCore.State), or warning for a bad one. */
     private static String parseZone(PhpHost host, String name, Timelib.Time t) {
-        return DateParser.parseTimezone(DateCore.bytes(name), host.state().date, t);
+        DateCore.State state = host.state().date;
+        if (state.applyCachedZone(name, t)) {
+            return null;
+        }
+        String err = DateParser.parseTimezone(DateCore.bytes(name), state, t);
+        if (err == null) {
+            state.cacheZone(name, t);
+        }
+        return err;
     }
 
     /** DateTimeZone::__construct(): the zone's name, or an array of the error message for a bad one. */
     public static Object zoneName(PhpHost host, byte[] given) {
-        Timelib.Time t = new Timelib.Time();
-        String error = DateParser.parseTimezone(given, host.state().date, t);
-        if (error != null) {
-            Object out = host.newArray(1);
-            host.appendOwned(out, host.string(DateCore.bytes(error)));
-            return out;
+        DateCore.State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try {
+            String error = DateParser.parseTimezone(given, state, t);
+            if (error != null) {
+                Object out = host.newArray(1);
+                host.appendOwned(out, host.string(DateCore.bytes(error)));
+                return out;
+            }
+            return host.string(DateCore.bytes(zoneName(t)));
+        } finally {
+            state.giveBack(t);
         }
-        return host.string(DateCore.bytes(zoneName(t)));
     }
 
     /**
@@ -68,9 +81,14 @@ public final class DateTimeCore {
 
     /** DateTimeZone's zone type (1 offset, 2 abbreviation, 3 identifier) of a name. */
     public static long zoneType(PhpHost host, String zone) {
-        Timelib.Time t = new Timelib.Time();
-        parseZone(host, zone, t);
-        return t.zoneType;
+        DateCore.State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try {
+            parseZone(host, zone, t);
+            return t.zoneType;
+        } finally {
+            state.giveBack(t);
+        }
     }
 
     /** A DateTime's time: its zone parsed, the wall clock of sse in it. */
@@ -97,12 +115,20 @@ public final class DateTimeCore {
         finally { state.giveBack(t); }
     }
 
-    /** DateTimeInterface::format(): its Time is the request's scratch (the formatting keeps none of it). */
-    public static String format(PhpHost host, byte[] format, Value value) {
+    /** DateTimeInterface::format() directly to Latin-1 bytes: borrows the request's scratch Time. */
+    public static byte[] formatBytes(PhpHost host, byte[] format, Value value) {
         DateCore.State state = host.state().date;
         Timelib.Time t = state.borrowTime();
-        try { return DateFormat.format(DateCore.latin1(format), time(host, value, t), true); }
-        finally { state.giveBack(t); }
+        try {
+            return DateFormat.formatBytes(format, time(host, value, t), true);
+        } finally {
+            state.giveBack(t);
+        }
+    }
+
+    /** DateTimeInterface::format(): its Time is the request's scratch (the formatting keeps none of it). */
+    public static String format(PhpHost host, byte[] format, Value value) {
+        return DateCore.latin1(formatBytes(host, format, value));
     }
 
     /** "Failed to parse time string (%s) at position %d (%c): %s" of the first error. */
@@ -110,6 +136,100 @@ public final class DateTimeCore {
         char c = first.character() != 0 ? (char) first.character() : ' ';
         return "Failed to parse time string (" + DateCore.latin1(text) + ") at position " + first.position() + " ("
                 + c + "): " + first.message();
+    }
+
+    /**
+     * php_date_initialize with lazy wall-clock reads: avoids {@link DateCore#micros()} and {@code unixtime2local(now)}
+     * whenever the parsed date/time sets all 6 wall-clock fields (e.g. {@code createFromFormat('Y-m-d H:i:s', ...)}).
+     */
+    public static Object initialize(PhpHost host, byte[] time, byte[] format, String zone) {
+        DateCore.State state = host.state().date;
+        if (format == null && (time.length == 0
+                || (time.length == 3 && time[0] == 'n' && time[1] == 'o' && time[2] == 'w'))) {
+            state.lastErrors = DateParser.NO_ERRORS;
+            long micros = DateCore.micros();
+            Timelib.Time now = state.borrowTime();
+            try {
+                if (zone != null) {
+                    parseZone(host, zone, now);
+                } else {
+                    now.zoneType = Timelib.ZONETYPE_ID;
+                    now.tzInfo = DateCore.defaultTz(host);
+                }
+                Timelib.unixtime2local(now, Math.floorDiv(micros, 1_000_000L));
+                now.us = Math.floorMod(micros, 1_000_000L);
+                return value(now);
+            } finally {
+                state.giveBack(now);
+            }
+        }
+        Timelib.Time parsed = state.borrowTimeUnset();
+        try {
+            DateParser parser = format != null ? DateParser.fromFormat(format, time, state, parsed)
+                    : DateParser.strtotime(time, state, parsed);
+            state.lastErrors = parser.errors;
+            if (!parser.errors.errors.isEmpty()) {
+                return format != null ? null : parseFailure(time, parser.errors.errors.get(0));
+            }
+            boolean overrideTime = format != null;
+            if (!overrideTime && parsed.haveDate != 0 && parsed.haveTime == 0) {
+                parsed.h = 0;
+                parsed.i = 0;
+                parsed.s = 0;
+                parsed.us = 0;
+            }
+            if (parsed.y != Timelib.UNSET && parsed.m != Timelib.UNSET && parsed.d != Timelib.UNSET
+                    && parsed.h != Timelib.UNSET && parsed.i != Timelib.UNSET && parsed.s != Timelib.UNSET
+                    && !(parsed.zoneType == Timelib.ZONETYPE_ID && parsed.tzInfo == null)) {
+                if (parsed.us == Timelib.UNSET) {
+                    parsed.us = 0;
+                }
+                DateZones.Tz tzi;
+                if (parsed.zoneType == 0) {
+                    if (zone != null) {
+                        parseZone(host, zone, parsed);
+                        tzi = parsed.tzInfo;
+                    } else {
+                        tzi = DateCore.defaultTz(host);
+                        parsed.tzInfo = tzi;
+                        parsed.z = 0;
+                        parsed.dst = 0;
+                        parsed.zoneType = Timelib.ZONETYPE_ID;
+                        parsed.isLocaltime = true;
+                    }
+                } else {
+                    tzi = parsed.tzInfo;
+                }
+                Timelib.updateTs(parsed, tzi);
+                Timelib.updateFromSse(parsed);
+                return value(parsed);
+            }
+            long micros = DateCore.micros();
+            return finishWithNow(host, parsed, zone, overrideTime,
+                    Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L));
+        } finally {
+            state.giveBack(parsed);
+        }
+    }
+
+    private static Value finishWithNow(PhpHost host, Timelib.Time parsed, String zone, boolean overrideTime,
+                                       long nowSec, long nowUsec) {
+        Timelib.Time now = new Timelib.Time();
+        DateZones.Tz tzi;
+        if (zone != null) {
+            parseZone(host, zone, now);
+            tzi = now.tzInfo;
+        } else {
+            tzi = parsed.tzInfo != null ? parsed.tzInfo : DateCore.defaultTz(host);
+            now.zoneType = Timelib.ZONETYPE_ID;
+            now.tzInfo = tzi;
+        }
+        Timelib.unixtime2local(now, nowSec);
+        now.us = nowUsec;
+        DateParser.fillHoles(parsed, now, overrideTime);
+        Timelib.updateTs(parsed, tzi);
+        Timelib.updateFromSse(parsed);
+        return value(parsed);
     }
 
     /**
@@ -125,26 +245,19 @@ public final class DateTimeCore {
         if (!parser.errors.errors.isEmpty()) {
             return format != null ? null : parseFailure(text, parser.errors.errors.get(0));
         }
-        Timelib.Time parsed = parser.time;
-        Timelib.Time now = new Timelib.Time();
-        DateZones.Tz tzi = null;
-        if (zone != null) {
-            parseZone(host, zone, now);
-            tzi = now.tzInfo;
-        } else {
-            tzi = parsed.tzInfo != null ? parsed.tzInfo : DateCore.defaultTz(host);
-            now.zoneType = Timelib.ZONETYPE_ID;
-            now.tzInfo = tzi;
-        }
-        Timelib.unixtime2local(now, nowSec);
-        now.us = nowUsec;
         if (format == null && text.length == 3 && text[0] == 'n' && text[1] == 'o' && text[2] == 'w') {
+            Timelib.Time now = new Timelib.Time();
+            if (zone != null) {
+                parseZone(host, zone, now);
+            } else {
+                now.zoneType = Timelib.ZONETYPE_ID;
+                now.tzInfo = DateCore.defaultTz(host);
+            }
+            Timelib.unixtime2local(now, nowSec);
+            now.us = nowUsec;
             return value(now);
         }
-        DateParser.fillHoles(parsed, now, format != null);
-        Timelib.updateTs(parsed, tzi);
-        Timelib.updateFromSse(parsed);
-        return value(parsed);
+        return finishWithNow(host, parser.time, zone, format != null, nowSec, nowUsec);
     }
 
     /** php_date_modify: the DateTime a modifier makes, or the parse failure's message. */
@@ -193,24 +306,36 @@ public final class DateTimeCore {
 
     /** php_date_date_set: the wall clock's date replaced. */
     public static Value setDate(PhpHost host, Value value, long y, long m, long d) {
-        Timelib.Time t = time(host, value);
-        t.y = y;
-        t.m = m;
-        t.d = d;
-        Timelib.updateTs(t, null);
-        return value(t);
+        DateCore.State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try {
+            time(host, value, t);
+            t.y = y;
+            t.m = m;
+            t.d = d;
+            Timelib.updateTs(t, null);
+            return value(t);
+        } finally {
+            state.giveBack(t);
+        }
     }
 
     /** php_date_time_set: the wall clock's time replaced. */
     public static Value setTime(PhpHost host, Value value, long h, long i, long s, long us) {
-        Timelib.Time t = time(host, value);
-        t.h = h;
-        t.i = i;
-        t.s = s;
-        t.us = us;
-        Timelib.updateTs(t, null);
-        Timelib.updateFromSse(t);
-        return value(t);
+        DateCore.State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try {
+            time(host, value, t);
+            t.h = h;
+            t.i = i;
+            t.s = s;
+            t.us = us;
+            Timelib.updateTs(t, null);
+            Timelib.updateFromSse(t);
+            return value(t);
+        } finally {
+            state.giveBack(t);
+        }
     }
 
     /**
@@ -301,12 +426,17 @@ public final class DateTimeCore {
 
     /** Parses a DateTimeZone's name into [keptZoneName, null] or [null, errorMessage]. */
     public static String[] parseZoneResult(PhpHost host, byte[] given) {
-        Timelib.Time t = new Timelib.Time();
-        String error = DateParser.parseTimezone(given, host.state().date, t);
-        if (error != null) {
-            return new String[] {null, error};
+        DateCore.State state = host.state().date;
+        Timelib.Time t = state.borrowTime();
+        try {
+            String error = DateParser.parseTimezone(given, state, t);
+            if (error != null) {
+                return new String[] {null, error};
+            }
+            return new String[] {zoneName(t), null};
+        } finally {
+            state.giveBack(t);
         }
-        return new String[] {zoneName(t), null};
     }
 
     /** DateTimeZone::getLocation() / timezone_location_get(): the location array, or false for non-ID zones. */

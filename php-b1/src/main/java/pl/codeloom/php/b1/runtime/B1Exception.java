@@ -7,33 +7,53 @@ import java.util.*;
 final class B1Exception {
     private B1Exception() {}
 
+    private static final B1Bytes K_FILE = B1Bytes.ofUtf8("file").sealed();
+    private static final B1Bytes K_LINE = B1Bytes.ofUtf8("line").sealed();
+    private static final B1Bytes K_FUNCTION = B1Bytes.ofUtf8("function").sealed();
+    private static final B1Bytes K_CLASS = B1Bytes.ofUtf8("class").sealed();
+    private static final B1Bytes K_OBJECT = B1Bytes.ofUtf8("object").sealed();
+    private static final B1Bytes K_TYPE = B1Bytes.ofUtf8("type").sealed();
+    private static final B1Bytes K_ARGS = B1Bytes.ofUtf8("args").sealed();
+    private static final B1Bytes TYPE_STATIC = B1Bytes.ofUtf8("::").sealed();
+    private static final B1Bytes TYPE_OBJECT = B1Bytes.ofUtf8("->").sealed();
+
     static B1Array trace(B1RequestContext ctx,B1Frame frame) {
         return trace(ctx, frame, 0, 0);
     }
 
     static B1Array trace(B1RequestContext ctx, B1Frame frame, long options, long limit) {
-        B1Array trace = new B1Array(4);
+        B1Array trace = (limit > 0 && limit <= 4)
+                ? ctx.borrowSmallArray()
+                : new B1Array(limit > 0 ? (int) Math.min(limit, 16) : 8);
+        boolean provideObject = (options & 1) != 0;
+        boolean includeArgs = (options & 2) == 0;
         for (B1Frame f = frame; f != null && !f.isTop() && (limit <= 0 || trace.size() < limit); f = f.caller) {
-            B1Array row = new B1Array(6);
-            if (f.caller != null) {
-                row.put(ctx, "file", B1Bytes.ofUtf8(f.caller.file()));
-                row.put(ctx, "line", (long) f.caller.line);
+            boolean hasCaller = f.caller != null;
+            B1Callable.TraceMeta meta = f.callee != null ? f.callee.traceMeta() : null;
+            boolean hasClass = meta != null && meta.cls() != null;
+            boolean hasObj = hasClass && provideObject && f.calledThis != null;
+            int cap = (hasCaller ? 2 : 0) + 1 + (hasClass ? 2 : 0) + (hasObj ? 1 : 0) + (includeArgs ? 1 : 0);
+            B1Array row = B1Array.unindexed(cap);
+            if (hasCaller) {
+                B1Bytes file = f.caller.callee != null ? f.caller.callee.traceMeta().file() : null;
+                row.appendDistinct(K_FILE, file != null ? file : B1Bytes.EMPTY);
+                row.appendDistinct(K_LINE, B1Frame.boxLong(f.caller.line));
             }
-            String fn = f.function();
-            int scope = fn.startsWith("{closure:") ? -1 : fn.indexOf("::");
-            row.put(ctx, "function", B1Bytes.ofUtf8(fn.substring(scope < 0 ? 0 : scope + 2)));
-            if (scope >= 0) {
-                row.put(ctx, "class", B1Bytes.ofUtf8(fn.substring(0, scope)));
-                if ((options & 1) != 0 && f.calledThis != null) row.put(ctx, "object", f.calledThis);
-                row.put(ctx, "type", B1Bytes.ofUtf8(f.staticCall() ? "::" : "->"));
+            row.appendDistinct(K_FUNCTION, meta != null && meta.func() != null ? meta.func() : B1Bytes.EMPTY);
+            if (hasClass) {
+                row.appendDistinct(K_CLASS, meta.cls());
+                if (hasObj) row.appendDistinct(K_OBJECT, f.calledThis);
+                row.appendDistinct(K_TYPE, f.staticCall() ? TYPE_STATIC : TYPE_OBJECT);
             }
-            if ((options & 2) == 0) {
+            if (includeArgs) {
                 B1Array args = f.traceArguments(ctx, true);
                 B1Callable sensitive = f.sensitiveCallee();
                 if (sensitive != null) args = masked(ctx, sensitive, args);
-                row.put(ctx,"args",args); B1Object.release(ctx,args);
+                row.appendDistinct(K_ARGS, args);
+                B1Object.release(ctx, args);
             }
-            trace.append(ctx,row); B1Object.release(ctx,row);
+            trace.append(ctx, row);
+            B1Object.release(ctx, row);
         }
         return trace;
     }

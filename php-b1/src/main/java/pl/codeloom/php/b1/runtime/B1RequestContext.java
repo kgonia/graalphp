@@ -88,8 +88,7 @@ public final class B1RequestContext {
     public boolean enterLeaf(B1Callable fn, Object a0, Object a1, Object a2) {
         B1Frame caller = current;
         if (leaf != null || currentFiber != null || diagnosticsRunCode || moved == fn
-                || (caller != null ? caller.hasOutgoing() || caller.hasDiscard() : orphanClosure != null)) return false;
-        if (caller != null) caller.nextClosure = null;
+                || (caller != null ? caller.hasOutgoing() || caller.hasDiscard() || caller.nextClosure != null : orphanClosure != null)) return false;
         leafLine = fn.declaredLine;
         leafArity = a2 != B1Callable.OMITTED ? 3 : a1 != B1Callable.OMITTED ? 2 : a0 != B1Callable.OMITTED ? 1 : 0;
         leafA0 = a0; leafA1 = a1; leafA2 = a2;
@@ -113,13 +112,10 @@ public final class B1RequestContext {
         // a caller-less call binding a closure (orphanClosure) takes the frame path, which binds it;
         // a diagnostic that can run PHP code (diagnosticsRunCode) takes the full frame path too.
         if (leaf != null || currentFiber != null || diagnosticsRunCode
-                || (caller != null ? caller.hasOutgoing() : orphanClosure != null)) return -1;
+                || (caller != null ? caller.hasOutgoing() || caller.nextClosure != null : orphanClosure != null)) return -1;
         int flags = 0;
         if (moved == fn) { moved = null; flags = 1; }
-        if (caller != null) {
-            caller.nextClosure = null;
-            if (caller.takeDiscard(fn)) flags |= 2;
-        }
+        if (caller != null && caller.takeDiscard(fn)) flags |= 2;
         leafLine = fn.declaredLine;
         leafArity = arity;
         leaf = fn;
@@ -248,15 +244,15 @@ public final class B1RequestContext {
             properties = Map.copyOf(properties);
             interfaces = Set.copyOf(interfaces);
             if (link == null) link = B1Linkage.plain(name, interfaces, methods);
-            if (sites == null) sites = new MethodSites(props, visibility, properties);
+            if (sites == null) sites = new MethodSites(props, visibility, properties, methods);
         }
         /** The folded name. */
         public String lower() { return link.lower; }
         public ClassDef parent() { return link.parent; }
         Map<String, B1ClassDecl.Sig> signatures() { return link.signatures; }
         /** instanceof: the class itself, a parent class or an implemented interface (folded name). */
-        public boolean isA(String lowerTarget) { return link.ancestors.contains(lowerTarget); }
-        public boolean isA(ClassDef other) { return this == other || link.ancestors.contains(other.link.lower); }
+        public boolean isA(String lowerTarget) { return link.hasAncestor(lowerTarget); }
+        public boolean isA(ClassDef other) { return this == other || link.hasAncestorInterned(other.link.lower); }
         public boolean isInterface() { return (link.flags & B1Linkage.INTERFACE) != 0; }
         public boolean isTrait() { return (link.flags & B1Linkage.TRAIT) != 0; }
         public boolean isAbstract() { return (link.flags & B1Linkage.ABSTRACT) != 0; }
@@ -270,16 +266,16 @@ public final class B1RequestContext {
         @HotPath
         B1Callable methodAtBytes(B1RequestContext ctx, B1Bytes name, int symbol) {
             Object fn = sites.methodAt(symbol);
-            return fn != B1Array.MISSING ? (B1Callable) fn : sites.link(ctx, methods, name.symbolKey(), symbol);
+            return fn != B1Array.MISSING ? (B1Callable) fn : sites.link(ctx, name.symbolKey(), symbol);
         }
         @HotPath
         B1Callable methodAt(B1RequestContext ctx, String lower, int symbol) {
             Object fn = sites.methodAt(symbol);
-            return fn != B1Array.MISSING ? (B1Callable) fn : sites.link(ctx, methods, lower, symbol);
+            return fn != B1Array.MISSING ? (B1Callable) fn : sites.link(ctx, lower, symbol);
         }
         boolean magicAccess() { return (link.magic & (B1Linkage.MAGIC_GET | B1Linkage.MAGIC_ISSET)) != 0; }
         @HotPath(lookup = true)
-        B1Callable method(B1RequestContext ctx,String lower) { return methods.get(lower); }
+        B1Callable method(B1RequestContext ctx, String lower) { return sites.method(lower); }
     }
 
     public B1RequestContext(OutputStream output) { this(output,true); }
@@ -365,7 +361,7 @@ public final class B1RequestContext {
         B1Linkage errorLink = B1Linkage.plain("ErrorException", Set.of(), errorException, shared.get("exception"));
         shared.put("errorexception", new ClassDef("ErrorException", exceptionProps, errorException, exceptionVisibility,
                 exceptionDefaults, null, Set.of(), false,
-                new MethodSites(exceptionSlots, java.util.function.UnaryOperator.identity()), errorLink));
+                new MethodSites(exceptionSlots, java.util.function.UnaryOperator.identity(), errorException), errorLink));
         shared.put("stdclass", new ClassDef("stdClass", List.of(), Map.of()));
         shared.put("sensitiveparametervalue", SensitiveValueMethod.definition());
         shared.put("mysqli_sql_exception", B1MysqliBuiltins.exceptionClass(methods));
@@ -1336,8 +1332,8 @@ public final class B1RequestContext {
     B1Array lastArray;
     B1Bytes lastKey;
     int lastVersion, lastPos;
-    /** Small packed-array freelist (capacity 2..4) to recycle short-lived variadic/unshift arrays. */
-    private final B1Array[] smallArrayPool = new B1Array[4];
+    /** Small packed-array freelist (capacity 2..4) to recycle short-lived variadic/preg/trace arrays. */
+    private final B1Array[] smallArrayPool = new B1Array[8];
     private int smallArrayTop;
     B1Array borrowSmallArray() {
         int top = smallArrayTop;
@@ -1347,7 +1343,7 @@ public final class B1RequestContext {
             smallArrayTop = top;
             return a;
         }
-        return new B1Array(2);
+        return new B1Array(4);
     }
     void recycleSmallArray(B1Array a) {
         int top = smallArrayTop;
@@ -2745,7 +2741,7 @@ public final class B1RequestContext {
             List<B1Linkage.Slot> slots = List.of(new B1Linkage.Slot("value", 4, lower, name, null,
                     new Property("mixed", false, false, null, lower, 4), false));
             return new ClassDef(name, List.of("value"), methods, Map.of("value", 4), Map.of(), null, Set.of(), false,
-                    new MethodSites(slots, java.util.function.UnaryOperator.identity()));
+                    new MethodSites(slots, java.util.function.UnaryOperator.identity(), methods));
         }
         private SensitiveValueMethod(String method) {
             super(new boolean[method.equals("__construct") ? 1 : 0], method.equals("__construct") ? new String[]{"value"} : new String[0]);
@@ -3124,12 +3120,51 @@ public final class B1RequestContext {
             for (int k; (k = keys[i]) != 0; i = (i + 1) & t.mask) if (k == key) return t.fns[i];
             return B1Array.MISSING;
         }
+        /** Immutable power-of-two flat table of the class's methods by interned folded name (eliminates MapN.probe). */
+        static final class MethodMap {
+            static final MethodMap EMPTY = new MethodMap(new String[0], new B1Callable[0]);
+            final String[] keys;
+            final B1Callable[] vals;
+            final int mask;
+            private MethodMap(String[] keys, B1Callable[] vals) {
+                this.keys = keys;
+                this.vals = vals;
+                this.mask = keys.length - 1;
+            }
+            static MethodMap of(Map<String, B1Callable> methods) {
+                int n = methods.size();
+                if (n == 0) return EMPTY;
+                int cap = Math.max(4, Integer.highestOneBit(n * 2) * 2);
+                String[] ks = new String[cap];
+                B1Callable[] vs = new B1Callable[cap];
+                int m = cap - 1;
+                for (Map.Entry<String, B1Callable> e : methods.entrySet()) {
+                    String k = e.getKey().intern();
+                    int s = k.hashCode() & m;
+                    while (ks[s] != null) s = (s + 1) & m;
+                    ks[s] = k;
+                    vs[s] = e.getValue();
+                }
+                return new MethodMap(ks, vs);
+            }
+            B1Callable get(String lower) {
+                String[] ks = keys;
+                if (ks.length == 0) return null;
+                int m = mask;
+                int s = lower.hashCode() & m;
+                for (String k; (k = ks[s]) != null; s = (s + 1) & m) {
+                    if (k == lower || k.equals(lower)) return vals[s];
+                }
+                return null;
+            }
+        }
+        private final MethodMap methodMap;
+        B1Callable method(String lower) { return methodMap.get(lower); }
         /** The instance property layout: declared names (interned), their array keys, declarations, visibility. */
         final String[] names;
         final B1Bytes[] keys;
         final Property[] declarations;
         final int[] visibility;
-        final HashMap<String,Integer> index = new HashMap<>();
         /** The initial slots of a new instance when every declared property holds an uncounted value (scalar or
          * frozen literal array) from the start: an untyped initialized one, or an inline typed one (its default
          * one its type takes as it is, or int to float; without a default {@link B1Object#UNINIT}). A new object
@@ -3230,10 +3265,7 @@ public final class B1RequestContext {
         private volatile int[][] slotTable = {new int[4], new int[4]};
         private int slotCount;
         int slotAt(String name, int symbol) {
-            if (symbol < 0) {
-                Integer idx = index.get(name);
-                return idx == null ? -1 : idx;
-            }
+            if (symbol < 0) return slotOf(name);
             int[][] table = slotTable;
             int[] keys = table[0];
             int mask = keys.length - 1, key = symbol + 1, i = (symbol * 0x9E3779B1 >>> 16) & mask;
@@ -3241,8 +3273,7 @@ public final class B1RequestContext {
             return linkSlot(name, symbol);
         }
         private synchronized int linkSlot(String name, int symbol) {
-            Integer i = index.get(name);
-            int slot = i == null ? -1 : i;
+            int slot = slotOf(name);
             int[][] current = slotTable;
             int capacity = current[0].length;
             while ((slotCount + 1) * 2 > capacity) capacity *= 2;
@@ -3277,13 +3308,9 @@ public final class B1RequestContext {
         final int[] access;
         /** The access bit of a property with hooks or a set visibility: it takes no slot fast path. */
         static final int SPECIAL = 16;
-        MethodSites(List<String> props, Map<String,Integer> visibilities, Map<String,Property> properties) {
-            this(props, visibilities, properties, java.util.function.UnaryOperator.identity());
-        }
-        /** A layout whose property-name keys come from {@code intern} (the compiler's literal strings). */
-        public MethodSites(List<String> props, Map<String,Integer> visibilities, Map<String,Property> properties,
-                           java.util.function.UnaryOperator<B1Bytes> intern) {
-            this(slots(props, visibilities, properties), intern);
+        MethodSites(List<String> props, Map<String,Integer> visibilities, Map<String,Property> properties,
+                    Map<String, B1Callable> methodTable) {
+            this(slots(props, visibilities, properties), java.util.function.UnaryOperator.identity(), methodTable);
         }
         private static List<B1Linkage.Slot> slots(List<String> props, Map<String,Integer> visibilities,
                                                   Map<String,Property> properties) {
@@ -3293,7 +3320,9 @@ public final class B1RequestContext {
             return slots;
         }
         /** A layout of explicit slots (B1Linkage builds an inheriting class's): a name reaches its last slot. */
-        public MethodSites(List<B1Linkage.Slot> slots, java.util.function.UnaryOperator<B1Bytes> intern) {
+        public MethodSites(List<B1Linkage.Slot> slots, java.util.function.UnaryOperator<B1Bytes> intern,
+                           Map<String, B1Callable> methodTable) {
+            this.methodMap = methodTable.isEmpty() ? MethodMap.EMPTY : MethodMap.of(methodTable);
             int n = slots.size();
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
             owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];
@@ -3315,16 +3344,54 @@ public final class B1RequestContext {
                 Property d = slot.declaration();
                 inlineTyped[i] = d != null && d.type() != null && !d.isStatic() && !d.isReadonly() && d.access() == null;
                 typeKind[i] = inlineTyped[i] ? typeKind(d.type()) : TYPE_OTHER;
-                index.put(name, i);
             }
             hasReadonly = ro;
-            distinctNames = index.size() == n;
-            plainDefaults = plainDefaults(declarations, inlineTyped, typeKind);
-            byteSlots = new int[Math.max(4, Integer.highestOneBit(Math.max(1, n) * 2) * 2)];
+            int cap = Math.max(4, Integer.highestOneBit(Math.max(1, n) * 2) * 2);
+            int mask = cap - 1;
+            nameSlots = new int[cap];
+            int unique = 0;
             for (int i = 0; i < n; i++) {
-                int mask = byteSlots.length - 1, s = keys[i].hashCode() & mask;
+                String name = names[i];
+                int s = name.hashCode() & mask;
+                while (nameSlots[s] != 0) {
+                    if (names[nameSlots[s] - 1] == name) {
+                        nameSlots[s] = i + 1;
+                        unique--;
+                        break;
+                    }
+                    s = (s + 1) & mask;
+                }
+                if (nameSlots[s] == 0) nameSlots[s] = i + 1;
+                unique++;
+            }
+            distinctNames = unique == n;
+            plainDefaults = plainDefaults(declarations, inlineTyped, typeKind);
+            byteSlots = new int[cap];
+            for (int i = 0; i < n; i++) {
+                int s = keys[i].hashCode() & mask;
                 while (byteSlots[s] != 0) s = (s + 1) & mask;
                 byteSlots[s] = i + 1;
+            }
+        }
+        /** Declared slot of a property name given as String (last slot when shadowed): built once, never written after. */
+        private final int[] nameSlots;
+        int slotOf(String name) {
+            int[] tab = nameSlots;
+            int mask = tab.length - 1;
+            int s = name.hashCode() & mask;
+            int e = tab[s];
+            if (e == 0) return -1;
+            if (names[e - 1] == name) return e - 1;
+            return slotOfStringProbe(name, s, mask);
+        }
+        private int slotOfStringProbe(String name, int s, int mask) {
+            int[] tab = nameSlots;
+            String[] ns = names;
+            for (;; s = (s + 1) & mask) {
+                int e = tab[s];
+                if (e == 0) return -1;
+                String key = ns[e - 1];
+                if (key == name || key.equals(name)) return e - 1;
             }
         }
         /** Declared slot of a property name given as bytes ($obj->$name): built once, never written after. */
@@ -3350,8 +3417,8 @@ public final class B1RequestContext {
         }
         /** Caches the method's linked callable (B1LazyCallable), or that the class has none: a warm call runs it
          * without passing through the stub, and a repeated miss (a __call method) probes no map. */
-        B1Callable link(B1RequestContext ctx, Map<String,B1Callable> methods, String lower, int symbol) {
-            B1Callable fn = methods.get(lower);
+        B1Callable link(B1RequestContext ctx, String lower, int symbol) {
+            B1Callable fn = methodMap.get(lower);
             return store(fn == null ? null : fn.linked(ctx), symbol);
         }
         private synchronized B1Callable store(B1Callable fn, int symbol) {
@@ -3505,18 +3572,18 @@ public final class B1RequestContext {
         if (cls.link().internalObject) {
             Object state = B1Linkage.isSplClass(cls) ? B1SplClasses.createState(this, cls) : null;
             B1InternalObject internal = new B1InternalObject(this, acquireObjectId(), lower, cls, state);
-            if (cls.methods.containsKey("__destruct")) destructibles.add(internal);
+            if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) destructibles.add(internal);
             return internal;
         }
         if (B1DateClasses.needsDateState(cls)) {
             B1InternalObject obj = new B1InternalObject(this, acquireObjectId(), lower, cls,
                     B1DateClasses.newUninitState(this, cls));
             obj.constructing = true;
-            if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
+            if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) destructibles.add(obj);
             return obj;
         }
-        var obj = new B1Object(this,acquireObjectId(), lower, cls);
-        if (cls.methods.containsKey("__destruct")) destructibles.add(obj);
+        B1Object obj = new B1Object(this, acquireObjectId(), lower, cls);
+        if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) destructibles.add(obj);
         if (cls.link().throwable) {
             B1Frame at = frame();
             obj.writeInternal(this, "line", at == null ? 0L : (long) at.line);
@@ -3755,6 +3822,28 @@ public final class B1RequestContext {
             if (c != null) f.setClosure(c);
         } else if (orphanClosure != null) { f.setClosure(orphanClosure); orphanClosure = null; }
     }
+    /** Flat value stack for pooled frame-mode B1Frames (locals + temps), strictly LIFO outside fibers/generators. */
+    private Object[] valueStack = new Object[256];
+    private int valueSp;
+    /** Pooled frame-mode B1Frames (reused strictly LIFO outside fibers/generators). */
+    private B1Frame[] framePool = new B1Frame[32];
+    private int frameDepth;
+    private B1Frame allocPooledFrame(int depth) {
+        B1Frame[] pool = framePool;
+        if (depth == pool.length) pool = framePool = java.util.Arrays.copyOf(pool, depth * 2);
+        B1Frame f = pool[depth];
+        if (f == null) f = pool[depth] = B1Frame.pooledFrame();
+        frameDepth = depth + 1;
+        return f;
+    }
+    private Object[] growValueStack(int needed) {
+        int cap = valueStack.length;
+        while (cap < needed) cap *= 2;
+        Object[] next = Arrays.copyOf(valueStack, cap);
+        valueStack = next;
+        for (int i = 0; i < frameDepth; i++) framePool[i].updateStack(next);
+        return next;
+    }
     public B1Frame enter(B1Callable fn, int temps, boolean top) {
         // a file body included inside a function shares the caller's variables, as an eval'd body does
         boolean scoped = top && scopedEntry;
@@ -3762,7 +3851,24 @@ public final class B1RequestContext {
         // like an eval'd body's frame it stays top (leave() does not unbind the caller's slots it borrowed)
         if (top && !fn.evalBody && !scoped) for (String name : fn.locals) globals.putIfAbsent(name, null);
         boolean eval = fn.evalBody || scoped;
-        B1Frame frame = new B1Frame(frame(), fn, temps == 0 ? B1Frame.NO_TEMPS : new Object[temps], top, eval);
+        B1Frame caller = frame();
+        int localCount = fn.locals.length;
+        B1Frame frame;
+        if (currentFiber == null && !fn.generator) {
+            int depth = frameDepth;
+            B1Frame[] pool = framePool;
+            if (depth < pool.length && (frame = pool[depth]) != null) frameDepth = depth + 1;
+            else frame = allocPooledFrame(depth);
+            int base = valueSp;
+            int nextSp = base + localCount + temps;
+            Object[] stack = valueStack;
+            if (nextSp > stack.length) stack = growValueStack(nextSp);
+            valueSp = nextSp;
+            frame.reenterFrame(caller, fn, stack, base, localCount, temps, top, eval);
+        } else {
+            int total = localCount + temps;
+            frame = new B1Frame(caller, fn, total == 0 ? B1Frame.NO_TEMPS : new Object[total], localCount, temps, top, eval);
+        }
         current = frame;
         frame.returnRef = takeReturnRef() && fn.returnsByRef;
         discardNextCall = false;
@@ -3786,6 +3892,18 @@ public final class B1RequestContext {
     void release(B1Frame f) {
         if (fastFrames[--fastDepth] != f) throw new IllegalStateException("unbalanced fast PHP frame");
         f.retire();
+    }
+    /** The pooled frame-mode frame finished leaving: clear its stack slice and return the frame to the pool. */
+    void releaseFrame(B1Frame f) {
+        int nextDepth = frameDepth - 1;
+        if (nextDepth < 0 || framePool[nextDepth] != f) throw new IllegalStateException("unbalanced pooled PHP frame");
+        int base = f.localBase;
+        int top = base + f.localCount + f.tempCount;
+        if (valueSp != top) throw new IllegalStateException("unbalanced PHP value stack");
+        frameDepth = nextDepth;
+        if (top > base) Arrays.fill(valueStack, base, top, null);
+        valueSp = base;
+        f.retireFrame();
     }
     long globalVersion;
     B1Ref bindGlobal(String name,B1Ref slot) { globalVersion++; return globals.put(name,slot); }
@@ -4674,7 +4792,8 @@ public final class B1RequestContext {
      * previous request did or set (json_last_error(), ini_set(), headers_sent(), ...) reaches the next.
      */
     public void restoreFrom(B1Snapshot snapshot) {
-        if (current != null || leaf != null) throw new IllegalStateException("Cannot restore during PHP execution");
+        if (current != null || leaf != null || fastDepth != 0 || frameDepth != 0 || valueSp != 0)
+            throw new IllegalStateException("Cannot restore during PHP execution");
         Throwable pending = endRequest();
         freeObjectCount = 0;
         nextObjectId = 1;
@@ -5405,7 +5524,7 @@ public final class B1RequestContext {
             }
             B1InternalObject copy = new B1InternalObject(this, acquireObjectId(), obj.type, cls,
                     dateState.copyState(this));
-            if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+            if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) destructibles.add(copy);
             obj.copyMembers(this, copy);
             if (clone != null) {
                 boolean ro = copy.hasReadonly();
@@ -5430,7 +5549,7 @@ public final class B1RequestContext {
         }
         B1Object copy = new B1Object(this, acquireObjectId(), obj.type, cls);
         copy.constructing = false;
-        if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+        if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) destructibles.add(copy);
         obj.copyMembers(this, copy);
         if (clone != null) {
             boolean ro = copy.hasReadonly();
@@ -5451,7 +5570,7 @@ public final class B1RequestContext {
         Object copied = state instanceof B1SplState spl ? spl.copyFor(obj, cls) : null;
         B1InternalObject copy = new B1InternalObject(this, acquireObjectId(), obj.type, cls, copied);
         copy.constructing = false;
-        if (cls.methods().containsKey("__destruct")) destructibles.add(copy);
+        if (cls.magic(B1Linkage.MAGIC_DESTRUCT)) destructibles.add(copy);
         obj.copyMembers(this, copy);
         B1Callable clone = obj.method(this, "__clone");
         if (clone != null && !callableFromScope(clone)) {
@@ -5699,7 +5818,14 @@ public final class B1RequestContext {
     }
     private Object addSlow(Object left, Object right) {
         if (left instanceof B1Array first && right instanceof B1Array second) {
-            B1Array result = first.mutableCopy();
+            if (second.size() == 0 && !first.hasCounted() && !first.hasWalks()) {
+                first.retain();
+                return first;
+            }
+            if (first.size() == 0 && !first.hasIntegerKey() && second.isFrozen() && !second.hasIntegerKey()) {
+                return second;
+            }
+            B1Array result = first.mutableCopy(second.size());
             for (int i = 0; i < second.size(); i++) {
                 Object key = second.keyAt(i);
                 if (!result.contains(key)) result.putInit(this, key, B1ArrayBuiltins.elementValue(second, i));
@@ -5902,7 +6028,8 @@ public final class B1RequestContext {
         for (B1FiberThread worker : fiberThreads) worker.join();
         idleFibers.clear();
         fiberThreads.clear();
-        if (current != null || leaf != null || fastDepth != 0 || liveDestructibleCount() != 0) throw new IllegalStateException("incomplete PHP shutdown");
+        if (current != null || leaf != null || fastDepth != 0 || frameDepth != 0 || valueSp != 0 || liveDestructibleCount() != 0)
+            throw new IllegalStateException("incomplete PHP shutdown");
         B1Thrown.propagate(pending);
     }
 
@@ -5963,6 +6090,7 @@ public final class B1RequestContext {
         // a PDO object's free closes its connection, so none outlives the request
         builtins.closePdoConnections();
         weakObjects = null;
+        if (frameDepth == 0 && valueSp == 0 && valueStack.length > 4096) valueStack = new Object[256];
         return pending instanceof B1Exit ? shutdownFailure(pending, null) : pending;
     }
 }

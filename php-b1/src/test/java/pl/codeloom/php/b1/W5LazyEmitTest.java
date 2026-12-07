@@ -274,7 +274,7 @@ class W5LazyEmitTest {
     /** The linked callable takes every metadata field of its stub (B1Callable.adopt): a field added later must be
      * adopted too, or listed here as one linking computes. */
     @Test void adoptTakesEveryMetadataField() throws Exception {
-        Set<String> notAdopted = Set.of("byRef", "locals", "consumes", "unreleasedParams", "origin");
+        Set<String> notAdopted = Set.of("byRef", "locals", "consumes", "unreleasedParams", "origin", "traceMeta");
         B1RequestContext ctx = new B1RequestContext(new ByteArrayOutputStream());
         B1Compiler.CompiledFile file = B1Compiler.compileB1(unit("/t/five.php", FIVE), ctx, 7500);
         B1Callable from = file.functions().get("f1").copyFor("s", "S::f1", 2, true);

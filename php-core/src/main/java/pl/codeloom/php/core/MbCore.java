@@ -43,15 +43,14 @@ public final class MbCore {
 
     /** mb_check_encoding() of one string's bytes. */
     public static boolean checkBytes(byte[] s, String encoding) {
-        if (encoding.equals(ASCII)) {
-            for (byte b : s) {
-                if (b < 0) {
-                    return false;
-                }
-            }
+        int first = Ascii.firstNonAscii(s);
+        if (first < 0) {
             return true;
         }
-        int i = 0;
+        if (encoding.equals(ASCII)) {
+            return false;
+        }
+        int i = first;
         while (i < s.length) {
             int length = Utf8.sequenceLength(s, i);
             if (length == 0) {
@@ -67,9 +66,13 @@ public final class MbCore {
         if (encoding.equals(ASCII)) {
             return s.length;
         }
-        long count = 0;
-        for (byte b : s) {
-            if ((b & 0xC0) != 0x80) {
+        int first = Ascii.firstNonAscii(s);
+        if (first < 0) {
+            return s.length;
+        }
+        long count = first;
+        for (int i = first; i < s.length; i++) {
+            if ((s[i] & 0xC0) != 0x80) {
                 count++;
             }
         }
@@ -97,11 +100,26 @@ public final class MbCore {
         return c < 0xFE ? 6 : 1;
     }
 
-    /** mb_substr(): the byte range [0] to [1] of the result in s (UTF-8), or of substr() for ASCII. */
-    public static int[] substrRange(byte[] s, long start, Long length, String encoding) {
-        if (encoding.equals(ASCII)) {
-            long range = StringCore.substrRange(s.length, start, length);
-            return range < 0 ? new int[]{0, 0} : new int[]{(int) (range >>> 32), (int) range};
+    /** mb_substr(): packed {@code (from << 32) | (to & 0xFFFFFFFFL)} byte range in s, with zero allocation. */
+    public static long substrRangePacked(byte[] s, long start, Long length, String encoding) {
+        if (encoding.equals(ASCII) || Ascii.isAscii(s)) {
+            int n = s.length;
+            long from = start < 0 ? Math.max(0L, n + start) : start;
+            if (from >= n) {
+                return 0L;
+            }
+            long to;
+            if (length == null) {
+                to = n;
+            } else if (length < 0) {
+                to = n + length;
+                if (to <= from) {
+                    return 0L;
+                }
+            } else {
+                to = length >= n - from ? n : from + length;
+            }
+            return (from << 32) | (to & 0xFFFFFFFFL);
         }
         if (start < 0 || (length != null && length < 0)) {
             long total = strlen(s, encoding);
@@ -114,7 +132,13 @@ public final class MbCore {
         }
         int from = skip(s, 0, start);
         int to = length == null ? s.length : skip(s, from, length);
-        return new int[]{from, to};
+        return ((long) from << 32) | (to & 0xFFFFFFFFL);
+    }
+
+    /** mb_substr(): the byte range [0] to [1] of the result in s (UTF-8), or of substr() for ASCII. */
+    public static int[] substrRange(byte[] s, long start, Long length, String encoding) {
+        long range = substrRangePacked(s, start, length, encoding);
+        return new int[]{(int) (range >>> 32), (int) range};
     }
 
     private static int skip(byte[] s, int position, long chars) {
@@ -195,6 +219,9 @@ public final class MbCore {
 
     /** mb_scrub(). */
     public static byte[] scrub(CoreState state, byte[] s, String encoding) {
+        if (Ascii.isAscii(s)) {
+            return s;
+        }
         ByteSink out = new ByteSink(s.length);
         if (encoding.equals(ASCII)) {
             for (byte b : s) {
@@ -213,6 +240,9 @@ public final class MbCore {
      * 0x7F being invalid (the substitute character, as mb_scrub()).
      */
     public static byte[] changeCase(CoreState state, byte[] s, String encoding, boolean upper) {
+        if (Ascii.isAscii(s)) {
+            return upper ? StringCore.upper(s) : StringCore.lower(s);
+        }
         if (encoding.equals(ASCII)) {
             ByteSink out = new ByteSink(s.length);
             for (byte b : s) {
@@ -250,8 +280,11 @@ public final class MbCore {
         if (s.length == 0) {
             throw host.error("ValueError", "mb_ord(): Argument #1 ($string) must not be empty");
         }
+        if (s[0] >= 0) {
+            return (long) s[0];
+        }
         if (encoding.equals(ASCII)) {
-            return s[0] < 0 ? (Object) Boolean.FALSE : (long) s[0];
+            return Boolean.FALSE;
         }
         int length = Utf8.sequenceLength(s, 0);
         return length == 0 ? (Object) Boolean.FALSE : (long) Utf8.decode(s, 0, length);

@@ -302,7 +302,7 @@ public final class B1ClassDecl {
             link.enumCases = enumCases;
             Set<String> folded = new HashSet<>();
             for (String iface : ancestors) if (!iface.equals(lower)) folded.add(iface);
-            B1RequestContext.MethodSites sites = new B1RequestContext.MethodSites(slots, intern == null ? UnaryOperator.identity() : intern);
+            B1RequestContext.MethodSites sites = new B1RequestContext.MethodSites(slots, intern == null ? UnaryOperator.identity() : intern, table);
             link.signatures = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sigs));
             Map<String, List<IrUnit.Attribute>> propAttrs = new LinkedHashMap<>();
             for (Prop p : own) if (!p.attributes().isEmpty()) propAttrs.put(p.name(), p.attributes());

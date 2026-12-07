@@ -28,16 +28,61 @@ final class B1ClassRuntime {
 
     /** Classes found by name as code wrote it (any case, a leading backslash): a class, once declared, stays for the
      * request, so a found name keeps its class until the request's class table is restored ({@link #forgetNames}). */
-    private final java.util.HashMap<String, B1RequestContext.ClassDef> byName = new java.util.HashMap<>();
-    void forgetNames() { byName.clear(); }
+    private String[] nameKeys = new String[64];
+    private B1RequestContext.ClassDef[] nameDefs = new B1RequestContext.ClassDef[64];
+    private int nameCount;
+    void forgetNames() {
+        if (nameKeys.length > 1024) {
+            nameKeys = new String[64];
+            nameDefs = new B1RequestContext.ClassDef[64];
+            nameCount = 0;
+        } else if (nameCount != 0) {
+            java.util.Arrays.fill(nameKeys, null);
+            java.util.Arrays.fill(nameDefs, null);
+            nameCount = 0;
+        }
+    }
 
     /** zend_lookup_class: a declared class, else (autoload) the class the autoloaders declare for it, else null. */
     B1RequestContext.ClassDef lookup(String name, boolean autoload) {
-        B1RequestContext.ClassDef def = byName.get(name);
-        if (def != null) return def;
-        def = lookupSlow(name, autoload);
-        if (def != null) byName.put(name, def);
+        String[] ks = nameKeys;
+        int mask = ks.length - 1;
+        int s = name.hashCode() & mask;
+        for (String k; (k = ks[s]) != null; s = (s + 1) & mask) {
+            if (k == name || k.equals(name)) return nameDefs[s];
+        }
+        B1RequestContext.ClassDef def = lookupSlow(name, autoload);
+        if (def != null) cacheName(name, def);
         return def;
+    }
+    private void cacheName(String name, B1RequestContext.ClassDef def) {
+        if ((nameCount + 1) * 2 > nameKeys.length) {
+            int nextCap = nameKeys.length * 2;
+            String[] nk = new String[nextCap];
+            B1RequestContext.ClassDef[] nd = new B1RequestContext.ClassDef[nextCap];
+            int nm = nextCap - 1;
+            for (int i = 0; i < nameKeys.length; i++) {
+                String k = nameKeys[i];
+                if (k == null) continue;
+                int at = k.hashCode() & nm;
+                while (nk[at] != null) at = (at + 1) & nm;
+                nk[at] = k;
+                nd[at] = nameDefs[i];
+            }
+            nameKeys = nk;
+            nameDefs = nd;
+        }
+        int mask = nameKeys.length - 1;
+        int at = name.hashCode() & mask;
+        for (String k; (k = nameKeys[at]) != null; at = (at + 1) & mask) {
+            if (k == name || k.equals(name)) {
+                nameDefs[at] = def;
+                return;
+            }
+        }
+        nameKeys[at] = name;
+        nameDefs[at] = def;
+        nameCount++;
     }
     private B1RequestContext.ClassDef lookupSlow(String name, boolean autoload) {
         String lower = AsciiCase.lower(name.startsWith("\\") ? name.substring(1) : name);
@@ -307,7 +352,7 @@ final class B1ClassRuntime {
 
     /** Class::NAME (borrowed), with the constant's visibility checked from the running scope. */
     Object constant(B1RequestContext.ClassDef def, String name) {
-        B1Linkage.ConstDef c = def.link().constants.get(name);
+        B1Linkage.ConstDef c = def.link().constant(name);
         if (c == null) throw ctx.error("Error", "Undefined constant " + def.name() + "::" + name);
         if (c.visibility() != 1 && !visibleFrom(c.visibility(), c.owner(), ctx.scope()))
             throw ctx.error("Error", "Cannot access " + (c.visibility() == 4 ? "private" : "protected") + " constant "
@@ -317,7 +362,7 @@ final class B1ClassRuntime {
     }
     /** zend_deprecated_class_constant: a #[\Deprecated] class constant or enum case reports each fetch. */
     private void deprecatedConstant(B1RequestContext.ClassDef def, B1Linkage.ConstDef c) {
-        java.util.Map<String, java.util.List<IrUnit.Attribute>> attributes = c.owner().equals(def.lower())
+        java.util.Map<String, java.util.List<IrUnit.Attribute>> attributes = (c.owner() == def.lower() || c.owner().equals(def.lower()))
                 ? def.link().constantAttributes : ctx.classDefinition(c.owner()).link().constantAttributes;
         if (attributes.isEmpty()) return;
         java.util.List<IrUnit.Attribute> own = attributes.get(c.name());
@@ -327,7 +372,7 @@ final class B1ClassRuntime {
     }
     Object value(B1Linkage.ConstDef c) {
         if (c.isEnumCase()) return enumCase(ctx.classDefinition(c.owner()), c.name(), true);
-        if ("datetimeinterface".equals(c.owner()) && "RFC7231".equals(c.name())) {
+        if (c == B1Linkage.DATETIME_RFC7231) {
             ctx.diagnostic("Deprecated",
                     "Constant DateTimeInterface::RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT");
         }
@@ -381,7 +426,7 @@ final class B1ClassRuntime {
                     default -> reference(ref, true);
                 };
                 if (name.equals("class")) yield B1Bytes.ofUtf8(def.name());
-                B1Linkage.ConstDef c = def.link().constants.get(name);
+                B1Linkage.ConstDef c = def.link().constant(name);
                 if (c == null) throw ctx.error("Error", "Undefined constant " + def.name() + "::" + name);
                 if (c.visibility() != 1 && !visibleFrom(c.visibility(), c.owner(), owner))
                     throw ctx.error("Error", "Cannot access " + (c.visibility() == 4 ? "private" : "protected") + " constant "

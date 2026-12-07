@@ -24,6 +24,37 @@ public abstract class B1Callable implements Cloneable {
     public B1Callable[] siblings;
     public java.util.Map<Integer,B1ClassDecl> statementClasses = java.util.Map.of();
     public String display;
+    /** Immutable cached backtrace metadata (file, function, optional class) safely published across workers. */
+    record TraceMeta(B1Bytes file, B1Bytes func, B1Bytes cls) {}
+    private static final B1Bytes EVAL_BYTES = B1Bytes.ofUtf8("eval").sealed();
+    private volatile TraceMeta traceMeta;
+
+    TraceMeta traceMeta() {
+        TraceMeta m = traceMeta;
+        if (m != null) return m;
+        B1Bytes file = declaredFile == null ? null : B1Bytes.ofUtf8(declaredFile).sealed();
+        B1Bytes func;
+        B1Bytes cls = null;
+        if (evalBody) {
+            func = EVAL_BYTES;
+        } else {
+            String fn = display;
+            if (fn == null) {
+                func = null;
+            } else {
+                int sep = fn.startsWith("{closure:") ? -1 : fn.indexOf("::");
+                if (sep >= 0) {
+                    cls = B1Bytes.ofUtf8(fn.substring(0, sep)).sealed();
+                    func = B1Bytes.ofUtf8(fn.substring(sep + 2)).sealed();
+                } else {
+                    func = B1Bytes.ofUtf8(fn).sealed();
+                }
+            }
+        }
+        m = new TraceMeta(file, func, cls);
+        traceMeta = m;
+        return m;
+    }
     /** Generated callables and builtins take ownership of arguments a moving caller passes (see
      * B1RequestContext.moved); a call site php-src compiles frameless does not hand them to a builtin. */
     public boolean consumes;
@@ -109,6 +140,7 @@ public abstract class B1Callable implements Cloneable {
         sensitiveParams = from.sensitiveParams;
         refTail = from.refTail;
         functionCode = from.functionCode;
+        traceMeta = null;
     }
 
     @HotPath
@@ -258,6 +290,7 @@ public abstract class B1Callable implements Cloneable {
     public B1Callable copyFor(String scope, String display, int visibility, boolean isStatic) {
         try {
             B1Callable copy = (B1Callable) super.clone();
+            copy.traceMeta = null;
             copy.scope = scope;
             copy.root = scope;
             copy.display = display;

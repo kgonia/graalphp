@@ -167,6 +167,8 @@ final class B1DateBuiltins extends B1Module {
         }
     }
 
+    private static final byte[] NOW_BYTES = {'n', 'o', 'w'};
+
     private static Object callDateObject(B1RequestContext ctx, B1Builtin fn, Object[] args, Object[] held) {
         B1CoreHost host = host(ctx);
         switch (fn.id) {
@@ -174,11 +176,9 @@ final class B1DateBuiltins extends B1Module {
                 boolean imm = fn.id == DATE_CREATE_IMMUTABLE;
                 byte[] dtBytes = has(args, 0)
                         ? B1DateClasses.stripTrailingAfterNul(string(ctx, fn, args, 0, held))
-                        : new byte[] {'n', 'o', 'w'};
+                        : NOW_BYTES;
                 String zone = B1DateClasses.optionalTimezoneArg(ctx, fn.name, arg(args, 1), 2, fn.paramName(1));
-                long micros = DateCore.micros();
-                Object res = DateTimeCore.initialize(host, dtBytes, null, zone,
-                        Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L));
+                Object res = DateTimeCore.initialize(host, dtBytes, null, zone);
                 if (!(res instanceof DateTimeCore.Value val)) return Boolean.FALSE;
                 return B1DateClasses.instantiateDate(ctx, ctx.classDefinition(imm ? "datetimeimmutable" : "datetime"),
                         imm, val);
@@ -189,9 +189,7 @@ final class B1DateBuiltins extends B1Module {
                 byte[] dtBytes = string(ctx, fn, args, 1, held);
                 B1DateClasses.checkNoNullBytes(ctx, fn.name, dtBytes, 2, fn.paramName(1));
                 String zone = B1DateClasses.optionalTimezoneArg(ctx, fn.name, arg(args, 2), 3, fn.paramName(2));
-                long micros = DateCore.micros();
-                Object res = DateTimeCore.initialize(host, dtBytes, fmt, zone,
-                        Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L));
+                Object res = DateTimeCore.initialize(host, dtBytes, fmt, zone);
                 if (!(res instanceof DateTimeCore.Value val)) return Boolean.FALSE;
                 return B1DateClasses.instantiateDate(ctx, ctx.classDefinition(imm ? "datetimeimmutable" : "datetime"),
                         imm, val);
@@ -199,7 +197,7 @@ final class B1DateBuiltins extends B1Module {
             case DATE_FORMAT: {
                 B1DateState.DateObj dt = B1DateClasses.requiredDateInterfaceArg(ctx, fn.name, args[0], 1, fn.paramName(0));
                 byte[] fmt = string(ctx, fn, args, 1, held);
-                return text(DateTimeCore.format(host, fmt, dt.value).getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                return text(DateTimeCore.formatBytes(host, fmt, dt.value));
             }
             case DATE_MODIFY: {
                 B1DateState.DateObj dt = B1DateClasses.requiredSpecificDateArg(ctx, fn.name, args[0], 1,

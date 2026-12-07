@@ -120,7 +120,7 @@ abstract class B1Reflection {
                 slots.add(new B1Linkage.Slot(prop, 1, p.owner(), ownerName, p.owner(), p, false));
             }
             def = new ClassDef(name, props, def.methods(), Map.of(), properties, null, def.interfaces(), false,
-                    new B1RequestContext.MethodSites(slots, java.util.function.UnaryOperator.identity()), def.link());
+                    new B1RequestContext.MethodSites(slots, java.util.function.UnaryOperator.identity(), def.methods()), def.link());
         }
         classes.put(def.lower(), def);
         return def;

@@ -26,6 +26,7 @@ public final class B1Generator extends B1Object {
     }
 
     public static B1Generator create(int pc,B1RequestContext ctx,B1Object self,B1Callable body,B1Frame frame) {
+        if (frame.pooled) throw new IllegalStateException("Generator frame must not be pooled");
         if (pc == 0) { frame.leave(ctx,frame.pending,null); throw new IllegalStateException("Missing generator entry"); }
         frame.pc = pc;
         ctx.pop(frame);

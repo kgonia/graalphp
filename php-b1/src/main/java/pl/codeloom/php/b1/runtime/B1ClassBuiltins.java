@@ -130,6 +130,109 @@ final class B1ClassBuiltins extends B1Module {
                 + ") must be an object or a valid class name, " + ctx.typeName(value) + " given");
     }
 
+    @Override protected Object run1(B1RequestContext ctx, B1Builtin fn, Object a) {
+        return switch (fn.id) {
+            case GET_CLASS -> {
+                if (a instanceof B1Object obj) yield ascii(obj.definition().name());
+                if (a instanceof B1Closure) yield ascii("Closure");
+                throw typeError(ctx, fn, 0, "object", a);
+            }
+            case CLASS_EXISTS, INTERFACE_EXISTS, TRAIT_EXISTS, ENUM_EXISTS ->
+                    classExists(ctx, fn, className(name(ctx, fn, a, 0)), true);
+            case CLASS_IMPLEMENTS, CLASS_PARENTS, CLASS_USES -> classHierarchy(ctx, fn, a, true);
+            default -> super.run1(ctx, fn, a);
+        };
+    }
+
+    @Override protected Object run2(B1RequestContext ctx, B1Builtin fn, Object a, Object b) {
+        return switch (fn.id) {
+            case CLASS_EXISTS, INTERFACE_EXISTS, TRAIT_EXISTS, ENUM_EXISTS -> {
+                String name = className(name(ctx, fn, a, 0));
+                yield classExists(ctx, fn, name, b == B1Callable.OMITTED || bool(ctx, fn, b, 1));
+            }
+            case CLASS_IMPLEMENTS, CLASS_PARENTS, CLASS_USES ->
+                    classHierarchy(ctx, fn, a, b == B1Callable.OMITTED || bool(ctx, fn, b, 1));
+            case METHOD_EXISTS -> methodExists(ctx, fn, a, b);
+            case PROPERTY_EXISTS -> propertyExists(ctx, fn, a, b);
+            case IS_A, IS_SUBCLASS_OF ->
+                    isAOrSubclass(ctx, fn, a, className(name(ctx, fn, b, 1)), fn.id == IS_SUBCLASS_OF);
+            default -> super.run2(ctx, fn, a, b);
+        };
+    }
+
+    private static boolean classExists(B1RequestContext ctx, B1Builtin fn, String name, boolean autoload) {
+        B1RequestContext.ClassDef cls = ctx.classRuntime.lookup(name, autoload);
+        if (cls == null) return false;
+        return switch (fn.id) {
+            case CLASS_EXISTS -> !cls.isInterface() && !cls.isTrait();
+            case INTERFACE_EXISTS -> cls.isInterface();
+            case TRAIT_EXISTS -> cls.isTrait();
+            case ENUM_EXISTS -> cls.isEnum();
+            default -> false;
+        };
+    }
+
+    private static boolean methodExists(B1RequestContext ctx, B1Builtin fn, Object target, Object methodArg) {
+        String method = ctx.folded(name(ctx, fn, methodArg, 1));
+        if (target instanceof B1Closure) return method.equals("__invoke") || method.equals("bind")
+                || method.equals("bindto") || method.equals("call") || method.equals("fromcallable");
+        if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
+            throw typeError(ctx, fn, 0, "object|string", target);
+        B1RequestContext.ClassDef cls = classOf(ctx, target, true);
+        if (cls == null) return false;
+        B1Callable found = cls.method(ctx, method);
+        if (found != null) {
+            // a parent's private method counts on an object, not on its class name
+            return target instanceof B1Object || found.visibility != 4 || cls.lower().equals(found.scope);
+        }
+        return cls.link().abstracts.containsKey(method);
+    }
+
+    private static boolean propertyExists(B1RequestContext ctx, B1Builtin fn, Object target, Object propArg) {
+        String property = name(ctx, fn, propArg, 1);
+        if (target instanceof B1IncompleteObject incomplete) return incomplete.exists(ctx);
+        if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
+            throw typeError(ctx, fn, 0, "object|string", target);
+        B1RequestContext.ClassDef cls = classOf(ctx, target, true);
+        if (cls == null) return false;
+        if (declares(cls, property)) return true;
+        return target instanceof B1Object obj && obj.exists(ctx, property);
+    }
+
+    private static boolean isAOrSubclass(B1RequestContext ctx, B1Builtin fn, Object target, String cls, boolean allowString) {
+        if (target instanceof B1Closure) {
+            String lower = ctx.folded(cls);
+            return fn.id == IS_A && lower.equals("closure");
+        }
+        B1RequestContext.ClassDef own;
+        if (target instanceof B1Object obj) own = obj.definition();
+        else if (allowString && (target instanceof B1Bytes || target instanceof String)) {
+            own = ctx.classRuntime.lookup(className(target.toString()), true);
+            if (own == null) return false;
+        } else return false;
+        if (fn.id == IS_A && own.name().equals(cls)) return true;
+        B1RequestContext.ClassDef other = ctx.classRuntime.lookup(cls, false);
+        if (other == null) return false;
+        if (fn.id == IS_SUBCLASS_OF && own == other) return false;
+        return own.isA(other);
+    }
+
+    private static Object classHierarchy(B1RequestContext ctx, B1Builtin fn, Object target, boolean autoload) {
+        if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
+            throw typeError(ctx, fn, 0, "object|string", target);
+        B1RequestContext.ClassDef cls = classOf(ctx, target, autoload);
+        if (cls == null) {
+            ctx.diagnostic("Warning", fn.name + "(): Class " + target + " does not exist"
+                    + (autoload ? " and could not be loaded" : ""));
+            return Boolean.FALSE;
+        }
+        return switch (fn.id) {
+            case CLASS_IMPLEMENTS -> cls.link().implementsArray(ctx);
+            case CLASS_PARENTS -> cls.link().parentsArray(ctx);
+            default -> cls.link().usesArray(ctx);
+        };
+    }
+
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         return switch (fn.id) {
             case CLONE -> {
@@ -194,63 +297,13 @@ final class B1ClassBuiltins extends B1Module {
             }
             case CLASS_EXISTS, INTERFACE_EXISTS, TRAIT_EXISTS, ENUM_EXISTS -> {
                 String name = className(name(ctx, fn, args[0], 0));
-                boolean autoload = !has(args, 1) || bool(ctx, fn, args[1], 1);
-                B1RequestContext.ClassDef cls = ctx.classRuntime.lookup(name, autoload);
-                if (cls == null) yield false;
-                yield switch (fn.id) {
-                    case CLASS_EXISTS -> !cls.isInterface() && !cls.isTrait();
-                    case INTERFACE_EXISTS -> cls.isInterface();
-                    case TRAIT_EXISTS -> cls.isTrait();
-                    case ENUM_EXISTS -> cls.isEnum();
-                    default -> false;
-                };
+                yield classExists(ctx, fn, name, !has(args, 1) || bool(ctx, fn, args[1], 1));
             }
-            case METHOD_EXISTS -> {
-                Object target = args[0];
-                String method = ctx.folded(name(ctx, fn, args[1], 1));
-                if (target instanceof B1Closure) yield method.equals("__invoke") || method.equals("bind")
-                        || method.equals("bindto") || method.equals("call") || method.equals("fromcallable");
-                if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
-                    throw typeError(ctx, fn, 0, "object|string", target);
-                B1RequestContext.ClassDef cls = classOf(ctx, target, true);
-                if (cls == null) yield false;
-                B1Callable found = cls.methods().get(method);
-                if (found != null) {
-                    // a parent's private method counts on an object, not on its class name
-                    yield target instanceof B1Object || found.visibility != 4 || cls.lower().equals(found.scope);
-                }
-                yield cls.link().abstracts.containsKey(method);
-            }
-            case PROPERTY_EXISTS -> {
-                Object target = args[0];
-                String property = name(ctx, fn, args[1], 1);
-                if (target instanceof B1IncompleteObject incomplete) yield incomplete.exists(ctx);
-                if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
-                    throw typeError(ctx, fn, 0, "object|string", target);
-                B1RequestContext.ClassDef cls = classOf(ctx, target, true);
-                if (cls == null) yield false;
-                if (declares(cls, property)) yield true;
-                yield target instanceof B1Object obj && obj.exists(ctx, property);
-            }
+            case METHOD_EXISTS -> methodExists(ctx, fn, args[0], args[1]);
+            case PROPERTY_EXISTS -> propertyExists(ctx, fn, args[0], args[1]);
             case IS_A, IS_SUBCLASS_OF -> {
-                Object target = args[0];
                 String cls = className(name(ctx, fn, args[1], 1));
-                boolean allowString = has(args, 2) ? bool(ctx, fn, args[2], 2) : fn.id == IS_SUBCLASS_OF;
-                B1RequestContext.ClassDef own;
-                if (target instanceof B1Closure) {
-                    String lower = ctx.folded(cls);
-                    yield fn.id == IS_A && lower.equals("closure");
-                }
-                if (target instanceof B1Object obj) own = obj.definition();
-                else if (allowString && (target instanceof B1Bytes || target instanceof String)) {
-                    own = ctx.classRuntime.lookup(className(target.toString()), true);
-                    if (own == null) yield false;
-                } else yield false;
-                if (fn.id == IS_A && own.name().equals(cls)) yield true;
-                B1RequestContext.ClassDef other = ctx.classRuntime.lookup(cls, false);
-                if (other == null) yield false;
-                if (fn.id == IS_SUBCLASS_OF && own == other) yield false;
-                yield own.isA(other);
+                yield isAOrSubclass(ctx, fn, args[0], cls, has(args, 2) ? bool(ctx, fn, args[2], 2) : fn.id == IS_SUBCLASS_OF);
             }
             case GET_CLASS_METHODS -> {
                 Object target = args[0];
@@ -262,7 +315,7 @@ final class B1ClassBuiltins extends B1Module {
                 B1Array result = new B1Array(cls.link().methodNames.size());
                 for (Map.Entry<String, String> e : cls.link().methodNames.entrySet()) {
                     if (e.getKey().startsWith("$")) continue; // a property hook is no method of the class
-                    B1Callable m = cls.methods().get(e.getKey());
+                    B1Callable m = cls.method(ctx, e.getKey());
                     if (m != null) {
                         if (m.visibility == 1 || scope != null && (m.visibility == 2
                                 ? ctx.classRuntime.visibleFrom(2, m.root(), scope) : scope.equals(m.scope)))
@@ -283,27 +336,8 @@ final class B1ClassBuiltins extends B1Module {
                 B1RequestContext.ClassDef cls = ctx.classRuntime.lookup(className(name(ctx, fn, args[0], 0)), true);
                 yield cls == null ? Boolean.FALSE : classVars(ctx, cls);
             }
-            case CLASS_IMPLEMENTS, CLASS_PARENTS, CLASS_USES -> {
-                Object target = args[0];
-                boolean autoload = !has(args, 1) || bool(ctx, fn, args[1], 1);
-                if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
-                    throw typeError(ctx, fn, 0, "object|string", target);
-                B1RequestContext.ClassDef cls = classOf(ctx, target, autoload);
-                if (cls == null) {
-                    ctx.diagnostic("Warning", fn.name + "(): Class " + target + " does not exist"
-                            + (autoload ? " and could not be loaded" : ""));
-                    yield Boolean.FALSE;
-                }
-                List<String> names = new ArrayList<>();
-                switch (fn.id) {
-                    case CLASS_IMPLEMENTS -> names.addAll(cls.link().interfaceNames);
-                    case CLASS_PARENTS -> { for (B1RequestContext.ClassDef p = cls.parent(); p != null; p = p.parent()) names.add(p.name()); }
-                    default -> names.addAll(cls.link().traitNames);
-                }
-                B1Array result = new B1Array(names.size());
-                for (String n : names) result.put(ctx, ascii(n), ascii(n));
-                yield result;
-            }
+            case CLASS_IMPLEMENTS, CLASS_PARENTS, CLASS_USES ->
+                    classHierarchy(ctx, fn, args[0], !has(args, 1) || bool(ctx, fn, args[1], 1));
             case SPL_AUTOLOAD_REGISTER -> register(ctx, fn, args);
             case SPL_AUTOLOAD_UNREGISTER -> {
                 B1BoundCallable bound = B1BoundCallable.resolved(ctx, fn, args[0], 0, false);
@@ -352,8 +386,8 @@ final class B1ClassBuiltins extends B1Module {
         B1RequestContext.Property stat = cls.properties().get(property);
         if (stat != null && stat.isStatic()) return stat.visibility() != 4 || stat.owner() == null || stat.owner().equals(cls.lower());
         B1RequestContext.MethodSites sites = cls.sites();
-        Integer slot = sites.index.get(property);
-        if (slot == null) return false;
+        int slot = sites.slotOf(property);
+        if (slot < 0) return false;
         String owner = sites.owners[slot];
         return sites.visibility[slot] != 4 || owner == null || owner.equals(cls.lower());
     }
