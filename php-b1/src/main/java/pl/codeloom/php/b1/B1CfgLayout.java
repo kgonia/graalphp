@@ -268,6 +268,33 @@ final class B1CfgLayout {
      * halves the grain once per build), and a fast function whose leaf body does not fit gives it up. A leaf body shorter than LEAF_INLINE_LIMIT is padded to
      * it. A class past TEXT_POOL_CP constants is built again with its string literals pooled. */
     static Emission outline(B1Cfg cfg, int limit, Build build) {
+        try { return layout(cfg, limit, build); }
+        catch (StackOverflowError deep) { return onDeepStack(() -> layout(cfg, limit, build)); }
+    }
+
+    /** Stack of the thread a deeply nested function (a 1,000-call fluent chain) is emitted on. Reserved, not
+     * committed: only a function that overflowed the caller's stack pays for the thread. */
+    private static final long DEEP_STACK_BYTES = 1L << 30;
+
+    /** Runs the emission on a thread of its own with a stack that fits any chain the parser accepts. */
+    static <T> T onDeepStack(java.util.function.Supplier<T> task) {
+        Object[] outcome = new Object[1];
+        Thread worker = new Thread(null, () -> {
+            try { outcome[0] = task.get(); } catch (Throwable failure) { outcome[0] = failure; }
+        }, "b1-deep-emit", DEEP_STACK_BYTES);
+        worker.start();
+        try { worker.join(); }
+        catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while emitting a deeply nested function", interrupted);
+        }
+        if (outcome[0] instanceof RuntimeException failure) throw failure;
+        if (outcome[0] instanceof Error failure) throw failure;
+        @SuppressWarnings("unchecked") T result = (T) outcome[0];
+        return result;
+    }
+
+    private static Emission layout(B1Cfg cfg, int limit, Build build) {
         if (limit <= 0 || limit > 7500) throw new IllegalArgumentException("Invalid bytecode budget " + limit);
         List<Chunk> chunks = new ArrayList<>();
         Set<Integer> fragmented = new HashSet<>();

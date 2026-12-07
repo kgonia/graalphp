@@ -166,6 +166,9 @@ public final class B1BuiltinRegistry {
         B1Random.register(builder);
         B1ArrayExtraBuiltins.register(builder);
         B1SystemBuiltins.register(builder);
+        // W5-8 coverage
+        B1ShellBuiltins.register(builder);
+        B1XmlParserBuiltins.register(builder);
 
         // W3-3b xml
         B1XmlBuiltins.register(builder);

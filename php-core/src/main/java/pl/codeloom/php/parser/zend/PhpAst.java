@@ -423,6 +423,9 @@ public final class PhpAst {
         } else {
             flags = attr;
         }
+        boolean barePipeArrow = ast.kind == ZEND_AST_PIPE && ast.child[1] != null
+                && ast.child[1].kind == ZEND_AST_ARROW_FUNC
+                && (ast.child[1].attr & ZEND_PARENTHESIZED_ARROW_FUNC) == 0;
         // the folded kinds keep their children and their names as the kind they became
         int originalKind = ast.kind;
         ast.kind = kind;
@@ -431,7 +434,9 @@ public final class PhpAst {
         } finally {
             ast.kind = originalKind;
         }
-        return children.node(kindName(kind), flags, zend_ast_get_lineno(ast), endLine);
+        return barePipeArrow
+                ? new Ast(kindName(kind), flags, zend_ast_get_lineno(ast), endLine, children.list, children.named, true)
+                : children.node(kindName(kind), flags, zend_ast_get_lineno(ast), endLine);
     }
 
     /** A leaf value as the export has it: a string as String when valid UTF-8, else its bytes. */

@@ -13,7 +13,7 @@ import pl.codeloom.php.core.SystemCore;
 final class B1SystemBuiltins extends B1Module {
     private static final int STRTOK = 0, SETLOCALE = 1, SETTYPE = 2, PHP_UNAME = 3, GETENV = 4, INI_RESTORE = 5,
             ERROR_GET_LAST = 6, ERROR_CLEAR_LAST = 7, MEMORY_GET_USAGE = 8, MEMORY_GET_PEAK_USAGE = 9,
-            PARSE_INI_STRING = 10;
+            PARSE_INI_STRING = 10, PARSE_INI_FILE = 11;
     /**
      * What memory_get_usage() and memory_get_peak_usage() report, real or not: one Zend MM chunk (2 MiB, php-cli's
      * real usage at startup). B1's heap is the JVM's and shared by requests, so a stable figure stands in for it.
@@ -33,6 +33,7 @@ final class B1SystemBuiltins extends B1Module {
         b.add("memory_get_usage", m, MEMORY_GET_USAGE);
         b.add("memory_get_peak_usage", m, MEMORY_GET_PEAK_USAGE);
         b.add("parse_ini_string", m, PARSE_INI_STRING);
+        b.add("parse_ini_file", m, PARSE_INI_FILE);
     }
 
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
@@ -86,6 +87,22 @@ final class B1SystemBuiltins extends B1Module {
                 boolean sections = bool(ctx, fn, args, 1, false);
                 long mode = lng(ctx, fn, args, 2, IniCore.NORMAL);
                 return IniCore.parse(host(ctx), ini, sections, mode, null);
+            }
+            case PARSE_INI_FILE: {
+                byte[] name = str(ctx, fn, args[0], 0);
+                if (name.length == 0) throw valueError(ctx, fn, 0, "must not be empty");
+                String path = pl.codeloom.php.core.FileCore.path(host(ctx), name, fn.name, 1, "filename");
+                boolean sections = bool(ctx, fn, args, 1, false);
+                long mode = lng(ctx, fn, args, 2, IniCore.NORMAL);
+                byte[] text;
+                try {
+                    text = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(path));
+                } catch (java.io.IOException | RuntimeException failure) {
+                    host(ctx).warning("parse_ini_file(" + path + "): Failed to open stream: "
+                            + pl.codeloom.php.core.FileCore.strerror(failure));
+                    return Boolean.FALSE;
+                }
+                return IniCore.parse(host(ctx), text, sections, mode, path);
             }
             default: throw new IllegalStateException(fn.name);
         }

@@ -209,12 +209,12 @@ final class B1UnitCode {
          */
         private MethodHandles.Lookup define(B1RequestContext ctx, B1ClassFileEmitter.Emission emission) {
             byte[] bytes = emission.bytes();
-            if (lint) B1Lint.requireClean(bytes, B1Lint.Kind.EMITTED);
             String dump = System.getProperty("b1.dump");
             if (dump != null && name.matches(dump)) {
                 try { Files.write(Path.of(System.getProperty("java.io.tmpdir"), "b1dump-" + name.replaceAll("[^A-Za-z0-9_]","_") + ".class"), bytes); }
                 catch (IOException ex) { throw new UncheckedIOException(ex); }
             }
+            if (lint) B1Lint.requireClean(bytes, B1Lint.Kind.EMITTED);
             MethodHandles.Lookup lookup;
             try {
                 MethodHandles.Lookup from = definer != null ? definer : MethodHandles.lookup();

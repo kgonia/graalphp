@@ -88,7 +88,7 @@ class W5WebPackTest {
                 .getBytes(StandardCharsets.UTF_8));
         assertEquals("[\"Core\",\"date\",\"openssl\",\"pcre\",\"zlib\",\"ctype\",\"curl\",\"json\",\"filter\",\"hash\","
                 + "\"SPL\",\"mbstring\",\"session\",\"standard\",\"PDO\",\"pdo_sqlite\",\"random\",\"Reflection\",\"libxml\","
-                + "\"SimpleXML\",\"dom\",\"mysqlnd\",\"mysqli\",\"pdo_mysql\"][]", out);
+                + "\"SimpleXML\",\"dom\",\"xml\",\"mysqlnd\",\"mysqli\",\"pdo_mysql\"][]", out);
     }
 
     @Test

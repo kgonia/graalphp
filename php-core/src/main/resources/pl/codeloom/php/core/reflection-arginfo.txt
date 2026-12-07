@@ -2817,3 +2817,25 @@ Dom\ChildNode::remove	65	0	void
 Dom\ChildNode::before	65	0	void	Dom\Node|string ...nodes
 Dom\ChildNode::after	65	0	void	Dom\Node|string ...nodes
 Dom\ChildNode::replaceWith	65	0	void	Dom\Node|string ...nodes
+xml_error_string	0	1	?string	int error_code
+xml_get_current_byte_index	0	1	int	XMLParser parser
+xml_get_current_column_number	0	1	int	XMLParser parser
+xml_get_current_line_number	0	1	int	XMLParser parser
+xml_get_error_code	0	1	int	XMLParser parser
+xml_parse	0	2	int	XMLParser parser	string data	bool is_final f
+xml_parse_into_struct	0	3	int|false	XMLParser parser	string data	 &values	 &index n
+xml_parser_create	0	0	XMLParser	?string encoding n
+xml_parser_create_ns	0	0	XMLParser	?string encoding n	string separator sOg==
+xml_parser_free	0	1	bool	XMLParser parser
+xml_parser_get_option	0	2	string|int|bool	XMLParser parser	int option
+xml_parser_set_option	0	3	bool	XMLParser parser	int option	 value
+xml_set_character_data_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_default_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_element_handler	0	3	true	XMLParser parser	callable|string|null start_handler	callable|string|null end_handler
+xml_set_end_namespace_decl_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_external_entity_ref_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_notation_decl_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_object	0	2	true	XMLParser parser	object object
+xml_set_processing_instruction_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_start_namespace_decl_handler	0	2	true	XMLParser parser	callable|string|null handler
+xml_set_unparsed_entity_decl_handler	0	2	true	XMLParser parser	callable|string|null handler

@@ -1,0 +1,21 @@
+10
+21
+CBA
+olleh
+HELLO
+[hello]
+AB
+6
+bool(true)
+19
+123
+<<x>>
+6
+eval operand
+callable
+got operand
+Error: Call to undefined function no_such_function()
+Error: Value of type int is not callable
+changed x
+3
+same

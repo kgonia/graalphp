@@ -25,7 +25,7 @@ public final class CoreConstants {
 
     /** The table, built in parts: each method stays under B1Lint's size limits (B1-01). */
     private static Object[][] table() {
-        Object[][][] parts = {table0(), table1(), mysqliTable(), filterTable(), outputImageTable()};
+        Object[][][] parts = {table0(), table1(), mysqliTable(), filterTable(), outputImageTable(), engineTable(), engineTable2(), extXmlTable()};
         int length = 0;
         for (Object[][] part : parts) {
             length += part.length;
@@ -37,6 +37,90 @@ public final class CoreConstants {
             at += part.length;
         }
         return all;
+    }
+
+    /** Constants of the reference php-cli (PHP 8.5.13 NTS, Linux) that no build option or request changes, read
+     * from its get_defined_constants(); the deprecated ones (assert_options, FILE_TEXT, MHASH_*) are not here: a
+     * read of one emits its deprecation. The paths, PCRE and Oniguruma versions of that build are not either. */
+    private static Object[][] engineTable() {
+        return new Object[][]{
+                {"ZEND_THREAD_SAFE", false}, {"ZEND_DEBUG_BUILD", false}, {"PHP_SHLIB_SUFFIX", "so"},
+                {"PHP_FD_SETSIZE", 1024L}, {"M_LOG2E", 1.4426950408889634}, {"M_LOG10E", 0.4342944819032518},
+                {"M_LN2", 0.6931471805599453}, {"M_LN10", 2.302585092994046}, {"M_PI_2", 1.5707963267948966},
+                {"M_PI_4", 0.7853981633974483}, {"M_1_PI", 0.3183098861837907}, {"M_2_PI", 0.6366197723675814},
+                {"M_SQRTPI", 1.772453850905516}, {"M_2_SQRTPI", 1.1283791670955126}, {"M_LNPI", 1.1447298858494002},
+                {"M_EULER", 0.5772156649015329}, {"M_SQRT1_2", 0.7071067811865476}, {"M_SQRT3", 1.7320508075688772},
+                {"DNS_A", 1L}, {"DNS_NS", 2L}, {"DNS_CNAME", 16L},
+                {"DNS_SOA", 32L}, {"DNS_PTR", 2048L}, {"DNS_HINFO", 4096L},
+                {"DNS_CAA", 8192L}, {"DNS_MX", 16384L}, {"DNS_TXT", 32768L},
+                {"DNS_SRV", 33554432L}, {"DNS_NAPTR", 67108864L}, {"DNS_AAAA", 134217728L},
+                {"DNS_A6", 16777216L}, {"DNS_ANY", 268435456L}, {"DNS_ALL", 251721779L},
+                {"PATHINFO_ALL", 15L}, {"CHAR_MAX", 127L}, {"ABDAY_1", 131072L},
+                {"ABDAY_2", 131073L}, {"ABDAY_3", 131074L}, {"ABDAY_4", 131075L},
+                {"ABDAY_5", 131076L}, {"ABDAY_6", 131077L}, {"ABDAY_7", 131078L},
+                {"DAY_1", 131079L}, {"DAY_2", 131080L}, {"DAY_3", 131081L},
+                {"DAY_4", 131082L}, {"DAY_5", 131083L}, {"DAY_6", 131084L},
+                {"DAY_7", 131085L}, {"ABMON_1", 131086L}, {"ABMON_2", 131087L},
+                {"ABMON_3", 131088L}, {"ABMON_4", 131089L}, {"ABMON_5", 131090L},
+                {"ABMON_6", 131091L}, {"ABMON_7", 131092L}, {"ABMON_8", 131093L},
+                {"ABMON_9", 131094L}, {"ABMON_10", 131095L}, {"ABMON_11", 131096L},
+                {"ABMON_12", 131097L}, {"MON_1", 131098L}, {"MON_2", 131099L},
+                {"MON_3", 131100L}, {"MON_4", 131101L}, {"MON_5", 131102L},
+                {"MON_6", 131103L}, {"MON_7", 131104L}, {"MON_8", 131105L},
+                {"MON_9", 131106L}, {"MON_10", 131107L}, {"MON_11", 131108L},
+                {"MON_12", 131109L}, {"AM_STR", 131110L}, {"PM_STR", 131111L},
+                {"D_T_FMT", 131112L}, {"D_FMT", 131113L}, {"T_FMT", 131114L},
+                {"T_FMT_AMPM", 131115L}, {"ERA", 131116L}, {"ERA_YEAR", 131117L}
+        };
+    }
+
+    /** ext/xml's XML_ERROR_* (expat's numbering, kept by PHP 8.5's libxml2 build), XML_OPTION_* and XML_SAX_IMPL. */
+    private static Object[][] extXmlTable() {
+        return new Object[][]{
+                {"XML_ERROR_NONE", 0L}, {"XML_ERROR_NO_MEMORY", 1L}, {"XML_ERROR_SYNTAX", 2L},
+                {"XML_ERROR_NO_ELEMENTS", 3L}, {"XML_ERROR_INVALID_TOKEN", 4L}, {"XML_ERROR_UNCLOSED_TOKEN", 5L},
+                {"XML_ERROR_PARTIAL_CHAR", 6L}, {"XML_ERROR_TAG_MISMATCH", 7L}, {"XML_ERROR_DUPLICATE_ATTRIBUTE", 8L},
+                {"XML_ERROR_JUNK_AFTER_DOC_ELEMENT", 9L}, {"XML_ERROR_PARAM_ENTITY_REF", 10L},
+                {"XML_ERROR_UNDEFINED_ENTITY", 11L}, {"XML_ERROR_RECURSIVE_ENTITY_REF", 12L},
+                {"XML_ERROR_ASYNC_ENTITY", 13L}, {"XML_ERROR_BAD_CHAR_REF", 14L}, {"XML_ERROR_BINARY_ENTITY_REF", 15L},
+                {"XML_ERROR_ATTRIBUTE_EXTERNAL_ENTITY_REF", 16L}, {"XML_ERROR_MISPLACED_XML_PI", 17L},
+                {"XML_ERROR_UNKNOWN_ENCODING", 18L}, {"XML_ERROR_INCORRECT_ENCODING", 19L},
+                {"XML_ERROR_UNCLOSED_CDATA_SECTION", 20L}, {"XML_ERROR_EXTERNAL_ENTITY_HANDLING", 21L},
+                {"XML_OPTION_CASE_FOLDING", 1L}, {"XML_OPTION_TARGET_ENCODING", 2L}, {"XML_OPTION_SKIP_TAGSTART", 3L},
+                {"XML_OPTION_SKIP_WHITE", 4L}, {"XML_OPTION_PARSE_HUGE", 5L}, {"XML_SAX_IMPL", "libxml"},
+        };
+    }
+
+    private static Object[][] engineTable2() {
+        return new Object[][]{
+                {"ERA_D_T_FMT", 131120L}, {"ERA_D_FMT", 131118L}, {"ERA_T_FMT", 131121L},
+                {"ALT_DIGITS", 131119L}, {"INT_CURR_SYMBOL", 262144L}, {"CURRENCY_SYMBOL", 262145L},
+                {"CRNCYSTR", 262159L}, {"MON_DECIMAL_POINT", 262146L}, {"MON_THOUSANDS_SEP", 262147L},
+                {"MON_GROUPING", 262148L}, {"POSITIVE_SIGN", 262149L}, {"NEGATIVE_SIGN", 262150L},
+                {"INT_FRAC_DIGITS", 262151L}, {"FRAC_DIGITS", 262152L}, {"P_CS_PRECEDES", 262153L},
+                {"P_SEP_BY_SPACE", 262154L}, {"N_CS_PRECEDES", 262155L}, {"N_SEP_BY_SPACE", 262156L},
+                {"P_SIGN_POSN", 262157L}, {"N_SIGN_POSN", 262158L}, {"DECIMAL_POINT", 65536L},
+                {"RADIXCHAR", 65536L}, {"THOUSANDS_SEP", 65537L}, {"THOUSEP", 65537L},
+                {"GROUPING", 65538L}, {"YESEXPR", 327680L}, {"NOEXPR", 327681L},
+                {"YESSTR", 327682L}, {"NOSTR", 327683L}, {"CODESET", 14L},
+                {"STREAM_NOTIFY_CONNECT", 2L}, {"STREAM_NOTIFY_AUTH_REQUIRED", 3L}, {"STREAM_NOTIFY_AUTH_RESULT", 10L},
+                {"STREAM_NOTIFY_MIME_TYPE_IS", 4L}, {"STREAM_NOTIFY_FILE_SIZE_IS", 5L}, {"STREAM_NOTIFY_REDIRECTED", 6L},
+                {"STREAM_NOTIFY_PROGRESS", 7L}, {"STREAM_NOTIFY_FAILURE", 9L}, {"STREAM_NOTIFY_COMPLETED", 8L},
+                {"STREAM_NOTIFY_RESOLVE", 1L}, {"STREAM_NOTIFY_SEVERITY_INFO", 0L}, {"STREAM_NOTIFY_SEVERITY_WARN", 1L},
+                {"STREAM_NOTIFY_SEVERITY_ERR", 2L}, {"STREAM_FILTER_READ", 1L}, {"STREAM_FILTER_WRITE", 2L},
+                {"STREAM_FILTER_ALL", 3L}, {"FNM_NOESCAPE", 2L}, {"FNM_PATHNAME", 1L},
+                {"FNM_PERIOD", 4L}, {"FNM_CASEFOLD", 16L}, {"PSFS_PASS_ON", 2L},
+                {"PSFS_FEED_ME", 1L}, {"PSFS_ERR_FATAL", 0L}, {"PSFS_FLAG_NORMAL", 0L},
+                {"PSFS_FLAG_FLUSH_INC", 1L}, {"PSFS_FLAG_FLUSH_CLOSE", 2L}, {"STREAM_USE_PATH", 1L},
+                {"STREAM_IGNORE_URL", 2L}, {"STREAM_REPORT_ERRORS", 8L}, {"STREAM_MUST_SEEK", 16L},
+                {"STREAM_URL_STAT_LINK", 1L}, {"STREAM_URL_STAT_QUIET", 2L}, {"STREAM_MKDIR_RECURSIVE", 1L},
+                {"STREAM_IS_URL", 1L}, {"STREAM_OPTION_BLOCKING", 1L}, {"STREAM_OPTION_READ_TIMEOUT", 4L},
+                {"STREAM_OPTION_READ_BUFFER", 2L}, {"STREAM_OPTION_WRITE_BUFFER", 3L}, {"STREAM_BUFFER_NONE", 0L},
+                {"STREAM_BUFFER_LINE", 1L}, {"STREAM_BUFFER_FULL", 2L}, {"STREAM_CAST_AS_STREAM", 0L},
+                {"STREAM_CAST_FOR_SELECT", 3L}, {"STREAM_META_TOUCH", 1L}, {"STREAM_META_OWNER", 3L},
+                {"STREAM_META_OWNER_NAME", 2L}, {"STREAM_META_GROUP", 5L}, {"STREAM_META_GROUP_NAME", 4L},
+                {"STREAM_META_ACCESS", 6L}
+        };
     }
 
     private static Object[][] table0() {

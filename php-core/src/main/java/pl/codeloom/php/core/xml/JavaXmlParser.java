@@ -50,6 +50,24 @@ final class JavaXmlParser {
     /** The last start tag: whether it ended with "/>". */
     private boolean selfClosed;
 
+    /** ext/xml's event consumer (null for a tree parse); events stop at the first fatal error, as libxml2's SAX does. */
+    private java.util.List<XmlEvent> sink;
+    private boolean sinkDead;
+    /** Where the start tag, the end tag and the processing instruction being parsed began. */
+    private int tagStart;
+    private int closeStart = -1;
+    private int piStart;
+    /** The attributes of the start tag being parsed, xmlns declarations included, in document order (events only). */
+    private java.util.List<String[]> rawAttributes;
+    /** Whether namespace errors are raised (xml_parser_create_ns); xml_parser_create's SAX1 parser has none. */
+    private boolean nsAware = true;
+    /** How much of {@link #text} the sink has been given. */
+    private int emitted;
+    /** The first error of level ERROR or above (null if none). */
+    private LibxmlError firstError;
+    /** The parser's position when the first error was raised. */
+    private int firstErrorAt;
+
     private JavaXmlParser(String src, int options, LibxmlState state, String file, Set<String> activeEntities) {
         this.src = src;
         this.len = src.length();
@@ -57,6 +75,37 @@ final class JavaXmlParser {
         this.state = state;
         this.file = file;
         this.activeEntities = activeEntities;
+    }
+
+    /**
+     * ext/xml's parse: the whole document, its events given to {@code sink} until the first fatal error. Returns the
+     * first error raised (fatal or namespace), or null; {@code consumed} receives where the parser stopped (a
+     * character offset of the decoded text).
+     */
+    static XmlEventResult parseEvents(byte[] source, String encoding, int options, boolean namespaces) {
+        String text = XmlInput.decodeForEvents(source, encoding);
+        if (text == null) {
+            LibxmlError failure = XmlInput.decode(source, "").error();
+            return new XmlEventResult(failure, failure.line(), 0, failure.column(), java.util.List.of(), 0, -1);
+        }
+        java.util.List<XmlEvent> sink = new java.util.ArrayList<>();
+        JavaXmlParser parser = new JavaXmlParser(text, options, null, "", new HashSet<>());
+        parser.sink = sink;
+        parser.nsAware = namespaces;
+        parser.run(null);
+        parser.flushText();
+        int at = parser.firstError != null ? parser.firstErrorAt : parser.pos;
+        parser.lineOf(at);
+        int column = at - parser.lcLineStart + 1;
+        String before = parser.src.substring(0, Math.min(at, parser.len));
+        int bytes = before.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        // a byte the decoder could not read stands as U+FFFF (three bytes in UTF-8) for one in the input
+        for (int i = before.indexOf('￿'); i >= 0; i = before.indexOf('￿', i + 1)) {
+            bytes -= 2;
+        }
+        if (source.length >= 3 && (source[0] & 0xFF) == 0xEF && (source[1] & 0xFF) == 0xBB && (source[2] & 0xFF) == 0xBF) bytes += 3;
+        return new XmlEventResult(parser.firstError, parser.lcLine, bytes, column, sink, parser.len,
+                parser.firstError == null ? -1 : parser.firstErrorAt);
     }
 
     /** Parses {@code source}; see {@link XmlBackend#parseXml}. */
@@ -191,14 +240,23 @@ final class JavaXmlParser {
     }
 
     private void diagnose(int level, int code, String message, int at) {
+        if (!nsAware && code >= 200 && code < 300) {
+            return;
+        }
         int line = lineOf(at);
         int column = at - lcLineStart + 1;
-        report(state, options, new LibxmlError(level, code, column, message + "\n", file, line));
+        LibxmlError error = new LibxmlError(level, code, column, message + "\n", file, line);
+        if (firstError == null && level >= XmlOptions.LIBXML_ERR_ERROR) {
+            firstError = error;
+            firstErrorAt = at;
+        }
+        report(state, options, error);
     }
 
     private void fatal(int code, String message, int at) {
         wellFormed = false;
         diagnose(XmlOptions.LIBXML_ERR_FATAL, code, message, at);
+        sinkDead = true;
     }
 
     /** The 1-based line of position p (also leaves that line's start in lcLineStart). */
@@ -351,11 +409,14 @@ final class JavaXmlParser {
                 XmlNode c = parseComment();
                 if (c != null) {
                     doc.appendChild(c);
+                    if (live()) sink.add(new XmlEvent(XmlEvent.COMMENT, null, null, c.value, null, null, pos));
                 }
             } else if (at("<?")) {
+                piStart = pos;
                 XmlNode p = parsePi();
                 if (p != null) {
                     doc.appendChild(p);
+                    if (live()) sink.add(new XmlEvent(XmlEvent.PI, null, null, p.name, p.value, src.substring(piStart, pos), pos));
                 }
             } else if (prolog && doctype == null && doc.documentElement() == null && at("<!DOCTYPE")) {
                 parseDoctype();
@@ -565,6 +626,9 @@ final class JavaXmlParser {
         XmlNode p = doc.createProcessingInstruction(target, src.substring(pos, end));
         p.line = line;
         pos = end + 2;
+        if (firstError != null && firstError.code() == 64 && target.equals("xml")) {
+            firstErrorAt = pos;
+        }
         return p;
     }
 
@@ -591,7 +655,10 @@ final class JavaXmlParser {
             return;
         }
         doc.appendChild(root);
-        if (!selfClosed) {
+        startEvent(root);
+        if (selfClosed) {
+            endEvent(root);
+        } else {
             push(root, line);
             parseContent();
         }
@@ -633,11 +700,14 @@ final class JavaXmlParser {
             XmlNode c = parseComment();
             if (c != null) {
                 top.appendChild(c);
+                if (live()) sink.add(new XmlEvent(XmlEvent.COMMENT, null, null, c.value, null, null, pos));
             }
         } else if (at("<?")) {
+            piStart = pos;
             XmlNode p = parsePi();
             if (p != null) {
                 top.appendChild(p);
+                if (live()) sink.add(new XmlEvent(XmlEvent.PI, null, null, p.name, p.value, src.substring(piStart, pos), pos));
             }
         } else {
             if (depth > maxDepth) {
@@ -649,7 +719,10 @@ final class JavaXmlParser {
             XmlNode e = parseStartTag(top.type == XmlNode.ELEMENT ? top : null);
             if (e != null) {
                 top.appendChild(e);
-                if (!selfClosed) {
+                startEvent(e);
+                if (selfClosed) {
+                    endEvent(e);
+                } else {
                     push(e, line);
                 }
             }
@@ -657,6 +730,7 @@ final class JavaXmlParser {
     }
 
     private void endTag() {
+        closeStart = pos;
         pos += 2;
         String name = parseName();
         XmlNode top = stack[depth - 1];
@@ -675,6 +749,8 @@ final class JavaXmlParser {
         if (!name.equals(top.name)) {
             fatal(LibxmlError.TAG_NAME_MISMATCH,
                     "Opening and ending tag mismatch: " + top.name + " line " + topLine + " and " + name, pos);
+        } else {
+            endEvent(top);
         }
         stack[--depth] = null;
     }
@@ -685,6 +761,7 @@ final class JavaXmlParser {
      */
     private XmlNode parseStartTag(XmlNode parent) {
         int line = lineOf(pos);
+        LibxmlError errorBefore = firstError;
         pos++;
         String qname = parseName();
         if (qname == null) {
@@ -693,6 +770,8 @@ final class JavaXmlParser {
         }
         XmlNode e = doc.createElement(qname);
         e.line = line;
+        tagStart = pos - qname.length() - 1;
+        rawAttributes = sink != null ? new java.util.ArrayList<>() : null;
         skipBlanks();
         while (pos < len && !atTagEnd()) {
             attribute(e, parent);
@@ -714,6 +793,10 @@ final class JavaXmlParser {
         bindNamespaces(e, parent);
         selfClosed = src.charAt(pos) == '/';
         pos += selfClosed ? 2 : 1;
+        if (firstError != errorBefore && errorBefore == null
+                && (firstError.code() == LibxmlError.ATTRIBUTE_REDEFINED || firstError.code() == 201 || firstError.code() == 203)) {
+            firstErrorAt = pos;
+        }
         return e;
     }
 
@@ -752,7 +835,7 @@ final class JavaXmlParser {
         }
         skipBlanks();
         if (pos >= len || src.charAt(pos) != '=') {
-            fatal(41, "Specification mandates value for attribute " + name, pos);
+            fatal(41, "Specification mandates value for attribute " + name, sink != null ? pos + 1 : pos);
             return false;
         }
         pos++;
@@ -760,6 +843,9 @@ final class JavaXmlParser {
         String value = attributeValue();
         if (value == null) {
             return false;
+        }
+        if (rawAttributes != null) {
+            rawAttributes.add(new String[] {name, value});
         }
         if (name.equals("xmlns")) {
             declareDefaultNs(e, parent, value);
@@ -839,7 +925,7 @@ final class JavaXmlParser {
     /** A quoted attribute value, normalized (blanks to spaces, references expanded); null after an error. */
     private String attributeValue() {
         if (pos >= len || src.charAt(pos) != '"' && src.charAt(pos) != '\'') {
-            fatal(LibxmlError.ATTRIBUTE_NOT_STARTED, "AttValue: \" or ' expected", pos);
+            fatal(sink != null ? 73 : LibxmlError.ATTRIBUTE_NOT_STARTED, "AttValue: \" or ' expected", pos);
             return null;
         }
         char quote = src.charAt(pos++);
@@ -922,7 +1008,36 @@ final class JavaXmlParser {
 
     // ---------------------------------------------------------------- character data and references
 
+    private boolean live() {
+        return sink != null && !sinkDead;
+    }
+
+    private void startEvent(XmlNode e) {
+        if (live()) sink.add(new XmlEvent(XmlEvent.START, e, rawAttributes, null, null, src.substring(tagStart, pos), pos));
+    }
+
+    private void endEvent(XmlNode e) {
+        if (live()) {
+            String raw = closeStart >= 0 ? src.substring(closeStart, pos) : null;
+            sink.add(new XmlEvent(XmlEvent.END, e, null, null, null, raw, pos));
+        }
+        closeStart = -1;
+    }
+
+    /** Gives the sink the character data gathered since the last event. */
+    private void emitText() {
+        if (live() && text.length() > emitted) {
+            sink.add(new XmlEvent(XmlEvent.TEXT, null, null, text.substring(emitted), null, null, pos));
+        }
+        emitted = text.length();
+    }
+
     private void charData() {
+        charData0();
+        emitText();
+    }
+
+    private void charData0() {
         if (text.isEmpty()) {
             textLine = lineOf(pos);
         }
@@ -935,7 +1050,7 @@ final class JavaXmlParser {
                 fatal(LibxmlError.MISPLACED_CDATA_END, "Sequence ']]>' not allowed in content", pos);
             }
             if (c < 0x20 && c != '\t' && c != '\n' || c == 0xFFFE || c == 0xFFFF) {
-                fatal(LibxmlError.INVALID_CHAR, "PCDATA invalid Char value " + (int) c, pos);
+                fatal(LibxmlError.INVALID_CHAR, "PCDATA invalid Char value " + (int) c, sink != null ? pos + 1 : pos);
                 pos++;
                 continue;
             }
@@ -946,6 +1061,11 @@ final class JavaXmlParser {
 
     /** At '&' in content: character / predefined refs join text; general / external entities expand or keep nodes. */
     private void reference() {
+        reference0();
+        emitText();
+    }
+
+    private void reference0() {
         if (text.isEmpty()) {
             textLine = lineOf(pos);
         }
@@ -1119,7 +1239,7 @@ final class JavaXmlParser {
         int end = src.indexOf("]]>", from);
         if (end < 0) {
             pos = len;
-            fatal(LibxmlError.CDATA_NOT_FINISHED, "CData section not finished", pos);
+            fatal(LibxmlError.CDATA_NOT_FINISHED, "CData section not finished", sink != null ? from : pos);
             return;
         }
         String data = src.substring(from, end);
@@ -1133,6 +1253,7 @@ final class JavaXmlParser {
             XmlNode c = doc.createCdata(data);
             c.line = lineOf(pos);
             top.appendChild(c);
+            if (live() && !data.isEmpty()) sink.add(new XmlEvent(XmlEvent.TEXT, null, null, data, null, null, end + 3));
         }
         pos = end + 3;
     }
@@ -1142,9 +1263,11 @@ final class JavaXmlParser {
         if (text.isEmpty()) {
             return;
         }
+        emitText();
         XmlNode top = stack[depth - 1];
         String s = text.toString();
         text.setLength(0);
+        emitted = 0;
         if (XmlOptions.has(options, XmlOptions.LIBXML_NOBLANKS) && ignorable(top, s)) {
             return;
         }

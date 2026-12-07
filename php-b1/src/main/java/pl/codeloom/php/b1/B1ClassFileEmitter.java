@@ -48,6 +48,12 @@ final class B1ClassFileEmitter {
             ClassDesc.of(B1LiteralBlob.class.getName()), "text", CD_Object, CD_String);
     static final DirectMethodHandleDesc TEXTS_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "texts", CD_Object, CD_int);
+    static final DirectMethodHandleDesc SLOT_SETS_BOOTSTRAP = ofConstantBootstrap(
+            ClassDesc.of(B1LiteralBlob.class.getName()), "slotSets", CD_Object, CD_int);
+    static final DirectMethodHandleDesc METHOD_SITES_BOOTSTRAP = ofConstantBootstrap(
+            ClassDesc.of(B1LiteralBlob.class.getName()), "methodSites", CD_Object, CD_int);
+    static final DirectMethodHandleDesc PROP_SITES_BOOTSTRAP = ofConstantBootstrap(
+            ClassDesc.of(B1LiteralBlob.class.getName()), "propSites", CD_Object, CD_int);
     static final DirectMethodHandleDesc INDICES_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "indices", CD_Object, CD_int);
     static final DirectMethodHandleDesc METHOD_SITE_BOOTSTRAP = ofConstantBootstrap(
@@ -138,9 +144,33 @@ final class B1ClassFileEmitter {
     static final class Texts {
         /** The class-data index of the table, reserved before any method is emitted. */
         final int blob;
+        /** The class-data index of the pooled slot-index sets (the call sites' argument slots), likewise reserved. */
+        final int slotBlob;
         final List<String> list = new ArrayList<>();
         final java.util.Map<String, Integer> index = new java.util.HashMap<>();
-        Texts(int blob) { this.blob = blob; }
+        final List<int[]> slotSets = new ArrayList<>();
+        final java.util.Map<String, Integer> slotIndex = new java.util.HashMap<>();
+        /** The class-data indices of the pooled method and property call sites, likewise reserved. */
+        final int methodBlob, propBlob;
+        final List<String> methodNames = new ArrayList<>(), propNames = new ArrayList<>();
+        final List<Integer> methodSymbols = new ArrayList<>(), propSymbols = new ArrayList<>();
+        final java.util.Map<String, Integer> methodIndex = new java.util.HashMap<>(), propIndex = new java.util.HashMap<>();
+        Texts(List<byte[]> blobs) {
+            blob = blobs.size();
+            slotBlob = blob + 1;
+            methodBlob = blob + 2;
+            propBlob = blob + 3;
+            for (int i = 0; i < 4; i++) blobs.add(null); // filled once every method is emitted
+        }
+        int methodSite(String name, int symbol) {
+            return methodIndex.computeIfAbsent(name, k -> { methodNames.add(k); methodSymbols.add(symbol); return methodNames.size() - 1; });
+        }
+        int propSite(String name, int symbol) {
+            return propIndex.computeIfAbsent(name, k -> { propNames.add(k); propSymbols.add(symbol); return propNames.size() - 1; });
+        }
+        int slotSet(int[] slots) {
+            return slotIndex.computeIfAbsent(java.util.Arrays.toString(slots), t -> { slotSets.add(slots); return slotSets.size() - 1; });
+        }
         int of(String text) {
             return index.computeIfAbsent(text, t -> { list.add(t); return list.size() - 1; });
         }
@@ -154,8 +184,7 @@ final class B1ClassFileEmitter {
                 : "pl.codeloom.php.b1.Compiled" + cfg.function().id());
         Texts texts = null;
         if (pooled) {
-            texts = new Texts(blobs.size());
-            blobs.add(null); // filled once every method is emitted
+            texts = new Texts(blobs);
         }
         Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis, noCold, grain, texts);
         byte[] bytes = ClassFile.of().build(cls, cb -> {
@@ -232,7 +261,12 @@ final class B1ClassFileEmitter {
                 });
             }
         });
-        if (texts != null) blobs.set(texts.blob, B1LiteralBlob.encodeTexts(texts.list));
+        if (texts != null) {
+            blobs.set(texts.blob, B1LiteralBlob.encodeTexts(texts.list));
+            blobs.set(texts.slotBlob, B1LiteralBlob.encodeSlotSets(texts.slotSets));
+            blobs.set(texts.methodBlob, B1LiteralBlob.encodeSites(texts.methodNames, texts.methodSymbols));
+            blobs.set(texts.propBlob, B1LiteralBlob.encodeSites(texts.propNames, texts.propSymbols));
+        }
         return bytes;
     }
 

@@ -30,6 +30,8 @@ final class B1Analysis {
         default boolean expr(Expr e) { return true; }
         default boolean argument(Argument a) { return true; }
         default boolean capture(Capture c) { return true; }
+        /** After the node's operands were walked (not called once a callback ended the walk). */
+        default void leave(Expr e) {}
     }
 
     /** Walks every node of the statements, parents first, in record-component order; false if a callback ended it. */
@@ -77,7 +79,8 @@ final class B1Analysis {
     static boolean walk(Expr e, Visitor v) {
         if (e == null) return true;
         if (!v.expr(e)) return false;
-        return switch (e) {
+        // One frame per level: a 2,000-term chain (Zend/tests/generators/bug71441) walks 2,000 levels deep.
+        boolean walked = switch (e) {
             case Yield y -> walk(y.key(), v) && walk(y.value(), v);
             case Property p -> walk(p.receiver(), v);
             case QuietProperty p -> walk(p.receiver(), v);
@@ -142,6 +145,8 @@ final class B1Analysis {
             case Literal _, Read _, This _, LoadTemp _, QuietRead _, PassedArguments _, Increment _, Allocate _,
                  Constant _ -> true;
         };
+        if (walked) v.leave(e);
+        return walked;
     }
 
     private static boolean walk(Iterable<? extends Expr> exprs, Visitor v) {

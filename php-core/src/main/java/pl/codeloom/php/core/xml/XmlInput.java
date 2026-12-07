@@ -65,6 +65,62 @@ final class XmlInput {
         return new Decoded(partial, null);
     }
 
+    /**
+     * The text ext/xml's parser reads: the document in the encoding the parser was created with (null: detected as
+     * {@link #decode} does), a byte that is not valid in it becoming U+FFFF, which the parser rejects where it
+     * stands. Null for an encoding the document declares and the platform lacks.
+     */
+    static String decodeForEvents(byte[] b, String forced) {
+        int start = b.length >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF ? 3 : 0;
+        if (forced == null) {
+            Decoded in = decode(b, "");
+            if (in.text() != null) {
+                return in.text();
+            }
+            if (in.error().code() != LibxmlError.INVALID_CHAR) {
+                return null;
+            }
+            return lenientUtf8(b, start);
+        }
+        if (forced.equalsIgnoreCase("ISO-8859-1")) {
+            return normalizeNewlines(new String(b, start, b.length - start, StandardCharsets.ISO_8859_1));
+        }
+        if (forced.equalsIgnoreCase("US-ASCII")) {
+            StringBuilder sb = new StringBuilder(b.length);
+            for (int i = start; i < b.length; i++) {
+                sb.append((b[i] & 0x80) != 0 ? '￿' : (char) b[i]);
+            }
+            return normalizeNewlines(sb.toString());
+        }
+        return lenientUtf8(b, start);
+    }
+
+    private static String lenientUtf8(byte[] b, int start) {
+        StringBuilder sb = new StringBuilder(b.length);
+        int i = start;
+        while (i < b.length) {
+            int c = b[i] & 0xFF;
+            int len = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 ? 2 : 0;
+            int cp = len == 4 ? c & 0x07 : len == 3 ? c & 0x0F : len == 2 ? c & 0x1F : c;
+            boolean ok = len > 0 && c <= 0xF4 && i + len <= b.length;
+            for (int k = 1; ok && k < len; k++) {
+                int d = b[i + k] & 0xFF;
+                ok = (d & 0xC0) == 0x80;
+                cp = (cp << 6) | (d & 0x3F);
+            }
+            ok = ok && !(len == 3 && (cp < 0x800 || cp >= 0xD800 && cp <= 0xDFFF))
+                    && !(len == 4 && (cp < 0x10000 || cp > 0x10FFFF));
+            if (ok) {
+                sb.appendCodePoint(cp);
+                i += len;
+            } else {
+                sb.append('￿');
+                i++;
+            }
+        }
+        return normalizeNewlines(sb.toString());
+    }
+
     private static int encodingCloseColumn(byte[] b) {
         int end = Math.min(b.length, 512);
         String head = new String(b, 0, end, StandardCharsets.ISO_8859_1);

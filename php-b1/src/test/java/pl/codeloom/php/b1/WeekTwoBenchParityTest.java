@@ -197,10 +197,18 @@ class WeekTwoBenchParityTest {
         }
     }
 
-    /** P1-10: an unset path rooted in a call result is declined when lowering, not by a crash when linking. */
-    @Test void unaddressableNestedUnsetIsDeclined() {
-        byte[] source = "<?php function foo() { return []; } unset(foo()['a']['b']);".getBytes(StandardCharsets.UTF_8);
-        assertThrows(PhpIrLowerer.UnsupportedIr.class, () -> PhpIrLowerer.lowerB1File("unset.php", source, name -> false, name -> false));
+    /**
+     * P1-10: an unset path rooted in a call result links and runs (W5-8b holds the call's result as a place, as
+     * FETCH_DIM_UNSET does on the VAR), where it was once declined when lowering; php:8.5.13-cli prints "ok".
+     */
+    @Test void nestedUnsetOfACallResultRuns() throws Exception {
+        byte[] source = "<?php function foo() { return []; } unset(foo()['a']['b']); echo 'ok';"
+                .getBytes(StandardCharsets.UTF_8);
+        var out = new ByteArrayOutputStream();
+        var ctx = new B1RequestContext(out);
+        var unit = PhpIrLowerer.lowerB1File("unset.php", source, name -> false, name -> false);
+        ctx.runCliScript(B1Compiler.compileB1(unit, ctx, 7500).entry());
+        assertEquals("ok", out.toString(StandardCharsets.UTF_8));
     }
 
     /** Truffle's IR entry keeps its subset: the real WordPress files still go to the legacy frontend there. */

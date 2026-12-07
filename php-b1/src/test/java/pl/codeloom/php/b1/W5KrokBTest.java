@@ -70,7 +70,7 @@ class W5KrokBTest {
                 "<?php echo PCRE_VERSION;".getBytes(StandardCharsets.UTF_8), f -> false, c -> false));
         assertEquals("AST_CONST@1 (engine constant): PCRE_VERSION", lowering.getMessage());
         assertTrue(declined("define.php", "<?php define('PHP_BINDIR', '/x');").contains("PHP_BINDIR"));
-        assertTrue(declined("defined.php", "<?php var_dump(defined('M_EULER'));").contains("M_EULER"));
+        assertTrue(declined("defined.php", "<?php var_dump(defined('MHASH_XXH3'));").contains("MHASH_XXH3"));
         assertTrue(declined("constant.php", "<?php var_dump(constant('PCRE_JIT_SUPPORT'));").contains("PCRE_JIT_SUPPORT"));
     }
 

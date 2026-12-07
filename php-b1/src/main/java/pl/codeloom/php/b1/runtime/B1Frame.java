@@ -1359,8 +1359,9 @@ public final class B1Frame {
     }
     /** ZEND_BIND_STATIC: the CV becomes a reference to the request's static slot. True when it was just created. */
     public boolean bindStatic(B1RequestContext ctx, int id, B1Callable fn) {
-        // a closure's static variables are its own (zend_create_closure duplicates them for each closure object)
-        java.util.Map<String, B1Ref> map = closure != null && B1Callable.same(closure.body, fn) ? closure.statics() : ctx.staticVariables(fn);
+        // a closure's static variables are its own (zend_create_closure duplicates them for each closure object); a
+        // first-class callable (a fake closure) shares those of the function it wraps
+        java.util.Map<String, B1Ref> map = closure != null && !closure.fake && B1Callable.same(closure.body, fn) ? closure.statics() : ctx.staticVariables(fn);
         String name = names()[id];
         B1Ref slot = map.get(name);
         boolean created = slot == null;
@@ -1378,7 +1379,7 @@ public final class B1Frame {
     /** ZEND_BIND_STATIC in a fast body: the static slot's binding for the CV that held local (bound once more
      * unless local is it already); {@link #staticCreated} tells whether it was just created. */
     public B1Ref staticFast(B1RequestContext ctx, Object local, String name, B1Callable fn) {
-        java.util.Map<String, B1Ref> map = closure != null && B1Callable.same(closure.body, fn) ? closure.statics() : ctx.staticVariables(fn);
+        java.util.Map<String, B1Ref> map = closure != null && !closure.fake && B1Callable.same(closure.body, fn) ? closure.statics() : ctx.staticVariables(fn);
         B1Ref slot = map.get(name);
         boolean created = slot == null;
         if (created) map.put(name, slot = new B1Ref());

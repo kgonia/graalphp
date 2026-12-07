@@ -1,0 +1,45 @@
+array(2) {
+  [0]=>
+  &int(10)
+  [1]=>
+  array(1) {
+    [0]=>
+    &int(20)
+  }
+}
+array(3) {
+  ["one"]=>
+  &int(1)
+  ["two"]=>
+  array(1) {
+    [0]=>
+    &int(2)
+  }
+  ["three"]=>
+  &NULL
+}
+NULL
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  &int(99)
+}
+int(1)
+array(3) {
+  [0]=>
+  &string(1) "f"
+  [1]=>
+  int(2)
+  [2]=>
+  &string(1) "t"
+}
+array(2) {
+  [0]=>
+  &int(50)
+  [1]=>
+  int(6)
+}
+int(2)
+int(2)
+int(2)

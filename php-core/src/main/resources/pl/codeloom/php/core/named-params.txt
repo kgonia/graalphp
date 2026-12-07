@@ -3001,3 +3001,25 @@ mysqli_stmt::reset
 mysqli_stmt::prepare	query
 mysqli_stmt::store_result
 mysqli_stmt::get_result
+xml_parser_create	encoding=N%3B
+xml_parser_create_ns	encoding=N%3B	separator=s%3A1%3A%22%3A%22%3B
+xml_set_object	parser	object
+xml_set_element_handler	parser	start_handler	end_handler
+xml_set_character_data_handler	parser	handler
+xml_set_processing_instruction_handler	parser	handler
+xml_set_default_handler	parser	handler
+xml_set_unparsed_entity_decl_handler	parser	handler
+xml_set_notation_decl_handler	parser	handler
+xml_set_external_entity_ref_handler	parser	handler
+xml_set_start_namespace_decl_handler	parser	handler
+xml_set_end_namespace_decl_handler	parser	handler
+xml_parse	parser	data	is_final=b%3A0%3B
+xml_parse_into_struct	parser	data	&values	&index=N%3B
+xml_get_error_code	parser
+xml_error_string	error_code
+xml_get_current_line_number	parser
+xml_get_current_column_number	parser
+xml_get_current_byte_index	parser
+xml_parser_free	parser
+xml_parser_set_option	parser	option	value
+xml_parser_get_option	parser	option

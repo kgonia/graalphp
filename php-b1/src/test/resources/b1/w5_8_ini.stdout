@@ -1,0 +1,53 @@
+array(3) {
+  ["a"]=>
+  string(1) "1"
+  ["b"]=>
+  string(1) "1"
+  ["c"]=>
+  array(2) {
+    [0]=>
+    string(1) "x"
+    [1]=>
+    string(1) "y"
+  }
+}
+array(2) {
+  ["a"]=>
+  string(1) "1"
+  ["s"]=>
+  array(2) {
+    ["b"]=>
+    string(1) "1"
+    ["c"]=>
+    array(2) {
+      [0]=>
+      string(1) "x"
+      [1]=>
+      string(1) "y"
+    }
+  }
+}
+array(2) {
+  ["a"]=>
+  int(1)
+  ["s"]=>
+  array(2) {
+    ["b"]=>
+    bool(true)
+    ["c"]=>
+    array(2) {
+      [0]=>
+      string(1) "x"
+      [1]=>
+      string(1) "y"
+    }
+  }
+}
+
+Warning: parse_ini_file(/tmp/nonexistent.ini): Failed to open stream: No such file or directory in /fixtures/w5_8_ini.php on line 6
+bool(false)
+ValueError: parse_ini_file(): Argument #1 ($filename) must not be empty
+
+Warning: Invalid scanner mode in /fixtures/w5_8_ini.php on line 8
+bool(false)
+ValueError: parse_ini_file(): Argument #1 ($filename) must not contain any null bytes

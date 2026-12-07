@@ -10,9 +10,11 @@ import java.lang.constant.DynamicConstantDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -83,6 +85,8 @@ final class B1BytecodeEmit {
     int fallInto = -1;
     /** When emitting a Call whose result is consumed by reference (BindRef, Return in &fn, or by-ref arg). */
     Call refWantCall;
+    /** Temp id to the local holding the place made of it, while a Prepared place's dimensions are emitted. */
+    final Map<Integer, Integer> heldPlaces = new HashMap<>();
     int refWantCallee = -1;
     int refWantArgIndex = -1;
     /** True while emitting a constant expression (e.g. parameter default) where property fetch is enum-only. */
@@ -136,10 +140,15 @@ final class B1BytecodeEmit {
     int ref() { return c.allocateLocal(TypeKind.REFERENCE); }
     /** The id of a folded symbol in the registry this unit is linked with. */
     int sym(String folded) { return fragments.symbols.of(folded); }
-    DynamicConstantDesc<?> methodSiteDesc(String name) { return fragments.methodSite(name, sym(lower(name))); }
-    DynamicConstantDesc<?> propSiteDesc(String name) { return fragments.propSite(name, sym("->" + name)); }
-    void methodSite(String name) { c.ldc(methodSiteDesc(name)); }
-    void propSite(String name) { c.ldc(propSiteDesc(name)); }
+    SiteRef methodSiteDesc(String name) { return fragments.methodSite(name, sym(lower(name))); }
+    SiteRef propSiteDesc(String name) { return fragments.propSite(name, sym("->" + name)); }
+    void methodSite(String name) { methodSiteDesc(name).load(c); }
+    void propSite(String name) { propSiteDesc(name).load(c); }
+
+    /** A call site's cache: a constant of its own, or an element of the table of a class past its pool budget. */
+    record SiteRef(DynamicConstantDesc<?> own, DynamicConstantDesc<?> table, int index) {
+        CodeBuilder load(CodeBuilder c) { return own != null ? c.ldc(own) : c.ldc(table).loadConstant(index).aaload(); }
+    }
     /** The frame and the context: the receiver and first argument of B1Frame's instance helpers. */
     void frameCtx() { c.aload(frame).aload(0); }
     Frame frameSlots() { return (Frame) slots; }
@@ -579,20 +588,20 @@ final class B1BytecodeEmit {
                     c.invokestatic(REF,"unsetElementOf",sig(CD_void,REF,CTX,CD_Object));
                 }
                 else if (root instanceof Property(This _, String name) && f.owner() != null) {
-                    DynamicConstantDesc<?> site = propSiteDesc(name);
+                    SiteRef site = propSiteDesc(name);
                     if (!fragment && longCvs.pure(key)) {
                         Label slow = c.newLabel(), done = c.newLabel();
                         int lk = c.allocateLocal(TypeKind.LONG);
                         emitPureLong(key, slow); c.lstore(lk);
-                        c.ldc(site).aload(0).aload(1).lload(lk)
+                        site.load(c).aload(0).aload(1).lload(lk)
                                 .invokevirtual(PROP_SITE, "unsetDimLong", sig(CD_void, CTX, OBJ, CD_long))
                                 .goto_(done).labelBinding(slow);
-                        c.ldc(site).aload(0).aload(1);
+                        site.load(c).aload(0).aload(1);
                         expr(key);
                         c.invokevirtual(PROP_SITE, "unsetDim", sig(CD_void, CTX, OBJ, CD_Object));
                         c.labelBinding(done);
                     } else {
-                        c.ldc(site).aload(0).aload(1);
+                        site.load(c).aload(0).aload(1);
                         expr(key);
                         c.invokevirtual(PROP_SITE, "unsetDim", sig(CD_void, CTX, OBJ, CD_Object));
                     }
@@ -724,21 +733,21 @@ final class B1BytecodeEmit {
                     expr(dim.value()); int v = ref(); c.astore(v);
                     boolean evalKeyBefore = !append && !dim.early(0) && !B1Analysis.pure(key);
                     if (evalKeyBefore) { expr(key); k = ref(); c.astore(k); }
-                    DynamicConstantDesc<?> site = propSiteDesc(name);
+                    SiteRef site = propSiteDesc(name);
                     if (!append && !dim.early(0) && !evalKeyBefore && !fragment && longCvs.pure(key)) {
                         Label slow = c.newLabel(), done = c.newLabel();
                         int lk = c.allocateLocal(TypeKind.LONG);
                         emitPureLong(key, slow); c.lstore(lk);
-                        c.ldc(site).aload(0).aload(1).lload(lk).aload(v)
+                        site.load(c).aload(0).aload(1).lload(lk).aload(v)
                                 .invokevirtual(PROP_SITE, "writeDimLong", sig(CD_void, CTX, OBJ, CD_long, CD_Object))
                                 .goto_(done).labelBinding(slow);
-                        c.ldc(site).aload(0).aload(1);
+                        site.load(c).aload(0).aload(1);
                         expr(key);
                         c.iconst_0().aload(v)
                                 .invokevirtual(PROP_SITE, "writeDim", sig(CD_void, CTX, OBJ, CD_Object, CD_boolean, CD_Object));
                         c.labelBinding(done);
                     } else {
-                        c.ldc(site).aload(0).aload(1);
+                        site.load(c).aload(0).aload(1);
                         if (append) c.aconst_null();
                         else if (dim.early(0) || evalKeyBefore) c.aload(k);
                         else expr(key);
@@ -885,6 +894,11 @@ final class B1BytecodeEmit {
         c.ldc(DynamicConstantDesc.ofNamed(LITERAL_BOOTSTRAP,"literal",type,index));
     }
     void indices(int[] slots) {
+        if (fragments.texts != null) { // a class past the pool budget keeps its slot sets in one table
+            c.ldc(DynamicConstantDesc.ofNamed(SLOT_SETS_BOOTSTRAP,"slotSets",INTS.arrayType(),fragments.texts.slotBlob))
+                    .loadConstant(fragments.texts.slotSet(slots)).aaload();
+            return;
+        }
         ByteBuffer bytes = ByteBuffer.allocate(slots.length * Integer.BYTES);
         bytes.asIntBuffer().put(slots);
         int index = blobIndex(bytes.array());
@@ -1478,10 +1492,30 @@ final class B1BytecodeEmit {
             @Override public boolean expr(Expr e) { return e != assignedOperand; }
         });
         if (fragment && !assigned && !(value instanceof Read || value instanceof Literal || value instanceof This || value instanceof LoadTemp)
-                && !light(value)) {
+                && delegated(value)) {
             for (int i = 0; i < 6; i++) c.aload(i);
             c.aload(frame).invokestatic(fragments.cls,fragments.value(value, inConstExpr),VALUE);
         } else inline(value);
+    }
+
+    /** Whether a fragmented block (or a helper) emits the value as a helper of its own. A value met first, a block's
+     * own, is one unless it is light. Its operands are measured then, and the heavy ones are cut from the tree
+     * bottom-up (Fragments#measure): a fluent chain of a thousand calls packs into helpers of about
+     * Fragments.grain nodes, where a helper for every level would cost the class a MethodRef each (B1-09). */
+    boolean delegated(Expr value) {
+        if (fragments.grain <= 0 || fragments.measured.contains(value)) {
+            return fragments.grain <= 0 ? !light(value) : fragments.cuts.contains(value);
+        }
+        if (light(value)) return false;
+        fragments.measure(value);
+        return true;
+    }
+
+    /** Whether a value, as this helper emits it (its cut operands are calls), is over the grain: a measured value's
+     * remaining cost, else its node count. */
+    boolean heavy(Expr value) {
+        Integer cost = fragments.costs.get(value);
+        return cost != null && fragments.grain > 0 ? cost > fragments.grain : !light(value);
     }
 
     /** A value small enough (at most Fragments.grain IR nodes; an all-literal array is one) for a fragmented block
@@ -1943,9 +1977,10 @@ final class B1BytecodeEmit {
     void place(Expr root) {
         switch (root) {
             case Prepared p -> {
-                for (StoreTemp t : p.operands()) { expr(t); c.pop(); }
+                prepare(p);
                 place(p.result());
             }
+            case LoadTemp t when heldPlaces.containsKey(t.id()) -> c.aload(heldPlaces.get(t.id()));
             case StoreTemp t -> place(t.value());
             case StaticProperty p -> {
                 // a place is fetched for writing (FETCH_STATIC_PROP_W/RW/UNSET): its set visibility is checked
@@ -1981,6 +2016,44 @@ final class B1BytecodeEmit {
                 c.aload(0); writeReceiver(recv); expr(name); c.invokevirtual(CTX,"namedPropertyPlace",sig(REF,CD_Object,CD_Object));
             }
         }
+    }
+
+    /** Evaluates a Prepared place's operands. f()[0] = ..: the call's result, held in a temp, is the container the
+     * dimensions write into; it is kept as a place for them. */
+    private void prepare(Prepared p) {
+        int held = heldRoot(p.result());
+        for (StoreTemp t : p.operands()) {
+            if (t.id() != held) { expr(t); c.pop(); continue; }
+            int r = ref();
+            temporaryPlace(t); c.astore(r);
+            heldPlaces.put(held, r);
+        }
+    }
+
+    /** The temp a dimension chain starts from (f()[0][1]), or -1. */
+    private static int heldRoot(Expr e) {
+        while (e instanceof Dim d) e = d.base();
+        return e instanceof LoadTemp t ? t.id() : -1;
+    }
+
+    /** The temp's value as a place, the call's own reference if it returns by reference (FETCH_*_W on a VAR). */
+    private void temporaryPlace(Expr t) {
+        Call innerCall = unwrapDirectCall(t);
+        if (innerCall != null) {
+            Call prevCall = refWantCall;
+            int prevCallee = refWantCallee;
+            int prevIdx = refWantArgIndex;
+            refWantCall = innerCall;
+            refWantCallee = -1;
+            refWantArgIndex = -1;
+            c.aload(0); expr(t);
+            refWantCall = prevCall;
+            refWantCallee = prevCallee;
+            refWantArgIndex = prevIdx;
+        } else {
+            c.aload(0); expr(t);
+        }
+        c.invokevirtual(CTX, "temporaryPlace", sig(REF, CD_Object));
     }
 
     /** Evaluates the receiver of a nested property/dimension write so SimpleXML can auto-create missing intermediates. */
@@ -2025,27 +2098,10 @@ final class B1BytecodeEmit {
     void refPlace(Expr root, boolean foreachSource) {
         switch (root) {
             case Prepared p -> {
-                for (StoreTemp t : p.operands()) { expr(t); c.pop(); }
+                prepare(p);
                 refPlace(p.result(),foreachSource);
             }
-            case StoreTemp t when foreachSource -> {
-                Call innerCall = unwrapDirectCall(t);
-                if (innerCall != null) {
-                    Call prevCall = refWantCall;
-                    int prevCallee = refWantCallee;
-                    int prevIdx = refWantArgIndex;
-                    refWantCall = innerCall;
-                    refWantCallee = -1;
-                    refWantArgIndex = -1;
-                    c.aload(0); expr(t);
-                    refWantCall = prevCall;
-                    refWantCallee = prevCallee;
-                    refWantArgIndex = prevIdx;
-                } else {
-                    c.aload(0); expr(t);
-                }
-                c.invokevirtual(CTX, "temporaryPlace", sig(REF, CD_Object));
-            }
+            case StoreTemp t when foreachSource -> temporaryPlace(t);
             case StoreTemp t -> refPlace(t.value(),false);
             case Read local when foreachSource -> slots.placeRW(local.local());
             // a new element ($x = &$a[]) is the append place, as in a by-reference argument
@@ -2132,7 +2188,7 @@ final class B1BytecodeEmit {
     void unsetPlace(Expr root) {
         switch (root) {
             case Prepared p -> {
-                for (StoreTemp t : p.operands()) { expr(t); c.pop(); }
+                prepare(p);
                 unsetPlace(p.result());
             }
             case StoreTemp t -> unsetPlace(t.value());
@@ -2230,8 +2286,8 @@ final class B1BytecodeEmit {
         int resultPlace = -1;
         if (root instanceof Call || root instanceof This) {
             resultPlace = ref();
-            c.aload(0); expr(dim.root());
-            c.invokevirtual(CTX, "temporaryPlace", sig(REF, CD_Object)).astore(resultPlace);
+            temporaryPlace(dim.root());
+            c.astore(resultPlace);
         }
         int earlyRecv = -1, earlyName = -1;
         switch (root) {
@@ -2492,21 +2548,21 @@ final class B1BytecodeEmit {
         line(call.at().line());
         if (name.equals("next") && args.getFirst().value() instanceof Dim(Expr base, Expr key, _)) {
             if (base instanceof Property(This _, String prop) && f.owner() != null) {
-                DynamicConstantDesc<?> site = propSiteDesc(prop);
+                SiteRef site = propSiteDesc(prop);
                 if (!fragment && longCvs.pure(key)) {
                     Label slow = c.newLabel(), done = c.newLabel();
                     int lk = c.allocateLocal(TypeKind.LONG);
                     emitPureLong(key, slow); c.lstore(lk);
-                    c.ldc(site).aload(0).aload(1).lload(lk)
+                    site.load(c).aload(0).aload(1).lload(lk)
                             .invokevirtual(PROP_SITE, "nextDimLong", sig(CD_Object, CTX, OBJ, CD_long))
                             .goto_(done).labelBinding(slow);
-                    c.ldc(site).aload(0).aload(1);
+                    site.load(c).aload(0).aload(1);
                     expr(key);
                     c.invokevirtual(PROP_SITE, "nextDim", sig(CD_Object, CTX, OBJ, CD_Object));
                     c.labelBinding(done);
                     return true;
                 }
-                c.ldc(site).aload(0).aload(1);
+                site.load(c).aload(0).aload(1);
                 expr(key);
                 c.invokevirtual(PROP_SITE, "nextDim", sig(CD_Object, CTX, OBJ, CD_Object));
                 return true;
@@ -2767,7 +2823,7 @@ final class B1BytecodeEmit {
         resolve(call.target(),receiver,dynamic);
         c.astore(callee);
         int[] sent = call.args().stream().mapToInt(Argument::slot).toArray();
-        if (fragment && sent.length > 2 && !light(call)) {
+        if (fragment && sent.length > 2 && heavy(call)) {
             range(CALLABLE,callee,0,sent.length,1,(body,i,target) -> body.send(call.args().get(i),i,target));
         } else {
             boolean topCall = call == blockCall && liveOut != null && currentBlock >= 0 && slots instanceof JvmLocal;
@@ -2997,12 +3053,19 @@ final class B1BytecodeEmit {
         }
     }
 
+    /** f()[0]: dimensions of a call's result, which a reference to is the call's own if it returns by reference. */
+    private static boolean heldCallDim(Prepared p) {
+        int held = heldRoot(p.result());
+        return held >= 0 && p.result() instanceof Dim
+                && p.operands().stream().anyMatch(t -> t.id() == held && t.value() instanceof Call);
+    }
+
     private static boolean isPlaceAddressable(Expr e) {
         return switch (e) {
             case Read _, Property _, NamedProperty _, StaticProperty _ -> true;
             case GlobalVar g -> g.name() != null;
             case Dim d -> isPlaceAddressable(d.base());
-            case Prepared p -> isPlaceAddressable(p.result());
+            case Prepared p -> isPlaceAddressable(p.result()) || heldCallDim(p);
             case StoreTemp t -> t.value() instanceof Dim d && isPlaceAddressable(d);
             default -> false;
         };
@@ -3223,6 +3286,11 @@ final class B1BytecodeEmit {
             c.iconst_0().invokevirtual(FRAME, "returnByRefValue", sig(CD_Object, CTX, CD_Object, CD_String, CD_boolean))
                     .astore(result);
             return;
+        }
+        if (value instanceof Prepared(List<StoreTemp> operands, Expr result) && unwrapDirectCall(result) != null) {
+            // return $x |> f(...): the call, its operand evaluated first, hands its reference on
+            for (StoreTemp operand : operands) { expr(operand); c.pop(); }
+            value = result;
         }
         if (isPlaceAddressable(value)) {
             frameCtx(); refPlace(value, false);
@@ -4385,7 +4453,6 @@ final class B1BytecodeEmit {
         /** The class's pooled string literals, or null when each literal is its own condy. */
         final B1ClassFileEmitter.Texts texts;
         int methodSiteCount, propSiteCount;
-        Map<String, DynamicConstantDesc<?>> pooledMethodSites, pooledPropSites;
 
         Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
                   boolean noCold, int grain, B1ClassFileEmitter.Texts texts) {
@@ -4398,21 +4465,19 @@ final class B1BytecodeEmit {
             this.plainThis = plainThis;
             this.noCold = noCold;
         }
-        DynamicConstantDesc<?> methodSite(String name, int symbol) {
+        SiteRef methodSite(String name, int symbol) {
             if (texts == null) {
-                return DynamicConstantDesc.ofNamed(METHOD_SITE_BOOTSTRAP, "m" + methodSiteCount++, METHOD_SITE, name, symbol);
+                return new SiteRef(DynamicConstantDesc.ofNamed(METHOD_SITE_BOOTSTRAP, "m" + methodSiteCount++, METHOD_SITE, name, symbol), null, 0);
             }
-            if (pooledMethodSites == null) pooledMethodSites = new HashMap<>();
-            return pooledMethodSites.computeIfAbsent(name,
-                    k -> DynamicConstantDesc.ofNamed(METHOD_SITE_BOOTSTRAP, "m" + methodSiteCount++, METHOD_SITE, k, symbol));
+            return new SiteRef(null, DynamicConstantDesc.ofNamed(METHOD_SITES_BOOTSTRAP, "methodSites", METHOD_SITE.arrayType(), texts.methodBlob),
+                    texts.methodSite(name, symbol));
         }
-        DynamicConstantDesc<?> propSite(String name, int symbol) {
+        SiteRef propSite(String name, int symbol) {
             if (texts == null) {
-                return DynamicConstantDesc.ofNamed(PROP_SITE_BOOTSTRAP, "p" + propSiteCount++, PROP_SITE, name, symbol);
+                return new SiteRef(DynamicConstantDesc.ofNamed(PROP_SITE_BOOTSTRAP, "p" + propSiteCount++, PROP_SITE, name, symbol), null, 0);
             }
-            if (pooledPropSites == null) pooledPropSites = new HashMap<>();
-            return pooledPropSites.computeIfAbsent(name,
-                    k -> DynamicConstantDesc.ofNamed(PROP_SITE_BOOTSTRAP, "p" + propSiteCount++, PROP_SITE, k, symbol));
+            return new SiteRef(null, DynamicConstantDesc.ofNamed(PROP_SITES_BOOTSTRAP, "propSites", PROP_SITE.arrayType(), texts.propBlob),
+                    texts.propSite(name, symbol));
         }
         String helper(MethodTypeDesc type, Consumer<B1BytecodeEmit> emit) {
             String name = "fragment" + methods.size();
@@ -4424,6 +4489,63 @@ final class B1BytecodeEmit {
             methods.add(new Helper(name,type,null,cold));
             return name;
         }
+        /** The values (by identity) a fragmented block has measured, and those of them cut out as helpers. */
+        final Set<Expr> measured = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Set<Expr> cuts = Collections.newSetFromMap(new IdentityHashMap<>());
+        /** Each measured value's cost once its cut operands count one node each. */
+        final Map<Expr, Integer> costs = new IdentityHashMap<>();
+
+        /** One node of the walk of a value being measured: its own cost (the node and its arguments) and its
+         * operands' remaining costs. */
+        private static final class Piece {
+            final Expr expr;
+            int own;
+            final List<Piece> operands = new ArrayList<>();
+            int cost;
+            Piece(Expr expr, int own) { this.expr = expr; this.own = own; }
+        }
+
+        /** Partitions the tree of a value into pieces of at most {@link #grain} IR nodes: bottom-up, a node whose
+         * remaining cost exceeds the grain cuts its costliest operands out (each then costs it one call). The cuts
+         * are the values the emitter delegates; everything else stays inline in its helper. */
+        void measure(Expr root) {
+            ArrayDeque<Piece> open = new ArrayDeque<>();
+            int[] literal = {0};
+            B1Analysis.walk(root, new B1Analysis.Visitor() {
+                @Override public boolean expr(Expr e) {
+                    measured.add(e);
+                    open.push(new Piece(e, literal[0] > 0 ? 0 : 1));
+                    if (e instanceof ArrayValue a && B1LiteralBlob.useBlob(a)) literal[0]++; // one immutable constant
+                    return true;
+                }
+                @Override public boolean argument(Argument a) {
+                    if (literal[0] == 0 && !open.isEmpty()) open.peek().own++;
+                    return true;
+                }
+                @Override public void leave(Expr e) {
+                    Piece piece = open.pop();
+                    if (e instanceof ArrayValue a && B1LiteralBlob.useBlob(a)) literal[0]--;
+                    int cost = piece.own;
+                    for (Piece operand : piece.operands) cost += operand.cost;
+                    if (e instanceof ArrayValue a && a.items().size() > 4 && !B1LiteralBlob.useBlob(a)) {
+                        // a long array emits its items in helpers of Fragments.grain items itself (array()): one unit
+                        cost = Math.min(cost, grain + 1);
+                    } else if (cost > grain) {
+                        List<Piece> bySize = new ArrayList<>(piece.operands);
+                        bySize.sort((x, y) -> Integer.compare(y.cost, x.cost));
+                        for (Piece operand : bySize) {
+                            if (cost <= grain || operand.cost <= 1) break;
+                            cuts.add(operand.expr);
+                            cost -= operand.cost - 1;
+                        }
+                    }
+                    piece.cost = cost;
+                    costs.put(e, cost);
+                    if (!open.isEmpty()) open.peek().operands.add(piece);
+                }
+            });
+        }
+
         String value(Expr e, boolean constExpr) {
             return ids.computeIfAbsent(e, ignored -> helper(VALUE, body -> { body.inConstExpr = constExpr; body.inline(e); body.c.areturn(); }));
         }

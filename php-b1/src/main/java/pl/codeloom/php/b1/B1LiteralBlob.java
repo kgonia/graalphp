@@ -2,7 +2,9 @@ package pl.codeloom.php.b1;
 
 import pl.codeloom.php.b1.runtime.B1Array;
 import pl.codeloom.php.b1.runtime.B1Bytes;
+import pl.codeloom.php.b1.runtime.B1MethodSite;
 import pl.codeloom.php.b1.runtime.B1Object;
+import pl.codeloom.php.b1.runtime.B1PropSite;
 import pl.codeloom.php.ir.IrUnit.*;
 import java.io.*;
 import java.lang.invoke.MethodHandles;
@@ -167,6 +169,67 @@ public final class B1LiteralBlob {
             }
         } catch (IOException ex) { throw new UncheckedIOException(ex); }
         return bytes.toByteArray();
+    }
+    /** A class's pooled slot-index sets (B1ClassFileEmitter.Texts): a count, then each set's length and slots. */
+    static byte[] encodeSlotSets(java.util.List<int[]> sets) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            DataOutputStream out = new DataOutputStream(bytes);
+            out.writeInt(sets.size());
+            for (int[] set : sets) {
+                out.writeInt(set.length);
+                for (int slot : set) out.writeInt(slot);
+            }
+        } catch (IOException ex) { throw new UncheckedIOException(ex); }
+        return bytes.toByteArray();
+    }
+    /** A class's pooled call sites (B1ClassFileEmitter.Texts): a count, then each site's name and symbol. */
+    static byte[] encodeSites(java.util.List<String> names, java.util.List<Integer> symbols) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            DataOutputStream out = new DataOutputStream(bytes);
+            out.writeInt(names.size());
+            for (int i = 0; i < names.size(); i++) {
+                byte[] utf8 = names.get(i).getBytes(StandardCharsets.UTF_8);
+                out.writeInt(utf8.length);
+                out.write(utf8);
+                out.writeInt(symbols.get(i));
+            }
+        } catch (IOException ex) { throw new UncheckedIOException(ex); }
+        return bytes.toByteArray();
+    }
+    /** The pooled method-call sites of a class, one cache each, as {@link B1MethodSite#bootstrap} makes one. */
+    public static Object methodSites(MethodHandles.Lookup lookup, String name, Class<?> type, int index)
+            throws IOException, IllegalAccessException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(classData(lookup, index)));
+        B1MethodSite[] sites = new B1MethodSite[in.readInt()];
+        for (int i = 0; i < sites.length; i++) {
+            String site = new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
+            sites[i] = B1MethodSite.bootstrap(lookup, name, B1MethodSite.class, site, in.readInt());
+        }
+        return sites;
+    }
+    /** The pooled property sites of a class, one cache each, as {@link B1PropSite#bootstrap} makes one. */
+    public static Object propSites(MethodHandles.Lookup lookup, String name, Class<?> type, int index)
+            throws IOException, IllegalAccessException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(classData(lookup, index)));
+        B1PropSite[] sites = new B1PropSite[in.readInt()];
+        for (int i = 0; i < sites.length; i++) {
+            String site = new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
+            sites[i] = B1PropSite.bootstrap(lookup, name, B1PropSite.class, site, in.readInt());
+        }
+        return sites;
+    }
+    /** The pooled slot-index sets of a class: one constant instead of one per call site; the code indexes the table. */
+    public static Object slotSets(MethodHandles.Lookup lookup, String name, Class<?> type, int index)
+            throws IOException, IllegalAccessException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(classData(lookup, index)));
+        int[][] sets = new int[in.readInt()][];
+        for (int i = 0; i < sets.length; i++) {
+            sets[i] = new int[in.readInt()];
+            for (int j = 0; j < sets[i].length; j++) sets[i][j] = in.readInt();
+        }
+        return sets;
     }
     /** The pooled string literals of a class, interned as {@link #text} interns one; the code indexes the table. */
     public static Object texts(MethodHandles.Lookup lookup, String name, Class<?> type, int index)

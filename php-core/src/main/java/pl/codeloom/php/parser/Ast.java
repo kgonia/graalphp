@@ -14,15 +14,24 @@ public final class Ast {
     public final int flags;
     public final int line;
     public final int endLine;
+    /** True when this AST_BINARY_OP(|>) has an unparenthesized arrow function on the right (zend_compile_pipe error). */
+    public final boolean barePipeArrow;
     private final List<Object> list;
     private final Map<String, Object> named;
 
     /** list: the positional children of a list kind, else null; named: the named children, else null. */
     public Ast(String kind, int flags, int line, int endLine, List<Object> list, Map<String, Object> named) {
+        this(kind, flags, line, endLine, list, named, false);
+    }
+
+    /** Same as {@link #Ast(String, int, int, int, List, Map)} with parser-only pipe metadata. */
+    public Ast(String kind, int flags, int line, int endLine, List<Object> list, Map<String, Object> named,
+            boolean barePipeArrow) {
         this.kind = kind;
         this.flags = flags;
         this.line = line;
         this.endLine = endLine;
+        this.barePipeArrow = barePipeArrow;
         this.list = list;
         this.named = named;
     }

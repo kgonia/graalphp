@@ -1,0 +1,42 @@
+-1 application/octet-stream false false
+0 application/octet-stream false false
+1 image/gif '.gif' 'gif'
+2 image/jpeg '.jpeg' 'jpeg'
+3 image/png '.png' 'png'
+4 application/x-shockwave-flash '.swf' 'swf'
+5 image/psd '.psd' 'psd'
+6 image/bmp '.bmp' 'bmp'
+7 image/tiff '.tiff' 'tiff'
+8 image/tiff '.tiff' 'tiff'
+9 application/octet-stream '.jpc' 'jpc'
+10 image/jp2 '.jp2' 'jp2'
+11 application/octet-stream '.jpx' 'jpx'
+12 application/octet-stream '.jb2' 'jb2'
+13 application/x-shockwave-flash '.swf' 'swf'
+14 image/iff '.iff' 'iff'
+15 image/vnd.wap.wbmp '.bmp' 'bmp'
+16 image/xbm '.xbm' 'xbm'
+17 image/vnd.microsoft.icon '.ico' 'ico'
+18 image/webp '.webp' 'webp'
+19 image/avif '.avif' 'avif'
+20 image/heif '.heif' 'heif'
+21 image/svg+xml '.svg' 'svg'
+22 application/octet-stream false false
+2761626327 616263
+2761275c27276227 615c2762
+2727 
+276974275c2727732022782227 69745c277320227822
+27616227 6162
+27c3a927 c3a9
+276120623b6327 6120625c3b63
+27f09f988027 f09f9880
+2727 
+6563686f202761206227202263206422205c7c2078 echo 'a b' "c d" \| x
+6c73205c27756e636c6f736564 ls \'unclosed
+6122625c276322645c2765 a"b\'c"d\'e
+5c235c265c3b5c605c7c5c2a5c3f5c7e5c3c5c3e5c5e5c285c295c5b5c5d5c7b5c7d5c245c5c6e \#\&\;\`\|\*\?\~\<\>\^\(\)\[\]\{\}\$\\n
+5c275c22 \'\"
+225c27225c27 "\'"\'
+escapeshellarg(): Argument #1 ($arg) must not contain any null bytes
+escapeshellcmd(): Argument #1 ($command) must not contain any null bytes
+127.0.0.1 256.1.1.1 127.0.0.1

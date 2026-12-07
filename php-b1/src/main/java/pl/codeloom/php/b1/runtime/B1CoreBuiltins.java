@@ -77,6 +77,8 @@ final class B1CoreBuiltins extends B1Module {
             , "random"
             // W3-3b xml
             , "libxml", "dom", "simplexml"
+            // W5-8 ext/xml
+            , "xml"
             // W4 filter
             , "filter"
             // mysqli's driver: B1's mysqli is mysqlnd's (mysqli_get_client_info() names it)
@@ -430,7 +432,7 @@ final class B1CoreBuiltins extends B1Module {
     /** get_loaded_extensions(): the module names of {@link #EXTENSIONS} in the reference php-cli's load order. */
     static final java.util.List<String> LOADED_EXTENSIONS = java.util.List.of("Core", "date", "openssl", "pcre", "zlib",
             "ctype", "curl", "json", "filter", "hash", "SPL", "mbstring", "session", "standard", "PDO", "pdo_sqlite",
-            "random", "Reflection", "libxml", "SimpleXML", "dom", "mysqlnd", "mysqli", "pdo_mysql");
+            "random", "Reflection", "libxml", "SimpleXML", "dom", "xml", "mysqlnd", "mysqli", "pdo_mysql");
 
     /** sapi_header_op(SAPI_HEADER_REPLACE) from the engine (php_error_cb's 500 status line). */
     static void sapiHeader(B1RequestContext ctx, byte[] line) { header(ctx, line, true, 0); }
