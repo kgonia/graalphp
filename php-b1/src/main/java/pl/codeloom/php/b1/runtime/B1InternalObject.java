@@ -32,6 +32,7 @@ public final class B1InternalObject extends B1Object {
 
     /** The builtin's state (null once freed). */
     public Object internal() { return internal; }
+    void installInternal(Object state) { this.internal = state; }
 
     void clearReadonlySource() {
         if (internal instanceof B1DateState ds && ds.readonlySource != null) {

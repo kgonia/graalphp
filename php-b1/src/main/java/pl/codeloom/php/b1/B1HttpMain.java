@@ -3,6 +3,7 @@ package pl.codeloom.php.b1;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import pl.codeloom.php.b1.runtime.B1BootstrapSnapshot;
 import pl.codeloom.php.b1.runtime.B1Object;
 import pl.codeloom.php.b1.runtime.B1RequestContext;
 import pl.codeloom.php.b1.runtime.B1Snapshot;
@@ -125,18 +126,21 @@ public final class B1HttpMain {
      * Octane's CollectGarbage listener does): a worker then keeps about one request of cyclic garbage. */
     static final int WORKER_GC_ROOTS = 1_000;
     private static final String USAGE = "usage: B1HttpMain [--host=127.0.0.1] [--port=8080] [--threads=4] [--docroot=dir] "
-            + "[--mode=fpm|worker] [--worker-script=path] [--budget=7500] [--gzip=true|false] [--server-name=name] "
+            + "[--mode=fpm|worker|freeze] [--worker-script=path] [--bootstrap-script=path] [--resume-script=path] "
+            + "[--budget=7500] [--gzip=true|false] [--server-name=name] "
             + "[--close-after=N] [--request-timeout-ms=N] [-d name=value...]";
 
-    /** How requests run: php-fpm's fresh request each time, or one booted worker per context. */
-    public enum Mode { FPM, WORKER }
+    /** How requests run: php-fpm's fresh request each time, one booted worker per context, or bootstrap-once freeze. */
+    public enum Mode { FPM, WORKER, FREEZE }
 
     /** The server's settings. ini holds php.ini settings every request starts from; requestTimeout is null for none. */
-    public record Config(String host, int port, int threads, Path docroot, Mode mode, Path workerScript, int budget,
+    public record Config(String host, int port, int threads, Path docroot, Mode mode, Path workerScript,
+                         Path bootstrapScript, Path resumeScript, int budget,
                          boolean gzip, String serverName, int closeAfter, Map<String, String> ini, Duration requestTimeout) {
         public Config {
             if (threads < 1) throw new IllegalArgumentException("--threads must be at least 1");
             if (mode == Mode.WORKER && workerScript == null) throw new IllegalArgumentException("--mode=worker needs --worker-script");
+            if (mode == Mode.FREEZE && bootstrapScript == null) throw new IllegalArgumentException("--mode=freeze needs --bootstrap-script");
             if (requestTimeout != null && (requestTimeout.isNegative() || requestTimeout.isZero()))
                 throw new IllegalArgumentException("--request-timeout-ms must be positive");
             ini = Map.copyOf(ini);
@@ -145,7 +149,7 @@ public final class B1HttpMain {
         /** Settings without a request timeout. */
         public Config(String host, int port, int threads, Path docroot, Mode mode, Path workerScript, int budget,
                       boolean gzip, String serverName, int closeAfter, Map<String, String> ini) {
-            this(host, port, threads, docroot, mode, workerScript, budget, gzip, serverName, closeAfter, ini, null);
+            this(host, port, threads, docroot, mode, workerScript, null, null, budget, gzip, serverName, closeAfter, ini, null);
         }
 
         /** Parses B1HttpMain's command line. */
@@ -156,6 +160,8 @@ public final class B1HttpMain {
             String docroot = ".";
             Mode mode = Mode.FPM;
             String workerScript = null;
+            String bootstrapScript = null;
+            String resumeScript = null;
             int budget = 7500;
             boolean gzip = false;
             String serverName = null;
@@ -173,6 +179,8 @@ public final class B1HttpMain {
                 else if (arg.startsWith("--docroot=")) docroot = value;
                 else if (arg.startsWith("--mode=")) mode = Mode.valueOf(value.toUpperCase(Locale.ROOT));
                 else if (arg.startsWith("--worker-script=")) workerScript = value;
+                else if (arg.startsWith("--bootstrap-script=")) bootstrapScript = value;
+                else if (arg.startsWith("--resume-script=")) resumeScript = value;
                 else if (arg.startsWith("--budget=")) budget = Integer.parseInt(value);
                 else if (arg.startsWith("--gzip=")) gzip = Boolean.parseBoolean(value);
                 else if (arg.startsWith("--server-name=")) serverName = value;
@@ -188,8 +196,10 @@ public final class B1HttpMain {
             }
             try {
                 return new Config(host, port, threads, Path.of(docroot).toRealPath(), mode,
-                        workerScript == null ? null : Path.of(workerScript).toRealPath(), budget, gzip, serverName, closeAfter, ini,
-                        requestTimeout);
+                        workerScript == null ? null : Path.of(workerScript).toRealPath(),
+                        bootstrapScript == null ? null : Path.of(bootstrapScript).toRealPath(),
+                        resumeScript == null ? null : Path.of(resumeScript).toRealPath(),
+                        budget, gzip, serverName, closeAfter, ini, requestTimeout);
             } catch (IOException ex) {
                 throw new IllegalArgumentException("no such file: " + ex.getMessage(), ex);
             }
@@ -244,6 +254,8 @@ public final class B1HttpMain {
     /** Compiled PCRE2 patterns shared by every worker of this server; freed after all workers retire. */
     private final pl.codeloom.php.core.PcreCore.Patterns pcrePatterns = new pl.codeloom.php.core.PcreCore.Patterns();
     private final B1Snapshot snapshot;
+    /** The immutable bootstrap snapshot shared by all workers in freeze mode; null otherwise. */
+    private final B1BootstrapSnapshot bootstrapSnapshot;
     private final ArrayBlockingQueue<Worker> idle;
     private final List<Worker> workers = new ArrayList<>();
     private final HttpServer http;
@@ -265,6 +277,14 @@ public final class B1HttpMain {
     private B1HttpMain(Config config) throws IOException {
         this.config = config;
         this.snapshot = config.mode() == Mode.FPM ? seed(config) : null;
+        B1BootstrapSnapshot bsnap = null;
+        try {
+            bsnap = config.mode() == Mode.FREEZE ? bootstrap(config, cache, pcrePatterns) : null;
+        } catch (RuntimeException | Error ex) {
+            pcrePatterns.close();
+            throw ex;
+        }
+        this.bootstrapSnapshot = bsnap;
         this.idle = new ArrayBlockingQueue<>(config.threads());
         this.supervisor = config.requestTimeout() == null ? null : new B1ServerConcurrency(config.threads());
         HttpServer server = null;
@@ -388,6 +408,34 @@ public final class B1HttpMain {
         return image;
     }
 
+    /** Runs the bootstrap script once and captures the full value graph as an immutable snapshot. */
+    private static B1BootstrapSnapshot bootstrap(Config config, B1CodeCache cache,
+                                                  pl.codeloom.php.core.PcreCore.Patterns pcrePatterns) {
+        long start = System.nanoTime();
+        ByteArrayOutputStream bootstrapOutput = new ByteArrayOutputStream();
+        B1RequestContext ctx = new B1RequestContext(bootstrapOutput);
+        try {
+            ctx.shareCode(cache);
+            ctx.sharePcrePatterns(pcrePatterns);
+            config.ini().forEach(ctx::setIni);
+            Path script = config.bootstrapScript();
+            ctx.beginCliRequest();
+            Object result = ctx.runRequest(() -> B1Compiler.runScript(ctx, script, config.budget()));
+            B1Object.release(ctx, result);
+            if (bootstrapOutput.size() > 0)
+                System.err.println("B1HttpMain freeze: bootstrap output: " + bootstrapOutput.toString(StandardCharsets.UTF_8));
+            if (ctx.endedUncaught() || ctx.exitStatus() != 0)
+                throw new IllegalStateException("bootstrap script " + script + " failed"
+                        + (ctx.endedUncaught() ? " (uncaught exception or fatal error)" : " (exit " + ctx.exitStatus() + ")"));
+            B1BootstrapSnapshot snap = ctx.freezeBootstrap();
+            long elapsed = System.nanoTime() - start;
+            System.err.println("B1HttpMain freeze: bootstrap in " + String.format(Locale.ROOT, "%.1f", elapsed / 1e6) + " ms, " + snap);
+            return snap;
+        } finally {
+            ctx.shutdown();
+        }
+    }
+
     /** A fresh context for the worker; in worker mode, booted by the worker script. */
     private void start(Worker worker) {
         worker.out.reset();
@@ -398,7 +446,7 @@ public final class B1HttpMain {
         ctx.setErrorLog(message -> System.err.println(logPrefix(worker) + message));
         worker.ctx = ctx;
         worker.broken = false;
-        if (config.mode() == Mode.FPM) return;
+        if (config.mode() == Mode.FPM || config.mode() == Mode.FREEZE) return;
         config.ini().forEach(ctx::setIni);
         Path script = config.workerScript();
         String scriptPath = php(script);
@@ -585,7 +633,11 @@ public final class B1HttpMain {
         try {
             if (worker.broken || worker.ctx == null) restart(worker);
             if (supervisor != null) return supervised(worker, script, server, body);
-            return config.mode() == Mode.FPM ? fpm(worker, script, server, body) : worker(worker, server, body);
+            return switch (config.mode()) {
+                case FPM -> fpm(worker, script, server, body);
+                case WORKER -> worker(worker, server, body);
+                case FREEZE -> freeze(worker, script, server, body);
+            };
         } catch (RuntimeException | Error ex) {
             // the context may be anywhere in its code (a StackOverflowError too): it is replaced before the next request,
             // and its session's file lock is let go now, so no other worker waits for it meanwhile
@@ -605,8 +657,11 @@ public final class B1HttpMain {
     private Response supervised(Worker worker, Path script, Map<String, String> server, byte[] body) {
         String request = "request-" + requestIds.incrementAndGet();
         try {
-            return supervisor.call(request, config.requestTimeout(), () -> config.mode() == Mode.FPM
-                    ? fpm(worker, script, server, body) : worker(worker, server, body));
+            return supervisor.call(request, config.requestTimeout(), () -> switch (config.mode()) {
+                case FPM -> fpm(worker, script, server, body);
+                case WORKER -> worker(worker, server, body);
+                case FREEZE -> freeze(worker, script, server, body);
+            });
         } catch (TimeoutException ex) {
             requestTimeouts.incrementAndGet();
             worker.broken = true;
@@ -649,6 +704,28 @@ public final class B1HttpMain {
         if (live != 0 || roots != 0 || pdo != 0) {
             serverErrors.incrementAndGet();
             System.err.println("B1HttpMain worker " + worker.id + ": request " + server.get("REQUEST_URI") + " left "
+                    + live + " live destructibles, " + roots + " GC roots, " + pdo + " open PDO connections");
+            worker.broken = true;
+        }
+        return response;
+    }
+
+    /** One freeze-mode request: restore the bootstrap snapshot, then run the resume script (or the routed script). */
+    private Response freeze(Worker worker, Path script, Map<String, String> server, byte[] body) {
+        B1RequestContext ctx = worker.ctx;
+        worker.out.reset();
+        ctx.restoreBootstrap(bootstrapSnapshot);
+        ctx.beginHttpRequest(server, System.getenv(), body, php(script.getParent()));
+        Path target = config.resumeScript() != null ? config.resumeScript() : script;
+        Object result = ctx.runRequest(() -> B1Compiler.runScript(ctx, target, config.budget()));
+        try { B1Object.release(ctx, result); }
+        finally { ctx.finishRequest(); }
+        Response response = response(ctx, worker.out);
+        logFatal(ctx, server);
+        int live = ctx.liveDestructibleCount(), roots = ctx.gcRootCount(), pdo = ctx.openPdoConnectionCount();
+        if (live != 0 || roots != 0 || pdo != 0) {
+            serverErrors.incrementAndGet();
+            System.err.println("B1HttpMain worker " + worker.id + ": freeze request " + server.get("REQUEST_URI") + " left "
                     + live + " live destructibles, " + roots + " GC roots, " + pdo + " open PDO connections");
             worker.broken = true;
         }

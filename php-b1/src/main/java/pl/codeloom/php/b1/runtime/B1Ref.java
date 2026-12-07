@@ -39,7 +39,7 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         final String type, property, scope, rootScope;
         final boolean readonly;
         final int setVisibility;
-        private Decl(String type, String property, String scope, String rootScope, boolean readonly, int setVisibility) {
+        Decl(String type, String property, String scope, String rootScope, boolean readonly, int setVisibility) {
             this.type = type;
             this.property = property;
             this.scope = scope;
@@ -372,6 +372,9 @@ public final class B1Ref extends B1Counted implements B1GcNode {
         B1Array array = writable(ctx);
         if (append) array.append(ctx,value); else array.put(ctx,key,value);
     }
+    Decl decl() { return decl; }
+    String reflectionIdentity() { return reflectionIdentity; }
+    void releaseBootstrapAlloc() { --bindings; }
     public int gcCount() { return bindings; }
     boolean shared() { return bindings > 1; }
     void bind() { bindings++; }

@@ -221,6 +221,19 @@ final class B1ClassRuntime {
         }
     }
 
+    void registerRestoredEnum(B1Object obj) {
+        B1RequestContext.ClassDef def = obj.definition;
+        EnumTable table = enumTables.computeIfAbsent(def, k -> new EnumTable());
+        String caseName = null;
+        for (B1Linkage.EnumCaseDef c : def.link().enumCases) {
+            if (c.name().equals(obj.read("name").toString())) { caseName = c.name(); break; }
+        }
+        if (caseName != null) {
+            B1Object.retain(obj);
+            table.cases.put(caseName, obj);
+        }
+    }
+
     private Object evaluateEnumBacking(B1RequestContext.ClassDef def, B1Linkage.EnumCaseDef c) {
         String backingType = def.backingType();
         if (backingType == null) return null;

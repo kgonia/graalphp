@@ -14,20 +14,20 @@ public final class B1Array extends B1Counted implements B1GcNode {
     public static final Object MISSING = new Object();
     private static final Object[] EMPTY = {};
     static final B1Array EMPTY_FROZEN = new B1Array(0).freeze();
-    private Object[] values;
+    Object[] values;
     /** Packed primitive int storage when keys == null, values == EMPTY, doubleValues == null. */
-    private long[] longValues;
+    long[] longValues;
     /** Packed primitive float storage when keys == null, values == EMPTY, longValues == null. */
-    private double[] doubleValues;
+    double[] doubleValues;
     /** Canonical keys (Long or B1Bytes) of hashed arrays, null while packed. */
-    private Object[] keys;
+    Object[] keys;
     /** The entries' key hashes, parallel to keys; null while packed or unindexed. */
     private int[] hashes;
     /** Linear-probing slots holding entry position + 1; 0 is empty. Power-of-two length. Null while packed or
      * unindexed (keys != null). */
     private int[] table;
-    private int size;
-    private long next;
+    int size;
+    long next;
     private int cursor;
     /** Bumped on structural mutations that invalidate cached entry positions (remove, clear, sort, unshift). */
     int version;
@@ -35,10 +35,11 @@ public final class B1Array extends B1Counted implements B1GcNode {
     private boolean hasCounted;
     /** True when values[] is shared read-only with a cursor-clone (advanceCopy): any mutation clones values first. */
     private boolean sharedValues;
+    boolean sharedValues() { return sharedValues; }
     /** Cached request-local frozen view with cursor+1 for packed primitive arrays (invalidated on any mutation). */
     private B1Array nextCursor;
     private int owners = 1;
-    private boolean frozen;
+    boolean frozen;
     int comparing;
     /** The positions of the array_walk calls running over this array (php-src's HashTableIterators), or null. */
     private Walk walks;
@@ -134,6 +135,24 @@ public final class B1Array extends B1Counted implements B1GcNode {
         this.cursor = cursor;
         this.sharedValues = true;
         this.frozen = freeze;
+    }
+    /** Restores a packed long[] array from a snapshot: takes ownership of the data. */
+    void restorePackedLongs(long[] data, int count, long nextKey) {
+        this.longValues = data;
+        this.size = count;
+        this.next = nextKey;
+        this.hasIntegerKey = true;
+        this.values = EMPTY;
+        this.doubleValues = null;
+    }
+    /** Restores a packed double[] array from a snapshot: takes ownership of the data. */
+    void restorePackedDoubles(double[] data, int count, long nextKey) {
+        this.doubleValues = data;
+        this.size = count;
+        this.next = nextKey;
+        this.hasIntegerKey = true;
+        this.values = EMPTY;
+        this.longValues = null;
     }
     private void ownValues() { if (sharedValues) cloneShared(); }
     private void cloneShared() {
@@ -1275,6 +1294,13 @@ public final class B1Array extends B1Counted implements B1GcNode {
     /** The internal pointer (current(), next(), end()...): a position, size past the end. */
     int cursor() { return cursor; }
     void cursor(int position) { cursor = position; }
+    boolean hasHoles() { return holes; }
+    void restoreMeta(long nextKey, int cursor, boolean holes) {
+        this.next = nextKey;
+        this.cursor = cursor;
+        this.holes = holes;
+    }
+    void releaseBootstrapAlloc() { --owners; }
 
     /**
      * php-src's HashTableIterator of a builtin that walks an array by position (php_array_walk). Every array it runs

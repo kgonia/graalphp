@@ -18,10 +18,10 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     final B1RequestContext.ClassDef definition;
     final B1RequestContext.MethodSites layout;
     final Object[] slots;
-    private String[] dynNames;
+    String[] dynNames;
     private B1Bytes[] dynKeys;
-    private Object[] dynValues;
-    private int dynCount;
+    Object[] dynValues;
+    int dynCount;
     private java.util.HashMap<String,Integer> dynIndex;
     /** Frozen cache of get_object_vars() for unmodified dynamic-only scalar objects (e.g. stdClass rows). */
     private B1Array cachedVars;
@@ -132,7 +132,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         for (int i = 0; i < dynCount; i++) if (dynNames[i].equals(name)) return i;
         return -1;
     }
-    private int addDynamic(String name, B1Bytes key, Object value) {
+    int addDynamic(String name, B1Bytes key, Object value) {
         cachedVars = null;
         if (dynNames == null) {
             dynNames = new String[4]; dynKeys = new B1Bytes[4]; dynValues = new Object[4];
@@ -1654,6 +1654,8 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         else if (value instanceof B1ArgCollector col) col.release(ctx);
         else if (value instanceof B1BoundCallable b) { if (--b.count == 0) release(ctx, b.self); }
     }
+
+    void releaseBootstrapAlloc() { --count; }
 
     private void drop(B1RequestContext ctx) {
         int remaining = --count;

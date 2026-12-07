@@ -36,6 +36,8 @@ public final class SystemCore {
         public String locale(int category) {
             return locales[category];
         }
+        public String[] localeSnapshot() { return locales.clone(); }
+        public void restoreLocales(String[] saved) { System.arraycopy(saved, 0, locales, 0, Math.min(saved.length, locales.length)); }
     }
 
     // ------------------------------------------------------------------ strtok
