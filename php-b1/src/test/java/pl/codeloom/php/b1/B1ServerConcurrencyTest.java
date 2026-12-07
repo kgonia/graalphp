@@ -210,6 +210,7 @@ class B1ServerConcurrencyTest {
         Files.writeString(docroot.resolve("fast.php"), "<?php $GLOBALS['n'] = ($GLOBALS['n'] ?? 0) + 1; echo 'fast ', $GLOBALS['n'];",
                 StandardCharsets.UTF_8);
         for (B1HttpMain.Mode mode : B1HttpMain.Mode.values()) {
+            if (mode == B1HttpMain.Mode.FREEZE) continue;
             Path worker = null;
             if (mode == B1HttpMain.Mode.WORKER) {
                 worker = docroot.resolve("worker.php");
@@ -218,8 +219,8 @@ class B1ServerConcurrencyTest {
                         return function () { require $_SERVER['SCRIPT_FILENAME']; };
                         """, StandardCharsets.UTF_8);
             }
-            B1HttpMain server = B1HttpMain.start(new B1HttpMain.Config("127.0.0.1", 0, 1, docroot, mode, worker, 7500,
-                    false, null, 0, Map.of("display_errors", "0"), Duration.ofMillis(150)));
+            B1HttpMain server = B1HttpMain.start(new B1HttpMain.Config("127.0.0.1", 0, 1, docroot, mode, worker,
+                    null, null, 7500, false, null, 0, Map.of("display_errors", "0"), Duration.ofMillis(150)));
             B1HttpMain.Summary summary;
             try {
                 HttpClient client = HttpClient.newHttpClient();

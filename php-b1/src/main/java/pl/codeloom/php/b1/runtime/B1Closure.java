@@ -2,7 +2,7 @@ package pl.codeloom.php.b1.runtime;
 
 /** Captures hold their zvals independently of the frame that created the closure. */
 public final class B1Closure extends B1Counted implements B1GcNode {
-    final B1Callable body;
+    B1Callable body;
     final long id;
     private final Object[] captures;
     /** The closure object's own static variables, created by its first static statement. */
@@ -25,11 +25,9 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     }
     B1Object self;
     /** The called class (static::) of a closure without $this whose body reads it: its creator's (called_scope). */
-    final B1RequestContext.ClassDef called;
-    /** The bound class scope of the closure (resolves trait closures to the using class's scope). */
-    final String scope;
-    /** True for first-class callables (f(...), $o->m(...), Cls::m(...)): fake closure wrapping an existing callable. */
-    final boolean fake;
+    B1RequestContext.ClassDef called;
+    String scope;
+    boolean fake;
     private int owners = 1;
     public B1Closure(B1RequestContext ctx, B1Callable body, int count) { this(ctx,body,count,null); }
     public B1Closure(B1RequestContext ctx, B1Callable function, int count, B1Object self) {
@@ -79,6 +77,30 @@ public final class B1Closure extends B1Counted implements B1GcNode {
     }
 
     B1Closure copy(B1RequestContext ctx) { return new B1Closure(ctx, this, self, scope, called); }
+
+    /** An empty shell for snapshot restore: only the id and captures array are set; fillFrom() completes it. */
+    static B1Closure shell(B1RequestContext ctx, int captureCount) {
+        B1Closure closure = new B1Closure(ctx, captureCount);
+        return closure;
+    }
+    private B1Closure(B1RequestContext ctx, int captureCount) {
+        this.id = ctx.acquireObjectId();
+        this.captures = new Object[captureCount];
+        this.body = null;
+        this.self = null;
+        this.called = null;
+        this.scope = null;
+        this.fake = false;
+    }
+    /** Completes a shell closure from a snapshot restore. */
+    void fillFrom(B1Callable body, B1Object self, String scope, B1RequestContext.ClassDef called, boolean fake) {
+        this.body = body;
+        this.self = (B1Object) B1Object.retain(self);
+        this.scope = scope;
+        this.called = called;
+        this.fake = fake;
+    }
+    int captureCount() { return captures.length; }
 
     /** Closure::bind/bindTo (do_closure_bind): the scope argument resolved first, then zend_valid_closure_binding. */
     B1Closure rebind(B1RequestContext ctx, B1Object receiver, Object newScope) {
@@ -204,6 +226,7 @@ public final class B1Closure extends B1Counted implements B1GcNode {
         for (var capture : captures) visit.accept(capture);
         if (statics != null) for (B1Ref slot : statics.values()) visit.accept(slot);
     }
+    void releaseBootstrapAlloc() { --owners; }
     void retain() { owners++; }
     void release(B1RequestContext ctx) {
         int remaining = --owners;

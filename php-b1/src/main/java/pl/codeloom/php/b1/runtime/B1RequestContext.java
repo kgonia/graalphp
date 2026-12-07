@@ -24,19 +24,19 @@ public final class B1RequestContext {
     }
     private final OutputStream output;
     private final boolean displayErrors;
-    private final Map<String, B1Callable> functions = new HashMap<>();
+    final Map<String, B1Callable> functions = new HashMap<>();
     private final Map<String, B1Callable> files = new HashMap<>();
-    private final Map<String, ClassDef> classes = new HashMap<>();
-    private LinkedHashMap<String, B1Ref> globals = new LinkedHashMap<>();
+    final Map<String, ClassDef> classes = new HashMap<>();
+    LinkedHashMap<String, B1Ref> globals = new LinkedHashMap<>();
     final B1CycleCollector cycles = new B1CycleCollector();
     public int gcRootCount() { return cycles.rootCount(); }
     public long collectCycles() { return cycles.collect(this); }
 
-    private Map<String,B1Ref> staticProperties = new LinkedHashMap<>();
+    Map<String,B1Ref> staticProperties = new LinkedHashMap<>();
     /** Per declaring class (folded), its static properties whose default is a constant expression not evaluated
      * yet: php-src evaluates them when it first updates the class's constants (zend_update_class_constants, on its
      * first instantiation or static property access), not when it declares the class. */
-    private Map<String,List<String>> pendingStatics = new HashMap<>();
+    Map<String,List<String>> pendingStatics = new HashMap<>();
     private boolean abortDestructors;
     boolean destructorsAborted() { return abortDestructors; }
     private final LinkedHashSet<B1Object> destructibles = new LinkedHashSet<>();
@@ -194,7 +194,7 @@ public final class B1RequestContext {
     <T extends B1Object> T track(T object) { destructibles.add(object); return object; }
 
     /** EG(user_exception_handler): the installed handler (an owned callable), or null. */
-    private Object exceptionHandler;
+    Object exceptionHandler;
     /** EG(user_exception_handlers): the handlers set_exception_handler() replaced (owned; null for none). */
     private final ArrayList<Object> exceptionHandlers = new ArrayList<>();
 
@@ -393,7 +393,7 @@ public final class B1RequestContext {
     // ------------------------------------------------------------------ builtin state
 
     /** This request's builtin state (the shared core's, the output buffers, error_reporting()). */
-    private final B1BuiltinState builtins = new B1BuiltinState(this);
+    final B1BuiltinState builtins = new B1BuiltinState(this);
     B1BuiltinState builtins() { return builtins; }
     /** The request's builtin state (the shared core's and B1's own). */
     public B1BuiltinState builtinState() { return builtins; }
@@ -601,9 +601,9 @@ public final class B1RequestContext {
 
         return Map.copyOf(defaults);
     }
-    private Map<String, String> ini;
+    Map<String, String> ini;
     /** The settings the request started with beyond php-cli's defaults (a snapshot's ini_set()s), for ini_restore(). */
-    private Map<String, String> iniStart = Map.of();
+    Map<String, String> iniStart = Map.of();
     /**
      * A booted worker's session.* settings ({@link #finishWorkerBoot}): each of its requests starts from them, as
      * FrankenPHP resets the session INI between worker requests; null before the boot, then iniStart's are used.
@@ -2235,10 +2235,10 @@ public final class B1RequestContext {
         return key instanceof String || key instanceof B1Bytes ? "\"" + key + "\"" : String.valueOf(key);
     }
 
-    private Map<String,Object> constants = new LinkedHashMap<>();
+    Map<String,Object> constants = new LinkedHashMap<>();
     private final IdentityHashMap<B1Callable,LinkedHashMap<String,B1Ref>> staticVariables = new IdentityHashMap<>();
     /** Restored function statics ({@link B1Snapshot#staticKey}) whose function has not run in this request yet. */
-    private Map<String,Map<String,Object>> unboundStatics = new HashMap<>();
+    Map<String,Map<String,Object>> unboundStatics = new HashMap<>();
     /** A function's static variables are keyed by the callable PHP sees ({@link B1Callable#canonical}): a lazily
      * linked function's frames run its linked callable, Reflection holds its stub. */
     Map<String,B1Ref> liveStaticVariables(B1Callable callable) {
@@ -2524,7 +2524,7 @@ public final class B1RequestContext {
 
     // Host embedding: a benchmark or test drives linked PHP code without the CLI script lifecycle.
     private pl.codeloom.php.b1.B1CodeCache code;
-    private final Set<String> included = new HashSet<>();
+    final Set<String> included = new HashSet<>();
     /** Contexts sharing a cache reuse each other's hidden classes for identical includes and evals, and its
      * built-in classes (so the user classes extending them are linked once for all of them). */
     public void shareCode(pl.codeloom.php.b1.B1CodeCache cache) {
@@ -2862,8 +2862,8 @@ public final class B1RequestContext {
         return false;
     }
     public boolean hasClass(String lower) { return classes.containsKey(lower); }
-    private final Set<String> runtimeFunctions = new HashSet<>();
-    private final Set<String> runtimeClasses = new HashSet<>();
+    final Set<String> runtimeFunctions = new HashSet<>();
+    final Set<String> runtimeClasses = new HashSet<>();
     public void declareClass(B1Callable entry, int id, String lowerName) {
         declare(entry.statementClasses.get(id));
         runtimeClasses.add(lowerName);
@@ -3090,7 +3090,7 @@ public final class B1RequestContext {
     }
     /** Bumped whenever the function table changes: a resolution {@link #namespacedSites} holds is current while
      * its version is. */
-    private int functionsVersion;
+    int functionsVersion;
     /** Namespaced calls' resolutions by the symbol id of the namespaced name, with the table version each was made at
      * (the namespaced function, or the global fallback while no function has been declared since). */
     private B1Callable[] namespacedSites = new B1Callable[64];
@@ -4210,7 +4210,7 @@ public final class B1RequestContext {
         for (String arg : argv) values.append(this, B1Bytes.ofUtf8(arg));
         return values;
     }
-    private void initializeSuperglobals() {
+    void initializeSuperglobals() {
         for (String name : List.of("_GET", "_POST", "_COOKIE", "_FILES", "_SERVER"))
             if (!globals.containsKey(name)) global(name);
     }
@@ -4376,8 +4376,8 @@ public final class B1RequestContext {
     private record ErrorHandler(Object callback, long levels) {}
     private final ArrayDeque<ErrorHandler> errorHandlers = new ArrayDeque<>();
     /** The user error handler (an owned callable), or null. */
-    private Object errorHandler;
-    private long errorHandlerLevels = ErrorLevels.E_ALL;
+    Object errorHandler;
+    long errorHandlerLevels = ErrorLevels.E_ALL;
     /** Bumped by set/restore_error_handler: a handler that installs another one while it runs keeps it. */
     private int errorHandlerEpoch;
     /**
@@ -4386,7 +4386,7 @@ public final class B1RequestContext {
      * a pure leaf borrows its locals, which that code could release. Kept up to date by every change to either
      * ({@link #updateDiagnosticsRunCode}), so the leaf entry tests one field.
      */
-    private boolean diagnosticsRunCode;
+    boolean diagnosticsRunCode;
     boolean diagnosticsRunCode() { return diagnosticsRunCode; }
     /** Recomputes {@link #diagnosticsRunCode} after the error handler or the output buffer stack changed. */
     void updateDiagnosticsRunCode() {
@@ -4433,7 +4433,7 @@ public final class B1RequestContext {
         return pending;
     }
     /** Releases the exception handler and its stack (a snapshot restore after the request ended: normally none). */
-    private Throwable dropExceptionHandlers(Throwable pending) {
+    Throwable dropExceptionHandlers(Throwable pending) {
         List<Object> held = new ArrayList<>();
         if (exceptionHandler != null) held.add(exceptionHandler);
         for (int i = exceptionHandlers.size() - 1; i >= 0; i--) if (exceptionHandlers.get(i) != null) held.add(exceptionHandlers.get(i));
@@ -4442,6 +4442,37 @@ public final class B1RequestContext {
         for (Object callback : held) pending = B1Thrown.released(this, callback, pending);
         return pending;
     }
+    void forEachErrorHandler(java.util.function.BiConsumer<Object, Long> visitor) {
+        for (ErrorHandler h : errorHandlers) visitor.accept(h.callback(), h.levels());
+    }
+    void forEachExceptionHandler(java.util.function.Consumer<Object> visitor) {
+        for (Object h : exceptionHandlers) visitor.accept(h);
+    }
+    void pushExceptionHandler(Object handler) {
+        Object previous = B1Object.retain(exceptionHandler);
+        exceptionHandlers.add(exceptionHandler);
+        exceptionHandler = handler;
+    }
+    void pushErrorHandler(Object callback, long levels) {
+        errorHandlers.push(new ErrorHandler(errorHandler, errorHandlerLevels));
+        errorHandler = callback;
+        errorHandlerLevels = levels;
+        errorHandlerEpoch++;
+        updateDiagnosticsRunCode();
+    }
+    Throwable dropErrorHandlersOnly(Throwable pending) {
+        List<Object> held = new ArrayList<>();
+        if (errorHandler != null) held.add(errorHandler);
+        for (ErrorHandler h : errorHandlers) if (h.callback() != null) held.add(h.callback());
+        errorHandler = null;
+        errorHandlerLevels = ErrorLevels.E_ALL;
+        errorHandlers.clear();
+        errorHandlerEpoch++;
+        updateDiagnosticsRunCode();
+        for (Object callback : held) pending = B1Thrown.released(this, callback, pending);
+        return pending;
+    }
+    boolean isBuiltinClass(String lower) { return classes.containsKey(lower) && !runtimeClasses.contains(lower); }
     /** zend_error_impl's user-space branch: true when the handler took the error (it returned anything but false). */
     private boolean userErrorHandler(int type, String message, String file, int line) {
         Object handler = errorHandler;
@@ -4594,7 +4625,7 @@ public final class B1RequestContext {
 
     /** Declares the class's own static properties (an inherited one is its declaring class's slot, shared); a
      * constant-expression default waits in pending for {@link #updateStatics}. */
-    private void initializeStatics(Map<String,B1Ref> slots,Map<String,List<String>> pending,String owner,ClassDef cls) {
+    void initializeStatics(Map<String,B1Ref> slots,Map<String,List<String>> pending,String owner,ClassDef cls) {
         Property[] statics = cls.link().ownStaticProps;
         if (statics == null) return;
         String[] names = cls.link().ownStaticNames;
@@ -4938,6 +4969,98 @@ public final class B1RequestContext {
         outputStartLine = 0;
         B1Thrown.propagate(pending);
     }
+
+    // ------------------------------------------------------------------ bootstrap freeze/restore
+
+    /**
+     * Captures the full post-bootstrap state into a thread-safe immutable {@link B1BootstrapSnapshot}. The context
+     * must be idle (no PHP code running, no open output buffers, no open handles). The snapshot can then be shared
+     * across all worker threads, and each worker calls {@link #restoreBootstrap} to get an isolated per-request clone.
+     */
+    public B1BootstrapSnapshot freezeBootstrap() {
+        if (current != null || leaf != null || fastDepth != 0 || frameDepth != 0 || valueSp != 0)
+            throw new IllegalStateException("Cannot freeze during PHP execution");
+        return B1BootstrapSnapshot.capture(this);
+    }
+
+    /**
+     * Replaces this idle request's data from a full bootstrap snapshot. The request that ran ends first, then the
+     * snapshot's full graph (objects, closures, refs, arrays) is independently materialized, classes and functions
+     * are re-installed, and all globals/statics/constants are populated with fresh copies.
+     */
+    public void restoreBootstrap(B1BootstrapSnapshot snapshot) {
+        if (current != null || leaf != null || fastDepth != 0 || frameDepth != 0 || valueSp != 0)
+            throw new IllegalStateException("Cannot restore during PHP execution");
+        Throwable pending = endRequest();
+        freeObjectCount = 0;
+        nextObjectId = 1;
+        weakObjects = null;
+        abortDestructors = false;
+        exitStatus = 0;
+        uncaughtFatal = false;
+        requestLinks = false;
+        clearDiagnostic();
+        if (!runtimeFunctions.isEmpty()) {
+            for (String name : runtimeFunctions) functions.remove(name);
+            runtimeFunctions.clear();
+        }
+        functionsVersion++;
+        if (!runtimeClasses.isEmpty()) {
+            for (String name : runtimeClasses) classes.remove(name);
+            runtimeClasses.clear();
+        }
+        if (functionSitesUsed > 0) { Arrays.fill(functionSites, 0, functionSitesUsed, null); functionSitesUsed = 0; }
+        if (classSitesUsed > 0) { Arrays.fill(classSites, 0, classSitesUsed, null); classSitesUsed = 0; }
+        if (namespacedSitesUsed > 0) { Arrays.fill(namespacedSites, 0, namespacedSitesUsed, null); namespacedSitesUsed = 0; }
+        if (scopedMethodsDirty) { Arrays.fill(scopedMethods, null); scopedMethodsDirty = false; }
+        classRuntime.forgetNames();
+        if (!staticsReady.isEmpty()) staticsReady.clear();
+        if (!staticSlots.isEmpty()) staticSlots.clear();
+        if (parsedTypes.size() > 4096) parsedTypes.clear();
+        globalSitesOff = false;
+        // fresh statics from builtins
+        LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();
+        Map<String,List<String>> nextPending = new HashMap<>();
+        if (classes.size() == builtinCount) {
+            for (ClassDef cls : builtinWithStatics) initializeStatics(nextStatics, nextPending, cls.lower(), cls);
+        } else {
+            classes.forEach((name, cls) -> {
+                if (cls.link().ownStaticProps != null) initializeStatics(nextStatics, nextPending, name, cls);
+            });
+        }
+        globals = new LinkedHashMap<>();
+        staticProperties = nextStatics;
+        pendingStatics = nextPending;
+        constants = new LinkedHashMap<>();
+        included.clear();
+        globalVersion++;
+        B1Thrown.propagate(dropExceptionHandlers(null));
+        snapshot.restore(this);
+        requestLinks = false;
+        B1Thrown.propagate(pending);
+    }
+
+    /** Iterates bound static variables (callable -> map of name -> B1Ref). */
+    void forEachBoundStaticVariable(java.util.function.BiConsumer<String, LinkedHashMap<String, B1Ref>> visitor) {
+        staticVariables.forEach((callable, slots) -> visitor.accept(B1Snapshot.staticKey(callable), slots));
+    }
+
+    /** A snapshot of the current ini settings. */
+    Map<String, String> iniSnapshot() { return ini == null ? Map.of() : Map.copyOf(ini); }
+
+    /** The set of included files. */
+    Set<String> includedFiles() { return Collections.unmodifiableSet(included); }
+
+    /** Returns the unbound statics map. */
+    Map<String, Map<String, Object>> unboundStatics() { return unboundStatics; }
+
+    /** Returns the constants map. */
+    Map<String, Object> constants() { return constants; }
+
+    /**
+     * Resolves a callable by its snapshot key (file\0line\0display). Used by {@link B1BootstrapSnapshot} to find
+     * callables from the code cache that match the bootstrap's closures/functions.
+     */
     boolean strict() {
         if (leaf != null) return leaf.strictTypes;
         return current != null && !current.internalCall && current.callee.strictTypes;
@@ -5343,10 +5466,10 @@ public final class B1RequestContext {
         if (builtins.httpSapi && !displaysErrors() && !outputStarted && builtins.responseCode == 200)
             B1CoreBuiltins.sapiHeader(this, "HTTP/1.0 500 Internal Server Error".getBytes(StandardCharsets.ISO_8859_1));
     }
-    private boolean outputStarted;
+    boolean outputStarted;
     /** php_output_get_start_filename / _lineno: null and 0 when the output started with no PHP code running. */
-    private String outputStartFile;
-    private int outputStartLine;
+    String outputStartFile;
+    int outputStartLine;
     /** headers_sent() under php-cli: output has reached the SAPI. */
     boolean outputStarted() { return outputStarted; }
     String outputStartFile() { return outputStartFile; }

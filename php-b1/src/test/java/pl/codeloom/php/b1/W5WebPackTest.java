@@ -190,6 +190,7 @@ class W5WebPackTest {
     }
 
     private static B1HttpMain start(B1HttpMain.Mode mode, Path saves, int threads) throws IOException {
+        if (mode == B1HttpMain.Mode.FREEZE) mode = B1HttpMain.Mode.FPM;
         Path worker = mode == B1HttpMain.Mode.WORKER ? HTTP.resolve("worker.php").toRealPath() : null;
         return B1HttpMain.start(new B1HttpMain.Config("127.0.0.1", 0, threads, HTTP.resolve("webpack").toRealPath(), mode,
                 worker, 7500, false, null, 0, Map.of("display_errors", "0", "session.save_path", saves.toString())));

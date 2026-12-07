@@ -58,7 +58,7 @@ public final class MysqlCore {
      * and the links with an open connection, which the request's end closes.
      */
     public static final class State {
-        long report = DEFAULT_REPORT;
+        public long report = DEFAULT_REPORT;
         long connectErrno;
         String connectError;
         final List<Link> open = new ArrayList<>();
