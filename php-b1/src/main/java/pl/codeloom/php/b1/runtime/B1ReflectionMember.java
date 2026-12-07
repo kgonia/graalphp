@@ -64,7 +64,9 @@ final class B1ReflectionMember extends B1Reflection {
         if (set == 0 && prop != null && prop.isReadonly() && visibility == 1) set = 2;
         // ZEND_ACC_PROTECTED_SET / ZEND_ACC_PRIVATE_SET (private(set) implies final), ZEND_ACC_VIRTUAL
         return visibility | (isStatic() ? 16 : 0) | (prop != null && prop.isReadonly() ? 128 : 0)
-                | (set == 2 ? 2048 : set == 4 ? 4096 | 32 : 0) | (access != null && access.virtual() ? 512 : 0);
+                | (set == 2 ? 2048 : set == 4 ? 4096 | 32 : 0) | (access != null && access.virtual() ? 512 : 0)
+                | (access != null && access.is(IrUnit.PropertyAccess.FINAL) ? 32 : 0)
+                | (access != null && access.is(IrUnit.PropertyAccess.ABSTRACT) ? 64 : 0);
     }
     @Override Object query(B1RequestContext ctx, String op, Args args) {
         return switch (op) {
@@ -76,7 +78,7 @@ final class B1ReflectionMember extends B1Reflection {
             case "isDynamic" -> dynamic;
             case "isVirtual" -> prop != null && prop.access() != null && prop.access().virtual();
             case "hasHooks" -> prop != null && prop.access() != null && (prop.access().set() || prop.access().get());
-            case "isEnumCase" -> false;
+            case "isEnumCase" -> constant != null && constant.isEnumCase();
             case "getHooks" -> {
                 // ReflectionProperty::getHooks: the hooks' methods by kind, get first
                 B1Array hooks = new B1Array(2);
@@ -150,7 +152,7 @@ final class B1ReflectionMember extends B1Reflection {
             String vtype = val == null ? "null" : val instanceof Boolean ? "bool" : val instanceof Long ? "int"
                     : val instanceof Double ? "float" : val instanceof String || val instanceof B1Bytes ? "string"
                     : val instanceof B1Array ? "array" : ctx.typeName(val);
-            String vstr = val instanceof B1Array ? "Array" : ctx.string(val);
+            String vstr = val instanceof B1Array ? "Array" : val instanceof B1Object ? "Object" : ctx.string(val);
             return "Constant [ " + (constant.isFinal() ? "final " : "") + visibilityName(visibility) + " " + vtype + " "
                     + name + " ] { " + vstr + " }\n";
         }

@@ -36,7 +36,7 @@ final class B1ReflectionClass extends B1Reflection {
             case "__toString" -> bytes(format(ctx));
             case "isInterface" -> cls.isInterface();
             case "isTrait" -> cls.isTrait();
-            case "isEnum" -> false;
+            case "isEnum" -> cls.isEnum();
             case "isReadOnly" -> cls.isReadonly();
             case "isAbstract" -> cls.isAbstract() || !link.abstracts.isEmpty();
             case "isAnonymous" -> name.contains("@anonymous\0");
@@ -206,16 +206,18 @@ final class B1ReflectionClass extends B1Reflection {
 
     private String format(B1RequestContext ctx) {
         B1Linkage link = cls.link();
-        String title = instance != null ? "Object of class" : cls.isInterface() ? "Interface" : cls.isTrait() ? "Trait" : "Class";
+        String title = instance != null ? "Object of class" : cls.isInterface() ? "Interface" : cls.isTrait() ? "Trait"
+                : cls.isEnum() ? "Enum" : "Class";
         String ext = extensionOfClass(cls);
         String origin = link.decl != null ? "user" : ext == null ? "internal" : "internal:" + ext;
         boolean iterateable = !cls.isInterface() && !cls.isTrait() && cls.isA("traversable");
         int m = modifiers();
-        String kw = cls.isInterface() ? "interface " : cls.isTrait() ? "trait "
+        String kw = cls.isInterface() ? "interface " : cls.isTrait() ? "trait " : cls.isEnum() ? "enum "
                 : ((m & 64) != 0 || !link.abstracts.isEmpty() ? "abstract " : "")
                   + ((m & 32) != 0 ? "final " : "") + ((m & 65536) != 0 ? "readonly " : "") + "class ";
         StringBuilder head = new StringBuilder(title).append(" [ <").append(origin).append("> ")
                 .append(iterateable ? "<iterateable> " : "").append(kw).append(name);
+        if (cls.isBackedEnum()) head.append(": ").append(cls.backingType());
         if (cls.parent() != null) head.append(" extends ").append(cls.parent().name());
         if (!link.interfaceNames.isEmpty()) head.append(cls.isInterface() ? " extends " : " implements ")
                 .append(String.join(", ", link.interfaceNames));
@@ -224,9 +226,23 @@ final class B1ReflectionClass extends B1Reflection {
             head.append("  @@ ").append(cls.declaration().file()).append(' ')
                     .append(cls.declaration().line()).append('-').append(link.decl.endLine).append('\n');
         }
-        head.append("\n  - Constants [").append(link.constants.size()).append("] {\n");
+        // _class_string: an enum's cases (if any) come in their own section (_enum_case_string), out of the constants
+        int cases = 0;
+        for (B1Linkage.ConstDef c : link.constants.values()) if (c.isEnumCase()) cases++;
+        if (cls.isEnum() && cases > 0) {
+            head.append("\n  - Enum cases [").append(cases).append("] {\n");
+            for (B1Linkage.ConstDef c : link.constants.values()) {
+                if (!c.isEnumCase()) continue;
+                head.append("    Case ").append(c.name());
+                if (cls.isBackedEnum() && ctx.classRuntime.value(c) instanceof B1Object item)
+                    head.append(" = ").append(ctx.string(item.readSlow(ctx, "value", true)));
+                head.append('\n');
+            }
+            head.append("  }\n");
+        }
+        head.append("\n  - Constants [").append(link.constants.size() - cases).append("] {\n");
         for (B1Linkage.ConstDef c : link.constants.values())
-            head.append("    ").append(B1ReflectionMember.constant(ctx, cls, c.name()).format(ctx));
+            if (!c.isEnumCase()) head.append("    ").append(B1ReflectionMember.constant(ctx, cls, c.name()).format(ctx));
         head.append("  }\n");
         Set<String> propNames = new LinkedHashSet<>();
         for (ClassDef d = cls; d != null; d = d.parent())

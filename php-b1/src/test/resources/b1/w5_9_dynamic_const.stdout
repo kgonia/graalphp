@@ -1,0 +1,24 @@
+string(3) "bar"
+string(4) "bar!"
+string(3) "Foo"
+string(3) "bar"
+string(3) "Sub"
+cls()
+name(BAR)
+string(3) "bar"
+string(1) "s"
+Cannot use value of type null as class constant name
+Cannot use value of type int as class constant name
+Cannot use value of type float as class constant name
+Cannot use value of type bool as class constant name
+Cannot use value of type array as class constant name
+Cannot use value of type object as class constant name
+Undefined constant Foo::NOPE
+Cannot access private constant Foo::SECRET
+Class "Missing" not found
+array(2) {
+  [0]=>
+  string(3) "bar"
+  [1]=>
+  string(4) "bar!"
+}

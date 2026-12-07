@@ -419,7 +419,7 @@ public final class B1Compiler {
         return switch (e) {
             case null -> false;
             case IrUnit.Literal _, IrUnit.Constant _ -> true;
-            case IrUnit.ClassConstant(IrUnit.Expr cls, _) -> cls instanceof IrUnit.Literal;
+            case IrUnit.ClassConstant(IrUnit.Expr cls, _, IrUnit.Expr d) -> d == null && cls instanceof IrUnit.Literal;
             case IrUnit.ArrayValue a -> a.items().stream().allMatch(i ->
                     (i.key() == null || constantStaticInit(i.key())) && constantStaticInit(i.value()));
             case IrUnit.Binary b -> constantStaticInit(b.left()) && constantStaticInit(b.right());
@@ -520,9 +520,11 @@ public final class B1Compiler {
                 for (IrUnit.Param param : constructor.parameters)
                     if (p.name() == param.name() && java.util.Objects.equals(p.at(), param.at())) promoted.add(p.name());
         }
-        return new B1ClassDecl(cls.name(), flags, cls.parent(), interfaces, cls.traits(), methods, signatures, props,
+        B1ClassDecl decl = new B1ClassDecl(cls.name(), flags, cls.parent(), interfaces, cls.traits(), methods, signatures, props,
                 constants, cls.at(), cls.allowDynamicProperties(), B1LiteralBlob::intern, cls.attributes(), constantAttributes,
                 cls.backingType(), enumCases, cls.endLine(), promoted);
+        decl.unitFunctions = linked;
+        return decl;
     }
 
     /**

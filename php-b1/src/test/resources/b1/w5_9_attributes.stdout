@@ -1,0 +1,20 @@
+
+Deprecated: Trait OldTrait used by UsesOld is deprecated since 2.0 in /fixtures/w5_9_attributes.php on line 36
+
+Deprecated: Method Demo::$hooked::set() is deprecated since 1.1, use something else in /fixtures/w5_9_attributes.php on line 43
+x
+
+Warning: The return value of method Demo::compute() should either be used or intentionally ignored by casting it as (void), keep it in /fixtures/w5_9_attributes.php on line 45
+bool(true)
+string(3) "BAR"
+NoDiscard: Attribute "NoDiscard" cannot target class (allowed targets: function, method)
+AllowDynamicProperties: ok
+Attribute: Attribute "Attribute" cannot target class constant (allowed targets: class)
+Deprecated: Attribute "Deprecated" cannot target property (allowed targets: class, function, method, class constant, constant)
+Deprecated: Cannot apply #[\Deprecated] to interface Contract
+AllowDynamicProperties: Cannot apply #[\AllowDynamicProperties] to enum Suit
+Deprecated: ok
+NULL
+string(3) "2.0"
+Cannot modify readonly property Deprecated::$since
+Enum [ <user> enum Suit implements UnitE

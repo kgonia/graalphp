@@ -1803,6 +1803,36 @@ public final class B1RequestContext {
             default -> { return classRuntime.reference(cls, true).name(); }
         }
     }
+    /** Class::{expr} and $obj::{expr} (ZEND_FETCH_CLASS_CONSTANT with a TMP name): the class is fetched first, then
+     * the name must be a string; "class" in any case is the class's name. cls: a class name as written (self, parent
+     * and static included), or the value of an expression. */
+    public Object dynamicClassConstant(Object cls, Object name) {
+        ClassDef def;
+        if (cls instanceof String written) def = switch (written) {
+            case "self", "parent", "static" -> classRuntime.reference(className(written), true);
+            default -> classRuntime.reference(written, true);
+        };
+        else if (cls instanceof B1Object obj) def = obj.definition();
+        else if (cls instanceof B1Bytes || cls instanceof String) def = classRuntime.reference(cls.toString(), true);
+        else throw error("Error", "Class name must be a valid object or a string");
+        if (name instanceof B1Ref ref) name = ref.get();
+        if (!(name instanceof B1Bytes || name instanceof String)) throw invalidClassConstantName(name);
+        String constant = name.toString();
+        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return B1Bytes.ofUtf8(def.name());
+        return classRuntime.constant(def, constant);
+    }
+    /** zend_invalid_class_constant_type_error. */
+    B1Thrown invalidClassConstantName(Object name) {
+        String type = switch (name) {
+            case null -> "null";
+            case Boolean _ -> "bool";
+            case Long _ -> "int";
+            case Double _ -> "float";
+            case B1Array _ -> "array";
+            default -> "object";
+        };
+        return error("TypeError", "Cannot use value of type " + type + " as class constant name");
+    }
     /** $obj::NAME and $obj::class (a name string names the class for a constant). */
     public Object objectClassConstant(Object value, String name) {
         if (value instanceof B1Object obj) {
@@ -1814,15 +1844,76 @@ public final class B1RequestContext {
         throw error("Error", "Class name must be a valid object or a string");
     }
 
+    /** PHP 8.5's first-class callable in a constant expression, f(...) or Cls::m(...) (zend_ast_evaluate's
+     * ZEND_AST_CALL / ZEND_AST_STATIC_CALL), resolved in the class scope the expression belongs to (folded, or null). */
+    public B1Closure constCallableConvert(pl.codeloom.php.ir.IrUnit.Target target, String scopeOwner) {
+        if (target.kind() == pl.codeloom.php.ir.IrUnit.Dispatch.FUNCTION) {
+            String lower = folded(target.name());
+            B1Callable fn = functions.get(lower);
+            if (fn == null && target.receiver() instanceof pl.codeloom.php.ir.IrUnit.Literal(Object fallback))
+                fn = functions.get(folded((String) fallback));
+            if (fn == null) throw undefinedFunction(target.name());
+            return callableConvertFunction(fn.linked(this));
+        }
+        String written = (String) ((pl.codeloom.php.ir.IrUnit.Literal) target.receiver()).value();
+        ClassDef scope = scopeOwner == null ? null : findClass(this, scopeOwner);
+        ClassDef def = switch (folded(written)) {
+            case "self" -> {
+                if (scope == null) throw error("Error", "Cannot use \"self\" when no class scope is active");
+                yield scope;
+            }
+            case "parent" -> {
+                if (scope == null) throw error("Error", "Cannot use \"parent\" when no class scope is active");
+                if (scope.parent() == null) throw error("Error", "Cannot use \"parent\" when current class scope has no parent");
+                yield scope.parent();
+            }
+            default -> classRuntime.reference(written, true);
+        };
+        String lowerMethod = folded(target.name());
+        B1Callable fn = def.method(this, lowerMethod);
+        if (fn == null) {
+            B1Linkage.Abstract abs = def.link().abstracts.get(lowerMethod);
+            if (abs != null) throw error("Error", "Cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()");
+        }
+        boolean visible = fn != null && (fn.visibility == 1 || scope != null && fn.scope != null
+                && (fn.scope.equals(scope.lower()) || fn.visibility == 2 && classRuntime.visibleFrom(2, fn.root(), scope.lower())));
+        if (!visible && def.method(this, "__callstatic") != null)
+            throw error("Error", "Creating a callable for the magic __callStatic() method is not supported in constant expressions");
+        if (fn == null) throw error("Error", "Call to undefined method " + def.name() + "::" + target.name() + "()");
+        if (!visible) throw error("Error", "Call to " + (fn.visibility == 2 ? "protected" : "private") + " method " + fn.display
+                + "() from " + (scope == null ? "global scope" : "scope " + scope.name()));
+        if (!fn.isStatic) throw error("Error", "Non-static method " + fn.display + "() cannot be called statically");
+        if (def.isTrait()) diagnostic("Deprecated", "Calling static trait method " + fn.display
+                + " is deprecated, as it should only be called on a class using the trait");
+        return new B1Closure(this, fn.linked(this), null, def, true);
+    }
+    /** PHP 8.5's static closure in a constant expression (zend_ast_evaluate's ZEND_AST_OP_ARRAY): the function id of
+     * the unit that declared the class scopeOwner (folded). */
+    public B1Closure constClosure(int id, String scopeOwner) {
+        B1ClassDecl decl = scopeOwner == null ? null : findClass(this, scopeOwner).link().decl;
+        if (decl == null || decl.unitFunctions == null) throw unsupported("closure in a constant expression outside a class");
+        return new B1Closure(this, decl.unitFunctions.get(id), 0, null);
+    }
+
     /** A static call: Class::method(), self::, parent::, static:: (with __callStatic, or __call with a compatible
      * $this, for a method the scope cannot call or the class lacks). */
     public B1Callable staticMethod(String lowerClass, String lowerMethod, String cls, String method) {
-        return staticMethodOf(classRuntime.reference(cls, true), lowerMethod, method, null);
+        return staticMethodOf(staticCallClass(cls, lowerMethod), lowerMethod, method, null);
     }
     public B1Callable staticMethod(String lowerClass, String lowerMethod, String cls, String method, B1Object self) {
-        return staticMethodOf(classRuntime.reference(cls, true), lowerMethod, method, self);
+        return staticMethodOf(staticCallClass(cls, lowerMethod), lowerMethod, method, self);
+    }
+    /** A static call's class; parent::$prop::get() (a "$prop::hook" method) names ZEND_INIT_PARENT_PROPERTY_HOOK_CALL's
+     * parent of the scope. */
+    private ClassDef staticCallClass(String cls, String lowerMethod) {
+        if (lowerMethod.isEmpty() || lowerMethod.charAt(0) != '$' || !cls.equals("parent")) return classRuntime.reference(cls, true);
+        String scope = scope();
+        ClassDef parent = scope == null ? null : findClass(this, scope).parent();
+        if (parent == null) throw error("Error", "Cannot use \"parent\" when current class scope has no parent");
+        return parent;
     }
     private B1Callable staticMethodOf(ClassDef def, String lowerMethod, String method, B1Object self) {
+        if (lowerMethod.startsWith("$")) return parentPropertyHook(def, lowerMethod);
         B1Callable fn = def.method(this,lowerMethod);
         // the linked callable: a warm call does not pass through the lazily linked function's stub
         if (fn != null && (fn.visibility == 1 || callableFromScope(fn))) return fn.linked(this);
@@ -1835,6 +1926,21 @@ public final class B1RequestContext {
         if (fn == null) throw error("Error","Call to undefined method " + def.name() + "::" + method + "()");
         visible(fn);
         return fn;
+    }
+    /** ZEND_INIT_PARENT_PROPERTY_HOOK_CALL: parent::$prop::get()/set() (lowerMethod "$prop::get"), the parent
+     * property's hook, else a trampoline reading or writing the property as $this->prop does in the hook. */
+    private B1Callable parentPropertyHook(ClassDef def, String lowerMethod) {
+        int sep = lowerMethod.indexOf("::");
+        String property = lowerMethod.substring(1, sep);
+        MethodSites sites = def.sites();
+        Property declaration = null;
+        for (int k = sites.names.length - 1; k >= 0 && declaration == null; k--)
+            if (sites.names[k].equals(property)) declaration = sites.declarations[k];
+        if (declaration == null) throw error("Error", "Undefined property " + def.name() + "::$" + property);
+        if (declaration.visibility() == 4) throw error("Error", "Cannot access private property " + def.name() + "::$" + property);
+        B1Callable hook = def.method(this, lowerMethod);
+        if (hook != null) return hook.linked(this);
+        return new B1PropertyHookTrampoline(def.name(), property, lowerMethod.endsWith("::set"), def.lower());
     }
     /** get_static_method_fallback: __call when $this is an instance of the class, else __callStatic. */
     private B1Callable staticFallback(ClassDef def, String method, B1Object self) {
@@ -3170,6 +3276,9 @@ public final class B1RequestContext {
          * one its type takes as it is, or int to float; without a default {@link B1Object#UNINIT}). A new object
          * then clones them. Null otherwise. */
         final Object[] plainDefaults;
+        /** Whether a declared default is a constant expression (B1Linkage.Deferred): it evaluates before the first
+         * object exists (B1ClassRuntime.updateDefaults). */
+        final boolean deferredDefaults;
         private static Object[] plainDefaults(Property[] declarations, boolean[] inlineTyped, byte[] typeKind) {
             Object[] values = new Object[declarations.length];
             for (int i = 0; i < declarations.length; i++) {
@@ -3340,9 +3449,11 @@ public final class B1RequestContext {
                 ownerNames[i] = slot.ownerName();
                 roots[i] = slot.root() == null ? owners[i] : slot.root().intern();
                 access[i] = slot.visibility() | (slot.changed() ? 8 : 0)
-                        | (slot.declaration() != null && slot.declaration().access() != null ? SPECIAL : 0);
+                        | (slot.declaration() != null && slot.declaration().access() != null
+                                && slot.declaration().access().special() ? SPECIAL : 0);
                 Property d = slot.declaration();
-                inlineTyped[i] = d != null && d.type() != null && !d.isStatic() && !d.isReadonly() && d.access() == null;
+                inlineTyped[i] = d != null && d.type() != null && !d.isStatic() && !d.isReadonly()
+                        && (d.access() == null || !d.access().special());
                 typeKind[i] = inlineTyped[i] ? typeKind(d.type()) : TYPE_OTHER;
             }
             hasReadonly = ro;
@@ -3366,6 +3477,9 @@ public final class B1RequestContext {
             }
             distinctNames = unique == n;
             plainDefaults = plainDefaults(declarations, inlineTyped, typeKind);
+            boolean deferred = false;
+            for (Property p : declarations) if (p != null && p.initial() instanceof B1Linkage.Deferred) deferred = true;
+            deferredDefaults = deferred;
             byteSlots = new int[cap];
             for (int i = 0; i < n; i++) {
                 int s = keys[i].hashCode() & mask;
@@ -3550,6 +3664,7 @@ public final class B1RequestContext {
                     : (flags & B1Linkage.TRAIT) != 0 ? "trait "
                     : (flags & B1Linkage.ENUM) != 0 ? "enum " : "abstract class ") + cls.name());
         updateStatics(cls);
+        if (cls.sites().deferredDefaults) classRuntime.updateDefaults(cls);
         if (lower.equals("closure")) throw error("Error", "Instantiation of class Closure is not allowed");
         if (lower.equals("fiber")) return track(new B1Fiber(this,cls));
         if (lower.equals("generator")) throw error("Error","The \"Generator\" class is reserved for internal use and cannot be manually instantiated");

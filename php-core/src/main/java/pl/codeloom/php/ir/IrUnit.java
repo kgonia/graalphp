@@ -27,10 +27,13 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
      * evaluates them only in ReflectionAttribute::getArguments() and newInstance(). at: the declaration's line,
      * where PHP reports the attribute's compile errors.
      */
-    public record Attribute(String name, List<AttributeArg> args, IrSourceSpan at) {
+    /** validationError: the error an internal attribute's validator raised under #[\DelayedTargetValidation], which
+     * ReflectionAttribute::newInstance() throws (zend_attribute.validation_error), else null. */
+    public record Attribute(String name, List<AttributeArg> args, IrSourceSpan at, String validationError) {
         public Attribute {
             args = List.copyOf(args);
         }
+        public Attribute(String name, List<AttributeArg> args, IrSourceSpan at) { this(name, args, at, null); }
         /** Whether this is the global attribute class of this folded name (override, sensitiveparameter, ...). */
         public boolean is(String folded) { return AsciiCase.lower(name).equals(folded); }
         public static boolean any(List<Attribute> attributes, String folded) {
@@ -138,7 +141,22 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
             attributes = List.copyOf(attributes);
         }
     }
-    public record PropertyAccess(int setVisibility, boolean get, boolean set, boolean virtual) {}
+    /**
+     * A property's hooks and modifiers beyond its visibility (B1 level): its set visibility, whether it has a get and
+     * a set hook with a body, whether it is virtual (no backing value), and {@link #flags}: its abstract hooks
+     * ({@link #ABSTRACT_GET}, {@link #ABSTRACT_SET}), final hooks, and whether the property is final or abstract.
+     */
+    public record PropertyAccess(int setVisibility, boolean get, boolean set, boolean virtual, int flags) {
+        public static final int ABSTRACT_GET = 1, ABSTRACT_SET = 2, FINAL_GET = 4, FINAL_SET = 8, FINAL = 16,
+                ABSTRACT = 32;
+        public PropertyAccess(int setVisibility, boolean get, boolean set, boolean virtual) {
+            this(setVisibility, get, set, virtual, 0);
+        }
+        public boolean is(int flag) { return (flags & flag) != 0; }
+        /** Whether accesses must take the hook- and visibility-aware slow path; a final or abstract plain property
+         * is accessed like any other. */
+        public boolean special() { return get || set || virtual || setVisibility != 0; }
+    }
     /** at: the property's declaration (null below the B1 level, which reports no property's line). */
     public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized,
                               List<Attribute> attributes, IrSourceSpan at, boolean isReadonly, PropertyAccess access) {
@@ -338,7 +356,10 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
     }
     /** {@code Class::NAME} and {@code Class::class}: cls is a Literal class name ("self", "parent" and "static" are
      * resolved from the running scope) or an object expression ($obj::CONST, $obj::class). */
-    public record ClassConstant(Expr cls, String name) implements Expr {}
+    /** Class::NAME; dynamicName: the operand of Class::{expr} (PHP 8.3, name then null), else null. */
+    public record ClassConstant(Expr cls, String name, Expr dynamicName) implements Expr {
+        public ClassConstant(Expr cls, String name) { this(cls, name, null); }
+    }
     /** {@code clone value} (ZEND_CLONE); the result is owned. */
     public record Clone(Expr value) implements Expr {}
     /** {@code $recv->$name} (FETCH_OBJ_R, or FETCH_OBJ_IS when quiet) with a computed property name. */

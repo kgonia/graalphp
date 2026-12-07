@@ -179,17 +179,17 @@ class W4AttributesTest {
         assertEquals(List.of("a", "b", "c", "d"), args.subList(2, 6).stream().map(IrUnit.AttributeArg::name).toList());
     }
 
-    /** Delayed target validation is declined. Namespaced lookalikes keep their fully qualified names. */
+    /** Delayed target validation (W5-9b) lowers like any attribute. Namespaced lookalikes keep their fully
+     * qualified names. A static closure (PHP 8.5) is a constant expression argument. */
     @Test void delayedValidationAndNamespacedAttributes() {
-        var declined = assertThrows(PhpIrLowerer.UnsupportedIr.class,
-                () -> lower("<?php\n#[\\DelayedTargetValidation]\nfunction f() {}\n"));
-        assertEquals("AST_ATTRIBUTE(delayedtargetvalidation)", declined.category());
+        IrUnit delayed = lower("<?php\n#[\\DelayedTargetValidation]\nfunction f() {}\n");
+        assertEquals(List.of("DelayedTargetValidation"), names(delayed.functions().get(1).attributes()));
         IrUnit unit = lower("<?php\nnamespace N;\n#[Deprecated] #[NoDiscard]\nfunction f() { return 1; }\nf();\n");
         assertEquals(List.of("N\\Deprecated", "N\\NoDiscard"), names(unit.functions().get(1).attributes()));
-        // closures and casts in constant expressions (PHP 8.5) are not classified: declined
-        var closure = assertThrows(PhpIrLowerer.UnsupportedIr.class,
-                () -> lower("<?php\n#[A(static function () {})]\nfunction f() {}\n"));
-        assertEquals("AST_CLOSURE(attribute argument)", closure.category());
+        IrUnit closure = lower("<?php\n#[A(static function () {})]\nfunction f() {}\n");
+        // the closure is a function of the unit too: find f by name
+        IrUnit.IrFunction f = closure.functions().stream().filter(fn -> "f".equals(fn.name())).findFirst().orElseThrow();
+        assertInstanceOf(IrUnit.Closure.class, f.attributes().getFirst().args().getFirst().value());
     }
 
     /** The Truffle level (lowerFile) is unchanged: any attribute still declines its declaration. */

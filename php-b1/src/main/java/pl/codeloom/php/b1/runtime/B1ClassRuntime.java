@@ -396,6 +396,17 @@ final class B1ClassRuntime {
         return checked;
     }
 
+    /** Classes whose constant-expression instance defaults this request has evaluated. */
+    private final Set<B1RequestContext.ClassDef> defaultsReady = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    /** zend_update_class_constants: a class's constant-expression instance defaults evaluate before its first object
+     * is allocated (an object one creates takes the earlier id; an error leaves no object behind). */
+    void updateDefaults(B1RequestContext.ClassDef cls) {
+        if (defaultsReady.contains(cls)) return;
+        for (B1RequestContext.Property p : cls.sites().declarations)
+            if (p != null && p.initial() instanceof B1Linkage.Deferred) propertyDefault(p.initial());
+        defaultsReady.add(cls);
+    }
+
     /** A declared property's default: its value, or a constant expression's this request evaluated (borrowed). */
     Object propertyDefault(Object initial) {
         if (!(initial instanceof B1Linkage.Deferred d)) return initial;
@@ -413,7 +424,19 @@ final class B1ClassRuntime {
             case IrUnit.Literal(Object v) when v instanceof byte[] b -> B1Bytes.of(b);
             case IrUnit.Literal(Object v) -> v;
             case IrUnit.Constant(String name, String fallback) -> B1Object.retain(fallback == null ? ctx.constant(name) : ctx.constant(name, fallback));
-            case IrUnit.ClassConstant(IrUnit.Expr cls, String name) -> {
+            case IrUnit.Closure(int id, List<IrUnit.Capture> captures) -> ctx.constClosure(id, owner);
+            case IrUnit.CallableConvert(IrUnit.Target target, pl.codeloom.php.ir.IrSourceSpan at) -> ctx.constCallableConvert(target, owner);
+            case IrUnit.ClassConstant(IrUnit.Expr cls, String fixed, IrUnit.Expr dynamicName) -> {
+                // Class::{expr} (zend_ast_evaluate): the name first, which must be a string
+                String name = fixed;
+                if (dynamicName != null) {
+                    Object n = evaluate(dynamicName, owner);
+                    if (!(n instanceof B1Bytes || n instanceof String)) {
+                        B1Object.release(ctx, n);
+                        throw ctx.invalidClassConstantName(n);
+                    }
+                    name = n.toString();
+                }
                 String ref = (String) ((IrUnit.Literal) cls).value();
                 B1RequestContext.ClassDef def = switch (ref) {
                     case "self" -> ctx.classDefinition(owner);

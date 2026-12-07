@@ -1,0 +1,15 @@
+bool(true)
+string(3) "Ada"
+int(1)
+Square 9
+Circle 3.14
+bool(true)
+bool(true)
+bool(true)
+int(15)
+string(3) "bob"
+string(3) "USD"
+Cannot modify private(set) property Account::$balance from global scope
+Cannot modify protected(set) property Account::$owner from global scope
+bool(true)
+bool(true)

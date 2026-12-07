@@ -286,7 +286,7 @@ final class B1UnitCode {
         Set<Integer> result = new HashSet<>();
         for (IrUnit.IrClass cls : unit.classes()) {
             if ((cls.flags() & IrUnit.IrClass.CLASS_FINAL) == 0 || cls.parent() != null || !cls.traits().isEmpty()) continue;
-            boolean hasGet = cls.properties().stream().anyMatch(prop -> prop.access() != null);
+            boolean hasGet = cls.properties().stream().anyMatch(prop -> prop.access() != null && prop.access().special());
             for (int id : cls.methods()) {
                 if ("__get".equalsIgnoreCase(unit.functions().get(id).name())) { hasGet = true; break; }
             }

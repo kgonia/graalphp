@@ -49,8 +49,11 @@ abstract class B1Reflection {
                 "TARGET_PROPERTY", 8L, "TARGET_CLASS_CONSTANT", 16L, "TARGET_PARAMETER", 32L,
                 "TARGET_CONSTANT", 64L, "TARGET_ALL", 127L, "IS_REPEATABLE", 128L);
         define(classes, "Attribute", null, List.of(), List.of("flags"), flags, B1Linkage.FINAL, "__construct");
-        for (String marker : List.of("AllowDynamicProperties", "Override", "ReturnTypeWillChange", "SensitiveParameter"))
+        for (String marker : List.of("AllowDynamicProperties", "Override", "ReturnTypeWillChange", "SensitiveParameter",
+                "DelayedTargetValidation"))
             define(classes, marker, null, List.of(), List.of(), Map.of(), B1Linkage.FINAL, "__construct");
+        define(classes, "Deprecated", null, List.of(), List.of("message", "since"), Map.of(), B1Linkage.FINAL, "__construct");
+        define(classes, "NoDiscard", null, List.of(), List.of("message"), Map.of(), B1Linkage.FINAL, "__construct");
         define(classes, "ReflectionParameter", null, reflects, named, Map.of(), 0,
                 "__clone __construct getName getPosition getType hasType isOptional isDefaultValueAvailable getDefaultValue "
                 + "isDefaultValueConstant getDefaultValueConstantName allowsNull isPassedByReference isVariadic isPromoted "
@@ -111,10 +114,12 @@ abstract class B1Reflection {
         if (!props.isEmpty()) {
             Map<String, B1RequestContext.Property> properties = new LinkedHashMap<>();
             List<B1Linkage.Slot> slots = new java.util.ArrayList<>(props.size());
+            // #[Deprecated] and #[NoDiscard]: public readonly ?string $message (and $since)
+            boolean attributeText = name.equals("Deprecated") || name.equals("NoDiscard");
             for (String prop : props) {
                 B1RequestContext.Property inherited = parent == null ? null : parent.properties().get(prop);
-                properties.put(prop, inherited == null ? new B1RequestContext.Property(prop.equals("flags") ? "int" : "string",
-                        false, false, null, def.lower(), 1) : inherited);
+                properties.put(prop, inherited == null ? new B1RequestContext.Property(prop.equals("flags") ? "int"
+                        : attributeText ? "?string" : "string", false, false, null, def.lower(), 1, attributeText) : inherited);
                 B1RequestContext.Property p = properties.get(prop);
                 String ownerName = inherited == null ? name : classes.get(p.owner()).name();
                 slots.add(new B1Linkage.Slot(prop, 1, p.owner(), ownerName, p.owner(), p, false));
@@ -246,8 +251,14 @@ abstract class B1Reflection {
                 self.writeInternal(ctx, "flags", args.count == 0 ? 127L : args.get(0));
                 return null;
             }
+            if (cls.equals("Deprecated") || cls.equals("NoDiscard")) {
+                // Deprecated::__construct(?string $message = null, ?string $since = null), NoDiscard's ($message)
+                self.writeInternal(ctx, "message", args.count > 0 ? args.get(0) : null);
+                if (cls.equals("Deprecated")) self.writeInternal(ctx, "since", args.count > 1 ? args.get(1) : null);
+                return null;
+            }
             if (cls.equals("SensitiveParameter") || cls.equals("ReturnTypeWillChange") || cls.equals("Override")
-                    || cls.equals("AllowDynamicProperties")) return null;
+                    || cls.equals("AllowDynamicProperties") || cls.equals("DelayedTargetValidation")) return null;
             if (cls.equals("Reflection")) return modifierNames(ctx, (Long) args.get(0));
             if (isStatic) return B1ReflectionFunction.method(ctx, args.get(0), null).object(ctx);
             if (op.equals("__construct")) {
