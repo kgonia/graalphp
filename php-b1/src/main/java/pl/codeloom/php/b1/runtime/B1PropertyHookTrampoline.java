@@ -26,7 +26,7 @@ final class B1PropertyHookTrampoline extends B1Callable {
     private Object run(B1RequestContext ctx, B1Object self, Object value) {
         if (set) {
             self.write(ctx, property, value);
-            return B1Object.retain(value);
+            return B1Object.retain(self.readSlow(ctx, property, true));
         }
         return B1Object.retain(self.readSlow(ctx, property, false));
     }

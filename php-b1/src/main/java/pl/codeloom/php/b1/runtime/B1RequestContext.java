@@ -1813,8 +1813,18 @@ public final class B1RequestContext {
             default -> classRuntime.reference(written, true);
         };
         else if (cls instanceof B1Object obj) def = obj.definition();
+        else if (cls instanceof B1Closure) def = classRuntime.reference("Closure", true);
         else if (cls instanceof B1Bytes || cls instanceof String) def = classRuntime.reference(cls.toString(), true);
         else throw error("Error", "Class name must be a valid object or a string");
+        if (name instanceof B1Ref ref) name = ref.get();
+        if (!(name instanceof B1Bytes || name instanceof String)) throw invalidClassConstantName(name);
+        String constant = name.toString();
+        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return B1Bytes.ofUtf8(def.name());
+        return classRuntime.constant(def, constant);
+    }
+    /** Class::{expr} with a pre-resolved class definition (from fetchDynamicClass): class validated before name. */
+    public Object dynamicClassConstantResolved(Object clsDef, Object name) {
+        ClassDef def = (ClassDef) clsDef;
         if (name instanceof B1Ref ref) name = ref.get();
         if (!(name instanceof B1Bytes || name instanceof String)) throw invalidClassConstantName(name);
         String constant = name.toString();
@@ -1888,20 +1898,34 @@ public final class B1RequestContext {
         return new B1Closure(this, fn.linked(this), null, def, true);
     }
     /** PHP 8.5's static closure in a constant expression (zend_ast_evaluate's ZEND_AST_OP_ARRAY): the function id of
-     * the unit that declared the class scopeOwner (folded). */
-    public B1Closure constClosure(int id, String scopeOwner) {
-        B1ClassDecl decl = scopeOwner == null ? null : findClass(this, scopeOwner).link().decl;
-        if (decl == null || decl.unitFunctions == null) throw unsupported("closure in a constant expression outside a class");
-        return new B1Closure(this, decl.unitFunctions.get(id), 0, null);
+     * the unit that declared the class scopeOwner (folded), or looked up from closureFunctions when a trait
+     * constant carries its declaring unit's functions. */
+    public B1Closure constClosure(int id, String scopeOwner) { return constClosure(id, scopeOwner, null); }
+    public B1Closure constClosure(int id, String scopeOwner, java.util.List<B1Callable> closureFunctions) {
+        java.util.List<B1Callable> functions = closureFunctions;
+        if (functions == null) {
+            B1ClassDecl decl = scopeOwner == null ? null : findClass(this, scopeOwner).link().decl;
+            if (decl == null || decl.unitFunctions == null) throw unsupported("closure in a constant expression outside a class");
+            functions = decl.unitFunctions;
+        }
+        B1Callable body = functions.get(id);
+        ClassDef calledDef = scopeOwner != null && (body.usesCalled || body.scope != null) ? findClass(this, scopeOwner) : null;
+        return new B1Closure(this, body, scopeOwner, calledDef);
     }
 
     /** A static call: Class::method(), self::, parent::, static:: (with __callStatic, or __call with a compatible
      * $this, for a method the scope cannot call or the class lacks). */
     public B1Callable staticMethod(String lowerClass, String lowerMethod, String cls, String method) {
-        return staticMethodOf(staticCallClass(cls, lowerMethod), lowerMethod, method, null);
+        ClassDef def = staticCallClass(cls, lowerMethod);
+        if (lowerMethod.length() > 1 && lowerMethod.charAt(0) == '$' && lowerMethod.indexOf("::") > 0)
+            return parentPropertyHook(def, lowerMethod, method);
+        return staticMethodOf(def, lowerMethod, method, null);
     }
     public B1Callable staticMethod(String lowerClass, String lowerMethod, String cls, String method, B1Object self) {
-        return staticMethodOf(staticCallClass(cls, lowerMethod), lowerMethod, method, self);
+        ClassDef def = staticCallClass(cls, lowerMethod);
+        if (lowerMethod.length() > 1 && lowerMethod.charAt(0) == '$' && lowerMethod.indexOf("::") > 0)
+            return parentPropertyHook(def, lowerMethod, method);
+        return staticMethodOf(def, lowerMethod, method, self);
     }
     /** A static call's class; parent::$prop::get() (a "$prop::hook" method) names ZEND_INIT_PARENT_PROPERTY_HOOK_CALL's
      * parent of the scope. */
@@ -1913,7 +1937,6 @@ public final class B1RequestContext {
         return parent;
     }
     private B1Callable staticMethodOf(ClassDef def, String lowerMethod, String method, B1Object self) {
-        if (lowerMethod.startsWith("$")) return parentPropertyHook(def, lowerMethod);
         B1Callable fn = def.method(this,lowerMethod);
         // the linked callable: a warm call does not pass through the lazily linked function's stub
         if (fn != null && (fn.visibility == 1 || callableFromScope(fn))) return fn.linked(this);
@@ -1927,20 +1950,31 @@ public final class B1RequestContext {
         visible(fn);
         return fn;
     }
-    /** ZEND_INIT_PARENT_PROPERTY_HOOK_CALL: parent::$prop::get()/set() (lowerMethod "$prop::get"), the parent
-     * property's hook, else a trampoline reading or writing the property as $this->prop does in the hook. */
-    private B1Callable parentPropertyHook(ClassDef def, String lowerMethod) {
-        int sep = lowerMethod.indexOf("::");
-        String property = lowerMethod.substring(1, sep);
+    /** ZEND_INIT_PARENT_PROPERTY_HOOK_CALL: parent::$prop::get()/set() (method "$Prop::get" case-preserving,
+     * lowerMethod "$prop::get" folded), the parent property's hook, else a trampoline reading or writing the
+     * property as $this->prop does in the hook. */
+    private B1Callable parentPropertyHook(ClassDef def, String lowerMethod, String method) {
+        int sep = method.indexOf("::");
+        String property = method.substring(1, sep);
         MethodSites sites = def.sites();
         Property declaration = null;
         for (int k = sites.names.length - 1; k >= 0 && declaration == null; k--)
             if (sites.names[k].equals(property)) declaration = sites.declarations[k];
-        if (declaration == null) throw error("Error", "Undefined property " + def.name() + "::$" + property);
-        if (declaration.visibility() == 4) throw error("Error", "Cannot access private property " + def.name() + "::$" + property);
+        if (declaration == null || (declaration.visibility() == 4 && !declaration.owner().equals(def.lower())))
+            throw error("Error", "Undefined property " + def.name() + "::$" + property);
+        if (declaration.visibility() == 4)
+            throw error("Error", "Cannot access private property " + def.name() + "::$" + property);
+        boolean isGet = lowerMethod.endsWith("::get");
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = declaration.access();
+        if (access != null) {
+            if (isGet && access.is(pl.codeloom.php.ir.IrUnit.PropertyAccess.ABSTRACT_GET))
+                throw error("Error", "Cannot call abstract method " + def.name() + "::$" + property + "::get()");
+            if (!isGet && access.is(pl.codeloom.php.ir.IrUnit.PropertyAccess.ABSTRACT_SET))
+                throw error("Error", "Cannot call abstract method " + def.name() + "::$" + property + "::set()");
+        }
         B1Callable hook = def.method(this, lowerMethod);
         if (hook != null) return hook.linked(this);
-        return new B1PropertyHookTrampoline(def.name(), property, lowerMethod.endsWith("::set"), def.lower());
+        return new B1PropertyHookTrampoline(def.name(), property, !isGet, def.lower());
     }
     /** get_static_method_fallback: __call when $this is an instance of the class, else __callStatic. */
     private B1Callable staticFallback(ClassDef def, String method, B1Object self) {
@@ -2144,6 +2178,7 @@ public final class B1RequestContext {
     }
     private ClassDef dynamicClass(Object cls) {
         if (cls instanceof B1Object obj) return obj.definition();
+        if (cls instanceof B1Closure) return classRuntime.reference("Closure", true);
         if (cls instanceof B1Bytes || cls instanceof String) return classRuntime.reference(cls.toString(), true);
         throw error("Error", "Class name must be a valid object or a string");
     }

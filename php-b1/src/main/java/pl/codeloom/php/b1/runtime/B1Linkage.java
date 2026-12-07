@@ -36,11 +36,14 @@ public final class B1Linkage {
 
 
     /** A class constant: its value once known (a literal's at link time), else the expression to evaluate in the
-     * declaring class's scope. */
+     * declaring class's scope. closureFunctions: when a trait constant carries its declaring unit's function table
+     * for constClosure lookups across compilation units (null when the owner's own unitFunctions suffice). */
     public record ConstDef(String name, String owner, String ownerName, int visibility, boolean isFinal, Object value,
-                           IrUnit.Expr expr, String type) {
+                           IrUnit.Expr expr, String type, java.util.List<B1Callable> closureFunctions) {
         public ConstDef(String name, String owner, String ownerName, int visibility, boolean isFinal, Object value,
-                        IrUnit.Expr expr) { this(name, owner, ownerName, visibility, isFinal, value, expr, null); }
+                        IrUnit.Expr expr, String type) { this(name, owner, ownerName, visibility, isFinal, value, expr, type, null); }
+        public ConstDef(String name, String owner, String ownerName, int visibility, boolean isFinal, Object value,
+                        IrUnit.Expr expr) { this(name, owner, ownerName, visibility, isFinal, value, expr, null, null); }
         public boolean evaluated() { return value != UNEVALUATED && value != ENUM_CASE; }
         public boolean isEnumCase() { return value == ENUM_CASE; }
     }

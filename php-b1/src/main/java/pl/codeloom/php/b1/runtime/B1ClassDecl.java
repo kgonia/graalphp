@@ -280,7 +280,7 @@ public final class B1ClassDecl {
             for (Prop p : traitProps(own)) own.add(p);
             for (Prop p : own) declareProperty(p, slots, properties);
             if (!isTrait()) {
-                interfaceProperties(slots);
+                interfaceProperties(slots, properties);
                 implementedHooks(slots);
             }
             // zend_verify_abstract_class runs once the properties are inherited (abstract hooks count)
@@ -1013,6 +1013,7 @@ public final class B1ClassDecl {
                 B1Linkage.Slot old = slots.get(i);
                 if (old.visibility() == 4) {
                     // a parent's private property stays; this one gets its own slot (ZEND_ACC_CHANGED)
+                    declaration = verifiedHooks(p, declaration);
                     slots.add(new B1Linkage.Slot(p.name(), p.visibility(), lower, name, lower, declaration, true));
                     return;
                 }
@@ -1046,15 +1047,26 @@ public final class B1ClassDecl {
         /** zend_do_inheritance of property hooks: a redeclaration keeps the parent's hooks it doesn't declare itself;
          * a plain redeclaration is backed. */
         IrUnit.PropertyAccess inheritedHooks(IrUnit.PropertyAccess own, IrUnit.PropertyAccess parent) {
-            if (parent == null || !parent.get() && !parent.set()) {
+            if (parent == null || !parent.get() && !parent.set()
+                    && !parent.is(IrUnit.PropertyAccess.ABSTRACT_GET) && !parent.is(IrUnit.PropertyAccess.ABSTRACT_SET)) {
                 // a redeclaration of a backed property is backed (do_inherit_property)
                 if (own != null && own.virtual() && (parent == null || !parent.virtual()))
                     return new IrUnit.PropertyAccess(own.setVisibility(), own.get(), own.set(), false, own.flags());
                 return own;
             }
-            if (own == null) return new IrUnit.PropertyAccess(0, parent.get(), parent.set(), false);
+            if (own == null) {
+                int flags = parent.flags() & (IrUnit.PropertyAccess.ABSTRACT_GET | IrUnit.PropertyAccess.ABSTRACT_SET | IrUnit.PropertyAccess.ABSTRACT);
+                return new IrUnit.PropertyAccess(0, parent.get(), parent.set(), false, flags);
+            }
+            int flags = own.flags();
+            if (!own.get() && parent.is(IrUnit.PropertyAccess.ABSTRACT_GET) && !own.is(IrUnit.PropertyAccess.ABSTRACT_GET))
+                flags |= IrUnit.PropertyAccess.ABSTRACT_GET;
+            if (!own.set() && parent.is(IrUnit.PropertyAccess.ABSTRACT_SET) && !own.is(IrUnit.PropertyAccess.ABSTRACT_SET))
+                flags |= IrUnit.PropertyAccess.ABSTRACT_SET;
+            if ((flags & (IrUnit.PropertyAccess.ABSTRACT_GET | IrUnit.PropertyAccess.ABSTRACT_SET)) != 0)
+                flags |= IrUnit.PropertyAccess.ABSTRACT;
             return new IrUnit.PropertyAccess(own.setVisibility(), own.get() || parent.get(), own.set() || parent.set(),
-                    own.virtual() && parent.virtual(), own.flags());
+                    own.virtual() && parent.virtual(), flags);
         }
         /** do_inherit_property's checks of a redeclared (not private) parent property, in php-src's order. */
         void checkRedeclared(Prop p, int parentVisibility, String parentType, boolean parentReadonly, String parentOwner,
@@ -1106,12 +1118,16 @@ public final class B1ClassDecl {
         /** do_interface_implementation's properties: an interface's property a class (or interface) declares, itself
          * or through its parent or traits, is checked as a redeclared parent property; one it does not declare is
          * inherited (its abstract hooks keep the class abstract). */
-        void interfaceProperties(List<B1Linkage.Slot> slots) {
+        void interfaceProperties(List<B1Linkage.Slot> slots, Map<String, B1RequestContext.Property> properties) {
             for (B1RequestContext.ClassDef iface : interfacesToImplement()) {
                 B1RequestContext.MethodSites s = iface.sites();
                 for (int k = 0; k < s.names.length; k++) {
                     String prop = s.names[k];
                     B1RequestContext.Property required = s.declarations[k];
+                    B1RequestContext.Property staticProp = properties.get(prop);
+                    if (staticProp != null && staticProp.isStatic() && staticProp.visibility() != 4)
+                        throw fatal("Cannot redeclare static " + displayOf(staticProp.owner()) + "::$" + prop
+                                + " as non static " + iface.name() + "::$" + prop, at);
                     int i = lastSlot(slots, prop);
                     B1Linkage.Slot slot = i < 0 ? null : slots.get(i);
                     if (slot != null && !(slot.visibility() == 4 && !lower.equals(slot.owner()))) {
@@ -1221,7 +1237,9 @@ public final class B1ClassDecl {
                 for (B1Linkage.ConstDef c : trait.link().constants.values()) {
                     B1Linkage.ConstDef own = consts.get(c.name());
                     if (own != null) continue;
-                    consts.put(c.name(), new B1Linkage.ConstDef(c.name(), lower, name, c.visibility(), c.isFinal(), c.value(), c.expr(), c.type()));
+                    java.util.List<B1Callable> closureFns = c.closureFunctions() != null ? c.closureFunctions()
+                            : trait.link().decl != null && trait.link().decl.unitFunctions != null ? trait.link().decl.unitFunctions : null;
+                    consts.put(c.name(), new B1Linkage.ConstDef(c.name(), lower, name, c.visibility(), c.isFinal(), c.value(), c.expr(), c.type(), closureFns));
                     if (!c.evaluated()) deferred = true;
                 }
             if (parentDef != null) for (B1Linkage.ConstDef c : parentDef.link().constants.values()) {

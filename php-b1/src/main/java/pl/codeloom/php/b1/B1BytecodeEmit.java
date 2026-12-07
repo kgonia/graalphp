@@ -1759,11 +1759,14 @@ final class B1BytecodeEmit {
                 bool();
             }
             case ClassConstant(Expr cls, String name, Expr dynamicName) when dynamicName != null -> {
-                // Class::{expr}: the class operand, then the name (B1RequestContext.dynamicClassConstant)
+                // Class::{expr}: resolve/validate class first (PHP's ZEND_FETCH_CLASS order), then name
+                int clsDef = ref();
                 c.aload(0);
                 if (cls instanceof Literal(String owner)) c.ldc(owner); else expr(cls);
+                c.invokevirtual(CTX,"fetchDynamicClass",sig(CD_Object,CD_Object)).astore(clsDef);
+                c.aload(0).aload(clsDef);
                 expr(dynamicName);
-                c.invokevirtual(CTX,"dynamicClassConstant",sig(CD_Object,CD_Object,CD_Object));
+                c.invokevirtual(CTX,"dynamicClassConstantResolved",sig(CD_Object,CD_Object,CD_Object));
             }
             case ClassConstant(Expr cls, String name, _) -> {
                 if (cls instanceof Literal(String owner)) c.aload(0).ldc(owner).ldc(name).invokevirtual(CTX,"classConstant",sig(CD_Object,CD_String,CD_String));

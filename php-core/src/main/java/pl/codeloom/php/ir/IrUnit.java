@@ -37,7 +37,7 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
         /** Whether this is the global attribute class of this folded name (override, sensitiveparameter, ...). */
         public boolean is(String folded) { return AsciiCase.lower(name).equals(folded); }
         public static boolean any(List<Attribute> attributes, String folded) {
-            for (Attribute a : attributes) if (a.is(folded)) return true;
+            for (Attribute a : attributes) if (a.is(folded) && a.validationError() == null) return true;
             return false;
         }
         /**
@@ -47,7 +47,7 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
          */
         public static String suffix(List<Attribute> attributes, String folded) {
             for (Attribute attribute : attributes) {
-                if (!attribute.is(folded)) continue;
+                if (!attribute.is(folded) || attribute.validationError() != null) continue;
                 String message = null, since = null;
                 for (int i = 0; i < attribute.args().size(); i++) {
                     AttributeArg arg = attribute.args().get(i);
@@ -155,7 +155,7 @@ public record IrUnit(String file, boolean strictTypes, List<IrFunction> function
         public boolean is(int flag) { return (flags & flag) != 0; }
         /** Whether accesses must take the hook- and visibility-aware slow path; a final or abstract plain property
          * is accessed like any other. */
-        public boolean special() { return get || set || virtual || setVisibility != 0; }
+        public boolean special() { return get || set || virtual || setVisibility > 1; }
     }
     /** at: the property's declaration (null below the B1 level, which reports no property's line). */
     public record PropertyDef(String name, int visibility, boolean isStatic, String type, Expr initial, boolean initialized,

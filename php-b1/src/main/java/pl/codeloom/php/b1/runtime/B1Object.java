@@ -280,7 +280,17 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (access == null || inPropertyHook(ctx, name)) return B1Array.MISSING;
         if (access.get()) {
             B1Callable hook = hook(ctx, i, ctx.folded("$" + name + "::get"));
-            return ctx.keep(hook.invoke0(ctx, this));
+            count++;
+            Throwable pending = null;
+            Object result = null;
+            try { result = ctx.keep(hook.invoke0(ctx, this)); }
+            catch (Throwable ex) { pending = ex; }
+            try { drop(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+            if (pending != null) {
+                try { release(ctx, result); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+                B1Thrown.propagate(pending);
+            }
+            return result;
         }
         if (access.virtual()) throw ctx.error("Error", "Property " + typedName(i, name) + " is write-only");
         return B1Array.MISSING;
@@ -354,7 +364,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (inPropertyHook(ctx, name)) return false;
         if (access.set()) {
             B1Callable hook = hook(ctx, i, ctx.folded("$" + name + "::set"));
-            release(ctx, hook.invoke1(ctx, this, value));
+            count++;
+            Throwable pending = null;
+            try { release(ctx, hook.invoke1(ctx, this, value)); }
+            catch (Throwable ex) { pending = ex; }
+            try { drop(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+            if (pending != null) B1Thrown.propagate(pending);
             return true;
         }
         if (access.virtual()) throw ctx.error("Error", "Property " + typedName(i, name) + " is read-only");
@@ -677,6 +692,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (decl != null && decl.isReadonly()) {
                 throw ctx.error("Error", "Cannot indirectly modify readonly property " + printed(ownerName(i)) + "::$" + name);
             }
+            if (hookActive(ctx, i))
+                throw ctx.error("Error", "Cannot create a reference to property " + typedName(i, name));
+            checkSetVisibility(ctx, i, "indirectly modify");
             if (decl != null && decl.type() != null) {
                 if (ref.defined()) {
                     Object coerced = B1Types.accept(ctx, ref.get(), decl.type(), ctx.strict(), owner(i));
@@ -720,6 +738,14 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         int i = offset(ctx, name, true);
         if (i >= 0 && slots[i] instanceof B1Ref ref && ref.readonly())
             throw ctx.error("Error", "Cannot acquire reference to readonly property " + ref.propertyName());
+        if (i >= 0 && hookActive(ctx, i))
+            throw ctx.error("Error", "Cannot create a reference to property " + typedName(i, name));
+        if (i >= 0) {
+            pl.codeloom.php.ir.IrUnit.PropertyAccess access = access(i);
+            if (access != null && access.setVisibility() > 1 && !setVisible(ctx, i, access))
+                throw ctx.error("Error", "Cannot indirectly modify " + (access.setVisibility() == 4 ? "private" : "protected")
+                        + "(set) property " + typedName(i, name) + " from " + ctx.scopeName());
+        }
         if (i == DYNAMIC && dynamic(name) < 0) {
             B1DateState ds = B1DateState.of(this);
             if (ds != null) {
@@ -1263,17 +1289,21 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             return ds != null && ds.exposesInObjectVars() ? B1DateState.withObjectVars(ctx, ds, distinct) : distinct;
         }
         B1Array result = B1Array.hashed(slots.length + dynCount);
-
-        for (int i = 0; i < slots.length; i++) {
-            if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
-            Object v = propertyValue(ctx, i);
-            if (v == B1Array.MISSING) continue;
-            result.put(ctx,layout.keys[i],v);
-        }
-        for (int i = 0; i < dynCount; i++) {
-            Object v = dynValues[i];
-            if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
-            result.put(ctx,dynamicKey(i),v);
+        try {
+            for (int i = 0; i < slots.length; i++) {
+                if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
+                Object v = propertyValue(ctx, i);
+                if (v == B1Array.MISSING) continue;
+                result.put(ctx,layout.keys[i],v);
+            }
+            for (int i = 0; i < dynCount; i++) {
+                Object v = dynValues[i];
+                if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
+                result.put(ctx,dynamicKey(i),v);
+            }
+        } catch (Throwable ex) {
+            try { result.release(ctx); } catch (Throwable x) { ex = B1Thrown.chain(ctx, x, ex); }
+            B1Thrown.propagate(ex);
         }
         return ds != null && ds.exposesInObjectVars() ? B1DateState.withObjectVars(ctx, ds, result) : result;
     }
@@ -1316,17 +1346,21 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             return cached;
         }
         B1Array result = B1Array.unindexed(slots.length + dynCount);
-
-        for (int i = 0; i < slots.length; i++) {
-            if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
-            Object v = propertyValue(ctx, i);
-            if (v == B1Array.MISSING) continue;
-            result.appendDistinct(layout.keys[i].arrayKey(), v);
-        }
-        for (int i = 0; i < dynCount; i++) {
-            Object v = dynValues[i];
-            if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
-            result.appendDistinct(dynamicKey(i).arrayKey(), v);
+        try {
+            for (int i = 0; i < slots.length; i++) {
+                if (layout.access[i] != 1 && reach(ctx, i, layout.names[i], true) != i) continue;
+                Object v = propertyValue(ctx, i);
+                if (v == B1Array.MISSING) continue;
+                result.appendDistinct(layout.keys[i].arrayKey(), v);
+            }
+            for (int i = 0; i < dynCount; i++) {
+                Object v = dynValues[i];
+                if (v instanceof B1Ref ref) { if (!ref.defined()) continue; v = ref.get(); }
+                result.appendDistinct(dynamicKey(i).arrayKey(), v);
+            }
+        } catch (Throwable ex) {
+            try { result.release(ctx); } catch (Throwable x) { ex = B1Thrown.chain(ctx, x, ex); }
+            B1Thrown.propagate(ex);
         }
         return result;
     }

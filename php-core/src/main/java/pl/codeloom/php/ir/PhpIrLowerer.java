@@ -551,10 +551,14 @@ public final class PhpIrLowerer {
                         // zend_compile_prop_decl's group checks, in its order
                         if ((pflags & ZEND_ACC_FINAL) != 0 && (pflags & 4) != 0)
                             throw new PhpCompileFatal("Property cannot be both final and private", at(member), "#0 {main}");
+                        if ((pflags & ZEND_ACC_ABSTRACT) != 0 && (pflags & ZEND_ACC_FINAL) != 0)
+                            throw new PhpCompileFatal("Cannot use the abstract modifier on a final property", at(member), "#0 {main}");
                         if (isInterface) {
                             if ((pflags & ZEND_ACC_FINAL) != 0)
                                 throw new PhpCompileFatal("Property in interface cannot be final", at(member), "#0 {main}");
                             if ((pflags & 6) != 0) throw new PhpCompileFatal("Property in interface cannot be protected or private",
+                                    at(member), "#0 {main}");
+                            if (setVisibility > 1) throw new PhpCompileFatal("Property in interface cannot have an asymmetric set visibility",
                                     at(member), "#0 {main}");
                             if ((pflags & ZEND_ACC_ABSTRACT) != 0) throw new PhpCompileFatal("Property in interface cannot be "
                                     + "explicitly abstract. All interface members are implicitly abstract", at(member), "#0 {main}");
@@ -604,15 +608,12 @@ public final class PhpIrLowerer {
                                     + display + "::$" + propName + " must have type", at(prop), "#0 {main}");
                             if (setVisibility != 0 && propVisibility > setVisibility) throw new PhpCompileFatal("Visibility of property "
                                     + display + "::$" + propName + " must not be weaker than set visibility", at(prop), "#0 {main}");
-                            currentProperty = propName;
                             Expr initial;
                             List<Attribute> propAttributes;
-                            try {
+                            {
                                 initial = value == null ? new Literal(null) : constExpr(value, name);
                                 // zend_compile_prop_decl compiles each property's own copy of the group's attributes
                                 propAttributes = attributesB1(member, TARGET_PROPERTY, 0, name, at(prop), 0, null);
-                            } finally {
-                                currentProperty = outerProperty;
                             }
                             boolean hooked = access != null && (access.get() || access.set() || access.virtual()
                                     || access.is(PropertyAccess.ABSTRACT_GET | PropertyAccess.ABSTRACT_SET));
@@ -773,8 +774,9 @@ public final class PhpIrLowerer {
                 if ((value.flags & 16) != 0) throw new PhpCompileFatal(prefix + " must not be variadic", hookAt, "#0 {main}");
                 if (value.get("default") != null)
                     throw new PhpCompileFatal(prefix + " must not have a default value", hookAt, "#0 {main}");
-                if ((type != null) != (value.get("type") != null)) throw new PhpCompileFatal("Type of parameter $" + name(value)
-                        + " of hook " + display + "::$" + property + "::set must be compatible with property type", hookAt, "#0 {main}");
+                // the parameter's type must be contravariant (a supertype) of the property type; untyped (= mixed)
+                // is always contravariant; full contravariance is checked at link time
+
             }
             if (getter && get || !getter && set)
                 throw new PhpCompileFatal("Cannot redeclare property hook \"" + kind + "\"", hookAt, "#0 {main}");
@@ -1668,9 +1670,9 @@ public final class PhpIrLowerer {
         if (!(value instanceof Ast n)) return;
         if (n.is("AST_CLOSURE")) { checkConstClosure(n); return; }
         if (n.is("AST_CALL") || n.is("AST_STATIC_CALL")) { checkConstCallable(n); return; }
-        if (NOT_CONSTANT_KINDS.contains(n.kind))
+        if (NOT_CONSTANT_KINDS.contains(n.kind) || n.is("AST_CLASS"))
             throw new PhpCompileFatal("Constant expression contains invalid operations", at(n), "#0 {main}");
-        if (n.is("AST_CLASS")) return;
+        if (n.is("AST_NEW")) return;
         for (Object child : n.children()) checkConstValue(child);
         for (Object child : n.namedValues()) checkConstValue(child);
     }
@@ -1805,6 +1807,8 @@ public final class PhpIrLowerer {
             boolean promotes = extended && (propertyFlags != 0 || param.get("hooks") != null);
             if (promotes && (!method || promotedProps == null || !"__construct".equalsIgnoreCase(name(decl))))
                 throw new PhpCompileFatal("Cannot declare promoted property outside a constructor", at(param), "#0 {main}");
+            if (promotes && (propertyFlags & ZEND_ACC_FINAL) != 0 && (propertyFlags & 4) != 0)
+                throw new PhpCompileFatal("Property cannot be both final and private", at(param), "#0 {main}");
             // a promoted parameter's attributes are its property's too: either target is valid for them
             List<Attribute> paramAttributes = extended
                     ? attributesB1(param, TARGET_PARAMETER, promotes ? TARGET_PROPERTY : 0, owner, at(param), 0, null) : List.of();

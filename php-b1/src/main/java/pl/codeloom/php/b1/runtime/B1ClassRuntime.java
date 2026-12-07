@@ -381,7 +381,7 @@ final class B1ClassRuntime {
         if (value != null || constants.containsKey(c)) return value;
         if (!evaluating.add(c)) throw ctx.error("Error", "Cannot declare self-referencing constant " + c.ownerName() + "::" + c.name());
         try {
-            value = evaluate(c.expr(), c.owner());
+            value = evaluate(c.expr(), c.owner(), c.closureFunctions());
             try { value = checkedConstant(c, value); }
             catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(ctx, value, ex)); throw ex; }
         } finally { evaluating.remove(c); }
@@ -418,19 +418,20 @@ final class B1ClassRuntime {
     }
 
     /** A constant expression in the scope of the folded class owner (owned result). */
-    Object evaluate(IrUnit.Expr e, String owner) {
+    Object evaluate(IrUnit.Expr e, String owner) { return evaluate(e, owner, null); }
+    Object evaluate(IrUnit.Expr e, String owner, java.util.List<B1Callable> closureFunctions) {
         return switch (e) {
             case IrUnit.Literal(Object v) when v instanceof String s -> B1Bytes.ofUtf8(s);
             case IrUnit.Literal(Object v) when v instanceof byte[] b -> B1Bytes.of(b);
             case IrUnit.Literal(Object v) -> v;
             case IrUnit.Constant(String name, String fallback) -> B1Object.retain(fallback == null ? ctx.constant(name) : ctx.constant(name, fallback));
-            case IrUnit.Closure(int id, List<IrUnit.Capture> captures) -> ctx.constClosure(id, owner);
+            case IrUnit.Closure(int id, List<IrUnit.Capture> captures) -> ctx.constClosure(id, owner, closureFunctions);
             case IrUnit.CallableConvert(IrUnit.Target target, pl.codeloom.php.ir.IrSourceSpan at) -> ctx.constCallableConvert(target, owner);
             case IrUnit.ClassConstant(IrUnit.Expr cls, String fixed, IrUnit.Expr dynamicName) -> {
                 // Class::{expr} (zend_ast_evaluate): the name first, which must be a string
                 String name = fixed;
                 if (dynamicName != null) {
-                    Object n = evaluate(dynamicName, owner);
+                    Object n = evaluate(dynamicName, owner, closureFunctions);
                     if (!(n instanceof B1Bytes || n instanceof String)) {
                         B1Object.release(ctx, n);
                         throw ctx.invalidClassConstantName(n);
@@ -439,45 +440,52 @@ final class B1ClassRuntime {
                 }
                 String ref = (String) ((IrUnit.Literal) cls).value();
                 B1RequestContext.ClassDef def = switch (ref) {
-                    case "self" -> ctx.classDefinition(owner);
+                    case "self" -> {
+                        B1RequestContext.ClassDef self = owner == null ? null : ctx.classDefinition(owner);
+                        if (self == null) throw ctx.error("Error", "Cannot access \"self\" when no class scope is active");
+                        yield self;
+                    }
                     case "parent" -> {
-                        B1RequestContext.ClassDef parent = ctx.classDefinition(owner).parent();
+                        B1RequestContext.ClassDef self = owner == null ? null : ctx.classDefinition(owner);
+                        if (self == null) throw ctx.error("Error", "Cannot access \"parent\" when no class scope is active");
+                        B1RequestContext.ClassDef parent = self.parent();
                         if (parent == null) throw ctx.error("Error", "Cannot access \"parent\" when current class scope has no parent");
                         yield parent;
                     }
                     case "static" -> throw ctx.error("Error", "\"static::\" is not allowed in compile-time constants");
                     default -> reference(ref, true);
                 };
-                if (name.equals("class")) yield B1Bytes.ofUtf8(def.name());
+                if (pl.codeloom.php.ir.AsciiCase.lower(name).equals("class")) yield B1Bytes.ofUtf8(def.name());
                 B1Linkage.ConstDef c = def.link().constant(name);
                 if (c == null) throw ctx.error("Error", "Undefined constant " + def.name() + "::" + name);
                 if (c.visibility() != 1 && !visibleFrom(c.visibility(), c.owner(), owner))
                     throw ctx.error("Error", "Cannot access " + (c.visibility() == 4 ? "private" : "protected") + " constant "
                             + def.name() + "::" + name);
+                deprecatedConstant(def, c);
                 yield B1Object.retain(value(c));
             }
             case IrUnit.ArrayValue a -> {
                 B1Array array = new B1Array(a.items().size());
                 for (IrUnit.Item item : a.items()) {
-                    Object value = evaluate(item.value(), owner);
+                    Object value = evaluate(item.value(), owner, closureFunctions);
                     try {
                         if (item.unpack()) array.unpack(ctx, value);
                         else if (item.key() == null) array.append(ctx, value);
                         else {
-                            Object key = evaluate(item.key(), owner);
+                            Object key = evaluate(item.key(), owner, closureFunctions);
                             try { array.put(ctx, key, value); } finally { B1Object.release(ctx, key); }
                         }
                     } finally { B1Object.release(ctx, value); }
                 }
                 yield array;
             }
-            case IrUnit.Binary b -> binary(b, owner);
+            case IrUnit.Binary b -> binary(b, owner, closureFunctions);
             case IrUnit.Not(IrUnit.Expr v) -> {
-                Object value = evaluate(v, owner);
+                Object value = evaluate(v, owner, closureFunctions);
                 try { yield !B1RequestContext.truth(value); } finally { B1Object.release(ctx, value); }
             }
             case IrUnit.BitNot(IrUnit.Expr v) -> {
-                Object value = evaluate(v, owner);
+                Object value = evaluate(v, owner, closureFunctions);
                 try { yield ctx.bitNot(value); } finally { B1Object.release(ctx, value); }
             }
             case IrUnit.ConstNew(String className, List<IrUnit.ConstArg> args, pl.codeloom.php.ir.IrSourceSpan at) -> {
@@ -490,7 +498,7 @@ final class B1ClassRuntime {
                 try {
                     for (int i = 0; i < n; i++) {
                         IrUnit.ConstArg a = args.get(i);
-                        vals[i] = evaluate(a.value(), owner);
+                        vals[i] = evaluate(a.value(), owner, closureFunctions);
                         if (a.name() != null) {
                             if (argNames == null) argNames = new String[n];
                             argNames[i] = a.name();
@@ -507,7 +515,7 @@ final class B1ClassRuntime {
                 yield ctx.constNewConstruct(obj, vals, argNames, unpacks);
             }
             case IrUnit.Property(IrUnit.Expr recv, String propName) -> {
-                Object obj = evaluate(recv, owner);
+                Object obj = evaluate(recv, owner, closureFunctions);
                 try {
                     if (obj instanceof B1Object bo && !bo.definition().isEnum())
                         throw ctx.error("Error", "Fetching properties on non-enums in constant expressions is not allowed");
@@ -515,7 +523,7 @@ final class B1ClassRuntime {
                 } finally { B1Object.release(ctx, obj); }
             }
             case IrUnit.QuietProperty(IrUnit.Expr recv, String propName) -> {
-                Object obj = evaluate(recv, owner);
+                Object obj = evaluate(recv, owner, closureFunctions);
                 try {
                     if (obj == null) yield null;
                     if (obj instanceof B1Object bo && !bo.definition().isEnum())
@@ -524,37 +532,37 @@ final class B1ClassRuntime {
                 } finally { B1Object.release(ctx, obj); }
             }
             case IrUnit.Choose(IrUnit.Expr test, IrUnit.Expr yes, IrUnit.Expr no) -> {
-                Object t = evaluate(test, owner);
+                Object t = evaluate(test, owner, closureFunctions);
                 boolean truth;
                 try { truth = B1RequestContext.truth(t); } finally { B1Object.release(ctx, t); }
-                yield evaluate(truth ? yes : no, owner);
+                yield evaluate(truth ? yes : no, owner, closureFunctions);
             }
             case IrUnit.Dim(IrUnit.Expr base, IrUnit.Expr key, boolean quiet) -> {
-                Object b = evaluate(base, owner), k = evaluate(key, owner);
+                Object b = evaluate(base, owner, closureFunctions), k = evaluate(key, owner, closureFunctions);
                 try { yield B1Object.retain(ctx.dim(b, k, false)); }
                 finally { B1Object.release(ctx, b); B1Object.release(ctx, k); }
             }
             default -> throw new IllegalStateException("not a constant expression: " + e);
         };
     }
-    private Object binary(IrUnit.Binary b, String owner) {
+    private Object binary(IrUnit.Binary b, String owner, java.util.List<B1Callable> closureFunctions) {
         IrUnit.Operator op = b.op();
-        Object left = evaluate(b.left(), owner);
+        Object left = evaluate(b.left(), owner, closureFunctions);
         try {
             switch (op) {
                 case AND, OR -> {
                     boolean l = B1RequestContext.truth(left);
                     if (op == IrUnit.Operator.AND ? !l : l) return l;
-                    Object right = evaluate(b.right(), owner);
+                    Object right = evaluate(b.right(), owner, closureFunctions);
                     try { return B1RequestContext.truth(right); } finally { B1Object.release(ctx, right); }
                 }
                 case COALESCE, ELVIS -> {
                     if (op == IrUnit.Operator.COALESCE ? left != null : B1RequestContext.truth(left)) return B1Object.retain(left);
-                    return evaluate(b.right(), owner);
+                    return evaluate(b.right(), owner, closureFunctions);
                 }
                 default -> {}
             }
-            Object right = evaluate(b.right(), owner);
+            Object right = evaluate(b.right(), owner, closureFunctions);
             try {
                 return switch (op) {
                     case IDENTICAL -> B1RequestContext.identical(left, right, true);
@@ -587,6 +595,7 @@ final class B1ClassRuntime {
         held.addAll(autoloaders);
         constants.clear();
         defaults.clear();
+        defaultsReady.clear();
         enumTables.clear();
         autoloaders.clear();
         nextCalled = null;
