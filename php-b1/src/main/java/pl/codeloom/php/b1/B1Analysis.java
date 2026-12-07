@@ -645,6 +645,52 @@ final class B1Analysis {
 
     // ---------------------------------------------------------------- values
 
+    /** Global PHP builtins provably returning only scalars (null, bool, int, float, string) — never counted values.
+     * Guarded against B1BuiltinRegistry.table() so unimplemented/polyfilled names are never assumed builtin. */
+    private static final Set<String> SCALAR_BUILTINS = Set.of(
+            "strtolower", "strtoupper", "substr", "ltrim", "rtrim", "trim", "ucfirst", "lcfirst", "ucwords",
+            "str_repeat", "str_pad", "str_rot13", "strrev", "strtr", "sprintf", "vsprintf", "implode", "join",
+            "md5", "sha1", "crc32", "base64_encode", "base64_decode", "rawurlencode", "rawurldecode",
+            "urlencode", "urldecode", "bin2hex", "hex2bin", "nl2br", "htmlspecialchars", "htmlentities",
+            "html_entity_decode", "strip_tags", "addslashes", "stripslashes", "quotemeta", "preg_quote",
+            "chr", "strval", "json_encode", "serialize",
+            "mb_strlen", "mb_substr", "mb_strtolower", "mb_strtoupper", "mb_strpos", "mb_strrpos",
+            "mb_stripos", "mb_strripos", "mb_strcut", "mb_detect_encoding", "mb_internal_encoding",
+            "dirname", "basename", "realpath", "getcwd", "get_class", "get_debug_type", "gettype",
+            "get_parent_class", "date", "gmdate",
+            "strlen", "count", "sizeof", "strpos", "stripos", "strrpos", "strripos", "substr_count",
+            "strcmp", "strcasecmp", "strncmp", "strncasecmp", "strnatcmp", "strnatcasecmp",
+            "version_compare", "strspn", "strcspn", "str_contains", "str_starts_with", "str_ends_with",
+            "ord", "intval", "floatval", "doubleval", "boolval",
+            "abs", "floor", "ceil", "round", "sqrt", "pow", "log", "log10", "exp",
+            "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "fmod", "intdiv", "hypot",
+            "deg2rad", "rad2deg", "is_nan", "is_finite", "is_infinite", "pi",
+            "time", "microtime", "strtotime", "mktime", "gmmktime", "checkdate",
+            "preg_match", "preg_match_all", "preg_last_error", "preg_last_error_msg",
+            "json_last_error", "json_last_error_msg",
+            "is_array", "is_string", "is_int", "is_integer", "is_long", "is_float", "is_double",
+            "is_bool", "is_null", "is_object", "is_numeric", "is_scalar", "is_callable", "is_iterable",
+            "is_countable", "is_resource",
+            "ctype_alpha", "ctype_alnum", "ctype_digit", "ctype_xdigit", "ctype_lower", "ctype_upper",
+            "ctype_space", "ctype_print", "ctype_graph", "ctype_punct", "ctype_cntrl",
+            "in_array", "array_key_exists", "key_exists", "array_search", "array_is_list", "key",
+            "class_exists", "interface_exists", "trait_exists", "enum_exists", "function_exists",
+            "method_exists", "property_exists", "defined", "is_a", "is_subclass_of",
+            "file_exists", "is_file", "is_dir", "is_link", "is_readable", "is_writable", "is_writeable",
+            "filesize", "filemtime", "filectime", "fileatime", "file_put_contents", "file_get_contents",
+            "unlink", "mkdir", "rmdir", "rename", "copy", "chmod",
+            "http_response_code", "headers_sent", "ob_get_level", "ob_get_length",
+            "ob_get_contents", "ob_get_clean", "ob_end_clean", "ob_end_flush", "ob_start",
+            "spl_object_id", "spl_object_hash");
+
+    private static boolean scalarBuiltin(Call call) {
+        Target t = call.target();
+        if (t.kind() != Dispatch.FUNCTION || t.receiver() != null || t.dynamicName() != null) return false;
+        String name = lower(t.name());
+        return name.indexOf('\\') < 0 && SCALAR_BUILTINS.contains(name)
+                && pl.codeloom.php.b1.runtime.B1BuiltinRegistry.table().containsKey(name);
+    }
+
     /** An expression whose value is never counted (null, bool, int, float or string): retaining or releasing it
      * does nothing, so a temporary holding only such values needs neither. */
     static boolean scalar(Expr e) { return scalar(e, Set.of()); }
@@ -660,11 +706,7 @@ final class B1Analysis {
             case Update u -> scalar(u.value(), scalarCvs);
             case Assign a -> scalar(a.value(), scalarCvs);
             case Choose c -> scalar(c.yes(), scalarCvs) && scalar(c.no(), scalarCvs);
-            case Call call -> intrinsicCall(call) && switch (lower(call.target().name())) {
-                case "count", "sizeof", "strlen", "is_array", "is_string", "is_int", "is_null", "is_object",
-                     "array_key_exists", "trim", "ucfirst", "key", "sqrt" -> true;
-                default -> false;
-            };
+            case Call call -> scalarBuiltin(call);
             case Nullsafe ns when ns.isset() -> true;
             case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _,
                  CheckedReturn _, PassedArguments _, Closure _, Forward _, Eval _, DynamicAllocate _,
@@ -1663,6 +1705,7 @@ final class B1Analysis {
                 case Update(int id, _) -> cvs.contains(id);
                 case Choose ch -> of(ch.yes()) && of(ch.no());
                 case Call call -> countOrStrlen(call) != null;
+                case BitNot(Expr v) -> of(v);
                 case Binary b -> switch (b.op()) {
                     case ADD, SUB, MUL -> of(b.left()) && of(b.right());
                     case MOD, SL, SR -> true;
@@ -1674,7 +1717,7 @@ final class B1Analysis {
                      DynamicAllocate _, Allocate _, InstanceOf _, UpdatePlace _, ByReference _, Convert _,
                      Constant _, Include _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _,
                      ClassConstant _, Clone _, NamedProperty _,
-                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, BitNot _, ConstNew _ -> false;
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, ConstNew _ -> false;
             };
         }
         /** Side-effect-free long expression: safe to bail to the boxed path on overflow without duplicating effects. */
@@ -1684,13 +1727,14 @@ final class B1Analysis {
                 case Read(int id) -> cvs.contains(id);
                 case QuietRead(int id) -> cvs.contains(id);
                 case StoreTemp(int id, Expr value) -> !loadedTemps.contains(id) && pure(value);
+                case BitNot(Expr v) -> pure(v);
                 case Binary b -> direct(b) && pure(b.left()) && pure(b.right());
                 case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, IsSet _, Not _,
                      Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _, Increment _,
                      Closure _, Forward _, Eval _, DynamicAllocate _, Allocate _, Call _, Assign _, InstanceOf _,
                      UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _, Silence _,
                      ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _,
-                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, BitNot _, ConstNew _ -> false;
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, ConstNew _ -> false;
             };
         }
         /** Always yields a primitive long without overflow (may throw on invalid runtime input). */
@@ -1702,12 +1746,20 @@ final class B1Analysis {
                 case Cast(_, boolean string) -> !string;
                 case Call call -> countOrStrlen(call) != null;
                 case StoreTemp(int id, Expr value) -> !loadedTemps.contains(id) && exact(value);
+                case BitNot(Expr v) -> exact(v);
+                case Binary b -> switch (b.op()) {
+                    case BW_AND, BW_OR, BW_XOR -> exact(b.left()) && exact(b.right());
+                    case SL, SR -> exact(b.left()) && b.right() instanceof Literal(Long sh) && sh >= 0L && sh < 64L;
+                    case MOD -> exact(b.left()) && b.right() instanceof Literal(Long d) && d != 0L && d != -1L;
+                    default -> false;
+                };
                 case Yield _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _,
-                     IsSet _, Not _, Choose _, Update _, CheckedReturn _, PassedArguments _, IncrementPlace _,
-                     Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Binary _, Allocate _, Assign _,
+                     IsSet _, Not _, Choose _, Update _, CheckedReturn _, PassedArguments _,
+                     Increment _, Closure _, Forward _, Eval _, DynamicAllocate _, Allocate _, Assign _,
                      InstanceOf _, UpdatePlace _, ByReference _, Convert _, Constant _, Include _, GlobalVar _,
                      Silence _, ListDim _, AssignAction _, CoalesceAssign _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _,
-                     NamedProperty _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, BitNot _, ConstNew _ -> false;
+                     NamedProperty _, Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, ConstNew _,
+                     IncrementPlace _ -> false;
             };
         }
         boolean direct(Binary b) {

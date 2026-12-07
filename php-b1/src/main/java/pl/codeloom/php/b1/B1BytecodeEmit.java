@@ -1006,28 +1006,28 @@ final class B1BytecodeEmit {
                 }
                 case StoreTemp(int id, Call call) when B1Analysis.intrinsicCall(call)
                         && lower(call.target().name()).equals("array_key_exists") -> {
-                    line(call.at().line());
-                    c.aload(0);
-                    expr(call.args().get(0).value());
-                    expr(call.args().get(1).value());
-                    c.invokestatic(BUILTINS, "arrayKeyExistsBool", sig(CD_boolean, CTX, CD_Object, CD_Object));
+                    emitArrayKeyExistsBool(call);
                     cleanup(call.cleanup(), false);
                     return;
                 }
                 case Call call when B1Analysis.intrinsicCall(call)
                         && lower(call.target().name()).equals("array_key_exists") -> {
-                    line(call.at().line());
-                    c.aload(0);
-                    expr(call.args().get(0).value());
-                    expr(call.args().get(1).value());
-                    c.invokestatic(BUILTINS, "arrayKeyExistsBool", sig(CD_boolean, CTX, CD_Object, CD_Object));
+                    emitArrayKeyExistsBool(call);
                     cleanup(call.cleanup(), false);
                     return;
                 }
                 case StoreTemp(int id, Call call) when B1Analysis.typeTest(call) != null -> {
                     line(call.at().line());
-                    expr(call.args().getFirst().value());
-                    switch (B1Analysis.typeTest(call)) {
+                    Expr arg = call.args().getFirst().value();
+                    String kind = B1Analysis.typeTest(call);
+                    if (kind.equals("is_int") && !fragment && arg instanceof Read(int cv) && longCvSlots.containsKey(cv)) {
+                        if (isExactLong(cv)) c.iconst_1();
+                        else c.aload(((JvmLocal) slots).cvs[cv]).invokestatic(OBJECTS, "isNull", sig(CD_boolean, CD_Object));
+                        cleanup(call.cleanup(), false);
+                        return;
+                    }
+                    expr(arg);
+                    switch (kind) {
                         case "is_array" -> c.instanceOf(ARRAY);
                         case "is_int" -> c.instanceOf(CD_Long);
                         case "is_null" -> c.invokestatic(OBJECTS,"isNull",sig(CD_boolean,CD_Object));
@@ -1058,6 +1058,37 @@ final class B1BytecodeEmit {
             }
         }
         expr(e); c.invokestatic(CTX,"truth",sig(CD_boolean,CD_Object));
+    }
+
+    private void emitArrayKeyExistsBool(Call call) {
+        line(call.at().line());
+        Expr key = call.args().get(0).value();
+        Expr arr = call.args().get(1).value();
+        if (!fragment && longCvs.exact(key)) {
+            c.aload(0);
+            emitExactLong(key);
+            expr(arr);
+            c.invokestatic(BUILTINS, "arrayKeyExistsLong", sig(CD_boolean, CTX, CD_long, CD_Object));
+        } else if (!fragment && longCvs.pure(key)) {
+            Label slow = c.newLabel(), done = c.newLabel();
+            int lk = c.allocateLocal(TypeKind.LONG);
+            emitPureLong(key, slow);
+            c.lstore(lk);
+            c.aload(0).lload(lk);
+            expr(arr);
+            c.invokestatic(BUILTINS, "arrayKeyExistsLong", sig(CD_boolean, CTX, CD_long, CD_Object))
+                    .goto_(done).labelBinding(slow);
+            c.aload(0);
+            expr(key);
+            expr(arr);
+            c.invokestatic(BUILTINS, "arrayKeyExistsBool", sig(CD_boolean, CTX, CD_Object, CD_Object))
+                    .labelBinding(done);
+        } else {
+            c.aload(0);
+            expr(key);
+            expr(arr);
+            c.invokestatic(BUILTINS, "arrayKeyExistsBool", sig(CD_boolean, CTX, CD_Object, CD_Object));
+        }
     }
 
     /** The operators B1RequestContext.test and identicalTest compare with. */
@@ -1243,6 +1274,33 @@ final class B1BytecodeEmit {
                 c.invokestatic(BUILTINS, lower(call.target().name()) + "Long", sig(CD_long, CTX, CD_Object));
                 cleanup(call.cleanup(), false);
             }
+            case BitNot(Expr v) -> {
+                emitExactLong(v);
+                c.loadConstant(-1L).lxor();
+            }
+            case Binary b -> {
+                switch (b.op()) {
+                    case BW_AND -> {
+                        if (b.deferredLeft()) { emitExactLong(b.right()); emitExactLong(b.left()); }
+                        else { emitExactLong(b.left()); emitExactLong(b.right()); }
+                        c.land();
+                    }
+                    case BW_OR -> {
+                        if (b.deferredLeft()) { emitExactLong(b.right()); emitExactLong(b.left()); }
+                        else { emitExactLong(b.left()); emitExactLong(b.right()); }
+                        c.lor();
+                    }
+                    case BW_XOR -> {
+                        if (b.deferredLeft()) { emitExactLong(b.right()); emitExactLong(b.left()); }
+                        else { emitExactLong(b.left()); emitExactLong(b.right()); }
+                        c.lxor();
+                    }
+                    case SL -> { emitExactLong(b.left()); c.loadConstant((int) ((Long) ((Literal) b.right()).value()).longValue()).lshl(); }
+                    case SR -> { emitExactLong(b.left()); c.loadConstant((int) ((Long) ((Literal) b.right()).value()).longValue()).lshr(); }
+                    case MOD -> { emitExactLong(b.left()); c.loadConstant(((Long) ((Literal) b.right()).value()).longValue()).lrem(); }
+                    default -> throw new IllegalStateException("not an exact long binary op: " + b.op());
+                }
+            }
             default -> throw new IllegalStateException("not an exact long expression: " + e);
         }
     }
@@ -1254,6 +1312,7 @@ final class B1BytecodeEmit {
             case StoreTemp(_, Expr value) -> emitPureLong(value, slow);
             case Read(int id) -> emitReadLongCv(id, slow);
             case QuietRead(int id) -> emitReadLongCv(id, slow);
+            case BitNot(Expr v) -> { emitPureLong(v, slow); c.loadConstant(-1L).lxor(); }
             case Binary b -> {
                 int la = c.allocateLocal(TypeKind.LONG), lb = c.allocateLocal(TypeKind.LONG);
                 emitPureLong(b.left(), slow); c.lstore(la);
@@ -1663,7 +1722,13 @@ final class B1BytecodeEmit {
             case PassedArguments _ -> { frameCtx(); c.invokevirtual(FRAME,"traceArguments",sig(ARRAY,CTX)); }
             case IsSet(Expr e) -> { isset(e); bool(); }
             case Not(Expr e) -> { truth(e); c.iconst_1().ixor(); bool(); }
-            case BitNot(Expr e) -> { c.aload(0); expr(e); c.invokevirtual(CTX, "bitNot", sig(CD_Object, CD_Object)); }
+            case BitNot(Expr e) -> {
+                if (!fragment && longCvs.exact(e)) {
+                    emitExactLong(e); c.loadConstant(-1L).lxor(); boxLong();
+                } else {
+                    c.aload(0); expr(e); c.invokevirtual(CTX, "bitNot", sig(CD_Object, CD_Object));
+                }
+            }
             case ConstNew cn -> emitConstNew(cn);
             case Choose(Expr test, Expr yes, Expr no) -> {
                 Label otherwise = c.newLabel(), done = c.newLabel();
@@ -1747,7 +1812,7 @@ final class B1BytecodeEmit {
                 } else {
                     Expr previous = assignedOperand;
                     assignedOperand = directOperand(value);
-                    slots.assignCv(id, () -> expr(value));
+                    slots.assignCv(id, value, () -> expr(value));
                     assignedOperand = previous;
                     if (diagnosticBoundary) c.aload(0).invokevirtual(CTX,"finishDiagnostic",sig(CD_void));
                 }
@@ -1839,7 +1904,7 @@ final class B1BytecodeEmit {
                 } else if (value instanceof Nullsafe ns) {
                     emitNullsafe(ns, id);
                 } else {
-                    slots.storeTemp(id, B1Analysis.owned(value), () -> expr(value));
+                    slots.storeTemp(id, B1Analysis.owned(value) || B1Analysis.scalar(value, scalarCvs), () -> expr(value));
                     if (value instanceof Call call) cleanup(call.cleanup(), false);
                     if (value instanceof Binary b && b.preservesValue()) cleanup(b.consumed(),false);
                 }
@@ -1907,6 +1972,11 @@ final class B1BytecodeEmit {
                     .goto_(done).labelBinding(slow);
             c.aload(0).aload(l); expr(binary.right()); runtimeOperator("concat");
             c.labelBinding(done);
+            cleanup(binary.consumed(), false);
+            return;
+        }
+        if (!fragment && longCvs.exact(binary)) {
+            emitExactLong(binary); boxLong();
             cleanup(binary.consumed(), false);
             return;
         }
@@ -2427,10 +2497,11 @@ final class B1BytecodeEmit {
                     expr(arg.value());
                 }
                 c.loadConstant(callResult ? 1 : 0)
-                        .invokevirtual(FRAME, slots instanceof JvmLocal ? "checkSendValue" : "sendValue",
+                        .invokevirtual(FRAME, "checkSendValue",
                                 sig(CD_Object,CTX,CALLABLE,CD_int,CD_Object,CD_boolean));
             };
-            if (stored) value.run(); else slots.storeTemp(arg.slot(), false, value);
+            if (stored) value.run();
+            else slots.storeTemp(arg.slot(), !arg.bindVariable() && B1Analysis.scalar(arg.value(), scalarCvs), value);
             c.pop();
         }
         if (mark >= 0) c.aload(0).iload(mark).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
@@ -2593,6 +2664,12 @@ final class B1BytecodeEmit {
             jl.setCv(id);
             c.aload(0).aload(jl.cvs[id])
                     .invokestatic(BUILTINS, "popFinish", sig(CD_Object, CTX, CD_Object));
+            return true;
+        }
+        if (name.equals("array_key_exists") && !fragment
+                && (longCvs.exact(args.get(0).value()) || longCvs.pure(args.get(0).value()))) {
+            emitArrayKeyExistsBool(call);
+            bool();
             return true;
         }
         c.aload(0);
@@ -3357,6 +3434,7 @@ final class B1BytecodeEmit {
         void writeCv(int id, Expr expr, Runnable value) { writeCv(id, value); }
         /** $id = value as an expression: pushes the assigned value. */
         abstract void assignCv(int id, Runnable value);
+        void assignCv(int id, Expr expr, Runnable value) { assignCv(id, value); }
         /** $id op= value as an expression (value is the computed Binary): pushes the new value. */
         abstract void updateCv(int id, Runnable value);
         /** ++$id, $id++, --$id or $id--: pushes the expression's value. */
@@ -3959,6 +4037,19 @@ final class B1BytecodeEmit {
             value.run(); storeCv(id);
         }
         @Override void writeCv(int id, Runnable value) { value.run(); storeCv(id); }
+        @Override void assignCv(int id, Expr expr, Runnable value) {
+            if (scalarCvs.contains(id)) { value.run(); c.dup(); setCv(id); return; }
+            if (!boxable.contains(id) && B1Analysis.scalar(expr, scalarCvs)) {
+                int value0 = ref();
+                value.run(); c.dup().astore(value0);
+                c.aload(cvs[id]).astore(scratchOld);
+                setCv(id);
+                c.aload(0).aload(scratchOld).invokestatic(FRAME, "releaseOwned", sig(CD_void, CTX, CD_Object));
+                c.aload(value0);
+                return;
+            }
+            assignCv(id, value);
+        }
         @Override void assignCv(int id, Runnable value) {
             int value0 = ref();
             value.run(); c.dup().astore(value0).invokestatic(OBJ,"retain",sig(CD_Object,CD_Object)).pop();
@@ -4084,7 +4175,8 @@ final class B1BytecodeEmit {
                 c.labelBinding(keep);
             }
             expr(value);
-            if (counted.contains(slot)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+            if (counted.contains(slot) && !B1Analysis.scalar(value, scalarCvs))
+                c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
             c.astore(temps[slot]);
             c.labelBinding(done);
         }
@@ -4297,6 +4389,10 @@ final class B1BytecodeEmit {
         @Override void writeCv(int id, Expr expr, Runnable value) {
             if (pure) { value.run(); setCv(id); return; }
             super.writeCv(id, expr, value);
+        }
+        @Override void assignCv(int id, Expr expr, Runnable value) {
+            if (pure) { value.run(); c.dup(); setCv(id); return; }
+            super.assignCv(id, expr, value);
         }
         @Override void assignCv(int id, Runnable value) {
             if (pure) { value.run(); c.dup(); setCv(id); return; }

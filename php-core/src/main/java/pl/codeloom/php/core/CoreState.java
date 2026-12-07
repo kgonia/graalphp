@@ -149,6 +149,18 @@ public final class CoreState implements AutoCloseable {
         return pcre != null;
     }
 
+    /** Trims oversized idle PCRE2 native subject buffers and replacement pools between requests. */
+    public void trimIdlePcre() {
+        if (pcre != null) {
+            pcre.trimIdle();
+        }
+    }
+
+    /** Native subject/scratch buffer bytes currently held by this request's PCRE2 engine (0 if unused/closed). */
+    public long pcreNativeSubjectBytes() {
+        return pcre == null ? 0L : pcre.nativeSubjectBytes();
+    }
+
     /**
      * Whether the request holds an OS or native handle a snapshot must not outlive (an open stream, a connection, a
      * cURL handle): B1's freezePureData refuses then.

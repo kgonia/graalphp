@@ -117,9 +117,29 @@ public final class B1Compiler {
                                  pl.codeloom.php.b1.runtime.B1Object self) {
         Object url = ctx.openUrlForInclude(path, kind);
         if (url != null) return url instanceof Boolean ? url : loadUrl(ctx, url, kind, budget, !ctx.atTopLevel(), self);
-        Path file = resolve(ctx.realIncludePath(path), new IrSourceSpan(ctx.realIncludePath(caller.file()), caller.line()));
+        String realInclude = ctx.realIncludePath(path);
+        B1CodeCache cache = ctx.codeCache();
+        if (cache != null && !cache.validatesTimestamps()) {
+            Path cachedReal = cache.cachedRealPath(realInclude);
+            if (cachedReal != null) return loadReal(ctx, cachedReal, kind, budget, !ctx.atTopLevel(), self);
+        }
+        Path file = resolve(realInclude, new IrSourceSpan(ctx.realIncludePath(caller.file()), caller.line()));
         if (file == null) return ctx.includeFailed(path, kind);
-        return load(ctx, file, kind, budget, !ctx.atTopLevel(), self);
+        Path resolvedReal;
+        try { resolvedReal = file.toRealPath(); }
+        catch (IOException ex) { throw new UncheckedIOException(ex); }
+        if (cache != null && !cache.validatesTimestamps() && isAbsolutePathString(realInclude)) {
+            cache.cacheRealPath(realInclude, resolvedReal);
+        }
+        return loadReal(ctx, resolvedReal, kind, budget, !ctx.atTopLevel(), self);
+    }
+
+    private static boolean isAbsolutePathString(String p) {
+        if (p.isEmpty()) return false;
+        char c0 = p.charAt(0);
+        if (java.io.File.separatorChar == '/') return c0 == '/';
+        if (c0 == '\\' && p.length() >= 2 && p.charAt(1) == '\\') return true;
+        return p.length() >= 3 && p.charAt(1) == ':' && (p.charAt(2) == '/' || p.charAt(2) == '\\');
     }
 
     /** Runs a script at the B1 language level like a CLI request would, without the request shutdown (the host
@@ -160,6 +180,11 @@ public final class B1Compiler {
         Path path;
         try { path = file.toRealPath(); }
         catch (IOException ex) { throw new UncheckedIOException(ex); }
+        return loadReal(ctx, path, kind, budget, scoped, self);
+    }
+
+    private static Object loadReal(B1RequestContext ctx, Path path, int kind, int budget, boolean scoped,
+                                   pl.codeloom.php.b1.runtime.B1Object self) {
         String real = path.toString();
         // *_once looks the resolved path up before the file is opened (zend_include_or_eval)
         boolean once = kind == 4 || kind == 16;
@@ -174,7 +199,8 @@ public final class B1Compiler {
                 source = null;
             } else {
                 // read only when the cached unit is not the file's any more (its size or modification time changed)
-                B1CodeCache.Unit cached = lowered(ctx,name,() -> cache.file(name + '\0' + real,path,
+                String cacheKey = name.equals(real) ? real : name + '\0' + real;
+                B1CodeCache.Unit cached = lowered(ctx,name,() -> cache.file(cacheKey,path,
                         bytes -> PhpIrLowerer.lowerB1File(name,bytes,ignored -> false,ignored -> false)));
                 unit = cached.ir;
                 source = cached;
@@ -258,19 +284,139 @@ public final class B1Compiler {
      * installs it. */
     private static CompiledFile compile(IrUnit unit, B1RequestContext ctx, int maxMethodBytes, boolean eval, boolean extended,
                                         Object sourceKey, boolean eager) {
-        Set<Integer> statementBound = statementBound(unit, ctx);
         B1CodeCache cache = ctx.codeCache();
+        B1CodeCache.Unit cachedUnit = sourceKey instanceof B1CodeCache.Unit u ? u : null;
+        Set<Integer> statementBound = cachedUnit != null ? cachedUnit.classPlan.statementBound(ctx) : statementBound(unit, ctx);
+        if (cache != null && cachedUnit != null && !eval) {
+            B1CodeCache.FastCompiled fc = cachedUnit.fastCompiled;
+            if (fc != null && fc.budget() == maxMethodBytes && fc.extended() == extended
+                    && (fc.statementBound() == statementBound || fc.statementBound().equals(statementBound))) {
+                cache.recordHit();
+                CompiledFile hit = fc.file();
+                hit.install(ctx);
+                return hit;
+            }
+        }
         B1Symbols symbols = ctx.symbols();
         boolean lazy = !eager && (cache == null || !cache.linksEagerly());
         // a unit linked outside a cache (tests, the script a host compiles itself: B1Main's, B1BenchMain's) has every
         // class linted and its method sizes kept
         boolean uncached = cache == null || sourceKey == null;
         boolean lint = uncached || cache.lintsEmitted(), sizes = uncached || eager || cache.recordsMethodSizes();
-        CompiledFile file = uncached ? link(unit,statementBound,maxMethodBytes,eval,extended,null,lint,sizes,symbols,lazy)
-                : cache.linked(new B1CodeCache.Key(unit.file(),sourceKey,maxMethodBytes,eval,extended,Set.copyOf(statementBound)),
-                        () -> link(unit,statementBound,maxMethodBytes,eval,extended,eval ? null : cache.definer(),lint,sizes,symbols,lazy));
+        CompiledFile file;
+        if (uncached) {
+            file = link(unit,statementBound,maxMethodBytes,eval,extended,null,lint,sizes,symbols,lazy);
+        } else {
+            Set<Integer> immutableBound = Set.copyOf(statementBound);
+            file = cache.linked(new B1CodeCache.Key(unit.file(),sourceKey,maxMethodBytes,eval,extended,immutableBound),
+                    () -> link(unit,immutableBound,maxMethodBytes,eval,extended,eval ? null : cache.definer(),lint,sizes,symbols,lazy));
+            if (cachedUnit != null && !eval && cachedUnit.fastCompiled == null) {
+                cachedUnit.fastCompiled = new B1CodeCache.FastCompiled(maxMethodBytes, extended, immutableBound, file);
+            }
+        }
         file.install(ctx);
         return file;
+    }
+
+    /** Precomputed immutable class-binding plan for a cached IrUnit: avoids walking the AST and allocating HashSets
+     * on every FPM include of the same file. */
+    static final class ClassPlan {
+        static final ClassPlan EMPTY = new ClassPlan(new Entry[0], Set.of(), false);
+        private record Entry(int id, String lowerName, String lowerParent, boolean staticEligible, String[] sigTypes) {}
+
+        private final Entry[] entries;
+        private final Set<Integer> allIds;
+        private final boolean anyStaticEligible;
+
+        private ClassPlan(Entry[] entries, Set<Integer> allIds, boolean anyStaticEligible) {
+            this.entries = entries;
+            this.allIds = allIds;
+            this.anyStaticEligible = anyStaticEligible;
+        }
+
+        static ClassPlan of(IrUnit unit) {
+            List<IrUnit.IrClass> classes = unit.classes();
+            if (classes.isEmpty()) return EMPTY;
+            Set<Integer> nested = nestedDeclarations(unit, true);
+            Set<String> seen = new HashSet<>();
+            Entry[] entries = new Entry[classes.size()];
+            Set<Integer> all = new HashSet<>(classes.size() * 2);
+            boolean anyEligible = false;
+            for (int i = 0; i < classes.size(); i++) {
+                IrUnit.IrClass cls = classes.get(i);
+                int id = cls.id();
+                all.add(id);
+                String name = lower(cls.name());
+                boolean nestedOrAnon = nested.contains(id) || name.contains("@anonymous");
+                boolean eligible = !nestedOrAnon && seen.add(name) && cls.interfaces().isEmpty() && cls.traits().isEmpty()
+                        && (cls.flags() & IrUnit.IrClass.CLASS_ENUM) == 0
+                        && cls.methods().stream().noneMatch(mid -> unit.functions().get(mid).name().equalsIgnoreCase("__toString"));
+                String parent = eligible && cls.parent() != null ? lower(cls.parent()) : null;
+                String[] sigTypes = parent != null ? collectSignatureTypes(cls) : null;
+                if (eligible) anyEligible = true;
+                entries[i] = new Entry(id, name, parent, eligible, sigTypes);
+            }
+            return new ClassPlan(entries, Set.copyOf(all), anyEligible);
+        }
+
+        Set<Integer> statementBound(B1RequestContext ctx) {
+            int n = entries.length;
+            if (n == 0) return Set.of();
+            if (!anyStaticEligible) return allIds;
+            if (n == 1) {
+                Entry e = entries[0];
+                if (!ctx.hasClass(e.lowerName) && (e.lowerParent == null || ctx.hasClass(e.lowerParent))) return Set.of();
+                return allIds;
+            }
+            Set<Integer> bound = null;
+            Set<String> hoisted = null;
+            Set<String> deferredNames = null;
+            for (int i = 0; i < n; i++) {
+                Entry e = entries[i];
+                boolean early = e.staticEligible && !ctx.hasClass(e.lowerName)
+                        && (e.lowerParent == null || ctx.hasClass(e.lowerParent)
+                            || (hoisted != null && hoisted.contains(e.lowerParent)))
+                        && (e.sigTypes == null || deferredNames == null || !mentionsAny(e.sigTypes, deferredNames));
+                if (early) {
+                    if (hoisted == null) hoisted = new HashSet<>(n * 2);
+                    hoisted.add(e.lowerName);
+                } else {
+                    if (bound == null) bound = new HashSet<>(n * 2);
+                    if (deferredNames == null) deferredNames = new HashSet<>(n * 2);
+                    bound.add(e.id);
+                    deferredNames.add(e.lowerName);
+                }
+            }
+            return bound == null ? Set.of() : bound;
+        }
+
+        private static String[] collectSignatureTypes(IrUnit.IrClass cls) {
+            Set<String> types = null;
+            for (IrUnit.MethodSignature sig : cls.signatures()) {
+                types = addTypeNames(sig.returnType(), types);
+                for (IrUnit.Param p : sig.params()) types = addTypeNames(p.type(), types);
+            }
+            return types == null ? null : types.toArray(new String[0]);
+        }
+
+        private static Set<String> addTypeNames(String type, Set<String> out) {
+            if (type == null) return out;
+            String body = type.startsWith("?") ? type.substring(1) : type;
+            for (String part : body.split("[|&]", -1)) {
+                String trimmed = part.trim();
+                if (trimmed.startsWith("\\")) trimmed = trimmed.substring(1);
+                if (!trimmed.isEmpty()) {
+                    if (out == null) out = new HashSet<>();
+                    out.add(lower(trimmed));
+                }
+            }
+            return out;
+        }
+
+        private static boolean mentionsAny(String[] sigTypes, Set<String> deferredNames) {
+            for (String t : sigTypes) if (deferredNames.contains(t)) return true;
+            return false;
+        }
     }
 
     /** Classes that bind at their declaration statement: duplicates, already-declared names, and __toString holders. */

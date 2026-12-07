@@ -241,6 +241,8 @@ public final class B1HttpMain {
     private final Config config;
     /** Emitted classes are not linted again here unless -Db1.lint=true (B1CodeCache.server). */
     private final B1CodeCache cache = B1CodeCache.server();
+    /** Compiled PCRE2 patterns shared by every worker of this server; freed after all workers retire. */
+    private final pl.codeloom.php.core.PcreCore.Patterns pcrePatterns = new pl.codeloom.php.core.PcreCore.Patterns();
     private final B1Snapshot snapshot;
     private final ArrayBlockingQueue<Worker> idle;
     private final List<Worker> workers = new ArrayList<>();
@@ -279,6 +281,7 @@ public final class B1HttpMain {
             for (Worker worker : workers) {
                 try { retire(worker); } catch (RuntimeException | Error retiring) { ex.addSuppressed(retiring); }
             }
+            pcrePatterns.close();
             if (supervisor != null) supervisor.close();
             throw ex;
         }
@@ -358,6 +361,8 @@ public final class B1HttpMain {
             pool.shutdownNow();
             if (!pool.awaitTermination(10, TimeUnit.SECONDS))
                 System.err.println("B1HttpMain: a request thread did not stop within 10 s");
+            else if (drained.size() == workers.size())
+                pcrePatterns.close();
             summary = new Summary(requests.get(), serverErrors.get(), workers.size(), liveDestructibles.get(), gcRoots.get(),
                     openPdoConnections.get(), restarts.get(), requestTimeouts.get());
             System.err.println("B1HttpMain stopped: " + summary);
@@ -388,6 +393,7 @@ public final class B1HttpMain {
         worker.out.reset();
         B1RequestContext ctx = new B1RequestContext(worker.out);
         ctx.shareCode(cache);
+        ctx.sharePcrePatterns(pcrePatterns);
         ctx.useHttpSapi();
         ctx.setErrorLog(message -> System.err.println(logPrefix(worker) + message));
         worker.ctx = ctx;

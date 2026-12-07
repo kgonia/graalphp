@@ -192,15 +192,19 @@ public final class PcreCore {
      * released one by one, not as a stack: a fiber suspended in a preg_replace_callback callback keeps its buffer
      * while other code, or another fiber, matches and finishes.
      *
-     * <p>Buffers come from automatic arenas, never shared ones: a downcall acquires and releases a shared
-     * arena's session around the call, which took a 13-byte match from 12 to 23 ns. They go with the context.
+     * <p>Buffers come from libc malloc/free rather than shared or automatic arenas: a shared arena acquires and
+     * releases its session around every downcall (taking a 13-byte match from 12 to 23 ns), while automatic arenas
+     * defer freeing until Old Gen GC, retaining dead off-heap buffers across long-lived workers. Buffers are freed
+     * immediately on growth, trimmed when oversized between requests, and freed deterministically on {@link #close}.
      */
     private static final class SubjectCache {
         private static final int LARGE = 4096;
+        private static final int WARM_SCRATCH = 4;
+        private static final long MAX_WARM_BUFFER = 64L * 1024;
         private static final int EMPTY_SLOT = Integer.MIN_VALUE;
         private MemorySegment emptySubject;
-        private MemorySegment[] scratch = new MemorySegment[4];
-        private boolean[] scratchInUse = new boolean[4];
+        private MemorySegment[] scratch = new MemorySegment[WARM_SCRATCH];
+        private boolean[] scratchInUse = new boolean[WARM_SCRATCH];
         private byte[][] subjects = new byte[8][];
         private MemorySegment[] buffers = new MemorySegment[8];
         private int[] users = new int[8];
@@ -223,9 +227,14 @@ public final class PcreCore {
                 }
             }
             int slot = unusedSlot();
-            if (buffers[slot] == null || buffers[slot].byteSize() < subject.length) {
-                long size = Math.max(256, Integer.highestOneBit(Math.max(1, subject.length)) * 2L);
-                buffers[slot] = Arena.ofAuto().allocate(size);
+            MemorySegment existing = buffers[slot];
+            if (existing == null || existing.byteSize() < subject.length) {
+                long size = Math.max(256L, Integer.highestOneBit(Math.max(1, subject.length)) * 2L);
+                MemorySegment fresh = Native.alloc(size);
+                buffers[slot] = fresh;
+                if (existing != null) {
+                    Native.free(Native.FREE, existing);
+                }
             }
             MemorySegment.copy(subject, 0, buffers[slot], ValueLayout.JAVA_BYTE, 0, subject.length);
             subjects[slot] = subject;
@@ -245,8 +254,12 @@ public final class PcreCore {
             }
             MemorySegment buffer = scratch[index];
             if (buffer == null || buffer.byteSize() < subject.length) {
-                buffer = Arena.ofAuto().allocate(LARGE);
-                scratch[index] = buffer;
+                MemorySegment fresh = Native.alloc(LARGE);
+                scratch[index] = fresh;
+                if (buffer != null) {
+                    Native.free(Native.FREE, buffer);
+                }
+                buffer = fresh;
             }
             MemorySegment.copy(subject, 0, buffer, ValueLayout.JAVA_BYTE, 0, subject.length);
             scratchInUse[index] = true;
@@ -257,7 +270,7 @@ public final class PcreCore {
             if (slot == EMPTY_SLOT) {
                 MemorySegment empty = emptySubject;
                 if (empty == null) {
-                    empty = Arena.ofAuto().allocate(1);
+                    empty = Native.alloc(1L);
                     emptySubject = empty;
                 }
                 return empty;
@@ -276,14 +289,70 @@ public final class PcreCore {
             }
         }
 
-        /** Drops references to previous request's large byte[] subjects while keeping native buffers warm. */
+        /** Drops references to previous request's large byte[] subjects and frees oversized idle native buffers. */
         void clearIdleSubjects() {
             for (int i = 0; i < subjects.length; i++) {
                 if (users[i] == 0) {
                     subjects[i] = null;
                     valid[i] = false;
+                    MemorySegment seg = buffers[i];
+                    if (seg != null && seg.byteSize() > MAX_WARM_BUFFER) {
+                        buffers[i] = null;
+                        Native.free(Native.FREE, seg);
+                    }
                 }
             }
+            for (int i = WARM_SCRATCH; i < scratch.length; i++) {
+                if (!scratchInUse[i] && scratch[i] != null) {
+                    MemorySegment seg = scratch[i];
+                    scratch[i] = null;
+                    Native.free(Native.FREE, seg);
+                }
+            }
+        }
+
+        /** Frees every native subject and scratch buffer deterministically (idempotent). */
+        void close() {
+            for (int i = 0; i < buffers.length; i++) {
+                MemorySegment seg = buffers[i];
+                if (seg != null) {
+                    buffers[i] = null;
+                    Native.free(Native.FREE, seg);
+                }
+                subjects[i] = null;
+                users[i] = 0;
+                valid[i] = false;
+            }
+            for (int i = 0; i < scratch.length; i++) {
+                MemorySegment seg = scratch[i];
+                if (seg != null) {
+                    scratch[i] = null;
+                    Native.free(Native.FREE, seg);
+                }
+                scratchInUse[i] = false;
+            }
+            if (emptySubject != null) {
+                MemorySegment seg = emptySubject;
+                emptySubject = null;
+                Native.free(Native.FREE, seg);
+            }
+            next = 0;
+        }
+
+        /** Total native bytes currently allocated across subject, scratch, and empty buffers. */
+        long allocatedBytes() {
+            long total = emptySubject == null ? 0L : emptySubject.byteSize();
+            for (MemorySegment seg : buffers) {
+                if (seg != null) {
+                    total += seg.byteSize();
+                }
+            }
+            for (MemorySegment seg : scratch) {
+                if (seg != null) {
+                    total += seg.byteSize();
+                }
+            }
+            return total;
         }
 
         private int unusedSlot() {
@@ -483,7 +552,9 @@ public final class PcreCore {
         lastTemplateKey = null;
         lastTemplate = null;
         reusableMatcher = null;
-        subjects.clearIdleSubjects();
+        subjects.close();
+        pool.clear();
+        templates.clear();
         for (Regex regex : regexes.values()) {
             Native.free(Native.MATCH_DATA_FREE, regex.matchData);
             if (!regex.compiled.shared()) {
@@ -509,7 +580,18 @@ public final class PcreCore {
     /** Sets preg_last_error(), for a request restored from another's state (CoreState.restore). */
     void restoreLastError(int error) {
         lastError = error;
+        trimIdle();
+    }
+
+    /** Releases oversized idle native subject buffers and replacement sinks between requests. */
+    public void trimIdle() {
         subjects.clearIdleSubjects();
+        trimPool();
+    }
+
+    /** Total native bytes currently allocated for subject and scratch buffers. */
+    public long nativeSubjectBytes() {
+        return subjects.allocatedBytes();
     }
 
     /** preg_last_error_msg(). */
@@ -590,7 +672,9 @@ public final class PcreCore {
                 return null;
             }
             if (compiled.shared()) {
-                Compiled raced = patterns.compiled.putIfAbsent(regexString, compiled);
+                Object sharedKey = regexString instanceof String ? regexString
+                        : host.string(host.bytes(regexString).clone());
+                Compiled raced = patterns.compiled.putIfAbsent(sharedKey, compiled);
                 if (raced != null) {
                     Native.free(Native.CODE_FREE, compiled.code());
                     compiled = raced;
@@ -1199,6 +1283,22 @@ public final class PcreCore {
         }
     }
 
+    private void trimPool() {
+        if (pool.isEmpty()) {
+            return;
+        }
+        int kept = 0;
+        java.util.Iterator<ByteSink> it = pool.iterator();
+        while (it.hasNext()) {
+            ByteSink sink = it.next();
+            if (sink.capacity() > SubjectCache.MAX_WARM_BUFFER || kept >= 4) {
+                it.remove();
+            } else {
+                kept++;
+            }
+        }
+    }
+
     /**
      * A replacement template parsed once: literal chunks and group references (\n, $n, ${n}, n up to 99, with
      * php-src's preg_get_backref rules; a backslash before \ or $ makes it literal). ops holds a chunk length
@@ -1489,6 +1589,24 @@ public final class PcreCore {
         static final MethodHandle MATCH_DATA_FREE = freeHandle("pcre2_match_data_free_8");
         static final MethodHandle MATCH_CONTEXT_FREE = freeHandle("pcre2_match_context_free_8");
         static final MethodHandle JIT_STACK_FREE = freeHandle("pcre2_jit_stack_free_8");
+        private static final MethodHandle MALLOC = NativeLibrary.LIBC.downcall("malloc",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, SIZE));
+        static final MethodHandle FREE = NativeLibrary.LIBC.downcall("free",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+
+        static MemorySegment alloc(long size) {
+            try {
+                MemorySegment pointer = (MemorySegment) MALLOC.invokeExact(size);
+                if (pointer.equals(MemorySegment.NULL)) {
+                    throw new OutOfMemoryError("malloc(" + size + ") returned NULL");
+                }
+                return pointer.reinterpret(size);
+            } catch (Error e) {
+                throw e;
+            } catch (Throwable t) {
+                throw new IllegalStateException(t);
+            }
+        }
 
         private static MethodHandle handle(String name, ValueLayout result, ValueLayout... arguments) {
             return PCRE2.downcall(name, FunctionDescriptor.of(result, arguments));

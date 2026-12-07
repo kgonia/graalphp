@@ -89,6 +89,11 @@ public final class B1Frame {
     }
     /** A leaf call's positional argument becomes its CV (flags of B1RequestContext.enterLeaf: 1 moved). */
     public static Object takeArgument(B1RequestContext ctx, Object value, int flags) {
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
+            return takeArgumentCounted(ctx, value, flags);
+        return value;
+    }
+    private static Object takeArgumentCounted(B1RequestContext ctx, Object value, int flags) {
         if (value instanceof B1Ref ref) {
             Object plain = B1Object.retain(ref.get());
             if ((flags & 1) != 0) ref.unbind(ctx);
@@ -255,8 +260,9 @@ public final class B1Frame {
         if (from != null && (!from.fast || from.discardedCall != null)) bindFastCallerFlags(fn, from);
         if (!slowOutgoing && args == null && !(first instanceof B1Callable.ShortNamed)) {
             int count = third != B1Callable.OMITTED ? 3 : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
+            int arity = fn.arity();
             sent = count;
-            if (count <= fn.arity() && fn.arity() <= 4) { passed = count; return true; }
+            if (count <= arity && arity <= 4) { passed = count; return true; }
         }
         bindSlow(ctx, fn, args, first, second, third);
         return false;
@@ -302,8 +308,13 @@ public final class B1Frame {
         if (slowOutgoing) boundSlow(ctx);
         return values;
     }
-    /** A passed positional argument becomes the CV's own value (moved, or counted again). */
+    /** A passed positional argument becomes the CV's own value (moved, or counted again). <= 18 B (C2 MaxInlineSize). */
     public Object take(B1RequestContext ctx, Object value) {
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
+            return takeCounted(ctx, value);
+        return value;
+    }
+    private Object takeCounted(B1RequestContext ctx, Object value) {
         if (value instanceof B1Ref ref) {
             // A value forwarded as a binding: the parameter holds the referenced value.
             Object plain = B1Object.retain(ref.get());
@@ -897,7 +908,9 @@ public final class B1Frame {
         result = returned;
         if (discardReturn && pending == null) {
             result = null;
-            try { B1Object.release(ctx, returned); } catch (Throwable ex) { pending = ex; }
+            if (returned instanceof B1Counted || returned instanceof pl.codeloom.php.core.PhpResource) {
+                try { B1Object.releaseOther(ctx, returned); } catch (Throwable ex) { pending = ex; }
+            }
         }
         ctx.pop(this);
         return pending;
@@ -1594,13 +1607,21 @@ public final class B1Frame {
      */
     public void handOver(B1RequestContext ctx, B1Callable callee, int count) {
         if (!(callee instanceof B1Builtin)) return;
-        for (int i = 0; i < count && i < outgoing.length; i++) {
-            int slot = outgoing[i] - 1;
-            if (slot >= 0) {
-                outgoing[i] = 0;
-                outgoingCount--;
-                stack[tempBase + slot] = null;
+        int[] out = outgoing;
+        int n = Math.min(count, out.length);
+        if (n > 0) {
+            Object[] s = stack;
+            int tb = tempBase;
+            int cleared = 0;
+            for (int i = 0; i < n; i++) {
+                int slot = out[i] - 1;
+                if (slot >= 0) {
+                    out[i] = 0;
+                    cleared++;
+                    s[tb + slot] = null;
+                }
             }
+            outgoingCount -= cleared;
         }
         ctx.moved = callee;
     }
@@ -1805,8 +1826,7 @@ public final class B1Frame {
     }
 
     public Object storeTemp(B1RequestContext ctx, int id, Object value, boolean owned) {
-        if (value instanceof B1Ref ref) { if (!owned) ref.bind(); }
-        else if (!owned) B1Object.retain(value);
+        if (!owned) B1Object.retain(value);
         stack[tempBase + id] = value;
         return value;
     }
@@ -1835,9 +1855,10 @@ public final class B1Frame {
     public void releaseTemp(B1RequestContext ctx, int id) {
         int idx = tempBase + id;
         Object old = stack[idx];
+        if (old == null) return;
         stack[idx] = null;
-        if (old instanceof B1Ref ref) ref.unbind(ctx);
-        else B1Object.release(ctx, old);
+        if (old instanceof B1Counted || old instanceof pl.codeloom.php.core.PhpResource)
+            B1Object.releaseOther(ctx, old);
     }
     public Throwable unwindTemp(B1RequestContext ctx, int id, Throwable pending) {
         try { releaseTemp(ctx, id); return pending; }
@@ -1924,16 +1945,17 @@ public final class B1Frame {
         }
         ctx.pop(this); // PHP unlinks the callee before destructing its CVs and extras.
         try {
-            String[] names = names();
+            Object[] s = stack;
+            String[] names = top ? names() : null;
+            int lb = localBase;
             for (int i = 0; i < localCount; i++) {
-                int idx = localBase + i;
-                Object slot = stack[idx];
-                stack[idx] = null;
-                if ((top && !names[i].startsWith("#")) || slot == null || slot == DEFINED_NULL) continue;
-                try {
-                    if (slot instanceof B1Ref ref) ref.unbind(ctx);
-                    else B1Object.release(ctx, slot);
-                } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+                Object slot = s[lb + i];
+                if (slot == null) continue;
+                s[lb + i] = null;
+                if (slot == DEFINED_NULL || (names != null && !names[i].startsWith("#"))) continue;
+                if (slot instanceof B1Counted || slot instanceof pl.codeloom.php.core.PhpResource) {
+                    pending = unwindSlow(ctx, slot, pending);
+                }
             }
             if (dynamic != null) {
                 java.util.LinkedHashMap<String, B1Ref> dropDyn = dynamic;
@@ -1946,7 +1968,7 @@ public final class B1Frame {
                 Object[] dropExtras = extras;
                 extras = null;
                 for (Object extra : dropExtras) {
-                    try { B1Object.release(ctx, extra); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+                    pending = unwindOwned(ctx, extra, pending);
                 }
             }
             if (namedExtras != null) {
@@ -1954,9 +1976,18 @@ public final class B1Frame {
                 namedExtras = null;
                 try { drop.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
             }
-            for (int i = 0; i < tempCount; i++) pending = unwindTemp(ctx, i, pending);
+            int tb = tempBase;
+            for (int i = 0; i < tempCount; i++) {
+                Object old = s[tb + i];
+                if (old != null) {
+                    s[tb + i] = null;
+                    if (old instanceof B1Counted || old instanceof pl.codeloom.php.core.PhpResource) {
+                        pending = unwindSlow(ctx, old, pending);
+                    }
+                }
+            }
             if (pending != null) {
-                try { B1Object.release(ctx, returned); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+                pending = unwindOwned(ctx, returned, pending);
             }
         } finally {
             if (pooled) {

@@ -244,6 +244,7 @@ public final class B1RequestContext {
             properties = Map.copyOf(properties);
             interfaces = Set.copyOf(interfaces);
             if (link == null) link = B1Linkage.plain(name, interfaces, methods);
+            link.initOwnStatics(properties);
             if (sites == null) sites = new MethodSites(props, visibility, properties, methods);
         }
         /** The folded name. */
@@ -290,9 +291,13 @@ public final class B1RequestContext {
     public static final class BuiltinClasses {
         final Map<String, ClassDef> classes;
         final ClassDef generator;
+        final List<ClassDef> withStatics;
         private BuiltinClasses(Map<String, ClassDef> classes, ClassDef generator) {
             this.classes = classes;
             this.generator = generator;
+            List<ClassDef> statics = new ArrayList<>();
+            for (ClassDef c : classes.values()) if (c.link().ownStaticProps != null) statics.add(c);
+            this.withStatics = List.copyOf(statics);
         }
         public static BuiltinClasses create() {
             Map<String, ClassDef> all = new HashMap<>(builtinClasses());
@@ -2528,12 +2533,23 @@ public final class B1RequestContext {
         code = cache;
         useBuiltinClasses(cache.builtinClasses());
     }
+    /** Shares a host-owned compiled PCRE2 pattern cache across workers; the host closes it after all workers shut down. */
+    public void sharePcrePatterns(pl.codeloom.php.core.PcreCore.Patterns shared) {
+        if (builtins.core.holdsNative()) throw new IllegalStateException("share PCRE patterns before PCRE2 is initialized");
+        builtins.sharePcrePatterns(shared);
+    }
+    /** Native subject/scratch buffer bytes currently allocated by this context's PCRE2 engine (0 when unused/closed). */
+    public long pcreNativeSubjectBytes() {
+        return builtins.core.pcreNativeSubjectBytes();
+    }
     /** How many classes {@link #useBuiltinClasses} declared. */
     private int builtinCount;
+    private List<ClassDef> builtinWithStatics = List.of();
     private void useBuiltinClasses(BuiltinClasses builtin) {
         classes.putAll(builtin.classes);
         generatorClass = builtin.generator;
         builtinCount = classes.size();
+        builtinWithStatics = builtin.withStatics;
     }
     private pl.codeloom.php.b1.B1Symbols ownSymbols;
     /** The registry of the symbol ids in this request's linked code: its code cache's, or its own. */
@@ -2859,29 +2875,52 @@ public final class B1RequestContext {
     ClassDef declare(B1ClassDecl decl) {
         ClassDef previous = classes.get(decl.lower);
         if (previous != null) throw redeclaredClass(decl, previous);
-        // zend_do_link_class's order: the parent, the traits, then the interfaces
-        ClassDef parent = decl.parent == null ? null : dependency(decl.parent, "Class");
-        List<ClassDef> traits = new ArrayList<>();
-        for (pl.codeloom.php.ir.IrUnit.TraitUse use : decl.traits)
-            for (String trait : use.traits()) {
-                ClassDef t = dependency(trait, "Trait");
-                if (!traits.contains(t)) traits.add(t);
-            }
-        List<ClassDef> ifaces = new ArrayList<>();
-        for (String iface : decl.interfaces) ifaces.add(dependency(iface, "Interface"));
-        List<ClassDef> parents = new ArrayList<>(ifaces);
-        if (parent != null) parents.add(parent);
-        linkingParents.put(decl.lower, parents);
         ClassDef def;
-        try {
-            def = decl.linked(this, parent, ifaces, traits);
-        } finally {
-            linkingParents.remove(decl.lower);
+        if (decl.standalone()) {
+            def = decl.cachedStandalone();
+            if (def == null) def = decl.linked(this, null, List.of(), List.of());
+        } else if (decl.interfaces.isEmpty() && decl.traits.isEmpty()) {
+            ClassDef parent = dependency(decl.parent, "Class");
+            def = decl.cachedSingleParent(parent);
+            if (def == null) {
+                linkingParents.put(decl.lower, List.of(parent));
+                try { def = decl.linked(this, parent, List.of(), List.of()); }
+                finally { linkingParents.remove(decl.lower); }
+            }
+        } else {
+            // zend_do_link_class's order: the parent, the traits, then the interfaces
+            ClassDef parent = decl.parent == null ? null : dependency(decl.parent, "Class");
+            List<ClassDef> traits;
+            if (decl.traits.isEmpty()) traits = List.of();
+            else {
+                traits = new ArrayList<>();
+                for (pl.codeloom.php.ir.IrUnit.TraitUse use : decl.traits)
+                    for (String trait : use.traits()) {
+                        ClassDef t = dependency(trait, "Trait");
+                        if (!traits.contains(t)) traits.add(t);
+                    }
+            }
+            List<ClassDef> ifaces;
+            if (decl.interfaces.isEmpty()) ifaces = List.of();
+            else {
+                ifaces = new ArrayList<>(decl.interfaces.size());
+                for (String iface : decl.interfaces) ifaces.add(dependency(iface, "Interface"));
+            }
+            def = decl.cachedFor(parent, ifaces, traits);
+            if (def == null) {
+                List<ClassDef> parents = new ArrayList<>(ifaces.size() + (parent != null ? 1 : 0));
+                parents.addAll(ifaces);
+                if (parent != null) parents.add(parent);
+                linkingParents.put(decl.lower, parents);
+                try { def = decl.linked(this, parent, ifaces, traits); }
+                finally { linkingParents.remove(decl.lower); }
+            }
         }
         previous = classes.putIfAbsent(decl.lower, def);
         if (previous != null) throw redeclaredClass(decl, previous);
-        initializeStatics(staticProperties, pendingStatics, decl.lower, def);
-        for (B1Linkage.Diagnostic d : def.link().diagnostics) diagnosticAt(d.level(), d.message(), d.at());
+        if (def.link().ownStaticProps != null) initializeStatics(staticProperties, pendingStatics, decl.lower, def);
+        List<B1Linkage.Diagnostic> diags = def.link().diagnostics;
+        if (!diags.isEmpty()) for (B1Linkage.Diagnostic d : diags) diagnosticAt(d.level(), d.message(), d.at());
         return def;
     }
     private ClassDef dependency(String name, String kind) {
@@ -2914,25 +2953,36 @@ public final class B1RequestContext {
     /** Publish a fully linked unit and replay its compile-time diagnostics. */
     public void install(String path, B1Callable entry, Map<String, B1Callable> declarations,
                         List<B1ClassDecl> types, List<pl.codeloom.php.ir.IrUnit.Diagnostic> diagnostics) {
-        for (pl.codeloom.php.ir.IrUnit.Diagnostic d : diagnostics) diagnosticAt(d.level(), d.message(), d.at());
-        for (String key : declarations.keySet()) {
-            if (functions.containsKey(key)) {
-                B1Callable old = functions.get(key), next = declarations.get(key);
-                throw redeclared("function " + next.display + "()",
-                        old.declaredFile == null ? null : new pl.codeloom.php.ir.IrSourceSpan(old.declaredFile,old.declaredLine),
-                        new pl.codeloom.php.ir.IrSourceSpan(path,next.declaredLine));
+        if (!diagnostics.isEmpty()) {
+            for (pl.codeloom.php.ir.IrUnit.Diagnostic d : diagnostics) diagnosticAt(d.level(), d.message(), d.at());
+        }
+        if (!declarations.isEmpty()) {
+            for (Map.Entry<String, B1Callable> e : declarations.entrySet()) {
+                B1Callable old = functions.get(e.getKey());
+                if (old != null) {
+                    B1Callable next = e.getValue();
+                    throw redeclared("function " + next.display + "()",
+                            old.declaredFile == null ? null : new pl.codeloom.php.ir.IrSourceSpan(old.declaredFile, old.declaredLine),
+                            new pl.codeloom.php.ir.IrSourceSpan(path, next.declaredLine));
+                }
             }
         }
         boolean requestOwned = current != null || leaf != null || requestLinks;
-        for (B1ClassDecl type : types) {
-            declare(type);
-            if (requestOwned) runtimeClasses.add(type.lower);
+        if (!types.isEmpty()) {
+            for (B1ClassDecl type : types) {
+                declare(type);
+                if (requestOwned) runtimeClasses.add(type.lower);
+            }
         }
-        functions.putAll(declarations);
-        if (!declarations.isEmpty()) functionsVersion++;
-        if (requestOwned) runtimeFunctions.addAll(declarations.keySet());
-        for (B1ClassDecl late : entry.statementClasses.values())
-            if (late.lower.contains("@anonymous")) anonymousClasses.putIfAbsent(late.lower, late);
+        if (!declarations.isEmpty()) {
+            functions.putAll(declarations);
+            functionsVersion++;
+            if (requestOwned) runtimeFunctions.addAll(declarations.keySet());
+        }
+        if (!entry.statementClasses.isEmpty()) {
+            for (B1ClassDecl late : entry.statementClasses.values())
+                if (late.lower.contains("@anonymous")) anonymousClasses.putIfAbsent(late.lower, late);
+        }
         files.put(path, entry);
     }
     /** A fatal error linking a class (the inheritance, interface and trait checks php-src reports as compile errors). */
@@ -2974,6 +3024,7 @@ public final class B1RequestContext {
     public B1Callable file(String path) { return files.get(path); }
     /** Resolved direct-call targets by process-wide symbol id. A function, once declared, stays for the request. */
     private B1Callable[] functionSites = new B1Callable[256];
+    private int functionSitesUsed;
     private B1Callable functionBytes(B1Bytes name) {
         int symbol = name.symbol(this);
         B1Callable[] sites = functionSites;
@@ -2997,6 +3048,7 @@ public final class B1RequestContext {
         B1Callable fn = function(this, lower).linked(this);
         if (symbol >= functionSites.length) functionSites = Arrays.copyOf(functionSites, Math.max(symbol + 1, functionSites.length * 2));
         functionSites[symbol] = fn;
+        if (symbol >= functionSitesUsed) functionSitesUsed = symbol + 1;
         return fn;
     }
     /** An explicitly qualified namespaced function call (no global fallback; Error names it as written). */
@@ -3015,6 +3067,7 @@ public final class B1RequestContext {
         fn = fn.linked(this);
         if (symbol >= functionSites.length) functionSites = Arrays.copyOf(functionSites, Math.max(symbol + 1, functionSites.length * 2));
         functionSites[symbol] = fn;
+        if (symbol >= functionSitesUsed) functionSitesUsed = symbol + 1;
         return fn;
     }
     @HotPath(lookup = true)
@@ -3042,6 +3095,7 @@ public final class B1RequestContext {
      * (the namespaced function, or the global fallback while no function has been declared since). */
     private B1Callable[] namespacedSites = new B1Callable[64];
     private int[] namespacedVersions = new int[64];
+    private int namespacedSitesUsed;
     /** namespacedFunction at a call site that names its symbol: an array load while the function table is unchanged. */
     @HotPath
     public static B1Callable namespacedFunction(B1RequestContext ctx, String lower, String fallback, String name, int symbol) {
@@ -3061,12 +3115,14 @@ public final class B1RequestContext {
         }
         namespacedSites[symbol] = fn;
         namespacedVersions[symbol] = functionsVersion;
+        if (symbol >= namespacedSitesUsed) namespacedSitesUsed = symbol + 1;
         return fn;
     }
     @HotPath(lookup = true)
     private static ClassDef findClass(B1RequestContext ctx, String lower) { return ctx.classes.get(lower); }
     /** Declared classes by symbol id: a class, once declared, stays for the request. */
     private ClassDef[] classSites = new ClassDef[64];
+    private int classSitesUsed;
     private ClassDef classAtBytes(B1Bytes cls) {
         int symbol = cls.symbol(this);
         if (symbol < classSites.length) {
@@ -3083,6 +3139,7 @@ public final class B1RequestContext {
         ClassDef def = findClass(this, lower);
         if (def == null) return null;
         if (symbol >= classSites.length) classSites = Arrays.copyOf(classSites, Math.max(symbol + 1, classSites.length * 2));
+        if (symbol >= classSitesUsed) classSitesUsed = symbol + 1;
         return classSites[symbol] = def;
     }
     public B1Callable method(String lowerClass,String lowerMethod) {
@@ -3460,6 +3517,7 @@ public final class B1RequestContext {
      * the table; class definitions are shared by the contexts of a code cache, so the table is the context's). An
      * internal object's forwarded method is not kept. */
     private final ScopedMethod[] scopedMethods = new ScopedMethod[1 << 12];
+    private boolean scopedMethodsDirty;
     private B1Callable scopedMethod(B1Object recv, ClassDef def, B1Callable target, String lowerName, String name, int symbol) {
         String scope = scope();
         int index = (System.identityHashCode(def) * 0x9E3779B1 + symbol * 0x7FEB352D) >>> 20;
@@ -3473,7 +3531,10 @@ public final class B1RequestContext {
             return renamed;
         }
         B1Callable fn = methodAccess(recv, target, lowerName, name);
-        if (!(target == null && recv instanceof B1InternalObject)) scopedMethods[index] = new ScopedMethod(def, symbol, scope, fn);
+        if (!(target == null && recv instanceof B1InternalObject)) {
+            scopedMethods[index] = new ScopedMethod(def, symbol, scope, fn);
+            scopedMethodsDirty = true;
+        }
         return fn;
     }
     private B1Callable resolveBytes(B1Object recv, B1Bytes name) {
@@ -3531,6 +3592,7 @@ public final class B1RequestContext {
         if (!lower.equals("self") && !lower.equals("parent") && !lower.equals("static") && !lower.contains("@anonymous")) {
             ClassDef def = obj.definition();
             if (symbol >= classSites.length) classSites = Arrays.copyOf(classSites, Math.max(symbol + 1, classSites.length * 2));
+            if (symbol >= classSitesUsed) classSitesUsed = symbol + 1;
             classSites[symbol] = def;
         }
         return obj;
@@ -3979,6 +4041,23 @@ public final class B1RequestContext {
         input.put(this, B1Bytes.ofUtf8("DOCUMENT_ROOT"), B1Bytes.EMPTY);
         return input;
     }
+    /** Cached UTF-8 encoded env pairs for the last process env map seen (identity-keyed; System.getenv() is immutable). */
+    private Map<String, String> cachedEnvMap;
+    private B1Bytes[] cachedEnvPairs;
+    private B1Bytes[] envPairs(Map<String, String> envVars) {
+        if (envVars == cachedEnvMap && cachedEnvPairs != null) return cachedEnvPairs;
+        B1Bytes[] pairs = new B1Bytes[envVars.size() * 2];
+        int i = 0;
+        for (Map.Entry<String, String> entry : envVars.entrySet()) {
+            pairs[i++] = B1Bytes.ofUtf8(entry.getKey());
+            pairs[i++] = B1Bytes.ofUtf8(entry.getValue());
+        }
+        if (envVars == System.getenv()) {
+            cachedEnvMap = envVars;
+            cachedEnvPairs = pairs;
+        }
+        return pairs;
+    }
     /** Populates CGI/HTTP superglobals and ext/filter's request input storage (IF_G(get_array)...). */
     public void installCgiRequest(Map<String, String> serverVars, byte[] body) {
         installCgiRequest(serverVars, System.getenv(), body);
@@ -3987,43 +4066,44 @@ public final class B1RequestContext {
         builtins.clearFilterInput(this);
         builtins.cgiInput = true;
         String queryString = serverVars.getOrDefault("QUERY_STRING", "");
-        List<String> warnings = new ArrayList<>();
-        B1Array get = (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(
-                builtins.host, queryString.getBytes(StandardCharsets.UTF_8), warnings);
+        List<String> warnings = queryString.isEmpty() ? null : new ArrayList<>();
+        B1Array get = queryString.isEmpty() ? new B1Array(0)
+                : (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(
+                        builtins.host, queryString.getBytes(StandardCharsets.UTF_8), warnings);
         String contentType = pl.codeloom.php.ir.AsciiCase.lower(serverVars.getOrDefault("CONTENT_TYPE", ""));
         byte[] postBytes = body == null ? new byte[0] : body;
         // sapi_activate reads form data only for a POST (SG(request_info).request_method)
         boolean postForm = "POST".equals(serverVars.get("REQUEST_METHOD")) && contentType.startsWith("application/x-www-form-urlencoded");
-        B1Array post = postForm
-                ? (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(builtins.host, postBytes, warnings)
+        B1Array post = postForm && postBytes.length > 0
+                ? (B1Array) pl.codeloom.php.core.UrlCore.parseQuery(builtins.host, postBytes,
+                        warnings == null ? new ArrayList<>() : warnings)
                 : new B1Array(0);
         String cookieHeader = serverVars.getOrDefault("HTTP_COOKIE", "");
-        B1Array cookies = parseCookies(cookieHeader.getBytes(StandardCharsets.UTF_8), warnings);
+        B1Array cookies = cookieHeader.isEmpty() ? new B1Array(0)
+                : parseCookies(cookieHeader.getBytes(StandardCharsets.UTF_8),
+                        warnings == null ? new ArrayList<>() : warnings);
         // php_auto_globals_create_request: variables_order "EGPCS" (request_order unset) merges GET, POST, COOKIE
         B1Array request = new B1Array(get.size() + post.size() + cookies.size());
-        mergeRequestInput(request, get);
-        mergeRequestInput(request, post);
-        mergeRequestInput(request, cookies);
+        if (get.size() > 0) mergeRequestInput(request, get);
+        if (post.size() > 0) mergeRequestInput(request, post);
+        if (cookies.size() > 0) mergeRequestInput(request, cookies);
         try { global("_REQUEST").set(this, request); } finally { request.release(this); }
         global("_GET").set(this, get);
-        if (anyCgiFiltered(queryString, false)) builtins.filterGet = get;
+        if (!queryString.isEmpty() && anyCgiFiltered(queryString, false)) builtins.filterGet = get;
         else get.release(this);
         global("_POST").set(this, post);
         if (postBytes.length > 0 && postForm) builtins.filterPost = post;
         else post.release(this);
         global("_COOKIE").set(this, cookies);
-        if (anyCgiFiltered(cookieHeader, true)) builtins.filterCookie = cookies;
+        if (!cookieHeader.isEmpty() && anyCgiFiltered(cookieHeader, true)) builtins.filterCookie = cookies;
         else cookies.release(this);
-        B1Array env = new B1Array(envVars.size());
-        for (Map.Entry<String, String> entry : envVars.entrySet()) {
-            env.put(this, B1Bytes.ofUtf8(entry.getKey()), B1Bytes.ofUtf8(entry.getValue()));
-        }
+        B1Bytes[] envKv = envPairs(envVars);
+        B1Array env = new B1Array(envKv.length / 2);
+        for (int i = 0; i < envKv.length; i += 2) env.put(this, envKv[i], envKv[i + 1]);
         global("_ENV").set(this, env);
         builtins.filterEnv = env;
-        B1Array server = new B1Array(envVars.size() + serverVars.size() + 2);
-        for (Map.Entry<String, String> entry : envVars.entrySet()) {
-            server.put(this, B1Bytes.ofUtf8(entry.getKey()), B1Bytes.ofUtf8(entry.getValue()));
-        }
+        B1Array server = new B1Array(envKv.length / 2 + serverVars.size() + 2);
+        for (int i = 0; i < envKv.length; i += 2) server.put(this, envKv[i], envKv[i + 1]);
         B1Array filterServer = new B1Array(serverVars.size());
         for (Map.Entry<String, String> entry : serverVars.entrySet()) {
             B1Bytes k = B1Bytes.ofUtf8(entry.getKey());
@@ -4515,16 +4595,22 @@ public final class B1RequestContext {
     /** Declares the class's own static properties (an inherited one is its declaring class's slot, shared); a
      * constant-expression default waits in pending for {@link #updateStatics}. */
     private void initializeStatics(Map<String,B1Ref> slots,Map<String,List<String>> pending,String owner,ClassDef cls) {
-        cls.properties().forEach((name,p) -> {
-            if (p.isStatic() && (p.owner() == null || p.owner().equals(owner))) {
-                String key = owner + "::$" + name;
-                B1Ref slot = slots.computeIfAbsent(key,k -> new B1Ref());
-                if (p.initialized() && p.initial() instanceof B1Linkage.Deferred) {
-                    slot.declareType(cls.name(),name,p);
-                    pending.computeIfAbsent(owner,k -> new ArrayList<>()).add(name);
-                } else slot.declare(this,cls.name(),name,p);
-            }
-        });
+        Property[] statics = cls.link().ownStaticProps;
+        if (statics == null) return;
+        String[] names = cls.link().ownStaticNames;
+        String[] keys = cls.link().ownStaticKeys;
+        boolean sameOwner = owner.equals(cls.lower());
+        for (int i = 0; i < statics.length; i++) {
+            Property p = statics[i];
+            if (!sameOwner && p.owner() != null && !p.owner().equals(owner)) continue;
+            String name = names[i];
+            String key = sameOwner ? keys[i] : owner + "::$" + name;
+            B1Ref slot = slots.computeIfAbsent(key, k -> new B1Ref());
+            if (p.initialized() && p.initial() instanceof B1Linkage.Deferred) {
+                slot.declareType(cls.name(), name, p);
+                pending.computeIfAbsent(owner, k -> new ArrayList<>()).add(name);
+            } else slot.declare(this, cls.name(), name, p);
+        }
     }
     /** zend_update_class_constants' static members: the pending defaults of the class and its parents, the root
      * first. A default whose evaluation throws stays pending (PHP retries it on the next access). */
@@ -4803,24 +4889,34 @@ public final class B1RequestContext {
         uncaughtFatal = false;
         requestLinks = false;
         clearDiagnostic();
-        for (String name : runtimeFunctions) functions.remove(name);
+        if (!runtimeFunctions.isEmpty()) {
+            for (String name : runtimeFunctions) functions.remove(name);
+            runtimeFunctions.clear();
+        }
         functionsVersion++;
-        for (String name : runtimeClasses) classes.remove(name);
-        runtimeFunctions.clear();
-        runtimeClasses.clear();
-        Arrays.fill(functionSites, null);
-        Arrays.fill(classSites, null);
-        Arrays.fill(namespacedSites, null);
-        Arrays.fill(scopedMethods, null);
+        if (!runtimeClasses.isEmpty()) {
+            for (String name : runtimeClasses) classes.remove(name);
+            runtimeClasses.clear();
+        }
+        if (functionSitesUsed > 0) { Arrays.fill(functionSites, 0, functionSitesUsed, null); functionSitesUsed = 0; }
+        if (classSitesUsed > 0) { Arrays.fill(classSites, 0, classSitesUsed, null); classSitesUsed = 0; }
+        if (namespacedSitesUsed > 0) { Arrays.fill(namespacedSites, 0, namespacedSitesUsed, null); namespacedSitesUsed = 0; }
+        if (scopedMethodsDirty) { Arrays.fill(scopedMethods, null); scopedMethodsDirty = false; }
         classRuntime.forgetNames();
-        staticsReady.clear();
-        staticSlots.clear();
+        if (!staticsReady.isEmpty()) staticsReady.clear();
+        if (!staticSlots.isEmpty()) staticSlots.clear();
         if (parsedTypes.size() > 4096) parsedTypes.clear();
         globalSitesOff = false;
         LinkedHashMap<String,B1Ref> nextGlobals = new LinkedHashMap<>();
         LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();
         Map<String,List<String>> nextPending = new HashMap<>();
-        classes.forEach((name,cls) -> initializeStatics(nextStatics,nextPending,name,cls));
+        if (classes.size() == builtinCount) {
+            for (ClassDef cls : builtinWithStatics) initializeStatics(nextStatics, nextPending, cls.lower(), cls);
+        } else {
+            classes.forEach((name, cls) -> {
+                if (cls.link().ownStaticProps != null) initializeStatics(nextStatics, nextPending, name, cls);
+            });
+        }
         snapshot.restore(this,nextGlobals,nextStatics);
         globals = nextGlobals;
         initializeSuperglobals();
@@ -4934,8 +5030,10 @@ public final class B1RequestContext {
         if (leaf != null) return leaf.scope;
         B1Frame f = current;
         if (f == null) return null;
-        if (f.closure != null) return f.closure.scope;
-        return f.eval ? f.scope() : f.callee.scope;
+        return f.closure == null && !f.eval ? f.callee.scope : scopeSlow(f);
+    }
+    private static String scopeSlow(B1Frame f) {
+        return f.closure != null ? f.closure.scope : f.scope();
     }
 
     public void echo(Object value) {
@@ -5156,6 +5254,11 @@ public final class B1RequestContext {
             builtins.requestHeaders = List.of();
             // nothing of the request's OpenSSL errors or session settings reaches the next request
             builtins.openssl.reset();
+            lastArray = null;
+            lastKey = null;
+            builtins.core.trimIdlePcre();
+            if (parsedTypes.size() > 4096) parsedTypes.clear();
+            if (frameDepth == 0 && valueSp == 0 && valueStack.length > 4096) valueStack = new Object[256];
             if (boot) workerSessionIni = sessionIni(ini);
             else restoreSessionIni();
             if (pending != null) B1Thrown.propagate(pending);
@@ -6046,49 +6149,59 @@ public final class B1RequestContext {
         returnRef = false;
         lastArray = null;
         lastKey = null;
-        Arrays.fill(smallArrayPool, null);
-        smallArrayTop = 0;
+        if (smallArrayTop > 0) {
+            Arrays.fill(smallArrayPool, 0, smallArrayTop, null);
+            smallArrayTop = 0;
+        }
         globalSitesOff = true;
         globalVersion++;
-        try {
-            pl.codeloom.php.ir.D17Shutdown.destruct(globals,
-                    slot -> !slot.reference() && slot.get() instanceof B1Object obj && obj.uniquelyHeld(),
-                    key -> shutdownStep(() -> globals.remove(key).unbind(this)), destructibles, obj -> shutdownStep(() -> obj.destruct(this)));
-        } catch (Throwable ex) { abortDestructors = true; pending = shutdownFailure(ex,pending); }
+        if (!globals.isEmpty() || !destructibles.isEmpty()) {
+            try {
+                pl.codeloom.php.ir.D17Shutdown.destruct(globals,
+                        slot -> !slot.reference() && slot.get() instanceof B1Object obj && obj.uniquelyHeld(),
+                        key -> shutdownStep(() -> globals.remove(key).unbind(this)), destructibles, obj -> shutdownStep(() -> obj.destruct(this)));
+            } catch (Throwable ex) { abortDestructors = true; pending = shutdownFailure(ex,pending); }
+        }
         // php_request_shutdown: zend_call_destructors above, then php_output_end_all while the globals, statics and
         // constants are still there. An object a handler makes and leaves in one of them is never destructed:
         // zend_deactivate frees it with the executor off (EG(active)), so no PHP code runs for it.
-        try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = outputEndFailure(ex, pending, true); }
+        if (!builtins.buffers.isEmpty()) {
+            try { B1OutputBuiltins.endAll(this); } catch (Throwable ex) { pending = outputEndFailure(ex, pending, true); }
+        }
         pending = B1SessionBuiltins.requestShutdown(this, pending);
-        pending = abandonDestructors(pending);
+        if (!destructibles.isEmpty()) pending = abandonDestructors(pending);
         while (!globals.isEmpty()) {
             B1Ref slot = globals.pollLastEntry().getValue();
             if (slot == null) continue;
             try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         }
-        for (B1Ref slot : staticProperties.values()) {
-            try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
+        if (!staticProperties.isEmpty()) {
+            for (B1Ref slot : staticProperties.values()) {
+                try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
+            }
+            staticProperties.clear();
         }
         pending = dropErrorHandlers(pending);
         pending = builtins.xml.releaseHeld(this, pending);
-        staticProperties.clear();
-        pendingStatics.clear();
-        staticSlots.clear();
-        staticsReady.clear();
+        if (!pendingStatics.isEmpty()) pendingStatics.clear();
+        if (!staticSlots.isEmpty()) staticSlots.clear();
+        if (!staticsReady.isEmpty()) staticsReady.clear();
         pending = unwindKept(0, pending);
         pending = classRuntime.release(pending);
         pending = dropStaticVariables(pending);
-        unboundStatics = new HashMap<>();
-        pending = dropConstants(constants,pending);
+        if (!unboundStatics.isEmpty()) unboundStatics = new HashMap<>();
+        if (!constants.isEmpty()) pending = dropConstants(constants,pending);
         try { builtins.clearFilterInput(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         entryFile = null;
-        try { collectCycles(); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
+        if (cycles.rootCount() > 0) {
+            try { collectCycles(); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
+        }
         while (!destructibles.isEmpty()) {
             try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         }
         // zend_deactivate frees every object still there (zend_objects_store_free_object_storage, no destructors):
         // a PDO object's free closes its connection, so none outlives the request
-        builtins.closePdoConnections();
+        if (openPdoConnectionCount() > 0) builtins.closePdoConnections();
         weakObjects = null;
         if (frameDepth == 0 && valueSp == 0 && valueStack.length > 4096) valueStack = new Object[256];
         return pending instanceof B1Exit ? shutdownFailure(pending, null) : pending;

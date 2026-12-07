@@ -277,11 +277,17 @@ public final class B1BuiltinState implements AutoCloseable {
     /** The shared core's state of this request. */
     public CoreState core() { return core; }
 
-    /** The request's compiled patterns (B1 shares none across requests: no static state). */
+    /** The request's compiled patterns (fallback when no host-owned shared cache is installed). */
     private final PcreCore.Patterns patterns = new PcreCore.Patterns();
+    /** Optional host-owned shared patterns (e.g., B1HttpMain), closed by the host after all workers retire. */
+    private PcreCore.Patterns sharedPatterns;
+
+    void sharePcrePatterns(PcreCore.Patterns shared) {
+        this.sharedPatterns = shared;
+    }
 
     /** The request's PCRE2 engine. */
-    PcreCore pcre() { return core.pcre(host, patterns, null); }
+    PcreCore pcre() { return core.pcre(host, sharedPatterns != null ? sharedPatterns : patterns, null); }
 
     /** Frees the core's native memory (PCRE2 match context, JIT stack, the request's patterns); idempotent. */
     @Override public void close() {

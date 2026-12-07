@@ -138,28 +138,64 @@ public final class B1ClassDecl {
     boolean isTrait() { return (flags & B1Linkage.TRAIT) != 0; }
     public boolean standalone() { return parent == null && interfaces.isEmpty() && traits.isEmpty(); }
 
-    // the last link, for the dependencies it was linked against (by identity)
-    private Object[] linkedDeps;
-    private B1RequestContext.ClassDef linked;
+    // Lock-free published link cache (JMM final-field semantics on CachedLink).
+    // extraDeps is null when interfaces and traits are both empty (standalone or single-parent class).
+    private record CachedLink(B1RequestContext.ClassDef parent, Object[] extraDeps, B1RequestContext.ClassDef def) {}
+    private volatile CachedLink cachedLink;
+
+    /** Lock-free lookup for a standalone class (no parent, interfaces, or traits), or null on first link. */
+    B1RequestContext.ClassDef cachedStandalone() {
+        CachedLink c = cachedLink;
+        return c != null && c.parent == null && c.extraDeps == null ? c.def : null;
+    }
+
+    /** Lock-free lookup for a single-parent class (no interfaces or traits), or null on miss. */
+    B1RequestContext.ClassDef cachedSingleParent(B1RequestContext.ClassDef parentDef) {
+        CachedLink c = cachedLink;
+        return c != null && c.parent == parentDef && c.extraDeps == null ? c.def : null;
+    }
+
+    /** Lock-free lookup for a class with interfaces/traits, or null on miss. */
+    B1RequestContext.ClassDef cachedFor(B1RequestContext.ClassDef parentDef,
+                                        List<B1RequestContext.ClassDef> ifaces, List<B1RequestContext.ClassDef> traitDefs) {
+        CachedLink c = cachedLink;
+        return c != null && c.parent == parentDef && sameExtraDeps(c.extraDeps, ifaces, traitDefs) ? c.def : null;
+    }
 
     /** The definition for these resolved dependencies (parent, interfaces, traits), linked once per set. */
-    synchronized B1RequestContext.ClassDef linked(B1RequestContext ctx, B1RequestContext.ClassDef parentDef,
-                                                  List<B1RequestContext.ClassDef> ifaces, List<B1RequestContext.ClassDef> traitDefs) {
-        Object[] deps = new Object[1 + ifaces.size() + traitDefs.size()];
-        deps[0] = parentDef;
-        for (int i = 0; i < ifaces.size(); i++) deps[1 + i] = ifaces.get(i);
-        for (int i = 0; i < traitDefs.size(); i++) deps[1 + ifaces.size() + i] = traitDefs.get(i);
-        if (linked != null && sameDeps(deps, linkedDeps)) return linked;
+    B1RequestContext.ClassDef linked(B1RequestContext ctx, B1RequestContext.ClassDef parentDef,
+                                     List<B1RequestContext.ClassDef> ifaces, List<B1RequestContext.ClassDef> traitDefs) {
+        B1RequestContext.ClassDef hit = cachedFor(parentDef, ifaces, traitDefs);
+        if (hit != null) return hit;
+        return linkedSlow(ctx, parentDef, ifaces, traitDefs);
+    }
+
+    private synchronized B1RequestContext.ClassDef linkedSlow(B1RequestContext ctx, B1RequestContext.ClassDef parentDef,
+                                                              List<B1RequestContext.ClassDef> ifaces,
+                                                              List<B1RequestContext.ClassDef> traitDefs) {
+        B1RequestContext.ClassDef hit = cachedFor(parentDef, ifaces, traitDefs);
+        if (hit != null) return hit;
         Linker linker = new Linker(ctx, parentDef, ifaces, traitDefs);
         B1RequestContext.ClassDef def = linker.link();
         if (linker.requestVariance) return def;
-        linked = def;
-        linkedDeps = deps;
+        Object[] extra = null;
+        int n = ifaces.size() + traitDefs.size();
+        if (n > 0) {
+            extra = new Object[n];
+            for (int i = 0; i < ifaces.size(); i++) extra[i] = ifaces.get(i);
+            for (int i = 0; i < traitDefs.size(); i++) extra[ifaces.size() + i] = traitDefs.get(i);
+        }
+        cachedLink = new CachedLink(parentDef, extra, def);
         return def;
     }
-    private static boolean sameDeps(Object[] a, Object[] b) {
-        if (a.length != b.length) return false;
-        for (int i = 0; i < a.length; i++) if (a[i] != b[i]) return false;
+
+    private static boolean sameExtraDeps(Object[] extra, List<B1RequestContext.ClassDef> ifaces,
+                                         List<B1RequestContext.ClassDef> traitDefs) {
+        int ifn = ifaces.size(), tn = traitDefs.size(), total = ifn + tn;
+        if (total == 0) return extra == null;
+        if (extra == null || extra.length != total) return false;
+        for (int i = 0; i < ifn; i++) if (extra[i] != ifaces.get(i)) return false;
+        for (int i = 0; i < tn; i++) if (extra[ifn + i] != traitDefs.get(i)) return false;
         return true;
     }
 

@@ -1,22 +1,21 @@
 package pl.codeloom.php.b1.runtime;
 
 import java.lang.invoke.MethodHandles;
-import java.util.Objects;
 
 /**
- * 24-byte data-only ConstantDynamic 2-entry polymorphic inline cache for statically named property accesses
+ * Data-only ConstantDynamic 3-entry write-once polymorphic inline cache for statically named property accesses
  * ($obj->p, $this->p). Unifies all declared-property fast paths across classes with parents, traits, and
- * protected/private visibility while skipping hooked, asymmetric-visibility, dynamic, and PDORow properties.
+ * protected/private visibility while preserving the invariant that any slot &lt; 0 (hooked, asymmetric-visibility,
+ * virtual, dynamic, magic, internal, or PDORow properties) always falls through to the slow path.
  */
 public final class B1PropSite {
-    /** Sentinel scope meaning "accessible identically from every calling scope (skip ctx.scope())". */
+    /** Sentinel scope meaning "global / top-level scope (ctx.scope() == null)". Entry.scope == null means ANY_SCOPE. */
     @SuppressWarnings("StringOperationCanBeSimplified")
-    private static final String ANY_SCOPE = new String("");
+    private static final String GLOBAL_SCOPE = new String("");
 
     private record Entry(B1RequestContext.ClassDef cls, String scope, int slot) {}
 
-    private Entry e0, e1;
-    private int misses;
+    private Entry e0, e1, e2;
     private final String name;
     private final int symbol;
 
@@ -31,51 +30,69 @@ public final class B1PropSite {
     }
 
     private int slotOf(B1RequestContext ctx, B1Object obj) {
-        B1RequestContext.ClassDef cls = obj.definition();
+        B1RequestContext.ClassDef cls = obj.definition;
         Entry a = e0;
-        if (a != null && a.cls == cls && (a.scope == ANY_SCOPE || matchesScope(ctx, a.scope))) return a.slot;
+        if (a != null && a.cls == cls && (a.scope == null || a.scope == ctx.scope())) return a.slot;
+        return slotOfSlow(ctx, obj, cls);
+    }
+
+    private int slotOfSlow(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls) {
+        Entry a = e0;
+        if (a != null && a.cls == cls && (a.scope == null || matchesScope(ctx, a.scope))) return a.slot;
         Entry b = e1;
-        if (b != null && b.cls == cls && (b.scope == ANY_SCOPE || matchesScope(ctx, b.scope))) return b.slot;
+        if (b != null && b.cls == cls && (b.scope == null || matchesScope(ctx, b.scope))) return b.slot;
+        Entry c = e2;
+        if (c != null && c.cls == cls && (c.scope == null || matchesScope(ctx, c.scope))) return c.slot;
         return slotMiss(ctx, obj, cls);
     }
 
     private static boolean matchesScope(B1RequestContext ctx, String expected) {
         String scope = ctx.scope();
-        return scope == expected || (scope != null && scope.equals(expected));
+        if (scope == null) return expected == GLOBAL_SCOPE;
+        return scope == expected || scope.equals(expected);
     }
 
     private int slotMiss(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls) {
-        if (obj.getClass() != B1Object.class) return -1;
+        if (obj.getClass() != B1Object.class) {
+            cache(cls, null, -1);
+            return -1;
+        }
         B1RequestContext.MethodSites layout = obj.layout;
         int i = layout.slotAt(name, symbol);
-        if (i < 0) return -1;
+        if (i < 0) {
+            cache(cls, null, -1);
+            return -1;
+        }
         int access = layout.access[i];
-        if ((access & B1RequestContext.MethodSites.SPECIAL) != 0) return -1;
+        if ((access & B1RequestContext.MethodSites.SPECIAL) != 0) {
+            cache(cls, null, -1);
+            return -1;
+        }
         if (access == 1) {
-            cache(cls, ANY_SCOPE, i);
+            cache(cls, null, i);
             return i;
         }
         int resolved = obj.offset(ctx, name, true);
-        if (resolved < 0 || (layout.access[resolved] & B1RequestContext.MethodSites.SPECIAL) != 0) return -1;
+        int slot = (resolved < 0 || (layout.access[resolved] & B1RequestContext.MethodSites.SPECIAL) != 0) ? -1 : resolved;
         String scope = ctx.scope();
         if (scope == null || isClassOrAncestor(cls, scope)) {
-            cache(cls, scope, resolved);
+            cache(cls, scope == null ? GLOBAL_SCOPE : scope.intern(), slot);
         }
-        return resolved;
+        return slot;
     }
 
     private void cache(B1RequestContext.ClassDef cls, String scope, int slot) {
         Entry a = e0;
         if (a == null) { e0 = new Entry(cls, scope, slot); return; }
+        if (a.cls == cls && a.scope == scope) return;
+        if (a.scope == scope && a.cls.lower().equals(cls.lower())) { e0 = new Entry(cls, scope, slot); return; }
         Entry b = e1;
-        if (b == null) {
-            if (!(a.cls == cls && Objects.equals(a.scope, scope))) e1 = new Entry(cls, scope, slot);
-            return;
-        }
-        if ((++misses & 63) == 0 && !(a.cls == cls && Objects.equals(a.scope, scope))
-                && !(b.cls == cls && Objects.equals(b.scope, scope))) {
-            e0 = b;
-            e1 = new Entry(cls, scope, slot);
+        if (b == null) { e1 = new Entry(cls, scope, slot); return; }
+        if (b.cls == cls && b.scope == scope) return;
+        if (b.scope == scope && b.cls.lower().equals(cls.lower())) { e1 = new Entry(cls, scope, slot); return; }
+        Entry c = e2;
+        if (c == null || (c.scope == scope && c.cls != cls && c.cls.lower().equals(cls.lower()))) {
+            e2 = new Entry(cls, scope, slot);
         }
     }
 

@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -47,11 +48,21 @@ public final class B1CodeCache {
     /** The link key of a unit; source is a {@link Unit} (identity) or a digest string. */
     record Key(String file, Object source, int budget, boolean eval, boolean extended, Set<Integer> statementBound) {}
 
+    /** Cached default CompiledFile attached directly to a Unit to bypass Key allocation and map probe on hits. */
+    record FastCompiled(int budget, boolean extended, Set<Integer> statementBound, B1Compiler.CompiledFile file) {}
+
     /** A file's lowered unit and the file's size and modification time (ns) it was read at. Equal by identity. */
     static final class Unit {
         final IrUnit ir;
         final long size, modified;
-        Unit(IrUnit ir, long size, long modified) { this.ir = ir; this.size = size; this.modified = modified; }
+        final B1Compiler.ClassPlan classPlan;
+        volatile FastCompiled fastCompiled;
+        Unit(IrUnit ir, long size, long modified) {
+            this.ir = ir;
+            this.size = size;
+            this.modified = modified;
+            this.classPlan = B1Compiler.ClassPlan.of(ir);
+        }
     }
 
     /** -Db1.validateTimestamps=false: a cached file is never checked again (opcache.validate_timestamps=0). */
@@ -64,7 +75,9 @@ public final class B1CodeCache {
     private final ConcurrentHashMap<String, Unit> files = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, IrUnit> sources = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Key, B1Compiler.CompiledFile> linked = new ConcurrentHashMap<>();
-    private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong(), reads = new AtomicLong();
+    private final ConcurrentHashMap<String, Path> realPaths;
+    private final LongAdder hits = new LongAdder();
+    private final AtomicLong misses = new AtomicLong(), reads = new AtomicLong();
     private final B1Symbols symbols = new B1Symbols();
     private final boolean eager, lint, validateTimestamps;
     private volatile B1RequestContext.BuiltinClasses builtins;
@@ -77,6 +90,7 @@ public final class B1CodeCache {
         this.eager = eager;
         this.lint = lint;
         this.validateTimestamps = validateTimestamps;
+        this.realPaths = validateTimestamps ? null : new ConcurrentHashMap<>();
     }
     /** A cache whose units define every function's hidden class when they link (method-size reports, B1BenchMain). */
     public static B1CodeCache eager() { return new B1CodeCache(true, true, VALIDATE_TIMESTAMPS); }
@@ -91,6 +105,14 @@ public final class B1CodeCache {
     boolean linksEagerly() { return eager; }
     /** Whether each emitted class is linted before it is defined. */
     boolean lintsEmitted() { return lint; }
+    /** Whether cached files are stat'ed against disk on every include. */
+    boolean validatesTimestamps() { return validateTimestamps; }
+    /** Cached resolved real path for an absolute include path when timestamp validation is disabled. */
+    Path cachedRealPath(String path) { return realPaths == null ? null : realPaths.get(path); }
+    void cacheRealPath(String path, Path real) {
+        if (realPaths != null && realPaths.size() < 65536) realPaths.putIfAbsent(path, real);
+    }
+    void recordHit() { hits.increment(); }
     /** Whether defined classes' method sizes are kept ({@link B1Compiler.CompiledFile#methods}). */
     boolean recordsMethodSizes() { return eager || RECORD_SIZES_PROPERTY; }
     /** Host-wide XML backend selected once per engine/cache ({@code -Db1.xml.backend}). */
@@ -149,7 +171,7 @@ public final class B1CodeCache {
 
     B1Compiler.CompiledFile linked(Key key, Supplier<B1Compiler.CompiledFile> link) {
         B1Compiler.CompiledFile existing = linked.get(key);
-        if (existing != null) { hits.incrementAndGet(); return existing; }
+        if (existing != null) { hits.increment(); return existing; }
         misses.incrementAndGet();
         return linked.computeIfAbsent(key, ignored -> link.get());
     }
@@ -194,7 +216,7 @@ public final class B1CodeCache {
 
     /** Linked units, reuses, and first links. */
     public long size() { return linked.size(); }
-    public long hits() { return hits.get(); }
+    public long hits() { return hits.sum(); }
     public long misses() { return misses.get(); }
     /** Source files read (and lowered) so far: a cached file that is still the same is not read again. */
     public long fileReads() { return reads.get(); }

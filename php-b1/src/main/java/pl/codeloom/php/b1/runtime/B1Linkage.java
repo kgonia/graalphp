@@ -116,6 +116,35 @@ public final class B1Linkage {
     String backingType;
     /** For an enum: its declared cases in declaration order. */
     List<EnumCaseDef> enumCases = List.of();
+    /** Precomputed own static properties (null when the class declares none) for O(1) initializeStatics. */
+    String[] ownStaticNames;
+    String[] ownStaticKeys;
+    B1RequestContext.Property[] ownStaticProps;
+
+    void initOwnStatics(Map<String, B1RequestContext.Property> properties) {
+        if (properties.isEmpty()) return;
+        int count = 0;
+        for (B1RequestContext.Property p : properties.values()) {
+            if (p.isStatic() && (p.owner() == null || p.owner().equals(lower))) count++;
+        }
+        if (count == 0) return;
+        String[] names = new String[count];
+        String[] keys = new String[count];
+        B1RequestContext.Property[] props = new B1RequestContext.Property[count];
+        int i = 0;
+        for (Map.Entry<String, B1RequestContext.Property> e : properties.entrySet()) {
+            B1RequestContext.Property p = e.getValue();
+            if (p.isStatic() && (p.owner() == null || p.owner().equals(lower))) {
+                names[i] = e.getKey();
+                keys[i] = lower + "::$" + e.getKey();
+                props[i] = p;
+                i++;
+            }
+        }
+        ownStaticNames = names;
+        ownStaticKeys = keys;
+        ownStaticProps = props;
+    }
 
     B1Linkage(B1RequestContext.ClassDef parent, String parentLower, int flags, String lower, Set<String> ancestors,
               List<String> interfaceNames, List<String> traitNames, Map<String, ConstDef> constants, int magic,

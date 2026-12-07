@@ -15,7 +15,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private static final Class<?> RESOURCE_CLASS = pl.codeloom.php.core.PhpResource.class;
     final long id;
     final String type;
-    private final B1RequestContext.ClassDef definition;
+    final B1RequestContext.ClassDef definition;
     final B1RequestContext.MethodSites layout;
     final Object[] slots;
     private String[] dynNames;
