@@ -32,7 +32,6 @@ final class B1ClassFileEmitter {
     static final ClassDesc FRAME = runtime("B1Frame"), OBJ = runtime("B1Object"), THROWN = runtime("B1Thrown"), EXIT = runtime("B1Exit");
     static final ClassDesc ARRAY = runtime("B1Array"), CLOSURE = runtime("B1Closure"), REF = runtime("B1Ref"), BYTES = runtime("B1Bytes");
     static final ClassDesc METHOD_SITE = runtime("B1MethodSite"), PROP_SITE = runtime("B1PropSite");
-    static final ClassDesc STATIC_SITE = runtime("B1StaticSite"), CONST_SITE = runtime("B1ConstSite");
     static ClassDesc simpleTypeDesc(String type) {
         return switch (type) {
             case "int" -> CD_Long;
@@ -55,20 +54,12 @@ final class B1ClassFileEmitter {
             ClassDesc.of(B1LiteralBlob.class.getName()), "methodSites", CD_Object, CD_int);
     static final DirectMethodHandleDesc PROP_SITES_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "propSites", CD_Object, CD_int);
-    static final DirectMethodHandleDesc STATIC_SITES_BOOTSTRAP = ofConstantBootstrap(
-            ClassDesc.of(B1LiteralBlob.class.getName()), "staticSites", CD_Object, CD_int);
-    static final DirectMethodHandleDesc CONST_SITES_BOOTSTRAP = ofConstantBootstrap(
-            ClassDesc.of(B1LiteralBlob.class.getName()), "constSites", CD_Object, CD_int);
     static final DirectMethodHandleDesc INDICES_BOOTSTRAP = ofConstantBootstrap(
             ClassDesc.of(B1LiteralBlob.class.getName()), "indices", CD_Object, CD_int);
     static final DirectMethodHandleDesc METHOD_SITE_BOOTSTRAP = ofConstantBootstrap(
             METHOD_SITE, "bootstrap", METHOD_SITE, CD_String, CD_int);
     static final DirectMethodHandleDesc PROP_SITE_BOOTSTRAP = ofConstantBootstrap(
             PROP_SITE, "bootstrap", PROP_SITE, CD_String, CD_int);
-    static final DirectMethodHandleDesc STATIC_SITE_BOOTSTRAP = ofConstantBootstrap(
-            STATIC_SITE, "bootstrap", STATIC_SITE, CD_String, CD_String, CD_int, CD_int);
-    static final DirectMethodHandleDesc CONST_SITE_BOOTSTRAP = ofConstantBootstrap(
-            CONST_SITE, "bootstrap", CONST_SITE, CD_String, CD_String, CD_int);
     static final ClassDesc INTS = CD_int.arrayType();
     static final ClassDesc ARGS = CD_Object.arrayType(), BOOLS = CD_boolean.arrayType(), NAMES = CD_String.arrayType();
     /** run(ctx, self, callable, argv, arg0, arg1): generator and fiber-body run. */
@@ -163,48 +154,23 @@ final class B1ClassFileEmitter {
         final java.util.Map<String, Integer> index = new java.util.HashMap<>();
         final List<int[]> slotSets = new ArrayList<>();
         final java.util.Map<String, Integer> slotIndex = new java.util.HashMap<>();
-        /** The class-data indices of the pooled method, property, static-call and class-constant sites, likewise reserved. */
-        final int methodBlob, propBlob, staticBlob, constBlob;
+        /** The class-data indices of the pooled method and property call sites, likewise reserved. */
+        final int methodBlob, propBlob;
         final List<String> methodNames = new ArrayList<>(), propNames = new ArrayList<>();
         final List<Integer> methodSymbols = new ArrayList<>(), propSymbols = new ArrayList<>();
         final java.util.Map<String, Integer> methodIndex = new java.util.HashMap<>(), propIndex = new java.util.HashMap<>();
-        final List<String> staticClasses = new ArrayList<>(), staticMethods = new ArrayList<>();
-        final List<Integer> staticClassSymbols = new ArrayList<>(), staticMethodSymbols = new ArrayList<>();
-        final java.util.Map<String, Integer> staticIndex = new java.util.HashMap<>();
-        final List<String> constClasses = new ArrayList<>(), constNames = new ArrayList<>();
-        final List<Integer> constClassSymbols = new ArrayList<>();
-        final java.util.Map<String, Integer> constIndex = new java.util.HashMap<>();
         Texts(List<byte[]> blobs) {
             blob = blobs.size();
             slotBlob = blob + 1;
             methodBlob = blob + 2;
             propBlob = blob + 3;
-            staticBlob = blob + 4;
-            constBlob = blob + 5;
-            for (int i = 0; i < 6; i++) blobs.add(null); // filled once every method is emitted
+            for (int i = 0; i < 4; i++) blobs.add(null); // filled once every method is emitted
         }
         int methodSite(String name, int symbol) {
             return methodIndex.computeIfAbsent(name, k -> { methodNames.add(k); methodSymbols.add(symbol); return methodNames.size() - 1; });
         }
         int propSite(String name, int symbol) {
             return propIndex.computeIfAbsent(name, k -> { propNames.add(k); propSymbols.add(symbol); return propNames.size() - 1; });
-        }
-        int staticSite(String cls, String method, int clsSymbol, int methodSymbol) {
-            return staticIndex.computeIfAbsent(cls + "\0" + method, k -> {
-                staticClasses.add(cls);
-                staticMethods.add(method);
-                staticClassSymbols.add(clsSymbol);
-                staticMethodSymbols.add(methodSymbol);
-                return staticClasses.size() - 1;
-            });
-        }
-        int constSite(String cls, String name, int clsSymbol) {
-            return constIndex.computeIfAbsent(cls + "\0" + name, k -> {
-                constClasses.add(cls);
-                constNames.add(name);
-                constClassSymbols.add(clsSymbol);
-                return constClasses.size() - 1;
-            });
         }
         int slotSet(int[] slots) {
             return slotIndex.computeIfAbsent(java.util.Arrays.toString(slots), t -> { slotSets.add(slots); return slotSets.size() - 1; });
@@ -306,10 +272,6 @@ final class B1ClassFileEmitter {
             blobs.set(texts.slotBlob, B1LiteralBlob.encodeSlotSets(texts.slotSets));
             blobs.set(texts.methodBlob, B1LiteralBlob.encodeSites(texts.methodNames, texts.methodSymbols));
             blobs.set(texts.propBlob, B1LiteralBlob.encodeSites(texts.propNames, texts.propSymbols));
-            blobs.set(texts.staticBlob, B1LiteralBlob.encodeStaticSites(texts.staticClasses, texts.staticMethods,
-                    texts.staticClassSymbols, texts.staticMethodSymbols));
-            blobs.set(texts.constBlob, B1LiteralBlob.encodeConstSites(texts.constClasses, texts.constNames,
-                    texts.constClassSymbols));
         }
         return new B1CfgLayout.Built(bytes, fast);
     }

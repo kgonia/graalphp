@@ -2,11 +2,9 @@ package pl.codeloom.php.b1;
 
 import pl.codeloom.php.b1.runtime.B1Array;
 import pl.codeloom.php.b1.runtime.B1Bytes;
-import pl.codeloom.php.b1.runtime.B1ConstSite;
 import pl.codeloom.php.b1.runtime.B1MethodSite;
 import pl.codeloom.php.b1.runtime.B1Object;
 import pl.codeloom.php.b1.runtime.B1PropSite;
-import pl.codeloom.php.b1.runtime.B1StaticSite;
 import pl.codeloom.php.ir.IrUnit.*;
 import java.io.*;
 import java.lang.invoke.MethodHandles;
@@ -219,72 +217,6 @@ public final class B1LiteralBlob {
         for (int i = 0; i < sites.length; i++) {
             String site = new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
             sites[i] = B1PropSite.bootstrap(lookup, name, B1PropSite.class, site, in.readInt());
-        }
-        return sites;
-    }
-    /** A class's pooled static-call sites (B1ClassFileEmitter.Texts): count, then cls, method, clsSymbol, methodSymbol. */
-    static byte[] encodeStaticSites(java.util.List<String> classes, java.util.List<String> methods,
-                                    java.util.List<Integer> clsSymbols, java.util.List<Integer> methodSymbols) {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try {
-            DataOutputStream out = new DataOutputStream(bytes);
-            out.writeInt(classes.size());
-            for (int i = 0; i < classes.size(); i++) {
-                byte[] clsUtf8 = classes.get(i).getBytes(StandardCharsets.UTF_8);
-                out.writeInt(clsUtf8.length);
-                out.write(clsUtf8);
-                byte[] methodUtf8 = methods.get(i).getBytes(StandardCharsets.UTF_8);
-                out.writeInt(methodUtf8.length);
-                out.write(methodUtf8);
-                out.writeInt(clsSymbols.get(i));
-                out.writeInt(methodSymbols.get(i));
-            }
-        } catch (IOException ex) { throw new UncheckedIOException(ex); }
-        return bytes.toByteArray();
-    }
-    /** A class's pooled class-constant sites (B1ClassFileEmitter.Texts): count, then cls, name, clsSymbol. */
-    static byte[] encodeConstSites(java.util.List<String> classes, java.util.List<String> names,
-                                   java.util.List<Integer> clsSymbols) {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try {
-            DataOutputStream out = new DataOutputStream(bytes);
-            out.writeInt(classes.size());
-            for (int i = 0; i < classes.size(); i++) {
-                byte[] clsUtf8 = classes.get(i).getBytes(StandardCharsets.UTF_8);
-                out.writeInt(clsUtf8.length);
-                out.write(clsUtf8);
-                byte[] nameUtf8 = names.get(i).getBytes(StandardCharsets.UTF_8);
-                out.writeInt(nameUtf8.length);
-                out.write(nameUtf8);
-                out.writeInt(clsSymbols.get(i));
-            }
-        } catch (IOException ex) { throw new UncheckedIOException(ex); }
-        return bytes.toByteArray();
-    }
-    /** The pooled static-call sites of a class, one cache each, as {@link B1StaticSite#bootstrap} makes one. */
-    public static Object staticSites(MethodHandles.Lookup lookup, String name, Class<?> type, int index)
-            throws IOException, IllegalAccessException {
-        DataInputStream in = new DataInputStream(new ByteArrayInputStream(classData(lookup, index)));
-        B1StaticSite[] sites = new B1StaticSite[in.readInt()];
-        for (int i = 0; i < sites.length; i++) {
-            String cls = new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
-            String method = new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
-            int clsSymbol = in.readInt();
-            int methodSymbol = in.readInt();
-            sites[i] = B1StaticSite.bootstrap(lookup, name, B1StaticSite.class, cls, method, clsSymbol, methodSymbol);
-        }
-        return sites;
-    }
-    /** The pooled class-constant sites of a class, one cache each, as {@link B1ConstSite#bootstrap} makes one. */
-    public static Object constSites(MethodHandles.Lookup lookup, String name, Class<?> type, int index)
-            throws IOException, IllegalAccessException {
-        DataInputStream in = new DataInputStream(new ByteArrayInputStream(classData(lookup, index)));
-        B1ConstSite[] sites = new B1ConstSite[in.readInt()];
-        for (int i = 0; i < sites.length; i++) {
-            String cls = new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
-            String constName = new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
-            int clsSymbol = in.readInt();
-            sites[i] = B1ConstSite.bootstrap(lookup, name, B1ConstSite.class, cls, constName, clsSymbol);
         }
         return sites;
     }
