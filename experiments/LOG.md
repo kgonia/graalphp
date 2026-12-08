@@ -178,3 +178,16 @@
 - **Wnioski:**
   1. Podobnie jak w `exp001`, spadek Young GC (`−13.6%`) nie przełożył się na throughput — duża tablica `Long[16384]` i pre-populated pool zwiększyły presję na cache L1/L2 pod 4 wątkami (`mix2 −7.9%`).
   2. Następny krok: szybki test falsyfikacyjny `threads=4/6/8` na `b1-exp010-mr.jar` (4 rdzenie CPU) + świeży 60-sekundowy profil JFR na `b1-exp010-mr.jar` (po `+5.9%`/`+8.1%` z `exp010`), żeby wybrać precyzyjny **`exp012`**.
+
+---
+
+## exp012 — `call_user_func(0..3)` Compiler Intrinsic (`786b2fdc`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Kompilatorowy intrinsic `call_user_func(0..3)` w `B1BytecodeEmit` omijający `B1Builtin.framed`/`B1ArgFrame`/`dispatch` podniesie `mix3` o `+3–6%`. Falsyfikacja: `< +1.5%` lub brak powtarzalności.
+- **Wyniki (3 pary balanced vs `b1-exp010-mr.jar`, `t18z`):**
+  - R1 (`B1→A1`): `484.4` vs `485.5` (`−0.2%`)
+  - R2 (`A2→B2`): `508.6` vs `482.6` (`+5.4%`)
+  - R3 (`A3→B3`, tie-breaker): `493.5` vs `507.7` (`−2.8%`)
+  - **3-parowa średnia:** `mix3 = 495.5` vs `491.9` (**`+0.7%`** — szum, 1/3 par wygrana), `mix2 +0.2%`, `mix1 +0.5%`, `/chirps` `10.32` vs `10.19 ms`, `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert 786b2fdc`).
+- **Kolejny krok (`exp013` — M7):** Frameless trivial setters (`$this->p = $v; return $this;`) + trivial literal/const-returning getters (`return $this->p;` już mamy; dodajemy `return <const/literal/true/false/null>;`) w `B1MethodSite` + rozszerzenie `B1IrInliner` (uderza w setki małych metod Eloquenta/Carbona/Collection w pętli per-rekord `/api/v1/chirps`).
