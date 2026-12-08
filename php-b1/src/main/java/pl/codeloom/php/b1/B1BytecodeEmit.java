@@ -3056,6 +3056,7 @@ final class B1BytecodeEmit {
 
     void call(Call call) {
         if (intrinsic(call)) return;
+        if (callUserFuncIntrinsic(call)) return;
         if (call.usesCollector()) { callUnpack(call); return; }
         line(call.at().line());
         int receiver = ref(), callee = ref(), dynamic = ref();
@@ -3075,6 +3076,128 @@ final class B1BytecodeEmit {
             }
         }
         invoke(call,callee,receiver,dynamic);
+    }
+
+    private static MethodTypeDesc directCallUserFuncSig(int argCount) {
+        return switch (argCount) {
+            case 1 -> sig(CD_Object, CD_Object, CD_boolean);
+            case 2 -> sig(CD_Object, CD_Object, CD_Object, CD_boolean);
+            case 3 -> sig(CD_Object, CD_Object, CD_Object, CD_Object, CD_boolean);
+            default -> sig(CD_Object, CD_Object, CD_Object, CD_Object, CD_Object, CD_boolean);
+        };
+    }
+
+    /** Direct compiler intrinsic for positional call_user_func($cb[, $a1[, $a2[, $a3]]]), bypassing B1Builtin.framed / B1ArgFrame. */
+    boolean callUserFuncIntrinsic(Call call) {
+        if (call.usesCollector()) return false;
+        Target t = call.target();
+        if (t.kind() != Dispatch.FUNCTION || t.name() == null) return false;
+        List<Argument> args = call.args();
+        int n = args.size();
+        if (n < 1 || n > 4) return false;
+        boolean root = t.receiver() == null && lower(t.name()).equals("call_user_func");
+        boolean namespaced = !root && t.receiver() instanceof Literal(Object fallback)
+                && fallback instanceof String global && lower(global).equals("call_user_func");
+        if (!root && !namespaced) return false;
+        if (fragment && n > 2 && heavy(call)) return false;
+
+        line(call.at().line());
+        if (root) {
+            if (n == 1 && !B1Analysis.mayKeepSend(args.getFirst(), fragments.plainThis, arrayCvs)) {
+                emitDirectCallUserFuncArg0(args.getFirst());
+                line(call.at().line());
+                c.loadConstant(call.discardReturn() ? 1 : 0);
+                c.invokevirtual(CTX, "callUserFuncDirect0", directCallUserFuncSig(1));
+                return true;
+            }
+            for (int i = 0; i < n; i++) {
+                emitDirectCallUserFuncArg(args.get(i));
+            }
+            line(call.at().line());
+            c.aload(0);
+            for (int i = 0; i < n; i++) {
+                int slot = args.get(i).slot();
+                slots.loadTemp(slot);
+                slots.forgetTemp(slot);
+            }
+            c.loadConstant(call.discardReturn() ? 1 : 0);
+            c.invokevirtual(CTX, "callUserFuncDirect" + (n - 1), directCallUserFuncSig(n));
+            return true;
+        }
+
+        // Unqualified call_user_func(...) inside a namespace: resolve once via namespacedFunction, send args once,
+        // take direct fast path when unshadowed (callee == B1RequestContext.CALL_USER_FUNC), else normal invoke().
+        int receiver = ref(), callee = ref(), dynamic = ref();
+        c.aconst_null().astore(receiver);
+        c.aload(0).ldc(lower(t.name())).ldc("call_user_func").ldc(t.name()).loadConstant(sym(lower(t.name())))
+                .invokestatic(CTX, "namespacedFunction", sig(CALLABLE, CTX, CD_String, CD_String, CD_String, CD_int))
+                .astore(callee);
+        int[] sent = new int[n];
+        boolean topCall = call == blockCall && liveOut != null && currentBlock >= 0 && slots instanceof JvmLocal;
+        for (int i = 0; i < n; i++) {
+            Argument arg = args.get(i);
+            sent[i] = arg.slot();
+            boolean deadMove = topCall && arg.bindVariable() && arg.value() instanceof Read(int id)
+                    && (id >= f.params().size() || f.params().get(id).variadic())
+                    && !liveOut[currentBlock].get(id) && unusedInLaterArgs(call, i, id);
+            send(arg, i, callee, deadMove);
+        }
+        Label shadowed = c.newLabel(), done = c.newLabel();
+        c.aload(callee).getstatic(CTX, "CALL_USER_FUNC", BUILTIN).if_acmpne(shadowed);
+        line(call.at().line());
+        c.aload(0);
+        for (int i = 0; i < n; i++) {
+            slots.loadTemp(sent[i]);
+            slots.forgetTemp(sent[i]);
+        }
+        c.iconst_0(); // namespaced fallback does not propagate #[\NoDiscard] (rootOnly in directFrameCall)
+        c.invokevirtual(CTX, "callUserFuncDirect" + (n - 1), directCallUserFuncSig(n));
+        c.goto_(done);
+        c.labelBinding(shadowed);
+        invoke(call, callee, receiver, dynamic);
+        c.labelBinding(done);
+        return true;
+    }
+
+    private void emitDirectCallUserFuncArg0(Argument arg) {
+        int slot = arg.slot();
+        Expr value = arg.value();
+        if (value instanceof LoadTemp lt && lt.id() == slot) {
+            c.aload(0);
+            slots.loadTemp(slot);
+            slots.forgetTemp(slot);
+            return;
+        }
+        if (value instanceof StoreTemp st && st.id() == slot) {
+            c.aload(0);
+            expr(value);
+            slots.forgetTemp(slot);
+            return;
+        }
+        c.aload(0);
+        expr(value);
+        boolean rc = slots instanceof JvmLocal jl ? jl.rcTemp(slot) : ((Frame) slots).rcTemp(slot);
+        if (rc && !B1Analysis.uncounted(value, scalarCvs, scalarMethods)) {
+            c.invokestatic(OBJ, "retain", sig(CD_Object, CD_Object));
+        }
+    }
+
+    private void emitDirectCallUserFuncArg(Argument arg) {
+        int mark = B1Analysis.mayKeepSend(arg, fragments.plainThis, arrayCvs) ? c.allocateLocal(TypeKind.INT) : -1;
+        if (mark >= 0) c.aload(0).invokevirtual(CTX, "keptMark", sig(CD_int)).istore(mark);
+        Expr value = arg.value();
+        int slot = arg.slot();
+        if (value instanceof LoadTemp lt && lt.id() == slot) {
+            // already stored in its send temporary
+        } else if (value instanceof StoreTemp st && st.id() == slot) {
+            expr(value);
+            c.pop();
+        } else {
+            boolean uncounted = B1Analysis.uncounted(value, scalarCvs, scalarMethods);
+            slots.storeTemp(slot, uncounted, () -> expr(value));
+            c.pop();
+        }
+        if (mark >= 0) c.aload(0).iload(mark).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
     }
 
     void callUnpack(Call call) {
