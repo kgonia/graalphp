@@ -70,13 +70,13 @@ final class B1DatePeriod {
     }
 
     static Object execute(B1RequestContext ctx, B1DateMethod m, B1Object self, B1RequestContext.ClassDef called,
-                          int count, Object a, Object b, Object c, Object d) {
+                          int count, B1DateClasses.Held held) {
         return switch (m.kind) {
             case P_CONSTRUCT -> {
-                construct(ctx, m, self, count, a, b, c, d);
+                construct(ctx, m, self, count, held);
                 yield null;
             }
-            case P_FROM_ISO -> createFromIsoBytes(ctx, m, called, B1DateClasses.stringArg(ctx, m, 0, a, "string"), b);
+            case P_FROM_ISO -> createFromIso(ctx, m, called, held);
             case P_GET_START -> {
                 B1DateState.PeriodObj p = periodState(ctx, self);
                 yield p.makeStart(ctx);
@@ -101,7 +101,7 @@ final class B1DatePeriod {
             }
             case P_SERIALIZE -> serializePeriod(ctx, self);
             case P_UNSERIALIZE -> {
-                unserializePeriod(ctx, m, self, a);
+                unserializePeriod(ctx, m, self, held.at(0));
                 yield null;
             }
             case P_WAKEUP -> {
@@ -109,7 +109,7 @@ final class B1DatePeriod {
                 wakeupPeriod(ctx, self);
                 yield null;
             }
-            case P_SET_STATE -> setStatePeriod(ctx, m, called, a);
+            case P_SET_STATE -> setStatePeriod(ctx, m, called, held.at(0));
             case IT_CONSTRUCT -> throw ctx.error("Error", "Cannot manually construct InternalIterator");
             case IT_REWIND -> {
                 iterRewind(ctx, iterState(ctx, self));
@@ -152,47 +152,32 @@ final class B1DatePeriod {
         return it;
     }
 
-    static B1DateState.PeriodObj requirePeriodObj(B1RequestContext ctx, B1Object self) {
+    private static void construct(B1RequestContext ctx, B1DateMethod m, B1Object self, int count,
+                                  B1DateClasses.Held held) {
         if (!(B1DateState.of(self) instanceof B1DateState.PeriodObj p)) {
             throw ctx.error("DateObjectError", "Invalid DatePeriod object");
         }
-        return p;
-    }
-
-    static void checkIsoConstructArgs(B1RequestContext ctx, int count, Object a, Object b) {
-        if (a instanceof B1Object && ctx.instanceOf(a, "datetimeinterface")) {
-            throw constructSignatureError(ctx);
-        }
-        if (count == 2 && b != B1Callable.OMITTED && b instanceof B1Object o
-                && o.method(ctx, "__tostring") == null) {
-            throw constructSignatureError(ctx);
-        }
-        if (a instanceof B1Array || a instanceof B1Closure
-                || a instanceof B1Object o && o.method(ctx, "__tostring") == null) {
-            throw constructSignatureError(ctx);
-        }
-    }
-
-    static void constructFromIsoBytes(B1RequestContext ctx, B1DateMethod m, B1DateState.PeriodObj p,
-                                      byte[] spec, Object optionsArg) {
-        long options = optionsArg == B1Callable.OMITTED ? 0L
-                : CoreArgs.integer(ctx.builtins().host, optionsArg, m.display, 2, "options");
-        ctx.diagnostic("Deprecated",
-                "Calling DatePeriod::__construct(string $isostr, int $options = 0) is deprecated, use DatePeriod::createFromISO8601String() instead");
-        initFromIso(ctx, p, spec, options, m.display, false);
-    }
-
-    private static void construct(B1RequestContext ctx, B1DateMethod m, B1Object self, int count,
-                                  Object a, Object b, Object c, Object d) {
-        B1DateState.PeriodObj p = requirePeriodObj(ctx, self);
-        if (count <= 2) {
-            checkIsoConstructArgs(ctx, count, a, b);
-            byte[] spec = B1DateClasses.stringArg(ctx, m, 0, a, "string");
-            constructFromIsoBytes(ctx, m, p, spec, b);
+        Object arg0 = held.at(0);
+        if (count <= 2 && !(arg0 instanceof B1Object && ctx.instanceOf(arg0, "datetimeinterface"))) {
+            if (count == 2 && held.at(1) != B1Callable.OMITTED && held.at(1) instanceof B1Object
+                    && !(held.at(1) instanceof B1Object o && o.method(ctx, "__tostring") != null)) {
+                throw constructSignatureError(ctx);
+            }
+            byte[] spec = safeIsoBytes(ctx, m, held, 0);
+            long options = held.at(1) == B1Callable.OMITTED ? 0L
+                    : CoreArgs.integer(ctx.builtins().host, held.at(1), m.display, 2, "options");
+            ctx.diagnostic("Deprecated",
+                    "Calling DatePeriod::__construct(string $isostr, int $options = 0) is deprecated, use DatePeriod::createFromISO8601String() instead");
+            initFromIso(ctx, p, spec, options, m.display, false);
             return;
         }
-        if (!(a instanceof B1Object startObj && B1DateState.of(startObj) instanceof B1DateState.DateObj startState)
-                || !(b instanceof B1Object intObj && B1DateState.of(b) instanceof B1DateState.IntervalObj intState)) {
+        if (count < 3) {
+            throw constructSignatureError(ctx);
+        }
+        Object arg1 = held.at(1);
+        Object arg2 = held.at(2);
+        if (!(arg0 instanceof B1Object startObj && B1DateState.of(startObj) instanceof B1DateState.DateObj startState)
+                || !(arg1 instanceof B1Object intObj && B1DateState.of(arg1) instanceof B1DateState.IntervalObj intState)) {
             throw constructSignatureError(ctx);
         }
         startState.checkInitialized(ctx, startObj);
@@ -201,21 +186,21 @@ final class B1DatePeriod {
         B1DateState.DateObj endDateState = null;
         B1Object endArgObj = null;
         long recurrences = 0;
-        if (c instanceof B1Object eo && B1DateState.of(eo) instanceof B1DateState.DateObj es) {
+        if (arg2 instanceof B1Object eo && B1DateState.of(eo) instanceof B1DateState.DateObj es) {
             es.checkInitialized(ctx, eo);
             endDateState = es;
             endArgObj = eo;
-        } else if (c instanceof Long n) {
+        } else if (arg2 instanceof Long n) {
             recurrences = n;
-        } else if (!ctx.strict() && (c instanceof Double || c instanceof Boolean
-                || c instanceof B1Bytes || c instanceof String)) {
-            recurrences = CoreArgs.integer(ctx.builtins().host, c, m.display, 3, "end");
+        } else if (!ctx.strict() && (arg2 instanceof Double || arg2 instanceof Boolean
+                || arg2 instanceof B1Bytes || arg2 instanceof String)) {
+            recurrences = CoreArgs.integer(ctx.builtins().host, arg2, m.display, 3, "end");
         } else {
             throw constructSignatureError(ctx);
         }
 
-        long options = d == B1Callable.OMITTED ? 0L
-                : CoreArgs.integer(ctx.builtins().host, d, m.display, 4, "options");
+        long options = held.at(3) == B1Callable.OMITTED ? 0L
+                : CoreArgs.integer(ctx.builtins().host, held.at(3), m.display, 4, "options");
 
         if (endDateState == null && (recurrences < 1 || recurrences > 2147483639L)) {
             throw ctx.error("DateMalformedPeriodStringException",
@@ -235,15 +220,25 @@ final class B1DatePeriod {
         p.initialized = true;
     }
 
+    private static byte[] safeIsoBytes(B1RequestContext ctx, B1DateMethod m, B1DateClasses.Held held, int index) {
+        Object val = held.at(index);
+        if (val instanceof B1Array || val instanceof B1Closure
+                || val instanceof B1Object o && o.method(ctx, "__tostring") == null) {
+            throw constructSignatureError(ctx);
+        }
+        return held.string(ctx, m, index, "string");
+    }
+
     private static B1Thrown constructSignatureError(B1RequestContext ctx) {
         return ctx.error("TypeError",
                 "DatePeriod::__construct() accepts (DateTimeInterface, DateInterval, int [, int]), or (DateTimeInterface, DateInterval, DateTime [, int]), or (string [, int]) as arguments");
     }
 
-    static Object createFromIsoBytes(B1RequestContext ctx, B1DateMethod m, B1RequestContext.ClassDef called,
-                                     byte[] spec, Object optionsArg) {
-        long options = optionsArg == B1Callable.OMITTED ? 0L
-                : CoreArgs.integer(ctx.builtins().host, optionsArg, m.display, 2, "options");
+    private static Object createFromIso(B1RequestContext ctx, B1DateMethod m, B1RequestContext.ClassDef called,
+                                        B1DateClasses.Held held) {
+        byte[] spec = held.string(ctx, m, 0, "string");
+        long options = held.at(1) == B1Callable.OMITTED ? 0L
+                : CoreArgs.integer(ctx.builtins().host, held.at(1), m.display, 2, "options");
         B1DateState.PeriodObj p = new B1DateState.PeriodObj(ctx);
         initFromIso(ctx, p, spec, options, "DatePeriod::createFromISO8601String", true);
         return B1DateClasses.instantiateWithState(ctx, called, p);

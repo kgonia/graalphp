@@ -38,7 +38,6 @@ final class B1DateClasses {
             DI_SERIALIZE = 83, DI_UNSERIALIZE = 84, DI_WAKEUP = 85, DI_SET_STATE = 86;
 
     private static final byte[] NOW_BYTES = {'n', 'o', 'w'};
-    private static final byte[] SERIALIZE_DATE_FORMAT = {'Y', '-', 'm', '-', 'd', ' ', 'H', ':', 'i', ':', 's', '.', 'u'};
 
     static void registerClasses(B1BuiltinRegistry.Builder b) {
         b.addClass("DateTime", () -> dateTimeClass(false));
@@ -235,31 +234,6 @@ final class B1DateClasses {
                 + m.display + "() does not modify the object itself");
     }
 
-    private static boolean isCounted(Object v) {
-        return v instanceof B1Counted || v instanceof pl.codeloom.php.core.PhpResource;
-    }
-
-    static byte[] stringArg(B1RequestContext ctx, B1DateMethod m, int index, Object value, String type) {
-        if (value instanceof B1Bytes b) return b.raw();
-        if (value == B1Callable.OMITTED || value == null && type.charAt(0) == '?') return null;
-        return CoreArgs.string(ctx.builtins().host, value, m.display, index + 1, m.paramName(index), type);
-    }
-
-    private static void checkRequired(B1RequestContext ctx, B1DateMethod m, Object a, Object b, Object c, Object d) {
-        int min = m.min;
-        if (a == B1Callable.OMITTED) throw omittedError(ctx, m, 0);
-        if (min <= 1) return;
-        if (b == B1Callable.OMITTED) throw omittedError(ctx, m, 1);
-        if (min <= 2) return;
-        if (c == B1Callable.OMITTED) throw omittedError(ctx, m, 2);
-        if (min > 3 && d == B1Callable.OMITTED) throw omittedError(ctx, m, 3);
-    }
-
-    private static B1Thrown omittedError(B1RequestContext ctx, B1DateMethod m, int index) {
-        return ctx.error("ArgumentCountError", m.display + "(): Argument #" + (index + 1) + " ($"
-                + m.paramName(index) + ") not passed");
-    }
-
     static Object dispatch(B1RequestContext ctx, B1DateMethod m, B1Object self, int count,
                            Object a, Object b, Object c, Object d) {
         B1Frame caller = ctx.frame();
@@ -270,200 +244,28 @@ final class B1DateClasses {
         if (count < m.min || count > m.arity()) {
             throw m.arityError(ctx, count);
         }
-        if (m.min > 0) {
-            checkRequired(ctx, m, a, b, c, d);
-        }
-        if ((count == 0 || !isCounted(a))
-                && (count <= 1 || !isCounted(b))
-                && (count <= 2 || !isCounted(c))
-                && (count <= 3 || !isCounted(d))) {
-            return execute(ctx, m, self, called, count, a, b, c, d);
-        }
-        return dispatchHeld(ctx, m, self, called, count, a, b, c, d);
-    }
-
-    private static Object execute(B1RequestContext ctx, B1DateMethod m, B1Object self,
-                                  B1RequestContext.ClassDef called, int count,
-                                  Object a, Object b, Object c, Object d) {
-        int kind = m.kind;
-        if (kind < TZ_CONSTRUCT) return executeDateTime(ctx, m, self, called, a, b, c, d);
-        if (kind < DI_CONSTRUCT) return executeZone(ctx, m, self, called, a, b);
-        if (kind < B1DatePeriod.P_CONSTRUCT) return executeInterval(ctx, m, self, called, a);
-        return B1DatePeriod.execute(ctx, m, self, called, count, a, b, c, d);
-    }
-
-    private static boolean convertsCounted(int kind, int count, Object a, Object b) {
-        if (count > 0 && isCounted(a)) {
-            switch (kind) {
-                case DT_CONSTRUCT, DT_FORMAT, DT_MODIFY, DT_FROM_FORMAT,
-                     TZ_CONSTRUCT,
-                     DI_CONSTRUCT, DI_FROM_STRING, DI_FORMAT,
-                     B1DatePeriod.P_FROM_ISO:
-                    return true;
-                case B1DatePeriod.P_CONSTRUCT:
-                    if (count <= 2) return true;
-                    break;
-                default:
-                    break;
+        for (int i = 0; i < m.min; i++) {
+            Object v = i == 0 ? a : i == 1 ? b : i == 2 ? c : d;
+            if (v == B1Callable.OMITTED) {
+                throw ctx.error("ArgumentCountError", m.display + "(): Argument #" + (i + 1) + " ($"
+                        + m.paramName(i) + ") not passed");
             }
         }
-        if (count > 1 && isCounted(b)) {
-            return kind == DT_FROM_FORMAT || kind == TZ_LIST_IDS;
-        }
-        return false;
-    }
-
-    private static Object dispatchHeld(B1RequestContext ctx, B1DateMethod m, B1Object self,
-                                       B1RequestContext.ClassDef called, int count,
-                                       Object a, Object b, Object c, Object d) {
-        if (convertsCounted(m.kind, count, a, b)) {
-            return dispatchConverting(ctx, m, self, called, count, a, b, c, d);
-        }
-        if (count > 0) B1Object.retain(a);
-        if (count > 1) B1Object.retain(b);
-        if (count > 2) B1Object.retain(c);
-        if (count > 3) B1Object.retain(d);
+        Held held = new Held(a, b, c, d);
         Object result = null;
         Throwable pending = null;
         try {
-            result = execute(ctx, m, self, called, count, a, b, c, d);
+            result = m.kind >= B1DatePeriod.P_CONSTRUCT
+                    ? B1DatePeriod.execute(ctx, m, self, called, count, held)
+                    : m.kind >= DI_CONSTRUCT
+                    ? executeInterval(ctx, m, self, called, held)
+                    : m.kind >= TZ_CONSTRUCT
+                    ? executeZone(ctx, m, self, called, held)
+                    : executeDateTime(ctx, m, self, called, held);
         } catch (Throwable ex) {
             pending = ex;
         }
-        if (count > 0) pending = B1Thrown.released(ctx, a, pending);
-        if (count > 1) pending = B1Thrown.released(ctx, b, pending);
-        if (count > 2) pending = B1Thrown.released(ctx, c, pending);
-        if (count > 3) pending = B1Thrown.released(ctx, d, pending);
-        if (pending != null) {
-            B1Thrown.propagate(B1Thrown.released(ctx, result, pending));
-        }
-        return result;
-    }
-
-    /**
-     * Rare path where a counted object is passed to a string parameter: releases the converted slot immediately after
-     * ZPP's __toString() (matching zend_parse_arg_str_weak's OBJ_RELEASE) using only stack locals (zero allocation).
-     */
-    private static Object dispatchConverting(B1RequestContext ctx, B1DateMethod m, B1Object self,
-                                             B1RequestContext.ClassDef called, int count,
-                                             Object a, Object b, Object c, Object d) {
-        if (count > 0) B1Object.retain(a);
-        if (count > 1) B1Object.retain(b);
-        if (count > 2) B1Object.retain(c);
-        if (count > 3) B1Object.retain(d);
-        Object result = null;
-        Throwable pending = null;
-        try {
-            B1CoreHost host = ctx.builtins().host;
-            result = switch (m.kind) {
-                case DT_CONSTRUCT -> {
-                    B1DateState.DateObj dt = requireDateObj(ctx, self);
-                    byte[] raw = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    constructDateTime(ctx, m, dt, stripTrailingAfterNul(raw), b);
-                    yield null;
-                }
-                case DT_FORMAT -> {
-                    B1DateState.DateObj dt = dateState(ctx, self);
-                    byte[] fmt = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    yield B1Bytes.wrap(DateTimeCore.formatBytes(host, fmt, dt.value));
-                }
-                case DT_MODIFY -> {
-                    B1DateState.DateObj dt = dateState(ctx, self);
-                    byte[] mod = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    yield modifyDateTime(ctx, m, self, dt, mod);
-                }
-                case DT_FROM_FORMAT -> {
-                    byte[] fmt = stringArg(ctx, m, 0, a, "string");
-                    if (isCounted(a)) {
-                        Object old = a;
-                        a = null;
-                        B1Object.release(ctx, old);
-                    }
-                    byte[] dtBytes = stringArg(ctx, m, 1, b, "string");
-                    if (isCounted(b)) {
-                        Object old = b;
-                        b = null;
-                        B1Object.release(ctx, old);
-                    }
-                    yield createFromFormat(ctx, m, called, fmt, dtBytes, c);
-                }
-                case TZ_CONSTRUCT -> {
-                    B1DateState.ZoneObj tz = requireZoneObj(ctx, self);
-                    byte[] nameBytes = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    constructZone(ctx, m, tz, nameBytes);
-                    yield null;
-                }
-                case TZ_LIST_IDS -> {
-                    long group = a == B1Callable.OMITTED ? 2047L
-                            : CoreArgs.integer(host, a, m.display, 1, "timezoneGroup");
-                    byte[] country = CoreArgs.string(host, b, m.display, 2, m.paramName(1), "?string");
-                    Object old = b;
-                    b = null;
-                    B1Object.release(ctx, old);
-                    yield DateCore.identifiers(host, m.display, group, country);
-                }
-                case DI_CONSTRUCT -> {
-                    B1DateState.IntervalObj iv = requireIntervalObj(ctx, self);
-                    byte[] dur = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    constructInterval(ctx, iv, dur);
-                    yield null;
-                }
-                case DI_FROM_STRING -> {
-                    byte[] dtBytes = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    yield intervalFromString(ctx, dtBytes);
-                }
-                case DI_FORMAT -> {
-                    B1DateState.IntervalObj iv = intervalState(ctx, self);
-                    byte[] fmt = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    yield formatInterval(iv, fmt);
-                }
-                case B1DatePeriod.P_CONSTRUCT -> {
-                    B1DateState.PeriodObj p = B1DatePeriod.requirePeriodObj(ctx, self);
-                    B1DatePeriod.checkIsoConstructArgs(ctx, count, a, b);
-                    byte[] spec = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    B1DatePeriod.constructFromIsoBytes(ctx, m, p, spec, b);
-                    yield null;
-                }
-                case B1DatePeriod.P_FROM_ISO -> {
-                    byte[] spec = CoreArgs.string(host, a, m.display, 1, m.paramName(0), "string");
-                    Object old = a;
-                    a = null;
-                    B1Object.release(ctx, old);
-                    yield B1DatePeriod.createFromIsoBytes(ctx, m, called, spec, b);
-                }
-                default -> throw new IllegalStateException("unexpected converting date method " + m.kind);
-            };
-        } catch (Throwable ex) {
-            pending = ex;
-        }
-        if (count > 0) pending = B1Thrown.released(ctx, a, pending);
-        if (count > 1) pending = B1Thrown.released(ctx, b, pending);
-        if (count > 2) pending = B1Thrown.released(ctx, c, pending);
-        if (count > 3) pending = B1Thrown.released(ctx, d, pending);
+        pending = held.release(ctx, pending);
         if (pending != null) {
             B1Thrown.propagate(B1Thrown.released(ctx, result, pending));
         }
@@ -490,61 +292,28 @@ final class B1DateClasses {
         return B1Object.retain(self);
     }
 
-    private static B1DateState.DateObj requireDateObj(B1RequestContext ctx, B1Object self) {
-        if (!(B1DateState.of(self) instanceof B1DateState.DateObj dt)) {
-            throw ctx.error("DateObjectError", "Invalid DateTime object");
-        }
-        return dt;
-    }
-
-    private static void constructDateTime(B1RequestContext ctx, B1DateMethod m, B1DateState.DateObj dt,
-                                          byte[] timeBytes, Object tzArg) {
-        String zone = optionalTimezoneArg(ctx, m.display, tzArg, 2, "timezone");
-        Object res = DateTimeCore.initialize(ctx.builtins().host, timeBytes, null, zone);
-        if (res instanceof String err) {
-            throw ctx.error("DateMalformedStringException", err);
-        }
-        dt.value = (DateTimeCore.Value) res;
-        dt.initialized = true;
-    }
-
-    private static Object modifyDateTime(B1RequestContext ctx, B1DateMethod m, B1Object self,
-                                         B1DateState.DateObj dt, byte[] rawMod) {
-        byte[] mod = stripTrailingAfterNul(rawMod);
-        Object res = DateTimeCore.modify(ctx.builtins().host, dt.value, mod);
-        if (res instanceof String err) {
-            throw ctx.error("DateMalformedStringException", m.display + "(): " + err);
-        }
-        return withDate(ctx, m, self, dt, (DateTimeCore.Value) res);
-    }
-
-    private static Object createFromFormat(B1RequestContext ctx, B1DateMethod m, B1RequestContext.ClassDef called,
-                                           byte[] rawFmt, byte[] dtBytes, Object tzArg) {
-        byte[] fmt = stripTrailingAfterNul(rawFmt);
-        checkNoNullBytes(ctx, m.display, dtBytes, 2, "datetime");
-        String zone = optionalTimezoneArg(ctx, m.display, tzArg, 3, "timezone");
-        Object res = DateTimeCore.initialize(ctx.builtins().host, dtBytes, fmt, zone);
-        if (!(res instanceof DateTimeCore.Value val)) {
-            return Boolean.FALSE;
-        }
-        return instantiateDate(ctx, called, m.immutable, val);
-    }
-
     private static Object executeDateTime(B1RequestContext ctx, B1DateMethod m, B1Object self,
-                                          B1RequestContext.ClassDef called,
-                                          Object a, Object b, Object c, Object d) {
+                                          B1RequestContext.ClassDef called, Held held) {
         B1CoreHost host = ctx.builtins().host;
         return switch (m.kind) {
             case DT_CONSTRUCT -> {
-                B1DateState.DateObj dt = requireDateObj(ctx, self);
-                byte[] timeBytes = a == B1Callable.OMITTED ? NOW_BYTES
-                        : stripTrailingAfterNul(stringArg(ctx, m, 0, a, "string"));
-                constructDateTime(ctx, m, dt, timeBytes, b);
+                if (!(B1DateState.of(self) instanceof B1DateState.DateObj dt)) {
+                    throw ctx.error("DateObjectError", "Invalid DateTime object");
+                }
+                byte[] timeBytes = held.at(0) == B1Callable.OMITTED ? NOW_BYTES
+                        : stripTrailingAfterNul(held.string(ctx, m, 0, "string"));
+                String zone = optionalTimezoneArg(ctx, m.display, held.at(1), 2, "timezone");
+                Object res = DateTimeCore.initialize(host, timeBytes, null, zone);
+                if (res instanceof String err) {
+                    throw ctx.error("DateMalformedStringException", err);
+                }
+                dt.value = (DateTimeCore.Value) res;
+                dt.initialized = true;
                 yield null;
             }
             case DT_FORMAT -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                byte[] fmt = stringArg(ctx, m, 0, a, "string");
+                byte[] fmt = held.string(ctx, m, 0, "string");
                 yield B1Bytes.wrap(DateTimeCore.formatBytes(host, fmt, dt.value));
             }
             case DT_GET_TS -> dateState(ctx, self).value.sse();
@@ -560,17 +329,17 @@ final class B1DateClasses {
             }
             case DT_SET_TZ -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                String z = requiredTimezoneArg(ctx, m.display, a, 1, "timezone");
+                String z = requiredTimezoneArg(ctx, m.display, held.at(0), 1, "timezone");
                 yield withDate(ctx, m, self, dt, new DateTimeCore.Value(dt.value.sse(), dt.value.us(), z));
             }
             case DT_SET_TS -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                long ts = CoreArgs.integer(host, a, m.display, 1, "timestamp");
+                long ts = CoreArgs.integer(host, held.at(0), m.display, 1, "timestamp");
                 yield withDate(ctx, m, self, dt, new DateTimeCore.Value(ts, 0, dt.value.zone()));
             }
             case DT_SET_US -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                long us = CoreArgs.integer(host, a, m.display, 1, "microsecond");
+                long us = CoreArgs.integer(host, held.at(0), m.display, 1, "microsecond");
                 if (us < 0 || us > 999_999L) {
                     throw ctx.error("DateRangeError", m.display
                             + "(): Argument #1 ($microsecond) must be between 0 and 999999, " + us + " given");
@@ -579,37 +348,41 @@ final class B1DateClasses {
             }
             case DT_SET_DATE -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                long y = CoreArgs.integer(host, a, m.display, 1, "year");
-                long mo = CoreArgs.integer(host, b, m.display, 2, "month");
-                long dy = CoreArgs.integer(host, c, m.display, 3, "day");
+                long y = CoreArgs.integer(host, held.at(0), m.display, 1, "year");
+                long mo = CoreArgs.integer(host, held.at(1), m.display, 2, "month");
+                long dy = CoreArgs.integer(host, held.at(2), m.display, 3, "day");
                 yield withDate(ctx, m, self, dt, DateTimeCore.setDate(host, dt.value, y, mo, dy));
             }
             case DT_SET_ISODATE -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                long y = CoreArgs.integer(host, a, m.display, 1, "year");
-                long w = CoreArgs.integer(host, b, m.display, 2, "week");
-                long dow = c == B1Callable.OMITTED ? 1L
-                        : CoreArgs.integer(host, c, m.display, 3, "dayOfWeek");
-                yield withDate(ctx, m, self, dt, DateTimeCore.setISODate(host, dt.value, y, w, dow));
+                long y = CoreArgs.integer(host, held.at(0), m.display, 1, "year");
+                long w = CoreArgs.integer(host, held.at(1), m.display, 2, "week");
+                long d = held.at(2) == B1Callable.OMITTED ? 1L
+                        : CoreArgs.integer(host, held.at(2), m.display, 3, "dayOfWeek");
+                yield withDate(ctx, m, self, dt, DateTimeCore.setISODate(host, dt.value, y, w, d));
             }
             case DT_SET_TIME -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                long h = CoreArgs.integer(host, a, m.display, 1, "hour");
-                long mi = CoreArgs.integer(host, b, m.display, 2, "minute");
-                long s = c == B1Callable.OMITTED ? 0L
-                        : CoreArgs.integer(host, c, m.display, 3, "second");
-                long us = d == B1Callable.OMITTED ? 0L
-                        : CoreArgs.integer(host, d, m.display, 4, "microsecond");
+                long h = CoreArgs.integer(host, held.at(0), m.display, 1, "hour");
+                long mi = CoreArgs.integer(host, held.at(1), m.display, 2, "minute");
+                long s = held.at(2) == B1Callable.OMITTED ? 0L
+                        : CoreArgs.integer(host, held.at(2), m.display, 3, "second");
+                long us = held.at(3) == B1Callable.OMITTED ? 0L
+                        : CoreArgs.integer(host, held.at(3), m.display, 4, "microsecond");
                 yield withDate(ctx, m, self, dt, DateTimeCore.setTime(host, dt.value, h, mi, s, us));
             }
             case DT_MODIFY -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                byte[] mod = stringArg(ctx, m, 0, a, "string");
-                yield modifyDateTime(ctx, m, self, dt, mod);
+                byte[] mod = stripTrailingAfterNul(held.string(ctx, m, 0, "string"));
+                Object res = DateTimeCore.modify(host, dt.value, mod);
+                if (res instanceof String err) {
+                    throw ctx.error("DateMalformedStringException", m.display + "(): " + err);
+                }
+                yield withDate(ctx, m, self, dt, (DateTimeCore.Value) res);
             }
             case DT_ADD, DT_SUB -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                B1DateState.IntervalObj iv = requiredIntervalArg(ctx, m.display, a, 1, "interval");
+                B1DateState.IntervalObj iv = requiredIntervalArg(ctx, m.display, held.at(0), 1, "interval");
                 DateTimeCore.Value next = DateTimeCore.addRel(host, dt.value, iv.rel, iv.hasDays,
                         m.kind == DT_ADD ? 1 : -1);
                 if (next == null) {
@@ -620,37 +393,43 @@ final class B1DateClasses {
             }
             case DT_DIFF -> {
                 B1DateState.DateObj dt = dateState(ctx, self);
-                B1DateState.DateObj target = requiredDateInterfaceArg(ctx, m.display, a, 1, "targetObject");
-                boolean abs = b != B1Callable.OMITTED
-                        && CoreArgs.bool(host, b, m.display, 2, "absolute");
+                B1DateState.DateObj target = requiredDateInterfaceArg(ctx, m.display, held.at(0), 1, "targetObject");
+                boolean abs = held.at(1) != B1Callable.OMITTED
+                        && CoreArgs.bool(host, held.at(1), m.display, 2, "absolute");
                 yield makeDiffInterval(ctx, host, dt.value, target.value, abs);
             }
             case DT_FROM_FORMAT -> {
-                byte[] fmt = stringArg(ctx, m, 0, a, "string");
-                byte[] dtBytes = stringArg(ctx, m, 1, b, "string");
-                yield createFromFormat(ctx, m, called, fmt, dtBytes, c);
+                byte[] fmt = stripTrailingAfterNul(held.string(ctx, m, 0, "string"));
+                byte[] dtBytes = held.string(ctx, m, 1, "string");
+                checkNoNullBytes(ctx, m.display, dtBytes, 2, "datetime");
+                String zone = optionalTimezoneArg(ctx, m.display, held.at(2), 3, "timezone");
+                Object res = DateTimeCore.initialize(host, dtBytes, fmt, zone);
+                if (!(res instanceof DateTimeCore.Value val)) {
+                    yield Boolean.FALSE;
+                }
+                yield instantiateDate(ctx, called, m.immutable, val);
             }
             case DT_FROM_TS -> {
-                Number num = CoreArgs.intOrFloat(host, a, m.display, 1, "timestamp");
+                Number num = CoreArgs.intOrFloat(host, held.at(0), m.display, 1, "timestamp");
                 DateTimeCore.Value val = DateTimeCore.fromTimestamp(host, m.display, num);
                 yield instantiateDate(ctx, called, m.immutable, val);
             }
             case DT_FROM_INTERFACE -> {
-                B1DateState.DateObj src = requiredDateInterfaceArg(ctx, m.display, a, 1, "object");
+                B1DateState.DateObj src = requiredDateInterfaceArg(ctx, m.display, held.at(0), 1, "object");
                 yield instantiateDate(ctx, called, m.immutable, src.value);
             }
             case DT_FROM_IMMUTABLE -> {
-                B1DateState.DateObj src = requiredSpecificDateArg(ctx, m.display, a, 1, "object", true);
+                B1DateState.DateObj src = requiredSpecificDateArg(ctx, m.display, held.at(0), 1, "object", true);
                 yield instantiateDate(ctx, called, false, src.value);
             }
             case DT_FROM_MUTABLE -> {
-                B1DateState.DateObj src = requiredSpecificDateArg(ctx, m.display, a, 1, "object", false);
+                B1DateState.DateObj src = requiredSpecificDateArg(ctx, m.display, held.at(0), 1, "object", false);
                 yield instantiateDate(ctx, called, true, src.value);
             }
             case DT_LAST_ERRORS -> DateTimeCore.lastErrors(host);
             case DT_SERIALIZE -> serializeDateTime(ctx, self);
             case DT_UNSERIALIZE -> {
-                unserializeDateTime(ctx, m, self, a);
+                unserializeDateTime(ctx, m, self, held.at(0));
                 yield null;
             }
             case DT_WAKEUP -> {
@@ -658,29 +437,12 @@ final class B1DateClasses {
                 wakeupDateTime(ctx, self, m.immutable);
                 yield null;
             }
-            case DT_SET_STATE -> setStateDateTime(ctx, m, called, a);
+            case DT_SET_STATE -> setStateDateTime(ctx, m, called, held.at(0));
             default -> throw new IllegalStateException("unknown DateTime method " + m.kind);
         };
     }
 
     // ------------------------------------------------------------------ DateTimeZone
-
-    private static B1DateState.ZoneObj requireZoneObj(B1RequestContext ctx, B1Object self) {
-        if (!(B1DateState.of(self) instanceof B1DateState.ZoneObj tz)) {
-            throw ctx.error("DateObjectError", "Invalid DateTimeZone object");
-        }
-        return tz;
-    }
-
-    private static void constructZone(B1RequestContext ctx, B1DateMethod m, B1DateState.ZoneObj tz, byte[] nameBytes) {
-        checkNoNullBytes(ctx, m.display, nameBytes, 1, "timezone");
-        String[] parsed = DateTimeCore.parseZoneResult(ctx.builtins().host, nameBytes);
-        if (parsed[1] != null) {
-            throw ctx.error("DateInvalidTimeZoneException", m.display + "(): " + parsed[1]);
-        }
-        tz.zone = parsed[0];
-        tz.initialized = true;
-    }
 
     private static B1DateState.ZoneObj zoneState(B1RequestContext ctx, B1Object self) {
         if (!(B1DateState.of(self) instanceof B1DateState.ZoneObj tz)) {
@@ -691,13 +453,21 @@ final class B1DateClasses {
     }
 
     private static Object executeZone(B1RequestContext ctx, B1DateMethod m, B1Object self,
-                                      B1RequestContext.ClassDef called, Object a, Object b) {
+                                      B1RequestContext.ClassDef called, Held held) {
         B1CoreHost host = ctx.builtins().host;
         return switch (m.kind) {
             case TZ_CONSTRUCT -> {
-                B1DateState.ZoneObj tz = requireZoneObj(ctx, self);
-                byte[] nameBytes = stringArg(ctx, m, 0, a, "string");
-                constructZone(ctx, m, tz, nameBytes);
+                if (!(B1DateState.of(self) instanceof B1DateState.ZoneObj tz)) {
+                    throw ctx.error("DateObjectError", "Invalid DateTimeZone object");
+                }
+                byte[] nameBytes = held.string(ctx, m, 0, "string");
+                checkNoNullBytes(ctx, m.display, nameBytes, 1, "timezone");
+                String[] parsed = DateTimeCore.parseZoneResult(host, nameBytes);
+                if (parsed[1] != null) {
+                    throw ctx.error("DateInvalidTimeZoneException", m.display + "(): " + parsed[1]);
+                }
+                tz.zone = parsed[0];
+                tz.initialized = true;
                 yield null;
             }
             case TZ_GET_NAME -> {
@@ -706,28 +476,28 @@ final class B1DateClasses {
             }
             case TZ_GET_OFFSET -> {
                 B1DateState.ZoneObj tz = zoneState(ctx, self);
-                B1DateState.DateObj dt = requiredDateInterfaceArg(ctx, m.display, a, 1, "datetime");
+                B1DateState.DateObj dt = requiredDateInterfaceArg(ctx, m.display, held.at(0), 1, "datetime");
                 yield DateTimeCore.offset(host, tz.zone, dt.value.sse());
             }
             case TZ_GET_TRANSITIONS -> {
                 B1DateState.ZoneObj tz = zoneState(ctx, self);
-                long begin = a == B1Callable.OMITTED ? Long.MIN_VALUE
-                        : CoreArgs.integer(host, a, m.display, 1, "timestampBegin");
-                long end = b == B1Callable.OMITTED ? 2147483647L
-                        : CoreArgs.integer(host, b, m.display, 2, "timestampEnd");
+                long begin = held.at(0) == B1Callable.OMITTED ? Long.MIN_VALUE
+                        : CoreArgs.integer(host, held.at(0), m.display, 1, "timestampBegin");
+                long end = held.at(1) == B1Callable.OMITTED ? 2147483647L
+                        : CoreArgs.integer(host, held.at(1), m.display, 2, "timestampEnd");
                 yield DateTimeCore.transitions(host, tz.zone, begin, end);
             }
             case TZ_GET_LOCATION -> DateTimeCore.location(host, zoneState(ctx, self).zone);
             case TZ_LIST_ABBR -> DateCore.abbreviations(host);
             case TZ_LIST_IDS -> {
-                long group = a == B1Callable.OMITTED ? 2047L
-                        : CoreArgs.integer(host, a, m.display, 1, "timezoneGroup");
-                byte[] country = stringArg(ctx, m, 1, b, "?string");
+                long group = held.at(0) == B1Callable.OMITTED ? 2047L
+                        : CoreArgs.integer(host, held.at(0), m.display, 1, "timezoneGroup");
+                byte[] country = held.string(ctx, m, 1, "?string");
                 yield DateCore.identifiers(host, m.display, group, country);
             }
             case TZ_SERIALIZE -> serializeZone(ctx, self);
             case TZ_UNSERIALIZE -> {
-                unserializeZone(ctx, m, self, a);
+                unserializeZone(ctx, m, self, held.at(0));
                 yield null;
             }
             case TZ_WAKEUP -> {
@@ -735,51 +505,12 @@ final class B1DateClasses {
                 wakeupZone(ctx, self);
                 yield null;
             }
-            case TZ_SET_STATE -> setStateZone(ctx, m, called, a);
+            case TZ_SET_STATE -> setStateZone(ctx, m, called, held.at(0));
             default -> throw new IllegalStateException("unknown DateTimeZone method " + m.kind);
         };
     }
 
     // ------------------------------------------------------------------ DateInterval
-
-    private static B1DateState.IntervalObj requireIntervalObj(B1RequestContext ctx, B1Object self) {
-        if (!(B1DateState.of(self) instanceof B1DateState.IntervalObj iv)) {
-            throw ctx.error("DateObjectError", "Invalid DateInterval object");
-        }
-        return iv;
-    }
-
-    private static void constructInterval(B1RequestContext ctx, B1DateState.IntervalObj iv, byte[] dur) {
-        long[] parts = DateTimeCore.parseIsoDuration(dur);
-        if (parts == null) {
-            throw ctx.error("DateMalformedIntervalStringException",
-                    "Unknown or bad format (" + new String(dur, StandardCharsets.ISO_8859_1) + ")");
-        }
-        iv.rel.clear();
-        iv.rel.y = parts[0];
-        iv.rel.m = parts[1];
-        iv.rel.d = parts[2];
-        iv.rel.h = parts[3];
-        iv.rel.i = parts[4];
-        iv.rel.s = parts[5];
-        iv.hasDays = false;
-        iv.fromString = false;
-        iv.dateString = null;
-        iv.initialized = true;
-    }
-
-    private static Object intervalFromString(B1RequestContext ctx, byte[] dtBytes) {
-        Object parsed = DateTimeCore.parseRelativeInterval(ctx.builtins().host, dtBytes);
-        if (parsed instanceof String err) {
-            throw ctx.error("DateMalformedIntervalStringException", err);
-        }
-        B1DateState.IntervalObj iv = new B1DateState.IntervalObj();
-        iv.rel.copyFrom((Timelib.Rel) parsed);
-        iv.fromString = true;
-        iv.dateString = B1Bytes.wrap(dtBytes.clone());
-        iv.initialized = true;
-        return instantiateWithState(ctx, ctx.classDefinition("dateinterval"), iv);
-    }
 
     private static B1DateState.IntervalObj intervalState(B1RequestContext ctx, B1Object self) {
         if (!(B1DateState.of(self) instanceof B1DateState.IntervalObj iv)) {
@@ -790,26 +521,53 @@ final class B1DateClasses {
     }
 
     private static Object executeInterval(B1RequestContext ctx, B1DateMethod m, B1Object self,
-                                          B1RequestContext.ClassDef called, Object a) {
+                                          B1RequestContext.ClassDef called, Held held) {
+        B1CoreHost host = ctx.builtins().host;
         return switch (m.kind) {
             case DI_CONSTRUCT -> {
-                B1DateState.IntervalObj iv = requireIntervalObj(ctx, self);
-                byte[] dur = stringArg(ctx, m, 0, a, "string");
-                constructInterval(ctx, iv, dur);
+                if (!(B1DateState.of(self) instanceof B1DateState.IntervalObj iv)) {
+                    throw ctx.error("DateObjectError", "Invalid DateInterval object");
+                }
+                byte[] dur = held.string(ctx, m, 0, "string");
+                long[] parts = DateTimeCore.parseIsoDuration(dur);
+                if (parts == null) {
+                    throw ctx.error("DateMalformedIntervalStringException",
+                            "Unknown or bad format (" + new String(dur, StandardCharsets.ISO_8859_1) + ")");
+                }
+                iv.rel.clear();
+                iv.rel.y = parts[0];
+                iv.rel.m = parts[1];
+                iv.rel.d = parts[2];
+                iv.rel.h = parts[3];
+                iv.rel.i = parts[4];
+                iv.rel.s = parts[5];
+                iv.hasDays = false;
+                iv.fromString = false;
+                iv.dateString = null;
+                iv.initialized = true;
                 yield null;
             }
             case DI_FROM_STRING -> {
-                byte[] dtBytes = stringArg(ctx, m, 0, a, "string");
-                yield intervalFromString(ctx, dtBytes);
+                byte[] dtBytes = held.string(ctx, m, 0, "string");
+                Object parsed = DateTimeCore.parseRelativeInterval(host, dtBytes);
+                if (parsed instanceof String err) {
+                    throw ctx.error("DateMalformedIntervalStringException", err);
+                }
+                B1DateState.IntervalObj iv = new B1DateState.IntervalObj();
+                iv.rel.copyFrom((Timelib.Rel) parsed);
+                iv.fromString = true;
+                iv.dateString = B1Bytes.wrap(dtBytes.clone());
+                iv.initialized = true;
+                yield instantiateWithState(ctx, ctx.classDefinition("dateinterval"), iv);
             }
             case DI_FORMAT -> {
                 B1DateState.IntervalObj iv = intervalState(ctx, self);
-                byte[] fmt = stringArg(ctx, m, 0, a, "string");
+                byte[] fmt = held.string(ctx, m, 0, "string");
                 yield formatInterval(iv, fmt);
             }
             case DI_SERIALIZE -> serializeInterval(ctx, self);
             case DI_UNSERIALIZE -> {
-                unserializeInterval(ctx, m, self, a);
+                unserializeInterval(ctx, m, self, held.at(0));
                 yield null;
             }
             case DI_WAKEUP -> {
@@ -817,7 +575,7 @@ final class B1DateClasses {
                 wakeupInterval(ctx, self);
                 yield null;
             }
-            case DI_SET_STATE -> setStateInterval(ctx, m, called, a);
+            case DI_SET_STATE -> setStateInterval(ctx, m, called, held.at(0));
             default -> throw new IllegalStateException("unknown DateInterval method " + m.kind);
         };
     }
@@ -935,7 +693,8 @@ final class B1DateClasses {
         B1DateState.DateObj dt = dateState(ctx, self);
         B1CoreHost host = ctx.builtins().host;
         B1Array out = new B1Array(4);
-        out.put(ctx, B1Bytes.ofUtf8("date"), B1Bytes.wrap(DateTimeCore.formatBytes(host, SERIALIZE_DATE_FORMAT, dt.value)));
+        String date = DateTimeCore.format(host, "Y-m-d H:i:s.u".getBytes(StandardCharsets.US_ASCII), dt.value);
+        out.put(ctx, B1Bytes.ofUtf8("date"), B1Bytes.ofUtf8(date));
         out.put(ctx, B1Bytes.ofUtf8("timezone_type"), DateTimeCore.zoneType(host, dt.value.zone()));
         out.put(ctx, B1Bytes.ofUtf8("timezone"), B1Bytes.ofUtf8(DateTimeCore.displayName(dt.value.zone())));
         appendUserPropertiesToSerialize(ctx, self, out);
@@ -1253,4 +1012,59 @@ final class B1DateClasses {
         return bytes;
     }
 
+    // ------------------------------------------------------------------ held arguments
+
+    static final class Held {
+        private Object a, b, c, d;
+
+        Held(Object a, Object b, Object c, Object d) {
+            this.a = retainIfCounted(a);
+            this.b = retainIfCounted(b);
+            this.c = retainIfCounted(c);
+            this.d = retainIfCounted(d);
+        }
+
+        private static Object retainIfCounted(Object v) {
+            return v == B1Callable.OMITTED ? v : B1Object.retain(v);
+        }
+
+        Object at(int index) {
+            return switch (index) {
+                case 0 -> a;
+                case 1 -> b;
+                case 2 -> c;
+                default -> d;
+            };
+        }
+
+        byte[] string(B1RequestContext ctx, B1Callable method, int index, String type) {
+            Object value = at(index);
+            if (value == B1Callable.OMITTED || value == null && type.startsWith("?")) return null;
+            byte[] s = CoreArgs.string(ctx.builtins().host, value, method.display, index + 1, method.paramName(index),
+                    type);
+            converted(ctx, index);
+            return s;
+        }
+
+        void converted(B1RequestContext ctx, int index) {
+            Object value = at(index);
+            if (value == B1Callable.OMITTED || value instanceof B1Bytes) return;
+            switch (index) {
+                case 0 -> a = null;
+                case 1 -> b = null;
+                case 2 -> c = null;
+                default -> d = null;
+            }
+            B1Object.release(ctx, value);
+        }
+
+        Throwable release(B1RequestContext ctx, Throwable pending) {
+            if (a != B1Callable.OMITTED) pending = B1Thrown.released(ctx, a, pending);
+            if (b != B1Callable.OMITTED) pending = B1Thrown.released(ctx, b, pending);
+            if (c != B1Callable.OMITTED) pending = B1Thrown.released(ctx, c, pending);
+            if (d != B1Callable.OMITTED) pending = B1Thrown.released(ctx, d, pending);
+            a = b = c = d = null;
+            return pending;
+        }
+    }
 }
