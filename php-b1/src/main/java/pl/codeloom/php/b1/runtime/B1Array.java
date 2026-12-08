@@ -1,5 +1,7 @@
 package pl.codeloom.php.b1.runtime;
 
+import pl.codeloom.php.core.CountedValue;
+
 import java.util.Arrays;
 
 /** An insertion-ordered PHP array. Packed arrays (keys 0..size-1 in order) store neither keys nor hash slots;
@@ -50,7 +52,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     boolean isFrozen() { return frozen; }
 
     private static boolean counted(Object v) {
-        return v instanceof B1Counted || v instanceof pl.codeloom.php.core.PhpResource;
+        return v instanceof CountedValue;
     }
     /** php-src's layout of this array may hold a hole: an element other than its last was removed (here or in the
      * array it was copied from), or it is a builtin's result that php-src deletes from a duplicate. array_rand()
@@ -1039,8 +1041,8 @@ public final class B1Array extends B1Counted implements B1GcNode {
         for (int i = 0; i < size; i++) {
             Object item = values[i];
             values[i] = null;
-            if (!counted(item)) continue;
-            try { B1Object.release(ctx, item); }
+            if (!(item instanceof CountedValue)) continue;
+            try { B1Object.releaseOther(ctx, item); }
             catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
         size = 0;
