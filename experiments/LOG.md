@@ -141,3 +141,16 @@
 - **Wnioski:**
   1. `exp007` (`d2d34f41`, szczyt `519.5 req/s` na `balanced`, `/chirps = 9.64–9.87 ms` = **87% PHP-FPM**) pozostaje naszym najlepszym baseline.
   2. Czas na **nowy 60-sekundowy profil JFR na `b1-exp007-mr.jar`** (po skumulowanych `exp002 + exp003 + exp007`), żeby z chirurgiczną precyzją zobaczyć nowe Top-5 wąskich gardeł pod ostatnie `+15%` do pobicia PHP-FPM (`594.5 req/s`).
+
+---
+
+## exp009 — PIC: Canonical `ClassDef`s + Remove Cross-Worker `e0` Thrashing (`144c4ea3`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Kanoniczne `ClassDef`y w `B1ClassDecl` + usunięcie nadpisywania `e0` między 4 workerami w `B1MethodSite` (`26 B`) i `B1PropSite` (`28 B`) wyeliminuje `973 MB/min` `B1MethodSite$Entry` i podniesie `mix3` o `+4–10%`. Falsyfikacja: `< +1.5%` lub regresja.
+- **Wyniki (balanced ABBA vs `b1-exp007-mr.jar`, `t18z`):**
+  - `mix3`: `B1 = 513.9`, `A1 = 499.8`, `A2 = 506.4`, `B2 = 488.9` → **avg `503.1` vs `501.4` (`+0.3%` — szum)**
+  - `mix2`: `249.4` vs `247.1` (`+0.9%`), `mix1`: `1 655.2` vs `1 625.5` (`+1.8%`), `/chirps` p50: `10.35` vs `10.19 ms`, `youngGC`: `457` vs `462.5` (`−1.2%`), `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert 144c4ea3`).
+- **Wnioski:**
+  1. Mimo wyeliminowania `e0` overwrite, realny wpływ na `mix3` to tylko `+0.3%` (za mało dla +1 267 LOC).
+  2. Nowy cel (**`exp010`**) prosto z #1 w JFR po `exp007`: **`B1Callable.callSlice` (`5.98%` leaf, `57.2%` incl.) + `B1CoreBuiltins.callUserFunc` (`45.0%` incl.) + `B1ArgCollector` (`2.36%` leaf, `950 MB/min` + `8.05 GB/min` `Object[]`)** — bezpośrednia ścieżka `call_user_func` / `call_user_func_array` / `forward` dla 0–3 argumentów bez alokacji `B1ArgCollector` i `Object[]`!
