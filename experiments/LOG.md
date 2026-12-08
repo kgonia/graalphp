@@ -117,3 +117,14 @@
   - **3-parowa średnia:** `mix3 = 488.7` vs `487.1` (**`+0.3%`** — szum, wygrana tylko 1/3 par), `mix2 +0.4%`, `mix1 +0.6%`, `/chirps` `10.32` vs `10.41 ms`, `diffs = 0/207`.
 - **Decyzja:** **`discard`** (`git revert 3a098c0e` → `7007a8ae`).
 - **Kolejny krok (`exp007` — M3b):** Zero-alloc `B1MagicCall` (`EMPTY_FROZEN` 0-arg, pooled 1–4 arg arrays, per-`ClassDef` `MagicCallTable` cache) + `B1Object.callMagic` bounded sealed `B1Bytes` name cache + inline 1-slot guard.
+
+---
+
+## exp007 — M3b: Zero-Alloc `B1MagicCall` + `B1Object.callMagic` Name Cache (`d2d34f41`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Usunięcie alokacji w `B1MagicCall` (`EMPTY_FROZEN` dla 0-arg, pulowane 1–4 arg tablice, per-`ClassDef` `MagicCallTable` cache) + cache nazw `B1Bytes` i inline 1-slot guard w `B1Object.callMagic` obniży koszt `__call`/`__get` w pętli Eloquenta (`21%` incl. CPU w JFR) i podniesie `mix3` o `+3–6%`. Falsyfikacja: `< +1.5%` lub regresja.
+- **Wyniki (balanced ABBA vs `b1-exp003-mr.jar`, `t18z`):**
+  - `mix3`: `B1 = 509.7`, **`A1 = 515.0`**, **`A2 = 517.7`**, `B2 = 488.0` → **avg `516.4` vs `498.9` (`+3.5%`, obie A > obie B!)**
+  - `mix2`: **`260.1` vs `243.8` (`+6.7%`)**, `mix1`: **`1 653.1` vs `1 608.9` (`+2.8%`, 1.86× PHP-FPM!)**, `/chirps` 1-VU p50: **`9.87` vs `10.34 ms` (`−4.5%`)**, `youngGC`: **`476` vs `487` (`−2.3%`)**, `diffs = 0/207`.
+- **Decyzja:** **`keep`** (`d2d34f41` staje się nowym baseline = **`516.4 req/s` `balanced` = `86.9%` PHP-FPM `594.5`!**).
+- **Kolejny krok (`exp008` — M3c):** Bezpośrednia ścieżka callbacków w `array_map` / `array_filter` (`invoke1`/`invoke2` bez `Object[]`/`B1ArgCollector`/7-ramkowego `callSlice`) + redukcja zbędnych `B1ArgFrame` w `B1Builtin` (celuje w `array_map` `65%` incl. CPU i `Object[]` `10.5%` alokacji w JFR).
