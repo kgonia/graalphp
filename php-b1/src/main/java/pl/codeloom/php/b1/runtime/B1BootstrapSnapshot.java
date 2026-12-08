@@ -683,6 +683,16 @@ public final class B1BootstrapSnapshot {
             }
         });
 
+        // Restore non-Slot (scalar/string/frozen-array) constants BEFORE allocating objects, because
+        // new B1Object(ctx, ..., def) evaluates instance property constant-expression defaults
+        // (e.g. WooCommerce ObjectCache::$default_expiration = HOUR_IN_SECONDS).
+        constants.forEach((name, encoded) -> {
+            if (!(encoded instanceof Slot)) {
+                B1Object.retain(encoded);
+                ctx.constants.put(name, encoded);
+            }
+        });
+
         B1Object[] objects = new B1Object[objectPlans.size()];
         B1Closure[] closures = new B1Closure[closurePlans.size()];
         B1Ref[] refs = new B1Ref[refPlans.size()];
@@ -704,11 +714,13 @@ public final class B1BootstrapSnapshot {
         for (int i = 0; i < refs.length; i++) refPlans.get(i).fill(refs[i], ctx, objects, closures, refs, arrays);
         for (int i = 0; i < arrays.length; i++) arrayPlans.get(i).fill(arrays[i], ctx, objects, closures, refs, arrays);
 
-        // P0-1 fix: restore constants BEFORE evaluating pendingStatics (which may reference global constants like HOUR_IN_SECONDS)
+        // Restore remaining Slot (object/array/closure/ref) constants BEFORE evaluating pendingStatics
         constants.forEach((name, encoded) -> {
-            Object resolved = resolve(encoded, objects, closures, refs, arrays);
-            B1Object.retain(resolved);
-            ctx.constants.put(name, resolved);
+            if (encoded instanceof Slot) {
+                Object resolved = resolve(encoded, objects, closures, refs, arrays);
+                B1Object.retain(resolved);
+                ctx.constants.put(name, resolved);
+            }
         });
 
         // evaluate any pending statics now that bootstrap constants are restored, so slots exist for staticProps

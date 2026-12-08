@@ -24,13 +24,16 @@ class BootstrapFreezeConstantsTest {
                 }
                 namespace Automattic\\WooCommerce\\Caching {
                     class ObjectCache {
-                        public static int $default_expiration = HOUR_IN_SECONDS;
+                        public static int $static_expiration = HOUR_IN_SECONDS;
+                        public int $default_expiration = HOUR_IN_SECONDS;
                     }
+                    $GLOBALS['cache'] = new ObjectCache();
                 }
                 """;
         String resume = """
                 <?php
-                echo Automattic\\WooCommerce\\Caching\\ObjectCache::$default_expiration, "\\n";
+                echo Automattic\\WooCommerce\\Caching\\ObjectCache::$static_expiration, '|',
+                     $GLOBALS['cache']->default_expiration, "\\n";
                 """;
 
         B1RequestContext bootCtx = new B1RequestContext(new ByteArrayOutputStream());
@@ -49,6 +52,6 @@ class BootstrapFreezeConstantsTest {
         reqCtx.shutdown();
         assertEquals(0, reqCtx.liveDestructibleCount());
         assertEquals(0, reqCtx.gcRootCount());
-        assertEquals("3600\n", out.toString(StandardCharsets.ISO_8859_1));
+        assertEquals("3600|3600\n", out.toString(StandardCharsets.ISO_8859_1));
     }
 }
