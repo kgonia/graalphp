@@ -484,72 +484,8 @@ public final class B1RequestContext {
             case 0 -> fn.invoke0(this, self);
             case 1 -> fn.invoke1(this, self, args[0]);
             case 2 -> fn.invoke2(this, self, args[0], args[1]);
-            case 3 -> fn.invoke3(this, self, args[0], args[1], args[2]);
             default -> fn.invoke(this, self, args.clone());
         };
-    }
-
-    /** Direct 1-arg checked callback invocation without Object[] allocation (used by array builtins). */
-    Object callChecked1(B1Callable fn, B1Object self, B1Closure closure, Object a) {
-        if (argFrame != null && argFrame.pending() != null) return null;
-        B1Frame caller = frame();
-        if (caller == null) {
-            orphanClosure = closure;
-            try { return fn.invoke1(this, self, a); }
-            finally { orphanClosure = null; }
-        }
-        boolean previous = caller.internalCall;
-        B1Closure previousClosure = caller.nextClosure;
-        caller.internalCall = true;
-        try {
-            caller.nextClosure = closure;
-            return fn.invoke1(this, self, a);
-        } finally {
-            caller.internalCall = previous;
-            caller.nextClosure = previousClosure;
-        }
-    }
-
-    /** Direct 2-arg checked callback invocation without Object[] allocation (used by array builtins). */
-    Object callChecked2(B1Callable fn, B1Object self, B1Closure closure, Object a, Object b) {
-        if (argFrame != null && argFrame.pending() != null) return null;
-        B1Frame caller = frame();
-        if (caller == null) {
-            orphanClosure = closure;
-            try { return fn.invoke2(this, self, a, b); }
-            finally { orphanClosure = null; }
-        }
-        boolean previous = caller.internalCall;
-        B1Closure previousClosure = caller.nextClosure;
-        caller.internalCall = true;
-        try {
-            caller.nextClosure = closure;
-            return fn.invoke2(this, self, a, b);
-        } finally {
-            caller.internalCall = previous;
-            caller.nextClosure = previousClosure;
-        }
-    }
-
-    /** Direct 3-arg checked callback invocation without Object[] allocation (used by array builtins). */
-    Object callChecked3(B1Callable fn, B1Object self, B1Closure closure, Object a, Object b, Object c) {
-        if (argFrame != null && argFrame.pending() != null) return null;
-        B1Frame caller = frame();
-        if (caller == null) {
-            orphanClosure = closure;
-            try { return fn.invoke3(this, self, a, b, c); }
-            finally { orphanClosure = null; }
-        }
-        boolean previous = caller.internalCall;
-        B1Closure previousClosure = caller.nextClosure;
-        caller.internalCall = true;
-        try {
-            caller.nextClosure = closure;
-            return fn.invoke3(this, self, a, b, c);
-        } finally {
-            caller.internalCall = previous;
-            caller.nextClosure = previousClosure;
-        }
     }
 
     /** $a == $b. */
@@ -3311,24 +3247,6 @@ public final class B1RequestContext {
             if (fn != null) return fn;
         }
         return linkFunction(name.symbolKey(), symbol);
-    }
-    /** Fast non-throwing symbol-table lookup of a plain (non-scoped, no leading backslash) function name. */
-    B1Callable functionBytesOrNull(B1Bytes name) {
-        int symbol = name.symbol(this);
-        B1Callable[] sites = functionSites;
-        if (symbol < sites.length) {
-            B1Callable fn = sites[symbol];
-            if (fn != null) return fn;
-        }
-        String key = name.symbolKey();
-        if (key.startsWith("\\")) return null;
-        B1Callable raw = functions.get(key);
-        if (raw == null) return null;
-        B1Callable linked = raw.linked(this);
-        if (symbol >= functionSites.length) functionSites = Arrays.copyOf(functionSites, Math.max(symbol + 1, functionSites.length * 2));
-        functionSites[symbol] = linked;
-        if (symbol >= functionSitesUsed) functionSitesUsed = symbol + 1;
-        return linked;
     }
     @HotPath
     public static B1Callable function(B1RequestContext ctx, String lower, int symbol) {

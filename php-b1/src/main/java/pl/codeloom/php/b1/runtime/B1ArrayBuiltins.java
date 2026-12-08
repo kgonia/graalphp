@@ -129,7 +129,6 @@ final class B1ArrayBuiltins extends B1Module {
             }
             case CURRENT, POS: return out(arr(ctx, fn, a, 0).current());
             case KEY: return arr(ctx, fn, a, 0).currentKey();
-            case ARRAY_FILTER: return filterNoCallback(ctx, fn, a);
             default: return run(ctx, fn, new Object[] {a});
         }
     }
@@ -144,22 +143,8 @@ final class B1ArrayBuiltins extends B1Module {
                 if (a == null) ctx.diagnostic("Deprecated", "Using null as the key parameter for array_key_exists() is deprecated, use an empty string instead");
                 return array.contains(a);
             }
-            case ARRAY_MAP: return map1(ctx, fn, a, b);
-            case ARRAY_FILTER: return filter(ctx, fn, a, b, B1Callable.OMITTED);
-            case ARRAY_REDUCE: return reduce(ctx, fn, a, b, B1Callable.OMITTED);
-            case ARRAY_WALK: return walk(ctx, fn, a, b, B1Callable.OMITTED);
-            case ARRAY_FIND, ARRAY_FIND_KEY, ARRAY_ANY, ARRAY_ALL: return find(ctx, fn, a, b);
+            case ARRAY_MAP: return map(ctx, fn, a, b, null);
             default: return run(ctx, fn, new Object[] {a, b});
-        }
-    }
-
-    @Override protected Object run3(B1RequestContext ctx, B1Builtin fn, Object a, Object b, Object c) {
-        switch (fn.id) {
-            case ARRAY_MAP: return map2(ctx, fn, a, b, c);
-            case ARRAY_FILTER: return filter(ctx, fn, a, b, c);
-            case ARRAY_REDUCE: return reduce(ctx, fn, a, b, c);
-            case ARRAY_WALK: return walk(ctx, fn, a, b, c);
-            default: return run(ctx, fn, new Object[] {a, b, c});
         }
     }
 
@@ -213,14 +198,13 @@ final class B1ArrayBuiltins extends B1Module {
                 return result;
             }
             case ARRAY_MAP: {
-                if (args.length == 2) return map1(ctx, fn, a, args[1]);
-                if (args.length == 3) return map2(ctx, fn, a, args[1], args[2]);
-                return mapMany(ctx, fn, a, args);
+                if (args.length == 2) return map(ctx, fn, a, args[1], null);
+                return map(ctx, fn, a, args[1], args);
             }
-            case ARRAY_FILTER: return filter(ctx, fn, a, arg(args, 1), arg(args, 2));
-            case ARRAY_REDUCE: return reduce(ctx, fn, a, args[1], arg(args, 2));
-            case ARRAY_WALK: return walk(ctx, fn, a, args[1], arg(args, 2));
-            case ARRAY_FIND, ARRAY_FIND_KEY, ARRAY_ANY, ARRAY_ALL: return find(ctx, fn, a, args[1]);
+            case ARRAY_FILTER: return filter(ctx, fn, args);
+            case ARRAY_REDUCE: return reduce(ctx, fn, args);
+            case ARRAY_WALK: return walk(ctx, fn, args);
+            case ARRAY_FIND, ARRAY_FIND_KEY, ARRAY_ANY, ARRAY_ALL: return find(ctx, fn, args);
             case ARRAY_SLICE: return slice(ctx, fn, args);
             case ARRAY_SPLICE: return splice(ctx, fn, args);
             case ARRAY_POP, ARRAY_SHIFT: {
@@ -536,287 +520,20 @@ final class B1ArrayBuiltins extends B1Module {
         return found;
     }
 
-    /**
-     * Returns the closure to pass via caller.nextClosure, or null when the target never observes frame.closure
-     * (builtins wrapped as first-class callables, or pure-leaf same-scope closures that can run via runLeaf).
-     */
-    private static B1Closure bindClosure(B1Callable fn, B1Closure closure) {
-        if (closure == null || fn instanceof B1Builtin) return null;
-        if (!fn.consumes && fn.takesOwned && closure.called == null && java.util.Objects.equals(closure.scope, fn.scope)) {
-            return null;
-        }
-        return closure;
-    }
-
-    /** Fast resolution for a public non-static instance method [$obj, 'method'] with no parent-private collision. */
-    private static B1Callable publicInstanceMethod(B1RequestContext ctx, B1Object obj, B1Bytes name) {
-        B1Callable m = obj.definition().methodAtBytes(ctx, name, name.symbol(ctx));
-        return m != null && m.access == 1 && !m.isStatic ? m.linked(ctx) : null;
-    }
-
-    /** Fast resolution for a public non-static __invoke() method on an invokable object. */
-    private static B1Callable publicInvokeMethod(B1RequestContext ctx, B1Object obj) {
-        B1Callable m = obj.method(ctx, "__invoke");
-        return m != null && m.access == 1 && !m.isStatic ? m.linked(ctx) : null;
-    }
-
-    /** Non-boolean array_filter callback result: computes truthiness and releases with outer internalCall restored. */
-    private static boolean truthAndRelease(B1RequestContext ctx, Object owned, B1Frame caller, boolean previousInternal) {
-        boolean keep = false;
-        Throwable pending = null;
-        try { keep = B1RequestContext.truth(owned); }
-        catch (Throwable ex) { pending = ex; }
-        if (B1Object.counted(owned)) {
-            caller.internalCall = previousInternal;
-            try { B1Object.release(ctx, owned); }
-            catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-            finally { caller.internalCall = true; }
-        }
-        B1Thrown.propagate(pending);
-        return keep;
-    }
-
-    /** 1-array array_map($callback, $array): direct zero-alloc callback fast path preserving input keys. */
-    private B1Array map1(B1RequestContext ctx, B1Builtin fn, Object callback, Object firstArg) {
-        if (callback == null) {
-            return (B1Array) B1Object.retain(arr(ctx, fn, firstArg, 1));
-        }
-        B1Callable target;
-        B1Object recv = null;
-        B1Closure closure = null;
-        if (callback instanceof B1Closure cl) {
-            target = cl.body.linked(ctx);
-            recv = B1Object.pin(cl.self);
-            closure = bindClosure(target, cl);
-        } else if (callback instanceof B1Bytes name && !B1RequestContext.scopedName(name)
-                && (target = ctx.functionBytesOrNull(name)) != null) {
-            // resolved via functionSites
-        } else if (callback instanceof B1Array pair && pair.packed() && pair.size() == 2
-                && pair.rawAt(0) instanceof B1Object obj && pair.valueAt(1) instanceof B1Bytes name
-                && !B1RequestContext.scopedName(name)
-                && (target = publicInstanceMethod(ctx, obj, name)) != null) {
-            recv = B1Object.pin(obj);
-        } else if (callback instanceof B1Object obj && (target = publicInvokeMethod(ctx, obj)) != null) {
-            recv = B1Object.pin(obj);
-        } else {
-            Checked resolved = checked(ctx, fn, callback, 0, true);
-            target = resolved.fn().linked(ctx);
-            recv = resolved.self();
-            closure = resolved.callback() instanceof B1Closure cl ? bindClosure(target, cl) : null;
-        }
-        Throwable pending = null;
-        B1Array out = null;
-        try { out = map1Run(ctx, fn, target, recv, closure, callback, firstArg); }
-        catch (Throwable ex) { pending = ex; }
-        // the result is dropped when freeing the pinned object throws (a property its later calls set)
-        pending = B1Object.unpinned(ctx, recv, pending);
-        if (pending != null) throw abandon(ctx, out, pending);
-        return out;
-    }
-
-    private B1Array map1Run(B1RequestContext ctx, B1Builtin fn, B1Callable target, B1Object recv, B1Closure closure,
-                            Object callback, Object firstArg) {
-        B1Array first = arr(ctx, fn, firstArg, 1);
-        int length = first.size();
-        if (length == 0) return new B1Array(0);
-        first.retain();
-        B1Object.retain(callback);
-        boolean packed = first.packed();
-        B1Array out = packed ? new B1Array(length) : B1Array.unindexed(length);
-        Throwable pending = null;
-        try {
-            boolean hasByRef = target.hasByRef;
-            B1Frame caller = ctx.argFrame == null ? ctx.frame() : null;
-            if (caller != null) {
-                boolean previousInternal = caller.internalCall;
-                B1Closure previousClosure = caller.nextClosure;
-                caller.internalCall = true;
-                try {
-                    if (packed && !hasByRef) {
-                        for (int i = 0; i < length; i++) {
-                            caller.nextClosure = closure;
-                            Object value = target.invoke1(ctx, recv, first.valueAt(i));
-                            out.append(ctx, value);
-                            B1Object.release(ctx, value);
-                        }
-                    } else if (!packed && !hasByRef) {
-                        for (int i = 0; i < length; i++) {
-                            caller.nextClosure = closure;
-                            Object value = target.invoke1(ctx, recv, first.valueAt(i));
-                            out.appendDistinct(first.keyAt(i), value);
-                            B1Object.release(ctx, value);
-                        }
-                    } else {
-                        for (int i = 0; i < length; i++) {
-                            Object item = target.forwarded(ctx, first, i, 0);
-                            caller.nextClosure = closure;
-                            Object value = target.invoke1(ctx, recv, item);
-                            if (packed) out.append(ctx, value);
-                            else out.appendDistinct(first.keyAt(i), value);
-                            B1Object.release(ctx, value);
-                        }
-                    }
-                } finally {
-                    caller.internalCall = previousInternal;
-                    caller.nextClosure = previousClosure;
-                }
-            } else {
-                for (int i = 0; i < length; i++) {
-                    Object item = hasByRef ? target.forwarded(ctx, first, i, 0) : first.valueAt(i);
-                    Object value = ctx.callChecked1(target, recv, closure, item);
-                    if (packed) out.append(ctx, value);
-                    else out.appendDistinct(first.keyAt(i), value);
-                    B1Object.release(ctx, value);
-                }
-            }
-        } catch (Throwable ex) { pending = ex; }
-        try { first.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        try { B1Object.release(ctx, callback); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        if (pending != null) {
-            try { out.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-            B1Thrown.propagate(pending);
-        }
-        return out;
-    }
-
-    /** 2-array array_map($callback, $arr1, $arr2): direct zero-alloc invoke2 fast path (also handles null zip mode). */
-    private B1Array map2(B1RequestContext ctx, B1Builtin fn, Object callback, Object firstArg, Object secondArg) {
-        if (callback == null) {
-            B1Array first = arr(ctx, fn, firstArg, 1);
-            if (!(secondArg instanceof B1Array second)) {
-                throw ctx.error("TypeError", "array_map(): Argument #3 must be of type array, " + ctx.argumentType(secondArg) + " given");
-            }
-            int len1 = first.size(), len2 = second.size();
-            int length = Math.max(len1, len2);
-            B1Array out = new B1Array(length);
-            for (int i = 0; i < length; i++) {
-                B1Array tuple = new B1Array(2);
-                tuple.append(ctx, i < len1 ? first.rawAt(i) : null);
-                tuple.append(ctx, i < len2 ? second.rawAt(i) : null);
-                out.append(ctx, tuple);
-                tuple.release(ctx);
-            }
-            return out;
-        }
-        B1Callable target;
-        B1Object recv = null;
-        B1Closure closure = null;
-        if (callback instanceof B1Closure cl) {
-            target = cl.body.linked(ctx);
-            recv = B1Object.pin(cl.self);
-            closure = bindClosure(target, cl);
-        } else if (callback instanceof B1Bytes name && !B1RequestContext.scopedName(name)
-                && (target = ctx.functionBytesOrNull(name)) != null) {
-            // resolved via functionSites
-        } else if (callback instanceof B1Array pair && pair.packed() && pair.size() == 2
-                && pair.rawAt(0) instanceof B1Object obj && pair.valueAt(1) instanceof B1Bytes name
-                && !B1RequestContext.scopedName(name)
-                && (target = publicInstanceMethod(ctx, obj, name)) != null) {
-            recv = B1Object.pin(obj);
-        } else if (callback instanceof B1Object obj && (target = publicInvokeMethod(ctx, obj)) != null) {
-            recv = B1Object.pin(obj);
-        } else {
-            Checked resolved = checked(ctx, fn, callback, 0, true);
-            target = resolved.fn().linked(ctx);
-            recv = resolved.self();
-            closure = resolved.callback() instanceof B1Closure cl ? bindClosure(target, cl) : null;
-        }
-        Throwable pending = null;
-        B1Array out = null;
-        try { out = map2Run(ctx, fn, target, recv, closure, callback, firstArg, secondArg); }
-        catch (Throwable ex) { pending = ex; }
-        pending = B1Object.unpinned(ctx, recv, pending);
-        if (pending != null) throw abandon(ctx, out, pending);
-        return out;
-    }
-
-    private B1Array map2Run(B1RequestContext ctx, B1Builtin fn, B1Callable target, B1Object recv, B1Closure closure,
-                            Object callback, Object firstArg, Object secondArg) {
-        B1Array first = arr(ctx, fn, firstArg, 1);
-        if (!(secondArg instanceof B1Array second)) {
-            throw ctx.error("TypeError", "array_map(): Argument #3 must be of type array, " + ctx.argumentType(secondArg) + " given");
-        }
-        int len1 = first.size(), len2 = second.size();
-        int length = Math.max(len1, len2);
-        if (length == 0) return new B1Array(0);
-        first.retain();
-        second.retain();
-        B1Object.retain(callback);
-        B1Array out = new B1Array(length);
-        Throwable pending = null;
-        try {
-            boolean hasByRef = target.hasByRef;
-            B1Frame caller = ctx.argFrame == null ? ctx.frame() : null;
-            if (caller != null) {
-                boolean previousInternal = caller.internalCall;
-                B1Closure previousClosure = caller.nextClosure;
-                caller.internalCall = true;
-                try {
-                    if (!hasByRef && len1 == len2) {
-                        for (int i = 0; i < length; i++) {
-                            caller.nextClosure = closure;
-                            Object value = target.invoke2(ctx, recv, first.valueAt(i), second.valueAt(i));
-                            out.append(ctx, value);
-                            B1Object.release(ctx, value);
-                        }
-                    } else if (!hasByRef) {
-                        for (int i = 0; i < length; i++) {
-                            caller.nextClosure = closure;
-                            Object v0 = i < len1 ? first.valueAt(i) : null;
-                            Object v1 = i < len2 ? second.valueAt(i) : null;
-                            Object value = target.invoke2(ctx, recv, v0, v1);
-                            out.append(ctx, value);
-                            B1Object.release(ctx, value);
-                        }
-                    } else {
-                        for (int i = 0; i < length; i++) {
-                            Object v0 = i < len1 ? target.forwarded(ctx, first, i, 0) : null;
-                            Object v1 = i < len2 ? target.forwarded(ctx, second, i, 1) : null;
-                            caller.nextClosure = closure;
-                            Object value = target.invoke2(ctx, recv, v0, v1);
-                            out.append(ctx, value);
-                            B1Object.release(ctx, value);
-                        }
-                    }
-                } finally {
-                    caller.internalCall = previousInternal;
-                    caller.nextClosure = previousClosure;
-                }
-            } else {
-                for (int i = 0; i < length; i++) {
-                    Object v0 = i < len1 ? (hasByRef ? target.forwarded(ctx, first, i, 0) : first.valueAt(i)) : null;
-                    Object v1 = i < len2 ? (hasByRef ? target.forwarded(ctx, second, i, 1) : second.valueAt(i)) : null;
-                    Object value = ctx.callChecked2(target, recv, closure, v0, v1);
-                    out.append(ctx, value);
-                    B1Object.release(ctx, value);
-                }
-            }
-        } catch (Throwable ex) { pending = ex; }
-        try { first.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        try { second.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        try { B1Object.release(ctx, callback); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        if (pending != null) {
-            try { out.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-            B1Thrown.propagate(pending);
-        }
-        return out;
-    }
-
-    /** 3+-array array_map($callback, $arr1, $arr2, $arr3, ...). */
-    private B1Array mapMany(B1RequestContext ctx, B1Builtin fn, Object callback, Object[] args) {
+    private B1Array map(B1RequestContext ctx, B1Builtin fn, Object callback, Object first, Object[] args) {
         Checked target = checked(ctx, fn, callback, 0, true);
         Throwable pending = null;
         B1Array out = null;
-        try { out = mapManyRun(ctx, fn, target, callback, args); }
+        try { out = map(ctx, fn, target, callback, first, args); }
         catch (Throwable ex) { pending = ex; }
+        // the result is dropped when freeing the pinned object throws (a property its later calls set)
         pending = unpinned(ctx, target, pending);
         if (pending != null) throw abandon(ctx, out, pending);
         return out;
     }
-
-    private B1Array mapManyRun(B1RequestContext ctx, B1Builtin fn, Checked target, Object callback, Object[] args) {
-        B1Array[] input = new B1Array[args.length - 1];
-        input[0] = arr(ctx, fn, args[1], 1);
+    private B1Array map(B1RequestContext ctx, B1Builtin fn, Checked target, Object callback, Object first, Object[] args) {
+        B1Array[] input = new B1Array[args == null ? 1 : args.length - 1];
+        input[0] = arr(ctx, fn, first, 1);
         int length = input[0].size();
         for (int i = 1; i < input.length; i++) {
             if (!(args[i + 1] instanceof B1Array extra)) throw ctx.error("TypeError", "array_map(): Argument #"
@@ -824,42 +541,29 @@ final class B1ArrayBuiltins extends B1Module {
             input[i] = extra;
             length = Math.max(length, extra.size());
         }
-        if (length == 0) return new B1Array(0);
+        if (target == null && input.length == 1) return (B1Array) B1Object.retain(input[0]);
         for (B1Array array : input) array.retain();
         B1Object.retain(callback);
         B1Array out = new B1Array(length);
-        B1Callable callFn = target == null ? null : target.fn().linked(ctx);
-        B1Object recv = target == null ? null : target.self();
-        B1Closure closure = target != null && target.callback() instanceof B1Closure cl ? bindClosure(callFn, cl) : null;
         Throwable pending = null;
         try {
-            if (callFn == null) {
-                for (int i = 0; i < length; i++) {
+            for (int i = 0; i < length; i++) {
+                Object value;
+                if (target == null) {
                     B1Array tuple = new B1Array(input.length);
                     for (B1Array array : input) tuple.append(ctx, i < array.size() ? array.rawAt(i) : null);
-                    out.append(ctx, tuple);
-                    tuple.release(ctx);
-                }
-            } else if (input.length == 3) {
-                boolean hasByRef = callFn.hasByRef;
-                B1Array a0 = input[0], a1 = input[1], a2 = input[2];
-                int l0 = a0.size(), l1 = a1.size(), l2 = a2.size();
-                for (int i = 0; i < length; i++) {
-                    Object v0 = i < l0 ? (hasByRef ? callFn.forwarded(ctx, a0, i, 0) : a0.valueAt(i)) : null;
-                    Object v1 = i < l1 ? (hasByRef ? callFn.forwarded(ctx, a1, i, 1) : a1.valueAt(i)) : null;
-                    Object v2 = i < l2 ? (hasByRef ? callFn.forwarded(ctx, a2, i, 2) : a2.valueAt(i)) : null;
-                    Object value = ctx.callChecked3(callFn, recv, closure, v0, v1, v2);
-                    out.append(ctx, value);
-                    B1Object.release(ctx, value);
-                }
-            } else {
-                for (int i = 0; i < length; i++) {
+                    value = tuple;
+                } else if (input.length == 1) {
+                    value = target.call(ctx, target.fn().forwarded(ctx, input[0], i, 0));
+                } else {
                     Object[] values = new Object[input.length];
-                    for (int k = 0; k < input.length; k++) if (i < input[k].size()) values[k] = callFn.forwarded(ctx, input[k], i, k);
-                    Object value = ctx.callChecked(callFn, recv, closure, values);
-                    out.append(ctx, value);
-                    B1Object.release(ctx, value);
+                    for (int k = 0; k < input.length; k++) if (i < input[k].size()) values[k] = target.fn().forwarded(ctx, input[k], i, k);
+                    value = target.call(ctx, values);
                 }
+                try {
+                    if (input.length == 1) out.put(ctx, input[0].keyAt(i), value);
+                    else out.append(ctx, value);
+                } finally { B1Object.release(ctx, value); }
             }
         } catch (Throwable ex) { pending = ex; }
         for (B1Array array : input) {
@@ -873,248 +577,59 @@ final class B1ArrayBuiltins extends B1Module {
         return out;
     }
 
-    /** 1-arg array_filter($array) with no callback: filters truthy entries directly without retain/try overhead. */
-    private B1Array filterNoCallback(B1RequestContext ctx, B1Builtin fn, Object arrayArg) {
-        B1Array array = arr(ctx, fn, arrayArg, 0);
-        int n = array.size();
-        if (n == 0) return new B1Array(0);
-        if (array.packed()) {
-            B1Array result = new B1Array(0);
-            for (int i = 0; i < n; i++) {
-                Object value = array.valueAt(i);
-                if (B1RequestContext.truth(value)) {
-                    Object kept = array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value;
-                    if (result.size() == i) result.append(ctx, kept);
-                    else result.put(ctx, (long) i, kept);
-                }
-            }
-            return result;
-        }
-        B1Array result = B1Array.unindexed(Math.min(n, 16));
-        for (int i = 0; i < n; i++) {
-            Object value = array.valueAt(i);
-            if (B1RequestContext.truth(value)) {
-                Object kept = array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value;
-                result.appendDistinct(array.keyAt(i), kept);
-            }
-        }
-        return result.size() == 0 ? new B1Array(0) : result;
-    }
-
     /** array_filter(array $array, ?callable $callback = null, int $mode = 0). */
-    private Object filter(B1RequestContext ctx, B1Builtin fn, Object arrayArg, Object callbackArg, Object modeArg) {
-        B1Array array = arr(ctx, fn, arrayArg, 0);
-        Object callback = callbackArg == B1Callable.OMITTED ? null : callbackArg;
-        B1Callable target;
-        B1Object recv = null;
-        B1Closure closure = null;
-        if (callback == null) {
-            target = null;
-        } else if (callback instanceof B1Closure cl) {
-            target = cl.body.linked(ctx);
-            recv = B1Object.pin(cl.self);
-            closure = bindClosure(target, cl);
-        } else if (callback instanceof B1Bytes name && !B1RequestContext.scopedName(name)
-                && (target = ctx.functionBytesOrNull(name)) != null) {
-            // resolved via functionSites
-        } else if (callback instanceof B1Array pair && pair.packed() && pair.size() == 2
-                && pair.rawAt(0) instanceof B1Object obj && pair.valueAt(1) instanceof B1Bytes name
-                && !B1RequestContext.scopedName(name)
-                && (target = publicInstanceMethod(ctx, obj, name)) != null) {
-            recv = B1Object.pin(obj);
-        } else if (callback instanceof B1Object obj && (target = publicInvokeMethod(ctx, obj)) != null) {
-            recv = B1Object.pin(obj);
-        } else {
-            Checked resolved = checked(ctx, fn, callback, 1, true);
-            target = resolved.fn().linked(ctx);
-            recv = resolved.self();
-            closure = resolved.callback() instanceof B1Closure cl ? bindClosure(target, cl) : null;
-        }
+    private Object filter(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        B1Array array = arr(ctx, fn, args[0], 0);
+        Object callback = has(args, 1) ? args[1] : null;
+        Checked target = checked(ctx, fn, callback, 1, true);
         // held from here, as php-src's frame holds them: $mode's deprecation can run an output handler
         array.retain();
         B1Object.retain(callback);
-        int n = array.size();
-        boolean packed = array.packed();
-        B1Array result = packed || n == 0 ? new B1Array(0) : B1Array.unindexed(Math.min(n, 16));
+        B1Array result = new B1Array(0);
         Throwable pending = null;
         try {
-            long mode = modeArg == B1Callable.OMITTED ? 0L : lng(ctx, fn, modeArg, 2);
-            if (target == null) {
-                for (int i = 0; i < n; i++) {
-                    Object value = array.valueAt(i);
-                    if (B1RequestContext.truth(value)) {
-                        Object kept = array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value;
-                        if (packed) {
-                            if (result.size() == i) result.append(ctx, kept);
-                            else result.put(ctx, (long) i, kept);
-                        } else {
-                            result.appendDistinct(array.keyAt(i), kept);
-                        }
-                    }
+            long mode = lng(ctx, fn, args, 2, 0);
+            for (int i = 0; i < array.size(); i++) {
+                Object key = array.keyAt(i), value = array.valueAt(i);
+                boolean keep;
+                if (target == null) keep = B1RequestContext.truth(value);
+                else {
+                    Object r = mode == 2 ? target.call(ctx, key) : mode == 1 ? target.call(ctx, value, key) : target.call(ctx, value);
+                    try { keep = B1RequestContext.truth(r); } finally { B1Object.release(ctx, r); }
                 }
-            } else if (n > 0) {
-                B1Frame caller = ctx.argFrame == null ? ctx.frame() : null;
-                if (caller != null) {
-                    boolean previousInternal = caller.internalCall;
-                    B1Closure previousClosure = caller.nextClosure;
-                    caller.internalCall = true;
-                    try {
-                        if (mode == 2) {
-                            for (int i = 0; i < n; i++) {
-                                Object key = array.keyAt(i);
-                                caller.nextClosure = closure;
-                                Object r = target.invoke1(ctx, recv, key);
-                                boolean keep = r instanceof Boolean flag ? flag.booleanValue()
-                                        : truthAndRelease(ctx, r, caller, previousInternal);
-                                if (keep) {
-                                    Object kept = array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : array.valueAt(i);
-                                    if (packed) {
-                                        if (result.size() == i) result.append(ctx, kept);
-                                        else result.put(ctx, (long) i, kept);
-                                    } else {
-                                        result.appendDistinct(key, kept);
-                                    }
-                                }
-                            }
-                        } else if (mode == 1) {
-                            for (int i = 0; i < n; i++) {
-                                Object key = array.keyAt(i), value = array.valueAt(i);
-                                caller.nextClosure = closure;
-                                Object r = target.invoke2(ctx, recv, value, key);
-                                boolean keep = r instanceof Boolean flag ? flag.booleanValue()
-                                        : truthAndRelease(ctx, r, caller, previousInternal);
-                                if (keep) {
-                                    Object kept = array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value;
-                                    if (packed) {
-                                        if (result.size() == i) result.append(ctx, kept);
-                                        else result.put(ctx, (long) i, kept);
-                                    } else {
-                                        result.appendDistinct(key, kept);
-                                    }
-                                }
-                            }
-                        } else {
-                            for (int i = 0; i < n; i++) {
-                                Object value = array.valueAt(i);
-                                caller.nextClosure = closure;
-                                Object r = target.invoke1(ctx, recv, value);
-                                boolean keep = r instanceof Boolean flag ? flag.booleanValue()
-                                        : truthAndRelease(ctx, r, caller, previousInternal);
-                                if (keep) {
-                                    Object kept = array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value;
-                                    if (packed) {
-                                        if (result.size() == i) result.append(ctx, kept);
-                                        else result.put(ctx, (long) i, kept);
-                                    } else {
-                                        result.appendDistinct(array.keyAt(i), kept);
-                                    }
-                                }
-                            }
-                        }
-                    } finally {
-                        caller.internalCall = previousInternal;
-                        caller.nextClosure = previousClosure;
-                    }
-                } else {
-                    for (int i = 0; i < n; i++) {
-                        Object key = array.keyAt(i), value = array.valueAt(i);
-                        Object r = mode == 2 ? ctx.callChecked1(target, recv, closure, key)
-                                : mode == 1 ? ctx.callChecked2(target, recv, closure, value, key)
-                                : ctx.callChecked1(target, recv, closure, value);
-                        boolean keep;
-                        try { keep = B1RequestContext.truth(r); } finally { B1Object.release(ctx, r); }
-                        if (keep) {
-                            Object kept = array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value;
-                            if (packed) {
-                                if (result.size() == i) result.append(ctx, kept);
-                                else result.put(ctx, (long) i, kept);
-                            } else {
-                                result.appendDistinct(key, kept);
-                            }
-                        }
-                    }
-                }
+                if (keep) result.put(ctx, key, array.rawAt(i) instanceof B1Ref ref && ref.shared() ? ref : value);
             }
         } catch (Throwable ex) { pending = ex; }
         try { array.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         try { B1Object.release(ctx, callback); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        pending = B1Object.unpinned(ctx, recv, pending);
+        pending = unpinned(ctx, target, pending);
         if (pending != null) {
             try { result.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
             B1Thrown.propagate(pending);
         }
-        return !packed && result.size() == 0 ? new B1Array(0) : result;
+        return result;
     }
 
     /** array_reduce(array $array, callable $callback, mixed $initial = null). */
-    private Object reduce(B1RequestContext ctx, B1Builtin fn, Object arrayArg, Object callback, Object initialArg) {
-        B1Array array = arr(ctx, fn, arrayArg, 0);
-        B1Callable target;
-        B1Object recv = null;
-        B1Closure closure = null;
-        if (callback instanceof B1Closure cl) {
-            target = cl.body.linked(ctx);
-            recv = B1Object.pin(cl.self);
-            closure = bindClosure(target, cl);
-        } else if (callback instanceof B1Bytes name && !B1RequestContext.scopedName(name)
-                && (target = ctx.functionBytesOrNull(name)) != null) {
-            // resolved via functionSites
-        } else if (callback instanceof B1Array pair && pair.packed() && pair.size() == 2
-                && pair.rawAt(0) instanceof B1Object obj && pair.valueAt(1) instanceof B1Bytes name
-                && !B1RequestContext.scopedName(name)
-                && (target = publicInstanceMethod(ctx, obj, name)) != null) {
-            recv = B1Object.pin(obj);
-        } else if (callback instanceof B1Object obj && (target = publicInvokeMethod(ctx, obj)) != null) {
-            recv = B1Object.pin(obj);
-        } else {
-            Checked resolved = checked(ctx, fn, callback, 1, false);
-            target = resolved.fn().linked(ctx);
-            recv = resolved.self();
-            closure = resolved.callback() instanceof B1Closure cl ? bindClosure(target, cl) : null;
-        }
-        Object carry = B1Object.retain(initialArg == B1Callable.OMITTED ? null : initialArg);
-        int n = array.size();
-        if (n == 0) {
-            Throwable pending = B1Object.unpinned(ctx, recv, null);
-            if (pending != null) throw abandon(ctx, carry, pending);
-            return carry;
-        }
+    private Object reduce(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        B1Array array = arr(ctx, fn, args[0], 0);
+        Object callback = args[1];
+        Checked target = checked(ctx, fn, callback, 1, false);
+        Object carry = B1Object.retain(has(args, 2) ? args[2] : null);
         array.retain();
         B1Object.retain(callback);
         Throwable pending = null;
         try {
-            B1Frame caller = ctx.argFrame == null ? ctx.frame() : null;
-            if (caller != null) {
-                boolean previousInternal = caller.internalCall;
-                B1Closure previousClosure = caller.nextClosure;
-                caller.internalCall = true;
-                try {
-                    for (int i = 0; i < n; i++) {
-                        Object previous = carry;
-                        caller.nextClosure = closure;
-                        carry = target.invoke2(ctx, recv, previous, array.valueAt(i));
-                        // the old carry's destructor may throw: the new carry is then released with the throw
-                        if (B1Object.counted(previous)) {
-                            caller.internalCall = previousInternal;
-                            B1Object.release(ctx, previous);
-                            caller.internalCall = true;
-                        }
-                    }
-                } finally {
-                    caller.internalCall = previousInternal;
-                    caller.nextClosure = previousClosure;
-                }
-            } else {
-                for (int i = 0; i < n; i++) {
-                    Object previous = carry;
-                    carry = ctx.callChecked2(target, recv, closure, previous, array.valueAt(i));
-                    B1Object.release(ctx, previous);
-                }
+            for (int i = 0; i < array.size(); i++) {
+                Object previous = carry;
+                carry = target.call(ctx, carry, array.valueAt(i));
+                // the old carry's destructor may throw: the new carry is then released with the throw
+                B1Object.release(ctx, previous);
             }
         } catch (Throwable ex) { pending = ex; }
         try { array.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         try { B1Object.release(ctx, callback); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
-        pending = B1Object.unpinned(ctx, recv, pending);
+        pending = unpinned(ctx, target, pending);
         if (pending != null) {
             try { B1Object.release(ctx, carry); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
             B1Thrown.propagate(pending);
@@ -1129,36 +644,15 @@ final class B1ArrayBuiltins extends B1Module {
      * {@link B1Array.Iteration}), any other array assigned to the variable restarts the walk at that array's internal
      * pointer, and a value that is no array ends it with a TypeError.
      */
-    private Object walk(B1RequestContext ctx, B1Builtin fn, Object placeArg, Object callback, Object extraArg) {
-        B1Ref place = ref(placeArg);
-        Object value = deref(placeArg);
+    private Object walk(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        B1Ref place = ref(args[0]);
+        Object value = deref(args[0]);
         if (value instanceof B1Object) throw ctx.unsupported("array_walk() of an object");
         if (!(value instanceof B1Array)) throw typeError(ctx, fn, 0, "object|array", value);
-        B1Callable target;
-        B1Object recv = null;
-        B1Closure closure = null;
-        if (callback instanceof B1Closure cl) {
-            target = cl.body.linked(ctx);
-            recv = B1Object.pin(cl.self);
-            closure = bindClosure(target, cl);
-        } else if (callback instanceof B1Bytes name && !B1RequestContext.scopedName(name)
-                && (target = ctx.functionBytesOrNull(name)) != null) {
-            // resolved via functionSites
-        } else if (callback instanceof B1Array pair && pair.packed() && pair.size() == 2
-                && pair.rawAt(0) instanceof B1Object obj && pair.valueAt(1) instanceof B1Bytes name
-                && !B1RequestContext.scopedName(name)
-                && (target = publicInstanceMethod(ctx, obj, name)) != null) {
-            recv = B1Object.pin(obj);
-        } else if (callback instanceof B1Object obj && (target = publicInvokeMethod(ctx, obj)) != null) {
-            recv = B1Object.pin(obj);
-        } else {
-            Checked resolved = checked(ctx, fn, callback, 1, false);
-            target = resolved.fn().linked(ctx);
-            recv = resolved.self();
-            closure = resolved.callback() instanceof B1Closure cl ? bindClosure(target, cl) : null;
-        }
-        boolean passArg = extraArg != B1Callable.OMITTED;
-        Object extra = passArg ? extraArg : null;
+        Object callback = args[1];
+        Checked target = checked(ctx, fn, callback, 1, false);
+        boolean passArg = has(args, 2);
+        Object extra = passArg ? args[2] : null;
         // held across the calls, as php-src's frame holds $arg, the callback and the target zval reference
         // (not an extra refcount on the HashTable itself, so in-place appends by the callback don't trigger COW)
         Object[] held = hold(callback, extra, place);
@@ -1168,7 +662,7 @@ final class B1ArrayBuiltins extends B1Module {
             if (place == null) throw ctx.unsupported("array_walk() of a value");
             // separating it can start a collection (PHP code): the callback's object is pinned already
             B1Array array = place.writable(ctx);
-            boolean byRef = target.byRef(0);
+            boolean byRef = target.fn().byRef(0);
             // zend_hash_internal_pointer_reset_ex: the first element (an empty array calls nothing)
             if (array.size() != 0) walk.position(array, 0);
             while (array.size() != 0) {
@@ -1178,8 +672,7 @@ final class B1ArrayBuiltins extends B1Module {
                 // php-src makes the element a reference in the table as it is (no separation inside the loop)
                 Object first = byRef ? array.reference(ctx, key) : array.valueAt(pos);
                 walk.position(array, pos + 1);
-                Object r = passArg ? ctx.callChecked3(target, recv, closure, first, key, extra)
-                        : ctx.callChecked2(target, recv, closure, first, key);
+                Object r = passArg ? target.call(ctx, first, key, extra) : target.call(ctx, first, key);
                 B1Object.release(ctx, r);
                 // zend_hash_iterator_pos_ex: reload the array and its position, both may have changed
                 Object current = place.get();
@@ -1201,29 +694,27 @@ final class B1ArrayBuiltins extends B1Module {
         pending = B1Thrown.released(ctx, held[0], pending);
         pending = B1Thrown.released(ctx, held[2], pending);
         pending = B1Thrown.released(ctx, held[1], pending);
-        B1Thrown.propagate(B1Object.unpinned(ctx, recv, pending));
+        B1Thrown.propagate(unpinned(ctx, target, pending));
         return Boolean.TRUE;
     }
 
     /** array_find, array_find_key, array_any, array_all (PHP 8.4): the callback gets value and key. */
-    private Object find(B1RequestContext ctx, B1Builtin fn, Object arrayArg, Object callback) {
-        B1Array array = arr(ctx, fn, arrayArg, 0);
+    private Object find(B1RequestContext ctx, B1Builtin fn, Object[] args) {
+        B1Array array = arr(ctx, fn, args[0], 0);
+        Object callback = args[1];
         Checked target = checked(ctx, fn, callback, 1, false);
-        B1Callable callFn = target.fn().linked(ctx);
-        B1Object recv = target.self();
-        B1Closure closure = target.callback() instanceof B1Closure cl ? bindClosure(callFn, cl) : null;
         Object[] held = hold(array, callback);
         Object result = null;
         Throwable pending = null;
-        try { result = find(ctx, fn, array, callFn, recv, closure); }
+        try { result = find(ctx, fn, array, target); }
         catch (Throwable ex) { pending = ex; }
         pending = unpinned(ctx, target, release(ctx, held, pending));
         if (pending != null) throw abandon(ctx, result, pending);
         return result;
     }
-    private Object find(B1RequestContext ctx, B1Builtin fn, B1Array array, B1Callable target, B1Object recv, B1Closure closure) {
+    private Object find(B1RequestContext ctx, B1Builtin fn, B1Array array, Checked target) {
         for (int i = 0; i < array.size(); i++) {
-            Object r = ctx.callChecked2(target, recv, closure, array.valueAt(i), array.keyAt(i));
+            Object r = target.call(ctx, array.valueAt(i), array.keyAt(i));
             boolean hit;
             try { hit = B1RequestContext.truth(r); } finally { B1Object.release(ctx, r); }
             if (fn.id == ARRAY_ALL ? !hit : hit) {
@@ -1490,18 +981,14 @@ final class B1ArrayBuiltins extends B1Module {
                 return Boolean.TRUE;
             }
             boolean[] deprecated = {false};
-            B1Callable cmpFn = target.fn().linked(ctx);
-            B1Object cmpRecv = target.self();
-            B1Closure cmpClosure = target.callback() instanceof B1Closure cl ? bindClosure(cmpFn, cl) : null;
+            Checked comparison = target;
             compare = (x, y) -> {
-                Object result = ctx.callChecked2(cmpFn, cmpRecv, cmpClosure,
-                        byKey ? x.key() : deref(x.value()), byKey ? y.key() : deref(y.value()));
+                Object result = comparison.call(ctx, byKey ? x.key() : deref(x.value()), byKey ? y.key() : deref(y.value()));
                 int order = 0;
                 Throwable pending = null;
                 try {
                     // the retry reads the buckets again: the first call may have assigned what a reference binds
-                    order = SortCore.userResult(host(ctx), fn.name, result, deprecated, () -> ctx.callChecked2(
-                            cmpFn, cmpRecv, cmpClosure,
+                    order = SortCore.userResult(host(ctx), fn.name, result, deprecated, () -> comparison.call(ctx,
                             byKey ? y.key() : deref(y.value()), byKey ? x.key() : deref(x.value())));
                 } catch (Throwable ex) { pending = ex; }
                 B1Thrown.propagate(B1Thrown.released(ctx, result, pending));
