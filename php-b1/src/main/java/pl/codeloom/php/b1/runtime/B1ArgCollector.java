@@ -176,6 +176,12 @@ public final class B1ArgCollector extends B1Counted {
         store(ctx, preparedSlot, preparedName, val, false);
     }
 
+    /** Binds a named $this value argument silently (PHP 8.5 passes $this by value to by-ref params without Error/Notice). */
+    public void addNamedSilent(B1RequestContext ctx, String name, Object val) {
+        int slot = bindNamed(ctx, name);
+        store(ctx, slot, slot < 0 ? B1Bytes.ofUtf8(name) : null, val, false);
+    }
+
     /** Binds a named non-place value argument after evaluating it. */
     public void addNamedValue(B1RequestContext ctx, String name, Object val, boolean callResult) {
         int slot = bindNamed(ctx, name);

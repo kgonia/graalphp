@@ -2615,6 +2615,10 @@ final class B1BytecodeEmit {
         return true;
     }
 
+    private static boolean isThisArg(Expr value) {
+        return value instanceof This || value instanceof StoreTemp st && st.value() instanceof This;
+    }
+
     private static boolean isCallResult(Expr value, int argSlot) {
         if (value instanceof LoadTemp t && t.id() == argSlot) return true;
         if (!(value instanceof StoreTemp st)) return false;
@@ -2641,6 +2645,10 @@ final class B1BytecodeEmit {
             jl.sendAndStoreVariable(arg.slot(), arg.value(), i, callee, deadMove);
         } else {
             Runnable value = arg.bindVariable() ? () -> slots.sendVariable(arg.value(), i, callee) : () -> {
+                if (isThisArg(arg.value())) {
+                    expr(arg.value());
+                    return;
+                }
                 Call innerCall = unwrapDirectCall(arg.value());
                 frameCtx(); c.aload(callee).loadConstant(i);
                 if (innerCall != null) {
@@ -3159,6 +3167,10 @@ final class B1BytecodeEmit {
                 c.labelBinding(byVal).aload(collector).aload(0);
                 expr(arg.value());
                 c.invokevirtual(COLLECTOR, "addPreparedValue", sig(CD_void, CTX, CD_Object)).labelBinding(fed);
+            } else if (isThisArg(arg.value())) {
+                c.aload(collector).aload(0).ldc(arg.name());
+                expr(arg.value());
+                c.invokevirtual(COLLECTOR, "addNamedSilent", sig(CD_void, CTX, CD_String, CD_Object));
             } else {
                 boolean callResult = isCallResult(arg.value(), arg.slot());
                 c.aload(collector).aload(0).ldc(arg.name());
@@ -3175,6 +3187,10 @@ final class B1BytecodeEmit {
             c.labelBinding(byVal).aload(collector).aload(0);
             expr(arg.value());
             c.invokevirtual(COLLECTOR, "addValue", sig(CD_void, CTX, CD_Object)).labelBinding(fed);
+        } else if (isThisArg(arg.value())) {
+            c.aload(collector).aload(0);
+            expr(arg.value());
+            c.invokevirtual(COLLECTOR, "addValue", sig(CD_void, CTX, CD_Object));
         } else {
             boolean callResult = isCallResult(arg.value(), arg.slot());
             c.aload(collector).aload(0);
