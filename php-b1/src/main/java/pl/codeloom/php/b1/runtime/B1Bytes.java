@@ -174,7 +174,6 @@ public final class B1Bytes {
         return negative ? value : -value;
     }
     public int length() { return len; }
-    int firstByte() { return len == 0 ? -1 : backing()[0] & 0xFF; }
     void copyTo(byte[] dest, int destPos) {
         System.arraycopy(backing(), 0, dest, destPos, len);
     }
