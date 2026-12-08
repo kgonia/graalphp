@@ -38,9 +38,10 @@ public final class B1Frame {
     private int[] outgoing = NO_SENDS;
     private int outgoingCount;
     boolean top, eval;
+    private boolean frameSpecial;
     final boolean pooled;
     boolean internalCall, returnRef;
-    private boolean slowState;
+    private boolean slowState, callerBusy;
     private long globalVersion = -1;
     private java.util.LinkedHashMap<String, B1Ref> dynamic;
     private static final Object[] NO_EXTRAS = {};
@@ -68,12 +69,13 @@ public final class B1Frame {
     void setClosure(B1Closure c) { closure = c; slowState = true; }
     void setCalled(B1RequestContext.ClassDef c, B1Object self) { called = c; calledThis = self; slowState = true; }
 
-    public void discardCallResult(B1Callable target) { discardedCall = target; slowState = true; }
+    public void discardCallResult(B1Callable target) { discardedCall = target; slowState = true; callerBusy = true; }
     /** A callee's entry takes the caller's discard request: true when it was made for that callee. */
     boolean takeDiscard(B1Callable fn) {
         B1Callable target = discardedCall;
         if (target == null) return false;
         discardedCall = null;
+        callerBusy = outgoingCount != 0;
         return target == fn;
     }
     /** A frame-based caller registered sends that its callee's entry releases (bound()). */
@@ -87,20 +89,13 @@ public final class B1Frame {
         passed = sent = arity;
         m0 = a0; m1 = a1; m2 = a2;
     }
-    /** A leaf call's positional argument becomes its CV (flags of B1RequestContext.enterLeaf: 1 moved). */
+    /** A leaf call's positional argument becomes its CV (flags of B1RequestContext.enterLeaf: 1 moved). <= 27 B. */
     public static Object takeArgument(B1RequestContext ctx, Object value, int flags) {
-        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
-            return takeArgumentCounted(ctx, value, flags);
-        return value;
-    }
-    private static Object takeArgumentCounted(B1RequestContext ctx, Object value, int flags) {
-        if (value instanceof B1Ref ref) {
-            Object plain = B1Object.retain(ref.get());
-            if ((flags & 1) != 0) ref.unbind(ctx);
-            return plain;
+        if ((flags & 1) != 0) {
+            if (value instanceof B1Ref) return takeMovedRef(ctx, value);
+            return value;
         }
-        if ((flags & 1) == 0) B1Object.retain(value);
-        return value;
+        return takeBorrowed(ctx, value);
     }
     /** The unused result of a call whose caller discards it; a failing release becomes the pending throw. */
     public static Throwable discarded(B1RequestContext ctx, Object value) {
@@ -121,6 +116,7 @@ public final class B1Frame {
         this.callee = fn;
         this.top = top;
         this.eval = eval;
+        this.frameSpecial = top || eval;
         this.fast = stack == null;
         this.pooled = false;
         this.stack = stack;
@@ -165,18 +161,20 @@ public final class B1Frame {
         this.tempCount = tempCount;
         this.top = top;
         this.eval = eval;
+        this.frameSpecial = top || eval;
         this.globalVersion = -1;
     }
     void updateStack(Object[] next) { this.stack = next; }
-    /** A fast frame left its call: drop what it borrowed or owned so the pool retains no PHP value. */
+    /** A fast frame left its call: drop what it borrowed or owned so the pool retains no PHP value. <= 33 B. */
     void retire() {
         caller = null;
         callee = null;
-        calledThis = null;
-        line = 0;
-        m0 = m1 = m2 = m3 = null;
-        result = null;
+        clearSlots();
         if (slowState || nextClosure != null) retireSlow();
+    }
+    private void clearSlots() {
+        calledThis = null;
+        m0 = m1 = m2 = m3 = null;
     }
     /** A pooled frame-mode frame left its call: clear every mutable field so the pool retains no PHP value or flag. */
     void retireFrame() {
@@ -186,7 +184,7 @@ public final class B1Frame {
         calledThis = null;
         stack = null;
         localBase = localCount = tempBase = tempCount = 0;
-        top = eval = false;
+        top = eval = frameSpecial = false;
         line = 0;
         passed = 0;
         pc = 0;
@@ -196,6 +194,7 @@ public final class B1Frame {
         internalCall = returnRef = false;
         discardReturn = false;
         discardedCall = null;
+        callerBusy = false;
         staticCreated = false;
         dynamic = null;
         extras = null;
@@ -208,6 +207,9 @@ public final class B1Frame {
     }
     private void retireSlow() {
         slowState = false;
+        callerBusy = false;
+        line = 0;
+        result = null;
         mirrors = null;
         extras = null;
         namedExtras = null;
@@ -218,14 +220,17 @@ public final class B1Frame {
         discardReturn = false;
         slowOutgoing = false;
         internalCall = false;
-        if (outgoing.length > 32) { outgoing = NO_SENDS; outgoingCount = 0; }
-        else if (outgoingCount != 0) { java.util.Arrays.fill(outgoing, 0); outgoingCount = 0; }
+        if (outgoingCount != 0 || outgoing.length > 32) clearOutgoing();
         pending = null;
         suspended = null;
         called = null;
         movedResult = null;
         unchecked = null;
         generator = null;
+    }
+    private void clearOutgoing() {
+        if (outgoing.length > 32) { outgoing = NO_SENDS; outgoingCount = 0; }
+        else if (outgoingCount != 0) { java.util.Arrays.fill(outgoing, 0); outgoingCount = 0; }
     }
 
     // ------------------------------------------------------------------ fast frames
@@ -235,14 +240,17 @@ public final class B1Frame {
     // func_get_args) and extra arguments.
     /** An undefined CV in a fast frame's JVM local. Never a PHP value. */
     public static final Object UNDEF = new Object();
-    public static final Object L0 = Long.valueOf(0L), L1 = Long.valueOf(1L);
-    private static final Long[] SMALL_LONGS = new Long[2048];
+    private static final int SMALL_LONG_LIMIT = 16384;
+    private static final Long[] SMALL_LONGS = new Long[SMALL_LONG_LIMIT];
     static {
         for (int i = 0; i < SMALL_LONGS.length; i++) SMALL_LONGS[i] = Long.valueOf(i);
     }
-    /** Fast boxing for small non-negative ints (0..2047) without heap allocation; <= 17 B (C2 MaxInlineSize). */
+    public static final Object LM1 = Long.valueOf(-1L), L0 = SMALL_LONGS[0], L1 = SMALL_LONGS[1],
+            L2 = SMALL_LONGS[2], L3 = SMALL_LONGS[3];
+    /** Fast boxing for small non-negative ints (0..16383) without heap allocation; <= 22 B (C2 MaxInlineSize). */
     public static Long boxLong(long v) {
-        return (v & ~2047L) == 0L ? SMALL_LONGS[(int) v] : Long.valueOf(v);
+        if ((v & ~(SMALL_LONG_LIMIT - 1L)) == 0L) return SMALL_LONGS[(int) v];
+        return Long.valueOf(v);
     }
     final boolean fast;
     private boolean moved, slowOutgoing;
@@ -253,13 +261,75 @@ public final class B1Frame {
     /** Binds the call: consumes a mover's ownership, records extras. Parameters follow with {@link #param}. */
     /** Returns true when the call is positional within the fixed arguments: the generated code then binds each
      * parameter from its argument with {@link #take}. Otherwise it calls {@link #param}. */
+    /** Arity-0 lean bindFast for non-variadic 0-param fast functions (no arity/ShortNamed/count checks). */
+    public boolean bindFast0(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
+        B1Frame from = caller;
+        Object o = B1Callable.OMITTED;
+        if (args == null && first == o && second == o && third == o && ctx.moved != fn && (from == null || !from.callerBusy)) {
+            moved = false;
+            sent = passed = 0;
+            return true;
+        }
+        return bindFastFixedSlow(ctx, fn, args, first, second, third);
+    }
+    /** Arity-1 lean bindFast for non-variadic 1-param fast functions (no fn.arity()/arity<=4 checks). */
+    public boolean bindFast1(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
+        B1Frame from = caller;
+        Object o = B1Callable.OMITTED;
+        if (args == null && second == o && third == o && !(first instanceof B1Callable.ShortNamed)
+                && (from == null || !from.callerBusy)) {
+            if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
+            sent = passed = first == o ? 0 : 1;
+            return true;
+        }
+        return bindFastFixedSlow(ctx, fn, args, first, second, third);
+    }
+    /** Arity-2 lean bindFast for non-variadic 2-param fast functions (no fn.arity()/arity<=4 checks). */
+    public boolean bindFast2(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
+        B1Frame from = caller;
+        Object o = B1Callable.OMITTED;
+        if (args == null && third == o && !(first instanceof B1Callable.ShortNamed)
+                && (from == null || !from.callerBusy)) {
+            if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
+            sent = passed = second != o ? 2 : first != o ? 1 : 0;
+            return true;
+        }
+        return bindFastFixedSlow(ctx, fn, args, first, second, third);
+    }
+    /** Arity-3/4 lean bindFast for non-variadic 3-4 param fast functions (no fn.arity()/count<=arity checks). */
+    public boolean bindFast3(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
+        B1Frame from = caller;
+        Object o = B1Callable.OMITTED;
+        if (args == null && !(first instanceof B1Callable.ShortNamed)
+                && (from == null || !from.callerBusy)) {
+            if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
+            sent = passed = third != o ? 3 : second != o ? 2 : first != o ? 1 : 0;
+            return true;
+        }
+        return bindFastFixedSlow(ctx, fn, args, first, second, third);
+    }
     /** Lean bindFast for non-variadic fast functions (no variadic/extra0 branches -> saves C2 IR). */
     public boolean bindFastFixed(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
+        B1Frame from = caller;
+        if (args == null && !(first instanceof B1Callable.ShortNamed) && (from == null || !from.callerBusy)) {
+            Object o = B1Callable.OMITTED;
+            int count = third != o ? 3 : second != o ? 2 : first != o ? 1 : 0;
+            int arity = fn.arity();
+            if (count <= arity && arity <= 4) {
+                if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
+                sent = passed = count;
+                return true;
+            }
+        }
+        return bindFastFixedSlow(ctx, fn, args, first, second, third);
+    }
+    private boolean bindFastFixedSlow(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
         if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
         B1Frame from = caller;
-        if (from != null && (!from.fast || from.discardedCall != null)) bindFastCallerFlags(fn, from);
+        if (from != null && from.callerBusy) bindFastCallerFlags(fn, from);
         if (!slowOutgoing && args == null && !(first instanceof B1Callable.ShortNamed)) {
-            int count = third != B1Callable.OMITTED ? 3 : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
+            Object o = B1Callable.OMITTED;
+            int count = third != o ? 3 : second != o ? 2 : first != o ? 1 : 0;
             int arity = fn.arity();
             sent = count;
             if (count <= arity && arity <= 4) { passed = count; return true; }
@@ -270,9 +340,10 @@ public final class B1Frame {
     public boolean bindFast(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
         if (ctx.moved == fn) { ctx.moved = null; moved = true; } else moved = false;
         B1Frame from = caller;
-        if (from != null && (!from.fast || from.discardedCall != null)) bindFastCallerFlags(fn, from);
+        if (from != null && from.callerBusy) bindFastCallerFlags(fn, from);
         if (!slowOutgoing && args == null && !(first instanceof B1Callable.ShortNamed) && ctx.nextNamedExtras == null) {
-            int count = third != B1Callable.OMITTED ? 3 : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
+            Object o = B1Callable.OMITTED;
+            int count = third != o ? 3 : second != o ? 2 : first != o ? 1 : 0;
             int arity = fn.arity() - (fn.variadic ? 1 : 0);
             sent = count;
             if (count <= arity && fn.arity() <= 4) { passed = count; return true; }
@@ -289,6 +360,7 @@ public final class B1Frame {
         if (from.discardedCall != null) {
             discardReturn = from.discardedCall == fn;
             from.discardedCall = null;
+            from.callerBusy = from.outgoingCount != 0;
             if (discardReturn) slowState = true;
         }
     }
@@ -308,21 +380,28 @@ public final class B1Frame {
         if (slowOutgoing) boundSlow(ctx);
         return values;
     }
-    /** A passed positional argument becomes the CV's own value (moved, or counted again). <= 18 B (C2 MaxInlineSize). */
+    /** A passed positional argument becomes the CV's own value (moved, or counted again). <= 28 B (C2 MaxInlineSize). */
     public Object take(B1RequestContext ctx, Object value) {
+        if (moved) {
+            if (value instanceof B1Ref) return takeMovedRef(ctx, value);
+            return value;
+        }
+        return takeBorrowed(ctx, value);
+    }
+    private static Object takeMovedRef(B1RequestContext ctx, Object value) {
+        B1Ref ref = (B1Ref) value;
+        Object plain = B1Object.retain(ref.get());
+        ref.unbind(ctx);
+        return plain;
+    }
+    private static Object takeBorrowed(B1RequestContext ctx, Object value) {
         if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
-            return takeCounted(ctx, value);
+            return takeBorrowedCounted(value);
         return value;
     }
-    private Object takeCounted(B1RequestContext ctx, Object value) {
-        if (value instanceof B1Ref ref) {
-            // A value forwarded as a binding: the parameter holds the referenced value.
-            Object plain = B1Object.retain(ref.get());
-            if (moved) ref.unbind(ctx);
-            return plain;
-        }
-        if (!moved) B1Object.retain(value);
-        return value;
+    private static Object takeBorrowedCounted(Object value) {
+        if (value instanceof B1Ref ref) return B1Object.retain(ref.get());
+        return B1Object.retain(value);
     }
     /** A by-reference parameter shares the passed binding. */
     public Object takeRef(Object value) {
@@ -610,7 +689,7 @@ public final class B1Frame {
         catch (B1Thrown thrown) { ctx.deferDiagnosticException(thrown); return null; }
     }
     private static Object readSlow(B1RequestContext ctx, Object local, B1Frame frame, int id) {
-        if (local instanceof B1Ref ref) return ref.defined() ? ref.get() : undefined(ctx, frame, id);
+        if (local instanceof B1Ref ref && ref.defined()) return ref.get();
         return undefined(ctx, frame, id);
     }
     private static Object undefined(B1RequestContext ctx, B1Frame frame, int id) {
@@ -746,9 +825,12 @@ public final class B1Frame {
     public static void drop(B1RequestContext ctx, Object old, Object next) {
         if (old != next && old != UNDEF) B1Object.release(ctx, old);
     }
-    /** The CV as a place: wraps a plain or undefined CV in its own binding, which the CV then holds. */
+    /** The CV as a place: wraps a plain or undefined CV in its own binding, which the CV then holds. <= 16 B. */
     public static B1Ref box(Object local) {
         if (local instanceof B1Ref ref) return ref;
+        return boxNew(local);
+    }
+    private static B1Ref boxNew(Object local) {
         B1Ref ref = new B1Ref();
         if (local != UNDEF) ref.adopt(local);
         return ref;
@@ -768,10 +850,15 @@ public final class B1Frame {
         return cv instanceof B1Array a && a.uniqueScalar();
     }
     /** Owned values (CVs and temporaries): release, or chain into the pending exception while unwinding.
-     * Kept <= 18 B (C2 MaxInlineSize): single primary-super check skips all scalars, UNDEF, MOVED, null. */
+     * Kept <= 23 B (C2 MaxInlineSize): single primary-super check skips scalars, UNDEF, MOVED, null; B1Array
+     * releases directly via 26 B releaseCounted -> 35 B B1Array.release (bypassing 46 B B1Object.releaseOther). */
     public static void releaseOwned(B1RequestContext ctx, Object value) {
         if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
-            B1Object.releaseOther(ctx, value);
+            releaseCounted(ctx, value);
+    }
+    private static void releaseCounted(B1RequestContext ctx, Object value) {
+        if (value instanceof B1Array a) a.release(ctx);
+        else B1Object.releaseOther(ctx, value);
     }
     public static Throwable unwindOwned(B1RequestContext ctx, Object value, Throwable pending) {
         if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
@@ -788,7 +875,7 @@ public final class B1Frame {
         return unwindOwned(ctx, d, unwindOwned(ctx, c, unwindOwned(ctx, b, unwindOwned(ctx, a, pending))));
     }
     private static Throwable unwindSlow(B1RequestContext ctx, Object value, Throwable pending) {
-        try { B1Object.releaseOther(ctx, value); return pending; }
+        try { releaseCounted(ctx, value); return pending; }
         catch (Throwable ex) { return B1Thrown.chain(ctx, ex, pending); }
     }
     /** FE_RESET_RW into a fast iterator temporary (for JVM_LOCAL bodies with foreach by reference). */
@@ -902,18 +989,45 @@ public final class B1Frame {
         return ((B1Generator.Cursor)iterator).generator.key();
     }
     /** The leave of a fast frame, first half: the unused result is released, then the frame is unlinked.
-     * The generated code then releases its CVs and temporaries, and calls {@link #endLeave}. */
+     * The generated code then releases its CVs and temporaries, and calls {@link #endLeave}. <= 33 B. */
     public Throwable beginLeave(B1RequestContext ctx, Throwable pending, Object returned) {
         pending = ctx.leavingDiagnostic(pending);
         result = returned;
-        if (discardReturn && pending == null) {
-            result = null;
-            if (returned instanceof B1Counted || returned instanceof pl.codeloom.php.core.PhpResource) {
-                try { B1Object.releaseOther(ctx, returned); } catch (Throwable ex) { pending = ex; }
-            }
-        }
+        if (discardReturn) pending = discardReturned(ctx, pending, returned);
         ctx.pop(this);
         return pending;
+    }
+    private Throwable discardReturned(B1RequestContext ctx, Throwable pending, Object returned) {
+        if (pending != null) return pending;
+        result = null;
+        if (returned instanceof B1Counted || returned instanceof pl.codeloom.php.core.PhpResource) {
+            try { B1Object.releaseOther(ctx, returned); } catch (Throwable ex) { return ex; }
+        }
+        return null;
+    }
+    /** Fast leave prologue for leave1..6: skips this.result write when pending==null && !slowState && !ctx.hasDiagnostic. */
+    private Throwable popFast(B1RequestContext ctx, Throwable pending, Object returned) {
+        if (pending == null && !slowState && !ctx.hasDiagnostic) {
+            ctx.pop(this);
+            return null;
+        }
+        return beginLeaveMarked(ctx, pending, returned);
+    }
+    private Throwable beginLeaveMarked(B1RequestContext ctx, Throwable pending, Object returned) {
+        slowState = true;
+        return beginLeave(ctx, pending, returned);
+    }
+    /** Fast leave epilogue for leave1..6: returns register value directly without reading this.result. <= 26 B. */
+    private Object finishFast(B1RequestContext ctx, Throwable pending, Object returned) {
+        if (pending == null && !slowState) {
+            ctx.release(this);
+            return returned;
+        }
+        return finishSlow(ctx, pending, returned);
+    }
+    private Object finishSlow(B1RequestContext ctx, Throwable pending, Object returned) {
+        if (!slowState) result = returned;
+        return endLeaveSlow(ctx, pending);
     }
     /** beginLeave of a body that moves CV x into its result (moved: x's local). */
     public Throwable beginLeaveMoving(B1RequestContext ctx, Throwable pending, Object returned, Object moved) {
@@ -955,73 +1069,89 @@ public final class B1Frame {
         pending = unwindMoving(ctx, e, pending);
         return endLeave(ctx, unwindMoving(ctx, f, pending));
     }
-    /** Leave with the function's (up to three) CVs, in order. */
-    public Object leave0(B1RequestContext ctx, Throwable pending, Object returned) {
+    private Object leaveDiscarded1(B1RequestContext ctx, Throwable pending, Object returned, Object a) {
+        return leaveDiscarded(ctx, pending, returned, a, UNDEF, UNDEF, UNDEF, UNDEF, UNDEF);
+    }
+    private Object leaveDiscarded2(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b) {
+        return leaveDiscarded(ctx, pending, returned, a, b, UNDEF, UNDEF, UNDEF, UNDEF);
+    }
+    private Object leaveDiscarded3(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c) {
+        return leaveDiscarded(ctx, pending, returned, a, b, c, UNDEF, UNDEF, UNDEF);
+    }
+    private Object leaveDiscarded4(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d) {
+        return leaveDiscarded(ctx, pending, returned, a, b, c, d, UNDEF, UNDEF);
+    }
+    private Object leaveDiscarded5(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d, Object e) {
+        return leaveDiscarded(ctx, pending, returned, a, b, c, d, e, UNDEF);
+    }
+    private Object leaveSlow0(B1RequestContext ctx, Throwable pending, Object returned) {
         return endLeave(ctx, beginLeave(ctx, pending, returned));
     }
+    /** Leave with the function's (up to six) releasable CVs, in order. Hot arities 0..4 stay <= 35 B. */
+    public Object leave0(B1RequestContext ctx, Throwable pending, Object returned) {
+        if (pending == null && !slowState && !ctx.hasDiagnostic) {
+            ctx.popAndRelease(this);
+            return returned;
+        }
+        return leaveSlow0(ctx, pending, returned);
+    }
     public Object leave1(B1RequestContext ctx, Throwable pending, Object returned, Object a) {
-        pending = beginLeave(ctx, pending, returned);
-        return endLeave(ctx, unwindOwned(ctx, a, pending));
+        pending = popFast(ctx, pending, returned);
+        return finishFast(ctx, unwindOwned(ctx, a, pending), returned);
     }
     public Object leave2(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b) {
-        pending = beginLeave(ctx, pending, returned);
+        pending = popFast(ctx, pending, returned);
         pending = unwindOwned(ctx, a, pending);
-        return endLeave(ctx, unwindOwned(ctx, b, pending));
+        return finishFast(ctx, unwindOwned(ctx, b, pending), returned);
     }
     public Object leave3(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c) {
-        pending = beginLeave(ctx, pending, returned);
-        pending = unwindOwned(ctx, a, pending);
-        pending = unwindOwned(ctx, b, pending);
-        return endLeave(ctx, unwindOwned(ctx, c, pending));
+        pending = popFast(ctx, pending, returned);
+        return finishFast(ctx, unwind3(ctx, a, b, c, pending), returned);
     }
     public Object leave4(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d) {
-        pending = beginLeave(ctx, pending, returned);
-        pending = unwindOwned(ctx, a, pending);
-        pending = unwindOwned(ctx, b, pending);
-        pending = unwindOwned(ctx, c, pending);
-        return endLeave(ctx, unwindOwned(ctx, d, pending));
+        pending = popFast(ctx, pending, returned);
+        return finishFast(ctx, unwind4(ctx, a, b, c, d, pending), returned);
     }
     public Object leave5(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d, Object e) {
-        pending = beginLeave(ctx, pending, returned);
-        pending = unwindOwned(ctx, a, pending);
-        pending = unwindOwned(ctx, b, pending);
-        pending = unwindOwned(ctx, c, pending);
-        pending = unwindOwned(ctx, d, pending);
-        return endLeave(ctx, unwindOwned(ctx, e, pending));
+        pending = popFast(ctx, pending, returned);
+        pending = unwind4(ctx, a, b, c, d, pending);
+        return finishFast(ctx, unwindOwned(ctx, e, pending), returned);
     }
     public Object leave6(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d, Object e, Object f) {
-        pending = beginLeave(ctx, pending, returned);
-        pending = unwindOwned(ctx, a, pending);
-        pending = unwindOwned(ctx, b, pending);
-        pending = unwindOwned(ctx, c, pending);
-        pending = unwindOwned(ctx, d, pending);
-        pending = unwindOwned(ctx, e, pending);
-        return endLeave(ctx, unwindOwned(ctx, f, pending));
+        pending = popFast(ctx, pending, returned);
+        pending = unwind4(ctx, a, b, c, d, pending);
+        return finishFast(ctx, unwind2(ctx, e, f, pending), returned);
     }
     /** leaveN of a body whose return moves a CV into the result (B1Frame.MOVED): a discarded result is released
      * in that CV's place (leaveDiscarded). Other bodies call leaveN. */
     public Object leaveMoving1(B1RequestContext ctx, Throwable pending, Object returned, Object a) {
-        return discardReturn ? leaveDiscarded(ctx, pending, returned, a, UNDEF, UNDEF, UNDEF, UNDEF, UNDEF) : leave1(ctx, pending, returned, a);
+        if (discardReturn) return leaveDiscarded1(ctx, pending, returned, a);
+        return leave1(ctx, pending, returned, a);
     }
     public Object leaveMoving2(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b) {
-        return discardReturn ? leaveDiscarded(ctx, pending, returned, a, b, UNDEF, UNDEF, UNDEF, UNDEF) : leave2(ctx, pending, returned, a, b);
+        if (discardReturn) return leaveDiscarded2(ctx, pending, returned, a, b);
+        return leave2(ctx, pending, returned, a, b);
     }
     public Object leaveMoving3(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c) {
-        return discardReturn ? leaveDiscarded(ctx, pending, returned, a, b, c, UNDEF, UNDEF, UNDEF) : leave3(ctx, pending, returned, a, b, c);
+        if (discardReturn) return leaveDiscarded3(ctx, pending, returned, a, b, c);
+        return leave3(ctx, pending, returned, a, b, c);
     }
     public Object leaveMoving4(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d) {
-        return discardReturn ? leaveDiscarded(ctx, pending, returned, a, b, c, d, UNDEF, UNDEF) : leave4(ctx, pending, returned, a, b, c, d);
+        if (discardReturn) return leaveDiscarded4(ctx, pending, returned, a, b, c, d);
+        return leave4(ctx, pending, returned, a, b, c, d);
     }
     public Object leaveMoving5(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d, Object e) {
-        return discardReturn ? leaveDiscarded(ctx, pending, returned, a, b, c, d, e, UNDEF) : leave5(ctx, pending, returned, a, b, c, d, e);
+        if (discardReturn) return leaveDiscarded5(ctx, pending, returned, a, b, c, d, e);
+        return leave5(ctx, pending, returned, a, b, c, d, e);
     }
     public Object leaveMoving6(B1RequestContext ctx, Throwable pending, Object returned, Object a, Object b, Object c, Object d, Object e, Object f) {
-        return discardReturn ? leaveDiscarded(ctx, pending, returned, a, b, c, d, e, f) : leave6(ctx, pending, returned, a, b, c, d, e, f);
+        if (discardReturn) return leaveDiscarded(ctx, pending, returned, a, b, c, d, e, f);
+        return leave6(ctx, pending, returned, a, b, c, d, e, f);
     }
     public Object endLeave(B1RequestContext ctx, Throwable pending) {
-        if (pending == null && extras == null && (!hasExtra0 || (!(extra0 instanceof B1Counted)
-                && !(extra0 instanceof pl.codeloom.php.core.PhpResource)))) {
+        if (pending == null && !slowState) {
             Object returned = result;
+            result = null;
             ctx.release(this);
             return returned;
         }
@@ -1045,6 +1175,7 @@ public final class B1Frame {
             try { drop.release(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         }
         Object returned = result;
+        result = null;
         ctx.release(this);
         if (pending != null) {
             try { B1Object.release(ctx, returned); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
@@ -1172,10 +1303,9 @@ public final class B1Frame {
         return dynamic.computeIfAbsent(name, ignored -> new B1Ref());
     }
     public Object quiet(B1RequestContext ctx, int id) {
-        if (!top && !eval) {
+        if (!frameSpecial) {
             Object v = stack[localBase + id];
-            if (v == null || v == DEFINED_NULL) return null;
-            return v instanceof B1Ref ref ? ref.get() : v;
+            if (v != null && v != DEFINED_NULL && !(v instanceof B1Ref)) return v;
         }
         return quietSlowFrame(ctx, id);
     }
@@ -1491,15 +1621,9 @@ public final class B1Frame {
         };
     }
     public Object read(B1RequestContext ctx, int id) {
-        if (!top && !eval) {
+        if (!frameSpecial) {
             Object v = stack[localBase + id];
-            if (v == null) { ctx.diagnostic("Warning", "Undefined variable $" + names()[id]); return null; }
-            if (v == DEFINED_NULL) return null;
-            if (v instanceof B1Ref ref) {
-                if (!ref.defined()) { ctx.diagnostic("Warning", "Undefined variable $" + names()[id]); return null; }
-                return ref.get();
-            }
-            return v;
+            if (v != null && v != DEFINED_NULL && !(v instanceof B1Ref)) return v;
         }
         return readSlowFrame(ctx, id);
     }
@@ -1643,6 +1767,7 @@ public final class B1Frame {
         if (outgoing[index] == 0) outgoingCount++;
         outgoing[index] = slot + 1;
         slowState = true;
+        callerBusy = true;
     }
 
     /**
@@ -1667,6 +1792,7 @@ public final class B1Frame {
                 }
             }
             outgoingCount -= cleared;
+            callerBusy = outgoingCount != 0 || discardedCall != null;
         }
         ctx.moved = callee;
     }
@@ -1676,12 +1802,16 @@ public final class B1Frame {
             int slot = caller.outgoing[index] - 1;
             caller.outgoing[index] = 0;
             caller.outgoingCount--;
+            caller.callerBusy = caller.outgoingCount != 0 || caller.discardedCall != null;
             caller.releaseTemp(ctx, slot);
         }
     }
 
     void transferDiscarded(B1Callable from, B1Callable to) {
-        if (discardedCall == from) discardedCall = to;
+        if (discardedCall == from) {
+            discardedCall = to;
+            callerBusy = outgoingCount != 0 || to != null;
+        }
     }
 
     /** Transfer every passed zval before RECV can raise. Traces include later parameters and extras. */
@@ -1695,6 +1825,7 @@ public final class B1Frame {
         if (caller != null) {
             discardReturn = caller.discardedCall == fn;
             caller.discardedCall = null;
+            caller.callerBusy = caller.outgoingCount != 0;
         }
         B1Callable.ShortNamed named = first instanceof B1Callable.ShortNamed values ? values : null;
         int count = named != null ? named.count() : args != null ? args.length
@@ -1919,7 +2050,11 @@ public final class B1Frame {
             B1Object.releaseOther(ctx, old);
     }
     public Throwable unwindTemp(B1RequestContext ctx, int id, Throwable pending) {
-        if (outgoingCount != 0) { java.util.Arrays.fill(outgoing, 0); outgoingCount = 0; }
+        if (outgoingCount != 0) {
+            java.util.Arrays.fill(outgoing, 0);
+            outgoingCount = 0;
+            callerBusy = discardedCall != null;
+        }
         try { releaseTemp(ctx, id); return pending; }
         catch (Throwable ex) { return B1Thrown.chain(ctx, ex, pending); }
     }
