@@ -7,8 +7,8 @@
 - **Harness:** `~/b1-bench/w5-10-jdk28/lib-w511.sh` + `bench.js` + `expected/` (207 URLs vs php-fpm oracle).
 - **Flagi JVM (`J28-A`, stałe):**
   `--enable-preview -Xms512m -Xmx512m -XX:+AlwaysPreTouch -XX:MetaspaceSize=192m -XX:+UseCompactObjectHeaders -XX:+UseParallelGC -XX:NewRatio=1 -XX:ReservedCodeCacheSize=256m -XX:FreqInlineSize=500 -XX:MaxInlineLevel=15 -XX:+UseTransparentHugePages -Dsun.net.httpserver.nodelay=true`
-- **Protokół pomiaru:** 2 rundy interleaved **B1 → A1 → B2 → A2** (60 s warmup → 207-URL diff → 1-VU lat × 200 → 15 s `mix1` / `mix2` / `mix3` @ 16 VU).
-- **Profil zasilania (od `exp003`):** `performance` (polkit blokuje `powerprofilesctl set balanced` ze zdalnej sesji) + **45 s cool-down między rundami** (B1 → 45s → A1 → 45s → B2 → 45s → A2), żeby ograniczyć dryf termiczny PL2→PL1. Decyzja opiera się o deltę % A vs B w tej samej sesji.
+- **Protokół pomiaru:** 2 rundy w **symetrycznej kolejności ABBA (`B1 → 45s → A1 → 45s → A2 → 45s → B2`)** (60 s warmup → 207-URL diff → 1-VU lat × 200 → 15 s `mix1` / `mix2` / `mix3` @ 16 VU). Symetria ABBA (średnia pozycja B = 2.5, A = 2.5) znosi liniowy dryf termiczny, który w kolejności BABA karał `A2` na 4. slocie.
+- **Profil zasilania (od `exp004-abba` / `exp005`):** `balanced` (ustawione ręcznie przez właściciela na `work-laptop` na czas kampanii A/B) + 30–45 s cool-down między rundami. Finałowe porównanie B1 vs PHP-FPM back-to-back na `performance`.
 
 ## 2. Metryka główna i bramka `keep` / `discard`
 - **Metryka główna:** `mix3_rps` (średnia z A1 i A2 vs średnia z B1 i B2).

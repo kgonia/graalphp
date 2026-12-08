@@ -56,3 +56,19 @@
   1. Protokół z parą rozstrzygającą B3/A3 uratował nas przed wciągnięciem +1 479 linii złożonego kodu na podstawie jednego szczytowego przebiegu R1 (`512.1`).
   2. Na 1 VU outlining przyspieszył `/chirps` o `−5.8%`, ale na 4 wątkach (16 VU) dodatkowy kod/helpery i wyższe alokacje Young GC (`+6.7%`) skasowały zysk.
   3. Kolejny krok (**`exp004` — M3a**): zamiast powiększać generowany bajtkod, uderzamy w **małe, chirurgiczne zero-alloc hot-pathy w runtime** wskazane jednocześnie przez JFR i Neona — najpierw **M3a: zero-alloc `B1DateClasses$Held` (`820 MB/min` w JFR) + `B1MagicCall` bez `new B1Array`? Nie — 1 hipoteza = 1 eksperyment!** Najpierw samo **`B1DateClasses` (`Held` elimination)**, albo **`M4` (Unified `CountedValue` single-`instanceof` RC — celuje w `8.5%` CPU w JFR w 150 LOC!)**.
+
+---
+
+## exp004 — M2: `B1StaticSite` + `B1ConstSite` (`ConstantDynamic` PICs) (`512038e7`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Dodanie 4-slot + 64-overflow write-once `ConstantDynamic` PIC-ów `B1StaticSite` i `B1ConstSite` + cache `ClassDef.nameBytes` + reużywany `B1MagicCall` dla `__callStatic` obniży koszt static dispatch/Facade i podniesie `mix3` o `+4–8%`. Falsyfikacja: `< +1.5%` lub regresja.
+- **Wyniki (6 rund vs `68a09efa`, w tym odwrócona para `A3 → B3` na `balanced`):**
+  - R1 (`B1→A1`): `mix3 = 490.6` vs `474.9` (`+3.3%`)
+  - R2 (`B2→A2`): `mix3 = 428.4` vs `485.8` (`−11.8%`)
+  - R3 (`A3→B3`, odwrócona kolejność): `mix3 = 426.2` vs `455.1` (**`−6.4%`** — A przegrało nawet na 1. slocie!)
+  - ABBA avg (`B1,A1 + A3,B3`): `458.4` vs `465.0` (`−1.4%`); 6-run avg: **`−4.9%`**, `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert 512038e7`).
+- **Wnioski:**
+  1. Wbrew intuicji, `B1StaticSite`/`B1ConstSite` (+1 559 LOC) nie przyspieszyło `mix3` — wręcz przeciwnie, 4-slot + 64-overflow site na wywołaniach statycznych/stałych był wolniejszy w C2 niż dotychczasowa ścieżka.
+  2. **Kluczowa obserwacja z `exp001`–`exp004`:** jedynym czystym `keep` (`exp002`, `+4.9%`) była zmiana, która **usuwała** pracę/kod z gorącej ścieżki (zero nowych dużych struktur w bajtkodzie).
+  3. Kolejne kroki: (a) szybki re-test gotowego `b1-exp003-mr.jar` na czystym `balanced` + symetrycznym ABBA (`B1→A1→A2→B2`), (b) **`exp005` (M4 — Unified `CountedValue` single-`instanceof` RC, ~150 LOC!)** celujące prosto w `8.5%` CPU na RC w JFR.
