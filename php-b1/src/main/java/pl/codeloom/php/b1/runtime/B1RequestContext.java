@@ -734,9 +734,6 @@ public final class B1RequestContext {
         else orphanClosure = closure;
     }
 
-    /** The global call_user_func builtin singleton (immutable, shared across requests). */
-    public static final B1Builtin CALL_USER_FUNC = B1BuiltinRegistry.builtin("call_user_func");
-
     /** Zero-alloc direct positional fast paths for call_user_func($cb, ...). */
     Object callUserFunc0(B1Builtin fn, Object callback) {
         if (nextNamedExtras != null) return callUserFuncExtras(fn, callback, 0, null, null, null);
@@ -755,136 +752,10 @@ public final class B1RequestContext {
         return callUserFuncPositional(fn, callback, 3, a, b, c);
     }
 
-    /** Direct compiler intrinsic for call_user_func($callback) (0 user args); owns callback. */
-    public Object callUserFuncDirect0(Object callback, boolean discard) {
-        Object result = null;
-        Throwable thrown = null;
-        try {
-            result = invokeUserFunc0(callback, discard);
-        } catch (Throwable ex) {
-            thrown = ex;
-        }
-        return finishDirect0(callback, result, thrown);
-    }
-
-    /** Direct compiler intrinsic for call_user_func($callback, $a) (1 user arg); owns callback and a. */
-    public Object callUserFuncDirect1(Object callback, Object a, boolean discard) {
-        Object result = null;
-        Throwable thrown = null;
-        try {
-            result = invokeUserFuncPositional(CALL_USER_FUNC, callback, discard, 1, a, null, null);
-        } catch (Throwable ex) {
-            thrown = ex;
-        }
-        return finishDirect1(callback, a, result, thrown);
-    }
-
-    /** Direct compiler intrinsic for call_user_func($callback, $a, $b) (2 user args); owns callback, a, b. */
-    public Object callUserFuncDirect2(Object callback, Object a, Object b, boolean discard) {
-        Object result = null;
-        Throwable thrown = null;
-        try {
-            result = invokeUserFuncPositional(CALL_USER_FUNC, callback, discard, 2, a, b, null);
-        } catch (Throwable ex) {
-            thrown = ex;
-        }
-        return finishDirect2(callback, a, b, result, thrown);
-    }
-
-    /** Direct compiler intrinsic for call_user_func($callback, $a, $b, $c) (3 user args); owns callback, a, b, c. */
-    public Object callUserFuncDirect3(Object callback, Object a, Object b, Object c, boolean discard) {
-        Object result = null;
-        Throwable thrown = null;
-        try {
-            result = invokeUserFuncPositional(CALL_USER_FUNC, callback, discard, 3, a, b, c);
-        } catch (Throwable ex) {
-            thrown = ex;
-        }
-        return finishDirect3(callback, a, b, c, result, thrown);
-    }
-
-    private Object finishDirect0(Object callback, Object result, Throwable thrown) {
-        if (thrown == null) {
-            if (callback instanceof B1Closure cl) {
-                try { cl.release(this); return result; }
-                catch (Throwable ex) {
-                    B1Thrown.propagate(B1Thrown.released(this, result, ex));
-                    return null;
-                }
-            }
-            if (!(callback instanceof B1Counted || callback instanceof pl.codeloom.php.core.PhpResource)) {
-                return result;
-            }
-        }
-        Throwable raised = B1Frame.unwindOwned(this, callback, thrown);
-        if (raised == null) return result;
-        if (thrown == null) raised = B1Thrown.released(this, result, raised);
-        B1Thrown.propagate(raised);
-        return null;
-    }
-
-    private Object finishDirect1(Object callback, Object a, Object result, Throwable thrown) {
-        Throwable raised = B1Frame.unwind2(this, callback, a, thrown);
-        if (raised == null) return result;
-        if (thrown == null) raised = B1Thrown.released(this, result, raised);
-        B1Thrown.propagate(raised);
-        return null;
-    }
-
-    private Object finishDirect2(Object callback, Object a, Object b, Object result, Throwable thrown) {
-        Throwable raised = B1Frame.unwind3(this, callback, a, b, thrown);
-        if (raised == null) return result;
-        if (thrown == null) raised = B1Thrown.released(this, result, raised);
-        B1Thrown.propagate(raised);
-        return null;
-    }
-
-    private Object finishDirect3(Object callback, Object a, Object b, Object c, Object result, Throwable thrown) {
-        Throwable raised = B1Frame.unwind4(this, callback, a, b, c, thrown);
-        if (raised == null) return result;
-        if (thrown == null) raised = B1Thrown.released(this, result, raised);
-        B1Thrown.propagate(raised);
-        return null;
-    }
-
-    private Object invokeUserFunc0(Object callback, boolean discard) {
-        returnRef = false;
-        B1Callable target = null;
-        B1Object self = null;
-        B1Closure boundClosure = null;
-        if (callback instanceof B1Closure closure) {
-            target = closure.body.linked(this);
-            self = closure.self;
-            if (needsClosureBinding(closure)) boundClosure = closure;
-        } else if (callback instanceof B1Array pair) {
-            return callUserFuncPair(CALL_USER_FUNC, pair, discard, 0, null, null, null);
-        } else if (callback instanceof B1Bytes name) {
-            if (!scopedName(name) && !name.symbolKey().startsWith("\\")) target = tryFunctionBytes(name);
-        } else if (callback instanceof B1Object obj) {
-            B1Callable found = obj.definition().methodAt(this, "__invoke", invokableSymbol());
-            if (found != null && found.access == 1) { target = found; self = obj; }
-        }
-        if (target == null) return callUserFuncSlow(CALL_USER_FUNC, callback, discard, 0, null, null, null);
-        if (target.hasByRef || discard || discardNextCall) {
-            return forwardUserFuncSlow(target, self, boundClosure, discard, 0, null, null, null);
-        }
-        if (boundClosure != null) {
-            B1Frame caller = leaf == null ? current : frame();
-            if (caller != null) caller.nextClosure = boundClosure;
-            else orphanClosure = boundClosure;
-        }
-        return target.invoke0(this, self);
-    }
-
     private Object callUserFuncPositional(B1Builtin fn, Object callback, int argc, Object a, Object b, Object c) {
         boolean direct = takeDirectCall(fn);
         B1Frame caller = leaf == null ? current : frame();
         boolean discard = caller != null && caller.hasDiscard() && caller.takeDiscard(fn) && direct;
-        return invokeUserFuncPositional(fn, callback, discard, argc, a, b, c);
-    }
-
-    private Object invokeUserFuncPositional(B1Builtin fn, Object callback, boolean discard,
-                                            int argc, Object a, Object b, Object c) {
         returnRef = false;
         B1Callable target = null;
         B1Object self = null;
@@ -894,7 +765,7 @@ public final class B1RequestContext {
             self = closure.self;
             if (needsClosureBinding(closure)) boundClosure = closure;
         } else if (callback instanceof B1Array pair) {
-            return callUserFuncPair(fn, pair, discard, argc, a, b, c);
+            return callUserFuncPair(fn, pair, caller, discard, argc, a, b, c);
         } else if (callback instanceof B1Bytes name) {
             if (!scopedName(name) && !name.symbolKey().startsWith("\\")) target = tryFunctionBytes(name);
         } else if (callback instanceof B1Object obj) {
@@ -906,14 +777,13 @@ public final class B1RequestContext {
             return forwardUserFuncSlow(target, self, boundClosure, discard, argc, a, b, c);
         }
         if (boundClosure != null) {
-            B1Frame caller = leaf == null ? current : frame();
             if (caller != null) caller.nextClosure = boundClosure;
             else orphanClosure = boundClosure;
         }
         return forwardFixed(target, self, argc, a, b, c);
     }
 
-    private Object callUserFuncPair(B1Builtin fn, B1Array pair, boolean discard,
+    private Object callUserFuncPair(B1Builtin fn, B1Array pair, B1Frame caller, boolean discard,
                                     int argc, Object a, Object b, Object c) {
         B1Callable target = null;
         B1Object self = null;
@@ -946,11 +816,9 @@ public final class B1RequestContext {
             return forwardUserFuncSlow(target, self, boundClosure, discard, argc, a, b, c);
         }
         if (boundClosure != null) {
-            B1Frame caller = leaf == null ? current : frame();
             if (caller != null) caller.nextClosure = boundClosure;
             else orphanClosure = boundClosure;
         }
-        if (argc == 0) return target.invoke0(this, self);
         return forwardFixed(target, self, argc, a, b, c);
     }
 
