@@ -6,3 +6,5 @@ exp003	0885f9e1	discard	458.9	-0.8%	238.1	1596.0	9.82	495	838.0	0	M1b: generaliz
 exp004	512038e7	discard	458.4	-1.4%	238.3	1632.1	10.05	449	864.0	0	M2: B1StaticSite + B1ConstSite PICs (R1 +3.3%, R2 -11.8%, R3 reverse A3=426.2 vs B3=455.1 -6.4%; ABBA -1.4%, 6-run -4.9%, +1559 LOC; reverted)
 exp003b	ee8ebaf5	keep	489.8	+4.0%	245.1	1618.1	10.31	-	-	0	M1b retest on balanced + symmetric ABBA (B1=456.6 A1=482.5 A2=497.0 B2=485.4; +4.0% mix3, +6.7% mix2, +2.1% mix1, -3.3% chirps; reapplied!)
 exp005	fd5e2e28	discard	471.5	-2.5%	234.4	1622.2	10.63	485	-	0	M4: unified CountedValue single-instanceof RC (balanced ABBA vs exp003: B1=467.6 A1=473.9 A2=469.0 B2=499.0; -2.5% mix3, -2.8% mix2; reverted)
+ref_fpm	php-8.5.13	ref	594.5	+21.4%	360.3	886.5	7.07	-	-	0	Reference: native PHP-FPM 8.5.13 + OPcache + 64M Tracing JIT + nginx (4w, balanced; B1 already 1.83x faster on mix1, 1.47x on /up & /chirp_1)
+exp006	3a098c0e	discard	488.7	+0.3%	241.3	1629.0	10.32	476	847.5	0	M3a: zero-alloc B1DateClasses$Held (3-pair balanced ABBA vs exp003: R1 +7.8% 515.3, R2 -2.9% 475.8, R3 -3.7% 474.9; avg +0.3% noise, 1/3 pairs won; reverted)

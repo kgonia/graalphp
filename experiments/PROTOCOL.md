@@ -1,6 +1,8 @@
 # W5-11 Autoresearch Protocol (Frozen Ground Truth)
 
-**Cel kampanii:** Pobić PHP-FPM (`620 req/s`) na Laravel 13 P1 `mix3` (4 workers / 16 VU, JDK 28 `J28-A`, 4 rdzenie CPU).
+**Cel kampanii (Najszybszy runtime PHP na świecie):**
+1. **Kamień milowy 1:** Pobić **PHP-FPM 8.5 + Tracing JIT + nginx** (`594.5 req/s` na `balanced` / `~620 req/s` na `performance`) na Laravel 13 P1 `mix3` (4w / 16 VU, 4 rdzenie CPU).
+2. **Kamień milowy 2:** Pobić **FrankenPHP (Go/Caddy + PHP 8.5 Octane + Tracing JIT)** (`~790–827 req/s` na `performance`) → cel **`> 850 req/s`** na tym samym, niezmodyfikowanym kodzie Laravela 13 (`0/207` diffów, `0` Truffle loads).
 
 ## 1. Zamrożony benchmark (Ground Truth)
 - **Maszyna:** `work-laptop` (CPUs 0–3 server, 4–7 MariaDB 11.4, 8–11 k6).

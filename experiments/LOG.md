@@ -96,3 +96,24 @@
 - **Wnioski:**
   1. W HotSpot C2 obecny rozdział `B1Counted` (szybka, monomorficzna/wąska ścieżka) + `PhpResource` (zimna ścieżka w `retainOther`/`releaseOther`) był szybszy niż ogólna nadklasa `CountedValue` wymagająca dodatkowego downcastu na gorącej ścieżce.
   2. Kolejny krok (**`exp006` — M3a**): eliminacja alokacji `new Held(a, b, c, d)` w `B1DateClasses.dispatch` (`820 MB/min` w JFR na gorącej ścieżce Carbona!).
+
+---
+
+## ref_fpm — Native PHP-FPM 8.5.13 + OPcache + Tracing JIT (`balanced`)
+- **Data:** 2026-12-08
+- **Konfiguracja:** `w5-4-php-fpm:8.5.13` (`opcache.enable=On`, `opcache.jit=tracing`, `opcache.jit_buffer_size=64M`, `pm=static`, `pm.max_children=4`) + `nginx:alpine`, `balanced` start+end.
+- **Wyniki:** **`mix3 = 594.5 req/s`**, `mix2 = 360.3 req/s`, `mix1 = 886.5 req/s`, `/chirps` 1-VU p50 = `7.07 ms`, `/chirp_1` = `3.16 ms`, `/up` = `1.34 ms`, `diffs = 0/207`.
+- **Porównanie z B1 (`exp002+exp003` na `balanced`):** B1 jest już **1.83× szybsze na `mix1`** (`1 618` vs `887`) i **1.47× szybsze na `/up` i `/chirp_1`**, a cała luka do pobicia PHP-FPM (`594.5`) siedzi w pętli per-rekord `/api/v1/chirps` (`10.31` vs `7.07 ms` — wystarczy zejść do `~8.0 ms`).
+
+---
+
+## exp006 — M3a: Zero-Alloc `B1DateClasses$Held` (`3a098c0e`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Całkowita eliminacja `new Held(a, b, c, d)` w `B1DateClasses.dispatch` (`820 MB/min` w JFR) + `formatBytes` podniesie `mix3` o `+2–5%`. Falsyfikacja: `< +1.5%` lub brak powtarzalności.
+- **Wyniki (3 pary balanced vs `b1-exp003-mr.jar`, `t18z`):**
+  - R1 (`B1→A1`): `515.3` vs `478.0` (`+7.8%`)
+  - R2 (`A2→B2`): `475.8` vs `490.0` (`−2.9%`)
+  - R3 (`A3→B3`, tie-breaker): `474.9` vs `493.4` (`−3.7%`)
+  - **3-parowa średnia:** `mix3 = 488.7` vs `487.1` (**`+0.3%`** — szum, wygrana tylko 1/3 par), `mix2 +0.4%`, `mix1 +0.6%`, `/chirps` `10.32` vs `10.41 ms`, `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert 3a098c0e` → `7007a8ae`).
+- **Kolejny krok (`exp007` — M3b):** Zero-alloc `B1MagicCall` (`EMPTY_FROZEN` 0-arg, pooled 1–4 arg arrays, per-`ClassDef` `MagicCallTable` cache) + `B1Object.callMagic` bounded sealed `B1Bytes` name cache + inline 1-slot guard.
