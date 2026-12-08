@@ -2217,12 +2217,35 @@ final class B1Analysis {
 
     // ---------------------------------------------------------------- cold branch outlining
 
-    /** A single-entry, single-exit cold branch in a JVM-local method that can be outlined into a private static
-     * helper so C2 never compiles it inline into the hot path (critical for 2-context isolation and DesiredMethodLimit). */
-    record ColdBranch(int testBlock, int entry, int merge, int leaveBlock, Set<Integer> blocks, int[] readCvs, int[] localCvs, int[] sharedCvs) {}
+    /** A single-entry cold region in a JVM-local method that can be outlined into a private static
+     * helper so C2 never compiles it inline into the hot path (critical for 2-context isolation and DesiredMethodLimit)
+     * and so large fastEligible methods stay in Mode.JVM_LOCAL instead of falling back to chunked Mode.FRAME. */
+    record ColdBranch(int entry, int leaveBlock, int excExit, boolean hasExcExit, boolean hasReturn,
+                      int[] normalExits, boolean[] exitCarriesResult, Set<Integer> blocks,
+                      int[] readCvs, int[] localCvs, int[] sharedCvs, int[] movedCvs,
+                      boolean pad, List<ColdBranch> children) {
+        boolean returnsInt() {
+            return normalExits.length > 1 || (normalExits.length == 1 && hasReturn);
+        }
+        boolean carriesResult() {
+            if (hasReturn) return true;
+            for (boolean r : exitCarriesResult) if (r) return true;
+            return false;
+        }
+    }
+
+    private static final int MAX_COLD_NORMAL_EXITS = 4;
+    private static final int MAX_COLD_PARAMS = 64;
+    private static final int MAX_COLD_HELPERS = 48;
+    private static final int COLD_STUB_BYTES = 32;
 
     static List<ColdBranch> coldBranches(B1Cfg cfg, Facts facts) {
-        if (Boolean.getBoolean("b1.noColdOutline") || facts.defined() == null || facts.liveOut() == null) return List.of();
+        return coldBranches(cfg, facts, 0, 0);
+    }
+
+    static List<ColdBranch> coldBranches(B1Cfg cfg, Facts facts, int coldBudget, int measuredRunBytes) {
+        if (Boolean.getBoolean("b1.noColdOutline") || facts.defined() == null || facts.liveOut() == null
+                || facts.mayBeAssigned() == null) return List.of();
         List<B1Cfg.Block> blocks = cfg.blocks();
         int n = blocks.size();
         int leaveBlock = -1;
@@ -2255,20 +2278,30 @@ final class B1Analysis {
             if (blk.op() instanceof B1Cfg.TestBranch(_, int no)) preds.get(no).add(from);
             if (blk.op() instanceof B1Cfg.NextEach(_, int end)) preds.get(end).add(from);
         }
+        if (coldBudget <= 0) {
+            return passedArgsColdBranches(cfg, facts, leaveBlock, guaranteedRefs, preds);
+        }
+        return shrinkColdBranches(cfg, facts, leaveBlock, guaranteedRefs, coldBudget, measuredRunBytes);
+    }
+
+    /** Normal-mode outlining: only PassedArguments branches (preserves exact 2-context isolation without touching small hot methods). */
+    private static List<ColdBranch> passedArgsColdBranches(B1Cfg cfg, Facts facts, int leaveBlock,
+                                                           Set<Integer> guaranteedRefs, List<Set<Integer>> preds) {
+        List<B1Cfg.Block> blocks = cfg.blocks();
         List<ColdBranch> out = new ArrayList<>();
         Set<Integer> claimed = new HashSet<>();
         for (B1Cfg.Block tb : blocks) {
             if (!(tb.op() instanceof B1Cfg.TestBranch(_, int no))) continue;
             if (claimed.contains(tb.label())) continue;
-            ColdBranch cb = tryColdBranch(cfg, facts, tb.label(), tb.normal(), no, leaveBlock, guaranteedRefs, preds, claimed);
-            if (cb == null) cb = tryColdBranch(cfg, facts, tb.label(), no, tb.normal(), leaveBlock, guaranteedRefs, preds, claimed);
+            ColdBranch cb = tryPassedArgsBranch(cfg, facts, tb.label(), tb.normal(), no, leaveBlock, guaranteedRefs, preds, claimed);
+            if (cb == null) cb = tryPassedArgsBranch(cfg, facts, tb.label(), no, tb.normal(), leaveBlock, guaranteedRefs, preds, claimed);
             if (cb != null) { out.add(cb); claimed.addAll(cb.blocks()); }
         }
         return out;
     }
 
-    private static ColdBranch tryColdBranch(B1Cfg cfg, Facts facts, int testBlock, int entry, int merge, int leaveBlock,
-                                            Set<Integer> guaranteedRefs, List<Set<Integer>> preds, Set<Integer> claimed) {
+    private static ColdBranch tryPassedArgsBranch(B1Cfg cfg, Facts facts, int testBlock, int entry, int merge, int leaveBlock,
+                                                  Set<Integer> guaranteedRefs, List<Set<Integer>> preds, Set<Integer> claimed) {
         if (entry < 0 || merge < 0 || entry == merge || entry == leaveBlock || claimed.contains(entry)) return null;
         if (preds.get(entry).size() != 1 || !preds.get(entry).contains(testBlock)) return null;
         List<B1Cfg.Block> blocks = cfg.blocks();
@@ -2285,7 +2318,6 @@ final class B1Analysis {
             if (!(op instanceof B1Cfg.Execute || op instanceof B1Cfg.TestBranch || op instanceof B1Cfg.Cleanup || op instanceof B1Cfg.Pass))
                 return null;
             if (op instanceof B1Cfg.Execute(_, Action a)) {
-                // a static variable binds through the method's own callable and frame (JvmLocal.staticCv)
                 if (a instanceof StaticVar) return null;
                 boolean[] found = {false};
                 walk(a, new Visitor() {
@@ -2315,54 +2347,7 @@ final class B1Analysis {
         Set<Integer> used = new HashSet<>(), written = new HashSet<>(), refMutationsOnly = new HashSet<>(), nonRefWrites = new HashSet<>(), boxedInS = new HashSet<>();
         Set<Integer> rebound = new HashSet<>(), writtenOutside = new HashSet<>();
         for (B1Cfg.Block block : blocks) if (!region.contains(block.label())) writtenOutside.addAll(cvWrites(block.op()));
-        for (int id : region) {
-            B1Cfg.Op op = blocks.get(id).op();
-            used.addAll(cvUses(op));
-            Visitor writes = new Visitor() {
-                    @Override public boolean action(Action act) {
-                        switch (act) {
-                            case Write(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); }
-                            case Bind(int cv, Expr src) -> { written.add(cv); nonRefWrites.add(cv); rebound.add(cv); placeRoot(src, boxedInS); }
-                            case Global(int cv) -> { written.add(cv); nonRefWrites.add(cv); rebound.add(cv); }
-                            case StaticVar(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); rebound.add(cv); }
-                            case CoalesceDim(int cv, _, _) -> { written.add(cv); nonRefWrites.add(cv); boxedInS.add(cv); }
-                            case Unset(Expr root, Expr key) -> {
-                                if (root instanceof Read(int cv)) {
-                                    written.add(cv);
-                                    if (key == null) { nonRefWrites.add(cv); rebound.add(cv); } else refMutationsOnly.add(cv);
-                                } else if (key != null) placeRoot(root, boxedInS);
-                            }
-                            case WriteDim(Expr root, List<Expr> keys, _) -> {
-                                if (root instanceof Read(int cv)) {
-                                    written.add(cv);
-                                    if (keys.size() == 1) refMutationsOnly.add(cv); else { refMutationsOnly.add(cv); boxedInS.add(cv); }
-                                } else placeRoot(root, boxedInS);
-                            }
-                            default -> {}
-                        }
-                        return true;
-                    }
-                    @Override public boolean expr(Expr e) {
-                        switch (e) {
-                            case Assign(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); }
-                            case Update(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); }
-                            case Increment(int cv, _, _) -> { written.add(cv); nonRefWrites.add(cv); }
-                            case IncrementPlace(Expr p, _, _) -> placeRoot(p, boxedInS);
-                            case UpdatePlace(Expr r, _, _, _) -> placeRoot(r, boxedInS);
-                            case ByReference(Expr p) -> placeRoot(p, boxedInS);
-                            case Closure c -> { for (Capture cap : c.captures()) if (cap.byRef()) boxedInS.add(cap.outer()); }
-                            default -> {}
-                        }
-                        return true;
-                    }
-                    @Override public boolean argument(Argument arg) {
-                        if (arg.bindVariable()) placeRoot(arg.value(), boxedInS);
-                        return true;
-                    }
-            };
-            if (op instanceof B1Cfg.Execute(_, Action a)) walk(a, writes);
-            else if (op instanceof B1Cfg.TestBranch t) walk(t.test().value(), writes);
-        }
+        collectRegionCvEffects(blocks, region, used, written, refMutationsOnly, nonRefWrites, boxedInS, rebound);
         Set<Integer> allCvs = new HashSet<>(used);
         allCvs.addAll(written);
         allCvs.addAll(boxedInS);
@@ -2371,19 +2356,16 @@ final class B1Analysis {
         }
         int paramCount = cfg.function().params().size();
         Set<Integer> readSet = new HashSet<>(), localSet = new HashSet<>(), sharedSet = new HashSet<>();
-        // Values used by the continuation itself are live on entry, even if dead after that block.
         Set<Integer> mergeUses = cvUses(blocks.get(merge).op());
         for (int cv : allCvs) {
             if (written.contains(cv)) {
                 if (guaranteedRefs.contains(cv) && !nonRefWrites.contains(cv)) {
                     readSet.add(cv);
                 } else if (cv >= paramCount && !facts.defined()[testBlock].get(cv) && !facts.liveOut()[merge].get(cv) && !mergeUses.contains(cv)) {
-                    // Not definitely assigned is weaker than definitely empty: a scalar may arrive on one path.
                     if (facts.scalarCvs().contains(cv)) {
                         if (writtenOutside.contains(cv)) return null;
                         localSet.add(cv);
-                    }
-                    else { sharedSet.add(cv); readSet.add(cv); }
+                    } else { sharedSet.add(cv); readSet.add(cv); }
                 } else {
                     return null;
                 }
@@ -2392,10 +2374,736 @@ final class B1Analysis {
                 readSet.add(cv);
             }
         }
-        // A shared parameter is the caller's binding, not its slot. Replacing it leaves the caller stale.
         if (sharedSet.stream().anyMatch(rebound::contains)) return null;
         int[] readArr = readSet.stream().mapToInt(Integer::intValue).sorted().toArray();
         int[] localArr = localSet.stream().mapToInt(Integer::intValue).sorted().toArray();
-        return new ColdBranch(testBlock, entry, merge, leaveBlock, Set.copyOf(region), readArr, localArr, sharedSet.stream().sorted().mapToInt(Integer::intValue).toArray());
+        int[] sharedArr = sharedSet.stream().mapToInt(Integer::intValue).sorted().toArray();
+        return new ColdBranch(entry, leaveBlock, leaveBlock, true, false,
+                new int[]{merge}, new boolean[]{false}, Set.copyOf(region),
+                readArr, localArr, sharedArr, new int[0], true, List.of());
+    }
+
+    /** Budget-triggered cold outlining for oversized fastEligible methods: selects dominator-rooted single-entry
+     * regions (switch tails, large if/elseif arms, throw/error paths, foreach/try bodies) bottom-up so run and every
+     * coldBranch helper fit within coldBudget while keeping the hot prologue and leading switch cases in Mode.JVM_LOCAL. */
+    private static List<ColdBranch> shrinkColdBranches(B1Cfg cfg, Facts facts, int leaveBlock,
+                                                       Set<Integer> guaranteedRefs, int coldBudget, int measuredRunBytes) {
+        List<B1Cfg.Block> blocks = cfg.blocks();
+        int n = blocks.size();
+        // 1. Reachability from cfg.entry().
+        boolean[] reachable = new boolean[n];
+        ArrayDeque<Integer> bfs = new ArrayDeque<>();
+        reachable[cfg.entry()] = true;
+        bfs.add(cfg.entry());
+        while (!bfs.isEmpty()) {
+            B1Cfg.Block blk = blocks.get(bfs.poll());
+            addReach(blk.normal(), reachable, bfs);
+            if (!(blk.op() instanceof B1Cfg.Pass)) addReach(blk.exceptional(), reachable, bfs);
+            if (blk.op() instanceof B1Cfg.TestBranch(_, int no)) addReach(no, reachable, bfs);
+            if (blk.op() instanceof B1Cfg.NextEach(_, int end)) addReach(end, reachable, bfs);
+        }
+        List<Set<Integer>> rPreds = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) rPreds.add(new HashSet<>());
+        for (B1Cfg.Block blk : blocks) {
+            int from = blk.label();
+            if (!reachable[from]) continue;
+            if (blk.normal() >= 0 && reachable[blk.normal()]) rPreds.get(blk.normal()).add(from);
+            if (!(blk.op() instanceof B1Cfg.Pass) && blk.exceptional() >= 0 && reachable[blk.exceptional()]) rPreds.get(blk.exceptional()).add(from);
+            if (blk.op() instanceof B1Cfg.TestBranch(_, int no) && no >= 0 && reachable[no]) rPreds.get(no).add(from);
+            if (blk.op() instanceof B1Cfg.NextEach(_, int end) && end >= 0 && reachable[end]) rPreds.get(end).add(from);
+        }
+        // 2. Iterative dominators on reachable blocks.
+        BitSet allReach = new BitSet(n);
+        for (int i = 0; i < n; i++) if (reachable[i]) allReach.set(i);
+        BitSet[] dom = new BitSet[n];
+        for (int i = 0; i < n; i++) {
+            if (!reachable[i]) continue;
+            if (i == cfg.entry()) {
+                dom[i] = new BitSet(n);
+                dom[i].set(i);
+            } else {
+                dom[i] = (BitSet) allReach.clone();
+            }
+        }
+        boolean domChanged = true;
+        while (domChanged) {
+            domChanged = false;
+            for (int i = 0; i < n; i++) {
+                if (!reachable[i] || i == cfg.entry() || rPreds.get(i).isEmpty()) continue;
+                BitSet next = null;
+                for (int p : rPreds.get(i)) {
+                    if (next == null) next = (BitSet) dom[p].clone();
+                    else next.and(dom[p]);
+                }
+                next.set(i);
+                if (!next.equals(dom[i])) { dom[i] = next; domChanged = true; }
+            }
+        }
+        int[] idom = new int[n];
+        Arrays.fill(idom, -1);
+        List<List<Integer>> domChildren = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) domChildren.add(new ArrayList<>());
+        for (int i = 0; i < n; i++) {
+            if (!reachable[i] || i == cfg.entry()) continue;
+            int targetCard = dom[i].cardinality() - 1;
+            for (int d = dom[i].nextSetBit(0); d >= 0; d = dom[i].nextSetBit(d + 1)) {
+                if (d != i && dom[d].cardinality() == targetCard) {
+                    idom[i] = d;
+                    domChildren.get(d).add(i);
+                    break;
+                }
+            }
+        }
+        // 3. Map foreach loops (StartEach -> NextEach and each iterator Cleanup -> owning StartEach).
+        int[] eachNext = new int[n];
+        Arrays.fill(eachNext, -1);
+        int[] eachOwner = new int[n];
+        Arrays.fill(eachOwner, -1);
+        for (B1Cfg.Block blk : blocks) {
+            int s = blk.label();
+            if (!reachable[s] || !(blk.op() instanceof B1Cfg.StartEach(Each each))) continue;
+            int it = each.iterator();
+            int head = blk.normal();
+            if (head >= 0 && blocks.get(head).op() instanceof B1Cfg.Pass && blocks.get(head).normal() >= 0
+                    && blocks.get(blocks.get(head).normal()).op() instanceof B1Cfg.NextEach) {
+                eachNext[s] = blocks.get(head).normal();
+            }
+            for (int c = 0; c < n; c++) {
+                if (!reachable[c] || !dom[c].get(s)) continue;
+                if (blocks.get(c).op() instanceof B1Cfg.Cleanup(ReleaseTemps rt, _)) {
+                    for (ReleaseTemp t : rt.slots()) {
+                        if (t.id() == it) { eachOwner[c] = s; break; }
+                    }
+                }
+            }
+        }
+        // 4. Calibrated per-block byte estimates and dominator tree post-order + depth.
+        int[] estBytes = estimateBlockBytes(cfg, reachable, measuredRunBytes);
+        List<Integer> postOrder = new ArrayList<>(n);
+        int[] depth = new int[n];
+        buildDomPostOrder(cfg.entry(), domChildren, depth, postOrder);
+        // Precompute CV uses per block for hot-shared scoring and exact live-in sets for cold boundary liveness.
+        List<Set<Integer>> blockCvUses = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) blockCvUses.add(cvUses(blocks.get(i).op()));
+        BitSet[] liveIn = coldLiveIn(cfg, blockCvUses);
+        // 5. Bottom-up greedy selection on the dominator tree.
+        int[] remBytes = new int[n];
+        Map<Integer, ColdBranch> outlinedAt = new HashMap<>();
+        Set<Integer> nestedEntries = new HashSet<>();
+        Set<Integer> globalShared = new HashSet<>();
+        Set<Integer> globalReboundOrMoved = new HashSet<>();
+        int helperCount = 0;
+        int minRegionBytes = Math.max(80, Math.min(260, coldBudget / 16));
+        for (int u : postOrder) {
+            int sum = u == leaveBlock ? 0 : estBytes[u];
+            for (int child : domChildren.get(u)) {
+                if (child == leaveBlock) continue;
+                sum += outlinedAt.containsKey(child) ? COLD_STUB_BYTES : remBytes[child];
+            }
+            remBytes[u] = sum;
+            if (u == leaveBlock) continue;
+            if (remBytes[u] <= coldBudget) continue;
+            // u's subtree exceeds coldBudget: outline best valid descendants <= coldBudget until it fits.
+            int minCut = minRegionBytes;
+            while (remBytes[u] > coldBudget && helperCount < MAX_COLD_HELPERS) {
+                List<Integer> candidates = new ArrayList<>();
+                collectDomCandidates(u, domChildren, outlinedAt, leaveBlock, remBytes, coldBudget, minCut, candidates);
+                ColdBranch best = null;
+                int bestScore = Integer.MIN_VALUE;
+                for (int candEntry : candidates) {
+                    RegionCandidate rc = tryShrinkRegion(cfg, facts, candEntry, leaveBlock, guaranteedRefs,
+                            reachable, dom, domChildren, rPreds, eachNext, eachOwner, outlinedAt,
+                            globalShared, globalReboundOrMoved, blockCvUses, liveIn);
+                    if (rc == null) continue;
+                    int saved = remBytes[candEntry] - COLD_STUB_BYTES;
+                    if (saved <= 0) continue;
+                    int score = saved - rc.hotShared * 600 + depth[candEntry];
+                    if (rc.throwOnly || rc.hasPassedArgs) score += 10_000;
+                    if (score > bestScore || (score == bestScore && (best == null || candEntry > best.entry()))) {
+                        bestScore = score;
+                        best = rc.branch;
+                    }
+                }
+                if (best == null) {
+                    if (minCut > 48) { minCut = 48; continue; }
+                    break;
+                }
+                outlinedAt.put(best.entry(), best);
+                for (ColdBranch child : best.children()) nestedEntries.add(child.entry());
+                for (int cv : best.sharedCvs()) globalShared.add(cv);
+                for (int cv : best.movedCvs()) globalReboundOrMoved.add(cv);
+                // Track CVs that this branch rebinds (as readCvs) so later siblings cannot share-box them.
+                Set<Integer> uTmp = new HashSet<>(), wTmp = new HashSet<>(), rmTmp = new HashSet<>(),
+                        nrTmp = new HashSet<>(), bxTmp = new HashSet<>(), rbTmp = new HashSet<>();
+                collectRegionCvEffects(blocks, best.blocks(), uTmp, wTmp, rmTmp, nrTmp, bxTmp, rbTmp);
+                for (int cv : rbTmp) {
+                    if (!containsInt(best.localCvs(), cv)) globalReboundOrMoved.add(cv);
+                }
+                int delta = remBytes[best.entry()] - COLD_STUB_BYTES;
+                for (int cur = idom[best.entry()]; cur >= 0; cur = idom[cur]) {
+                    remBytes[cur] -= delta;
+                    if (cur == u) break;
+                }
+                helperCount++;
+            }
+        }
+        if (outlinedAt.isEmpty()) return List.of();
+        List<ColdBranch> topLevel = new ArrayList<>();
+        List<Integer> entries = new ArrayList<>(outlinedAt.keySet());
+        entries.sort(Integer::compareTo);
+        for (int e : entries) {
+            if (!nestedEntries.contains(e)) topLevel.add(outlinedAt.get(e));
+        }
+        return topLevel;
+    }
+
+    private static void addReach(int target, boolean[] reachable, ArrayDeque<Integer> bfs) {
+        if (target >= 0 && !reachable[target]) { reachable[target] = true; bfs.add(target); }
+    }
+
+    private static void buildDomPostOrder(int root, List<List<Integer>> domChildren, int[] depth, List<Integer> out) {
+        // Iterative DFS to avoid stack overflow on very deep CFGs.
+        ArrayDeque<Integer> stack = new ArrayDeque<>();
+        ArrayDeque<Boolean> visited = new ArrayDeque<>();
+        stack.push(root);
+        visited.push(false);
+        while (!stack.isEmpty()) {
+            int u = stack.pop();
+            boolean done = visited.pop();
+            if (done) {
+                out.add(u);
+                continue;
+            }
+            stack.push(u);
+            visited.push(true);
+            List<Integer> kids = domChildren.get(u);
+            for (int i = kids.size() - 1; i >= 0; i--) {
+                int c = kids.get(i);
+                depth[c] = depth[u] + 1;
+                stack.push(c);
+                visited.push(false);
+            }
+        }
+    }
+
+    private static void collectDomCandidates(int root, List<List<Integer>> domChildren, Map<Integer, ColdBranch> outlinedAt,
+                                             int leaveBlock, int[] remBytes, int coldBudget, int minBytes, List<Integer> out) {
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        for (int c : domChildren.get(root)) q.add(c);
+        while (!q.isEmpty()) {
+            int v = q.poll();
+            if (v == leaveBlock || outlinedAt.containsKey(v)) continue;
+            if (remBytes[v] <= coldBudget && remBytes[v] >= minBytes) out.add(v);
+            for (int c : domChildren.get(v)) q.add(c);
+        }
+    }
+
+    private record RegionCandidate(ColdBranch branch, int hotShared, boolean throwOnly, boolean hasPassedArgs) {}
+
+    private static RegionCandidate tryShrinkRegion(B1Cfg cfg, Facts facts, int entry, int leaveBlock,
+                                                   Set<Integer> guaranteedRefs, boolean[] reachable, BitSet[] dom,
+                                                   List<List<Integer>> domChildren, List<Set<Integer>> rPreds,
+                                                   int[] eachNext, int[] eachOwner, Map<Integer, ColdBranch> outlinedAt,
+                                                   Set<Integer> globalShared, Set<Integer> globalReboundOrMoved,
+                                                   List<Set<Integer>> blockCvUses, BitSet[] liveIn) {
+        if (entry == cfg.entry() || entry == leaveBlock) return null;
+        List<B1Cfg.Block> blocks = cfg.blocks();
+        B1Cfg.Op entryOp = blocks.get(entry).op();
+        if (entryOp instanceof B1Cfg.Cleanup || entryOp instanceof B1Cfg.Catch || entryOp instanceof B1Cfg.NextEach) return null;
+        // Collect all reachable blocks dominated by entry (excluding leaveBlock).
+        Set<Integer> region = new HashSet<>();
+        ArrayDeque<Integer> walk = new ArrayDeque<>();
+        walk.add(entry);
+        while (!walk.isEmpty()) {
+            int b = walk.poll();
+            if (b == leaveBlock || !reachable[b]) continue;
+            region.add(b);
+            for (int c : domChildren.get(b)) walk.add(c);
+        }
+        // Exclude Cleanup blocks belonging to an enclosing StartEach outside this region (and anything dominated by them).
+        Set<Integer> excluded = new HashSet<>();
+        for (int b : region) {
+            if (eachOwner[b] >= 0 && !region.contains(eachOwner[b])) {
+                ArrayDeque<Integer> exq = new ArrayDeque<>();
+                exq.add(b);
+                while (!exq.isEmpty()) {
+                    int x = exq.poll();
+                    if (!region.contains(x) || !excluded.add(x)) continue;
+                    for (int c : domChildren.get(x)) exq.add(c);
+                }
+            }
+        }
+        region.removeAll(excluded);
+        if (region.size() < 2 || !region.contains(entry)) return null;
+        // Verify single-entry (no block in region other than entry has a reachable predecessor outside region),
+        // conditional entry (every external predecessor of entry is a real conditional TestBranch, so we never
+        // slice straight-line merge continuations into unconditional call chains), and StartEach/NextEach pairing.
+        boolean hasExtPred = false;
+        for (int p : rPreds.get(entry)) {
+            if (region.contains(p)) continue;
+            hasExtPred = true;
+            B1Cfg.Block pb = blocks.get(p);
+            if (!(pb.op() instanceof B1Cfg.TestBranch(Test t, int no))
+                    || pb.normal() == no
+                    || t.value() instanceof Literal) {
+                return null;
+            }
+        }
+        if (!hasExtPred) return null;
+        for (int b : region) {
+            if (b != entry) {
+                for (int p : rPreds.get(b)) if (!region.contains(p)) return null;
+            }
+            B1Cfg.Op op = blocks.get(b).op();
+            if (!(op instanceof B1Cfg.Execute || op instanceof B1Cfg.TestBranch || op instanceof B1Cfg.Cleanup
+                    || op instanceof B1Cfg.Pass || op instanceof B1Cfg.Catch || op instanceof B1Cfg.StartEach
+                    || op instanceof B1Cfg.NextEach || op instanceof B1Cfg.Declare || op instanceof B1Cfg.DeclareFunction)) {
+                return null;
+            }
+            if (op instanceof B1Cfg.Execute(_, Action a) && a instanceof StaticVar) return null;
+            if (op instanceof B1Cfg.StartEach && (eachNext[b] < 0 || !region.contains(eachNext[b]))) return null;
+        }
+        for (int s = 0; s < eachNext.length; s++) {
+            if (eachNext[s] >= 0 && region.contains(eachNext[s]) && !region.contains(s)) return null;
+        }
+        // Find top-level already-outlined children contained inside region.
+        List<ColdBranch> children = new ArrayList<>();
+        Set<Integer> childBlocks = new HashSet<>();
+        for (Map.Entry<Integer, ColdBranch> e : outlinedAt.entrySet()) {
+            int ce = e.getKey();
+            if (ce != entry && region.contains(ce)) {
+                // Keep only children not already nested inside another child in region.
+                boolean nested = false;
+                for (Map.Entry<Integer, ColdBranch> other : outlinedAt.entrySet()) {
+                    int oe = other.getKey();
+                    if (oe != ce && oe != entry && region.contains(oe) && other.getValue().blocks().contains(ce)) {
+                        nested = true;
+                        break;
+                    }
+                }
+                if (!nested) {
+                    children.add(e.getValue());
+                    childBlocks.addAll(e.getValue().blocks());
+                }
+            }
+        }
+        children.sort((a, b) -> Integer.compare(a.entry(), b.entry()));
+        // Classify outgoing edges (normal exits, return exit, exceptional exits).
+        Set<Integer> normalExitSet = new HashSet<>();
+        Set<Integer> excExitSet = new HashSet<>();
+        boolean hasReturn = false;
+        boolean hasPassedArgs = false;
+        for (int b : region) {
+            B1Cfg.Block blk = blocks.get(b);
+            B1Cfg.Op op = blk.op();
+            if (op instanceof B1Cfg.Execute(_, Action a)) {
+                boolean[] pa = {false};
+                walk(a, new Visitor() {
+                    @Override public boolean expr(Expr e) {
+                        if (e instanceof PassedArguments) { pa[0] = true; return false; }
+                        return true;
+                    }
+                });
+                if (pa[0]) hasPassedArgs = true;
+            }
+            boolean unwinding = op instanceof B1Cfg.Cleanup(_, boolean u) && u;
+            if (blk.normal() >= 0 && !region.contains(blk.normal())) {
+                if (unwinding) excExitSet.add(blk.normal());
+                else if (blk.normal() == leaveBlock) hasReturn = true;
+                else normalExitSet.add(blk.normal());
+            }
+            if (op instanceof B1Cfg.TestBranch(_, int no) && no >= 0 && !region.contains(no)) {
+                if (no == leaveBlock) hasReturn = true;
+                else normalExitSet.add(no);
+            }
+            if (op instanceof B1Cfg.NextEach(_, int end) && end >= 0 && !region.contains(end)) {
+                if (end == leaveBlock) hasReturn = true;
+                else normalExitSet.add(end);
+            }
+            if (!(op instanceof B1Cfg.Pass) && blk.exceptional() >= 0 && !region.contains(blk.exceptional())) {
+                excExitSet.add(blk.exceptional());
+            }
+        }
+        if (normalExitSet.size() > MAX_COLD_NORMAL_EXITS || excExitSet.size() > 1) return null;
+        int excExit = excExitSet.isEmpty() ? -1 : excExitSet.iterator().next();
+        if (excExit >= 0 && normalExitSet.contains(excExit)) return null;
+        int[] normalExits = normalExitSet.stream().mapToInt(Integer::intValue).sorted().toArray();
+        // Check if any Return inside region exits through a normalExit (e.g. enclosing foreach Cleanup -> leaveBlock).
+        boolean[] exitCarriesResult = new boolean[normalExits.length];
+        Set<Integer> returnChainBlocks = new HashSet<>();
+        ArrayDeque<Integer> retWalk = new ArrayDeque<>();
+        for (int b : region) {
+            if (blocks.get(b).op() instanceof B1Cfg.Execute(_, Return _)) {
+                returnChainBlocks.add(b);
+                retWalk.add(b);
+            }
+        }
+        while (!retWalk.isEmpty()) {
+            int b = retWalk.poll();
+            int nxt = blocks.get(b).normal();
+            if (nxt < 0) continue;
+            if (region.contains(nxt)) {
+                B1Cfg.Op nop = blocks.get(nxt).op();
+                if ((nop instanceof B1Cfg.Cleanup(_, boolean u) && !u) || nop instanceof B1Cfg.Pass) {
+                    if (returnChainBlocks.add(nxt)) retWalk.add(nxt);
+                }
+            } else if (nxt != leaveBlock) {
+                for (int i = 0; i < normalExits.length; i++) {
+                    if (normalExits[i] == nxt) exitCarriesResult[i] = true;
+                }
+            }
+        }
+        // Reject if any non-Return block also exits to an exit marked exitCarriesResult.
+        for (int i = 0; i < normalExits.length; i++) {
+            if (!exitCarriesResult[i]) continue;
+            int target = normalExits[i];
+            for (int b : region) {
+                if (returnChainBlocks.contains(b)) continue;
+                B1Cfg.Block blk = blocks.get(b);
+                boolean unwinding = blk.op() instanceof B1Cfg.Cleanup(_, boolean u) && u;
+                if (!unwinding && blk.normal() == target) return null;
+                if (blk.op() instanceof B1Cfg.TestBranch(_, int no) && no == target) return null;
+                if (blk.op() instanceof B1Cfg.NextEach(_, int end) && end == target) return null;
+            }
+        }
+        // Verify no statement temp crosses the region boundary into an external Cleanup.
+        for (int b : region) {
+            B1Cfg.Block blk = blocks.get(b);
+            if (!(blk.op() instanceof B1Cfg.Execute || blk.op() instanceof B1Cfg.TestBranch)) continue;
+            if (blk.normal() >= 0 && !region.contains(blk.normal())
+                    && blocks.get(blk.normal()).op() instanceof B1Cfg.Cleanup(ReleaseTemps rt, _)
+                    && releasesStatementTemp(blk.op(), rt)) return null;
+            if (blk.exceptional() >= 0 && !region.contains(blk.exceptional())
+                    && blocks.get(blk.exceptional()).op() instanceof B1Cfg.Cleanup(ReleaseTemps rt, _)
+                    && releasesStatementTemp(blk.op(), rt)) return null;
+        }
+        // Collect CV effects across the entire region (including children).
+        Set<Integer> used = new HashSet<>(), written = new HashSet<>(), refMutationsOnly = new HashSet<>(),
+                nonRefWrites = new HashSet<>(), boxedInS = new HashSet<>(), rebound = new HashSet<>();
+        collectRegionCvEffects(blocks, region, used, written, refMutationsOnly, nonRefWrites, boxedInS, rebound);
+        // Anything boxed by address inside region (unless guaranteedRef) can be mutated via the reference.
+        for (int cv : boxedInS) if (!guaranteedRefs.contains(cv)) written.add(cv);
+        Set<Integer> allCvs = new HashSet<>(used);
+        allCvs.addAll(written);
+        allCvs.addAll(boxedInS);
+        // Compute live-in CVs across all external exits (normalExits + non-leave excExit).
+        BitSet liveAfter = new BitSet();
+        for (int e : normalExits) liveAfter.or(liveIn[e]);
+        if (excExit >= 0 && excExit != leaveBlock) liveAfter.or(liveIn[excExit]);
+        int paramCount = cfg.function().params().size();
+        List<String> localNames = cfg.function().locals();
+        Set<Integer> readSet = new HashSet<>(), localSet = new HashSet<>(), sharedSet = new HashSet<>(), movedSet = new HashSet<>();
+        for (int cv : allCvs) {
+            boolean isUnboxed = facts.doubles().cvs().contains(cv) || facts.longs().cvs().contains(cv) || cfg.longLocals().contains(cv);
+            boolean isScalar = facts.scalarCvs().contains(cv) || isUnboxed;
+            boolean isParam = cv < paramCount;
+            boolean mayAssignedIn = facts.mayBeAssigned()[entry].get(cv);
+            boolean liveOut = liveAfter.get(cv);
+            if (!written.contains(cv)) {
+                // Pure read-only CV (unboxed longs/doubles are boxed at the cold call site if defined).
+                if (isUnboxed && !facts.defined()[entry].get(cv)) return null;
+                readSet.add(cv);
+            } else if (guaranteedRefs.contains(cv) && !rebound.contains(cv)) {
+                readSet.add(cv);
+            } else if (isScalar && !liveOut && !globalShared.contains(cv)) {
+                if (!mayAssignedIn) {
+                    localSet.add(cv);
+                } else {
+                    if (isUnboxed && !facts.defined()[entry].get(cv)) return null;
+                    readSet.add(cv);
+                }
+            } else if (!isUnboxed && !rebound.contains(cv) && !(isParam && facts.scalarCvs().contains(cv))
+                    && !globalReboundOrMoved.contains(cv)) {
+                sharedSet.add(cv);
+                readSet.add(cv);
+            } else if (!isUnboxed && !isParam && !liveOut && !facts.boxable().contains(cv)
+                    && !globalShared.contains(cv) && localNames.get(cv).startsWith("#")) {
+                if (mayAssignedIn) movedSet.add(cv);
+                else localSet.add(cv);
+            } else {
+                return null;
+            }
+        }
+        // Reconcile with nested children: parent must pass/share/move everything each child requires.
+        for (ColdBranch child : children) {
+            for (int cv : child.sharedCvs()) {
+                if (!sharedSet.contains(cv)) {
+                    boolean isUnboxed = facts.doubles().cvs().contains(cv) || facts.longs().cvs().contains(cv) || cfg.longLocals().contains(cv);
+                    if (isUnboxed || rebound.contains(cv) || (cv < paramCount && facts.scalarCvs().contains(cv))
+                            || globalReboundOrMoved.contains(cv)) return null;
+                    localSet.remove(cv);
+                    movedSet.remove(cv);
+                    sharedSet.add(cv);
+                    readSet.add(cv);
+                }
+            }
+            for (int cv : child.movedCvs()) {
+                if (!movedSet.contains(cv) && !localSet.contains(cv)) return null;
+            }
+            for (int cv : child.readCvs()) {
+                if (!readSet.contains(cv) && !localSet.contains(cv) && !movedSet.contains(cv)) return null;
+            }
+        }
+        if (readSet.size() + movedSet.size() > MAX_COLD_PARAMS) return null;
+        // Count newly-boxed CVs that are also used outside this region (hot-path cost penalty).
+        int hotShared = 0;
+        for (int cv : sharedSet) {
+            if (facts.boxable().contains(cv) || globalShared.contains(cv)) continue;
+            for (int b = 0; b < blocks.size(); b++) {
+                if (reachable[b] && !region.contains(b) && blockCvUses.get(b).contains(cv)) {
+                    hotShared++;
+                    break;
+                }
+            }
+        }
+        int[] readArr = readSet.stream().mapToInt(Integer::intValue).sorted().toArray();
+        int[] localArr = localSet.stream().mapToInt(Integer::intValue).sorted().toArray();
+        int[] sharedArr = sharedSet.stream().mapToInt(Integer::intValue).sorted().toArray();
+        int[] movedArr = movedSet.stream().mapToInt(Integer::intValue).sorted().toArray();
+        // Verify whether any block directly emitted in this cold helper (or any child) actually targets excExit.
+        boolean hasExcExit = excExit >= 0;
+        ColdBranch cb = new ColdBranch(entry, leaveBlock, excExit, hasExcExit, hasReturn,
+                normalExits, exitCarriesResult, Set.copyOf(region),
+                readArr, localArr, sharedArr, movedArr, false, List.copyOf(children));
+        boolean throwOnly = !hasReturn && normalExits.length == 0;
+        return new RegionCandidate(cb, hotShared, throwOnly, hasPassedArgs);
+    }
+
+    /** Exact backward live-in analysis for cold-region boundary checks: a normal-path Write/Bind/Unset/Catch kills
+     * the defined CV along the normal successor while preserving liveness along the exceptional edge. */
+    private static BitSet[] coldLiveIn(B1Cfg cfg, List<Set<Integer>> blockCvUses) {
+        List<B1Cfg.Block> blocks = cfg.blocks();
+        int n = blocks.size(), cvs = cfg.function().locals().size();
+        BitSet[] use = new BitSet[n], def = new BitSet[n], in = new BitSet[n];
+        for (int i = 0; i < n; i++) {
+            use[i] = new BitSet(cvs);
+            def[i] = new BitSet(cvs);
+            in[i] = new BitSet(cvs);
+            for (int r : blockCvUses.get(i)) use[i].set(r);
+            B1Cfg.Op op = blocks.get(i).op();
+            if (op instanceof B1Cfg.Execute(_, Action a)) {
+                if (a instanceof Write(int id, _)) def[i].set(id);
+                else if (a instanceof Bind(int id, _)) def[i].set(id);
+                else if (a instanceof Unset(Read(int id), Expr key) && key == null) def[i].set(id);
+            } else if (op instanceof B1Cfg.Catch(_, int local)) def[i].set(local);
+        }
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (int i = n - 1; i >= 0; i--) {
+                B1Cfg.Block b = blocks.get(i);
+                BitSet nextIn = new BitSet(cvs);
+                if (b.normal() >= 0) nextIn.or(in[b.normal()]);
+                if (b.op() instanceof B1Cfg.TestBranch(_, int no)) nextIn.or(in[no]);
+                if (b.op() instanceof B1Cfg.NextEach(_, int end)) nextIn.or(in[end]);
+                nextIn.andNot(def[i]);
+                if (!(b.op() instanceof B1Cfg.Pass) && b.exceptional() >= 0) nextIn.or(in[b.exceptional()]);
+                nextIn.or(use[i]);
+                if (!nextIn.equals(in[i])) {
+                    in[i] = nextIn;
+                    changed = true;
+                }
+            }
+        }
+        return in;
+    }
+
+    private static boolean containsInt(int[] arr, int val) {
+        for (int x : arr) if (x == val) return true;
+        return false;
+    }
+
+    private static boolean releasesStatementTemp(B1Cfg.Op op, ReleaseTemps rt) {
+        if (rt.slots().isEmpty()) return false;
+        Set<Integer> released = new HashSet<>();
+        for (ReleaseTemp t : rt.slots()) released.add(t.id());
+        boolean[] found = {false};
+        Visitor v = new Visitor() {
+            @Override public boolean expr(Expr e) {
+                switch (e) {
+                    case StoreTemp st -> { if (released.contains(st.id())) { found[0] = true; return false; } }
+                    case Nullsafe ns -> { if (released.contains(ns.object().id())) { found[0] = true; return false; } }
+                    default -> {}
+                }
+                return true;
+            }
+            @Override public boolean argument(Argument a) {
+                if (released.contains(a.slot())) { found[0] = true; return false; }
+                return true;
+            }
+        };
+        if (op instanceof B1Cfg.Execute(_, Action a)) walk(a, v);
+        else if (op instanceof B1Cfg.TestBranch(Test t, _)) walk(t.value(), v);
+        return found[0];
+    }
+
+    private static void collectRegionCvEffects(List<B1Cfg.Block> blocks, Set<Integer> region,
+                                               Set<Integer> used, Set<Integer> written, Set<Integer> refMutationsOnly,
+                                               Set<Integer> nonRefWrites, Set<Integer> boxedInS, Set<Integer> rebound) {
+        Set<Argument> intrinsicArgs = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        Visitor writes = new Visitor() {
+            @Override public boolean action(Action act) {
+                switch (act) {
+                    case Write(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); }
+                    case Bind(int cv, Expr src) -> { written.add(cv); nonRefWrites.add(cv); rebound.add(cv); placeRoot(src, boxedInS); }
+                    case BindRef(Expr target, Expr src) -> { placeRoot(target, boxedInS); placeRoot(src, boxedInS); }
+                    case Global(int cv) -> { written.add(cv); nonRefWrites.add(cv); rebound.add(cv); }
+                    case StaticVar(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); rebound.add(cv); }
+                    case CoalesceDim(int cv, _, _) -> { written.add(cv); nonRefWrites.add(cv); boxedInS.add(cv); }
+                    case Unset(Expr root, Expr key) -> {
+                        if (root instanceof Read(int cv)) {
+                            written.add(cv);
+                            if (key == null) { nonRefWrites.add(cv); rebound.add(cv); }
+                            else { refMutationsOnly.add(cv); boxedInS.add(cv); }
+                        } else if (key != null) placeRoot(root, boxedInS);
+                    }
+                    case WriteDim(Expr root, List<Expr> keys, _) -> {
+                        if (root instanceof Read(int cv)) {
+                            written.add(cv);
+                            if (keys.size() == 1) refMutationsOnly.add(cv);
+                            else { refMutationsOnly.add(cv); boxedInS.add(cv); }
+                        } else placeRoot(root, boxedInS);
+                    }
+                    default -> {}
+                }
+                return true;
+            }
+            @Override public boolean expr(Expr e) {
+                switch (e) {
+                    case Assign(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); }
+                    case Update(int cv, _) -> { written.add(cv); nonRefWrites.add(cv); }
+                    case Increment(int cv, _, _) -> { written.add(cv); nonRefWrites.add(cv); }
+                    case IncrementPlace(Expr p, _, _) -> placeRoot(p, boxedInS);
+                    case UpdatePlace(Expr r, _, _, _) -> placeRoot(r, boxedInS);
+                    case ByReference(Expr p) -> placeRoot(p, boxedInS);
+                    case Closure c -> { for (Capture cap : c.captures()) if (cap.byRef()) boxedInS.add(cap.outer()); }
+                    case AssignAction(Action w) -> { if (w instanceof WriteDim d) placeRoot(d.root(), boxedInS); }
+                    case CoalesceAssign(_, _, Action w) -> { if (w instanceof WriteDim d) placeRoot(d.root(), boxedInS); }
+                    case Call call -> {
+                        if (intrinsicCall(call)) {
+                            String iname = lower(call.target().name());
+                            int[] spec = INTRINSICS.get(iname);
+                            List<Argument> args = call.args();
+                            for (int i = 0; i < args.size(); i++) {
+                                intrinsicArgs.add(args.get(i));
+                                if (i == 0 && spec[1] == 1) {
+                                    Expr a0 = args.get(i).value();
+                                    if ((iname.equals("array_unshift") || iname.equals("array_pop")) && a0 instanceof Read(int cv)) {
+                                        written.add(cv);
+                                        refMutationsOnly.add(cv);
+                                    } else {
+                                        placeRoot(a0, boxedInS);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    default -> {}
+                }
+                return true;
+            }
+            @Override public boolean argument(Argument arg) {
+                if (intrinsicArgs.contains(arg)) return true;
+                if (arg.bindVariable()) placeRoot(arg.value(), boxedInS);
+                return true;
+            }
+        };
+        for (int id : region) {
+            B1Cfg.Op op = blocks.get(id).op();
+            used.addAll(cvUses(op));
+            switch (op) {
+                case B1Cfg.Execute(_, Action a) -> walk(a, writes);
+                case B1Cfg.TestBranch t -> walk(t.test().value(), writes);
+                case B1Cfg.StartEach s -> walk(s.each().source().value(), writes);
+                case B1Cfg.NextEach n -> {
+                    int v = n.each().value();
+                    written.add(v);
+                    nonRefWrites.add(v);
+                    if (n.each().source().value() instanceof ByReference) rebound.add(v);
+                    if (n.each().key() >= 0) {
+                        written.add(n.each().key());
+                        nonRefWrites.add(n.each().key());
+                    }
+                }
+                case B1Cfg.Catch(_, int local) -> {
+                    written.add(local);
+                    nonRefWrites.add(local);
+                }
+                default -> {}
+            }
+        }
+    }
+
+    /** Estimates bytecode size per reachable block, calibrated against the measured full run length when available. */
+    private static int[] estimateBlockBytes(B1Cfg cfg, boolean[] reachable, int measuredRunBytes) {
+        List<B1Cfg.Block> blocks = cfg.blocks();
+        int n = blocks.size();
+        int[] weight = new int[n];
+        long total = 0;
+        for (int i = 0; i < n; i++) {
+            if (!reachable[i]) continue;
+            B1Cfg.Op op = blocks.get(i).op();
+            int[] w = {12};
+            switch (op) {
+                case B1Cfg.Enter _ -> w[0] = 90 + 70 * cfg.function().params().size() + 12 * cfg.function().locals().size();
+                case B1Cfg.Leave _ -> w[0] = 40 + 15 * cfg.function().locals().size();
+                case B1Cfg.Pass _ -> w[0] = 4;
+                case B1Cfg.Cleanup(ReleaseTemps rt, _) -> w[0] = 8 + 16 * rt.slots().size();
+                case B1Cfg.Catch _ -> w[0] = 48;
+                case B1Cfg.StartEach(Each e) -> { w[0] = 60; addExprWeight(e.source().value(), w); }
+                case B1Cfg.NextEach _ -> w[0] = 110;
+                case B1Cfg.Declare _, B1Cfg.DeclareFunction _ -> w[0] = 24;
+                case B1Cfg.TestBranch(Test t, _) -> { w[0] = 20 + 12 * t.cleanup().slots().size(); addExprWeight(t.value(), w); }
+                case B1Cfg.Execute(_, Action a) -> { w[0] = 28; addActionWeight(a, w); }
+                default -> w[0] = 24;
+            }
+            weight[i] = w[0];
+            total += w[0];
+        }
+        double scale = measuredRunBytes > 0 && total > 0 ? Math.max(0.5, (double) measuredRunBytes / total) : 1.0;
+        int[] est = new int[n];
+        for (int i = 0; i < n; i++) {
+            if (reachable[i]) est[i] = Math.max(4, (int) Math.round(weight[i] * scale));
+        }
+        return est;
+    }
+
+    private static void addActionWeight(Action a, int[] w) {
+        walk(a, new Visitor() {
+            @Override public boolean expr(Expr e) {
+                w[0] += exprNodeWeight(e);
+                return true;
+            }
+            @Override public boolean argument(Argument arg) {
+                w[0] += 24;
+                return true;
+            }
+        });
+    }
+
+    private static void addExprWeight(Expr e, int[] w) {
+        walk(e, new Visitor() {
+            @Override public boolean expr(Expr x) {
+                w[0] += exprNodeWeight(x);
+                return true;
+            }
+            @Override public boolean argument(Argument arg) {
+                w[0] += 24;
+                return true;
+            }
+        });
+    }
+
+    private static int exprNodeWeight(Expr e) {
+        return switch (e) {
+            case Literal _, Read _, This _, LoadTemp _, QuietRead _ -> 8;
+            case Call _ -> 85;
+            case Allocate _, DynamicAllocate _, Closure _, Match _, Forward _ -> 65;
+            case ArrayValue a -> B1LiteralBlob.useBlob(a) ? 14 : 24 + 24 * a.items().size();
+            case Binary _, Property _, QuietProperty _, NamedProperty _, Dim _, Cast _, Convert _,
+                 InstanceOf _, IsSet _, Assign _, Update _, Increment _, CheckedReturn _, Choose _,
+                 Silence _, CoalesceAssign _, AssignAction _ -> 26;
+            default -> 18;
+        };
     }
 }
