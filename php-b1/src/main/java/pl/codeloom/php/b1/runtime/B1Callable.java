@@ -150,14 +150,28 @@ public abstract class B1Callable implements Cloneable {
 
     @HotPath
     public final Object callSlice(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {
-        if (!hasByRef && length == 1) return invoke1(ctx, self, args.valueAt(offset));
         if (hasByRef) return callSliceByRef(ctx, self, args, offset, length);
         return switch (length) {
             case 0 -> invoke0(ctx, self);
-            case 2 -> invoke2(ctx, self, args.valueAt(offset), args.valueAt(offset+1));
-            case 3 -> invoke3(ctx, self, args.valueAt(offset), args.valueAt(offset+1), args.valueAt(offset+2));
-            default -> invoke(ctx, self, arguments(ctx, args, offset, length));
+            case 1 -> invoke1(ctx, self, args.valueAt(offset));
+            case 2 -> invoke2(ctx, self, args.valueAt(offset), args.valueAt(offset + 1));
+            case 3 -> invoke3(ctx, self, args.valueAt(offset), args.valueAt(offset + 1), args.valueAt(offset + 2));
+            default -> callSliceMany(ctx, self, args, offset, length);
         };
+    }
+    private Object callSliceMany(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {
+        Object[] result = new Object[length];
+        for (int i = 0; i < length; i++) result[i] = args.valueAt(offset + i);
+        return invoke(ctx, self, result);
+    }
+    /** Emits by-reference warnings when call_user_func passes positional values to a by-ref callee. */
+    final void warnByRefValues(B1RequestContext ctx, int count) {
+        for (int i = 0; i < count; i++) {
+            if (byRef(i)) {
+                ctx.diagnostic("Warning", display + "(): Argument #" + (i + 1) + paramLabel(i)
+                        + " must be passed by reference, value given");
+            }
+        }
     }
     private Object callSliceByRef(B1RequestContext ctx, B1Object self, B1Array args, int offset, int length) {
         return switch (length) {
@@ -210,7 +224,7 @@ public abstract class B1Callable implements Cloneable {
     }
     /** Variadic or __call/__callStatic target invoked via call_user_func_array with string keys. */
     private Object namedViaCollector(B1RequestContext ctx, B1Object self, B1Array args, int start, int count) {
-        B1ArgCollector col = new B1ArgCollector(this, false);
+        B1ArgCollector col = B1ArgCollector.acquire(ctx, this, false);
         try {
             col.unpackSlice(ctx, args, start, count);
             return col.invoke(ctx, self, null, ctx.frame(), false, false, null, null);

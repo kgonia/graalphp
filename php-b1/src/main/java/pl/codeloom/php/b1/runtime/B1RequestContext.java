@@ -484,6 +484,7 @@ public final class B1RequestContext {
             case 0 -> fn.invoke0(this, self);
             case 1 -> fn.invoke1(this, self, args[0]);
             case 2 -> fn.invoke2(this, self, args[0], args[1]);
+            case 3 -> fn.invoke3(this, self, args[0], args[1], args[2]);
             default -> fn.invoke(this, self, args.clone());
         };
     }
@@ -721,44 +722,409 @@ public final class B1RequestContext {
         return n == null ? 0 : n.longValue() * factor;
     }
 
-    public Object forward(Object value, Object source, Object offsetValue, Object lengthValue,boolean sliced) {
+    private static boolean needsClosureBinding(B1Closure closure) {
+        return closure.hasCaptures() || closure.called != null
+                || !closure.body.staticDecls.isEmpty()
+                || closure.scope != closure.body.scope && !Objects.equals(closure.scope, closure.body.scope);
+    }
+
+    private void setNextClosure(B1Closure closure) {
+        B1Frame f = frame();
+        if (f != null) f.nextClosure = closure;
+        else orphanClosure = closure;
+    }
+
+    /** Zero-alloc direct positional fast paths for call_user_func($cb, ...). */
+    Object callUserFunc0(B1Builtin fn, Object callback) {
+        if (nextNamedExtras != null) return callUserFuncExtras(fn, callback, 0, null, null, null);
+        return callUserFuncPositional(fn, callback, 0, null, null, null);
+    }
+    Object callUserFunc1(B1Builtin fn, Object callback, Object a) {
+        if (nextNamedExtras != null) return callUserFuncExtras(fn, callback, 1, a, null, null);
+        return callUserFuncPositional(fn, callback, 1, a, null, null);
+    }
+    Object callUserFunc2(B1Builtin fn, Object callback, Object a, Object b) {
+        if (nextNamedExtras != null) return callUserFuncExtras(fn, callback, 2, a, b, null);
+        return callUserFuncPositional(fn, callback, 2, a, b, null);
+    }
+    Object callUserFunc3(B1Builtin fn, Object callback, Object a, Object b, Object c) {
+        if (nextNamedExtras != null) return callUserFuncExtras(fn, callback, 3, a, b, c);
+        return callUserFuncPositional(fn, callback, 3, a, b, c);
+    }
+
+    private Object callUserFuncPositional(B1Builtin fn, Object callback, int argc, Object a, Object b, Object c) {
+        boolean direct = takeDirectCall(fn);
+        B1Frame caller = leaf == null ? current : frame();
+        boolean discard = caller != null && caller.hasDiscard() && caller.takeDiscard(fn) && direct;
         returnRef = false;
-        // call_user_func_array($f, $args) and call_user_func_array($f, array_slice($args, int, ?int)) over a packed
-        // array: the callee reads its arguments from the array's range; no slice is built and the callable is
-        // resolved once. Everything else (hashed or named arguments, coercions, errors) takes forwardSlow.
-        if (source instanceof B1Array args && args.packed()
-                && (!sliced || offsetValue instanceof Long && (lengthValue == null || lengthValue instanceof Long))) {
-            int start = 0, count = args.size();
-            if (sliced) {
-                start = args.sliceStart((Long) offsetValue);
-                count = args.sliceLength(start, lengthValue == null ? Long.MAX_VALUE : (Long) lengthValue);
-            }
-            if (value instanceof B1Bytes name && !scopedName(name) && !name.symbolKey().startsWith("\\"))
-                return functionBytes(name).callSlice(this, null, args, start, count);
-            if (value instanceof B1Closure closure) {
-                if (closure.hasCaptures() || closure.called != null) frame().nextClosure = closure;
-                return closure.body.linked(this).callSlice(this, closure.self, args, start, count);
-            }
-            if (value instanceof B1Array pair && pair.size() == 2) {
-                boolean packed = pair.packed();
-                Object fnName = packed ? pair.valueAt(1) : pair.get(1L);
-                if (fnName instanceof B1Bytes name) {
-                    // as stored: an object reached through a reference ([&$obj, 'method']) takes forwardSlow
-                    Object receiver = packed ? pair.rawAt(0) : pair.rawGet(0L);
-                    if (receiver instanceof B1Object obj)
-                        return resolveBytes(obj, name).callSlice(this, obj, args, start, count);
-                    if (receiver instanceof B1Bytes cls) {
-                        ClassDef def = classAtBytes(cls);
-                        B1Callable fn = def == null ? null : def.methodAtBytes(this, name, name.symbol(this));
-                        if (fn != null && fn.isStatic && !fn.usesCalled && (fn.visibility == 1 || callableFromScope(fn)))
-                            return fn.callSlice(this, null, args, start, count);
-                        return callable(pair).callSlice(this, null, args, start, count);
+        B1Callable target = null;
+        B1Object self = null;
+        B1Closure boundClosure = null;
+        if (callback instanceof B1Closure closure) {
+            target = closure.body.linked(this);
+            self = closure.self;
+            if (needsClosureBinding(closure)) boundClosure = closure;
+        } else if (callback instanceof B1Array pair) {
+            return callUserFuncPair(fn, pair, caller, discard, argc, a, b, c);
+        } else if (callback instanceof B1Bytes name) {
+            if (!scopedName(name) && !name.symbolKey().startsWith("\\")) target = tryFunctionBytes(name);
+        } else if (callback instanceof B1Object obj) {
+            B1Callable found = obj.definition().methodAt(this, "__invoke", invokableSymbol());
+            if (found != null && found.access == 1) { target = found; self = obj; }
+        }
+        if (target == null) return callUserFuncSlow(fn, callback, discard, argc, a, b, c);
+        if (target.hasByRef || discard || discardNextCall) {
+            return forwardUserFuncSlow(target, self, boundClosure, discard, argc, a, b, c);
+        }
+        if (boundClosure != null) {
+            if (caller != null) caller.nextClosure = boundClosure;
+            else orphanClosure = boundClosure;
+        }
+        return forwardFixed(target, self, argc, a, b, c);
+    }
+
+    private Object callUserFuncPair(B1Builtin fn, B1Array pair, B1Frame caller, boolean discard,
+                                    int argc, Object a, Object b, Object c) {
+        B1Callable target = null;
+        B1Object self = null;
+        B1Closure boundClosure = null;
+        if (pair.size() == 2) {
+            boolean packed = pair.packed();
+            Object fnName = packed ? pair.valueAt(1) : pair.get(1L);
+            if (fnName instanceof B1Bytes name) {
+                Object recv = packed ? pair.rawAt(0) : pair.rawGet(0L);
+                if (recv instanceof B1Object obj) {
+                    target = tryResolveBytes(obj, name);
+                    self = obj;
+                } else if (recv instanceof B1Bytes cls) {
+                    ClassDef def = classAtBytes(cls);
+                    B1Callable found = def == null ? null : def.methodAtBytes(this, name, name.symbol(this));
+                    if (found != null && found.isStatic && (found.visibility == 1 || callableFromScope(found))) {
+                        if (found.usesCalled && !def.lower().equals(found.scope))
+                            return forwardStaticUserFunc(found, def, discard, argc, a, b, c);
+                        target = found;
                     }
+                } else if (recv instanceof B1Closure closure && name.symbolKey().equals("__invoke")) {
+                    target = closure.body.linked(this);
+                    self = closure.self;
+                    if (needsClosureBinding(closure)) boundClosure = closure;
                 }
             }
         }
-        return forwardSlow(value, source, offsetValue, lengthValue, sliced);
+        if (target == null) return callUserFuncSlow(fn, pair, discard, argc, a, b, c);
+        if (target.hasByRef || discard || discardNextCall) {
+            return forwardUserFuncSlow(target, self, boundClosure, discard, argc, a, b, c);
+        }
+        if (boundClosure != null) {
+            if (caller != null) caller.nextClosure = boundClosure;
+            else orphanClosure = boundClosure;
+        }
+        return forwardFixed(target, self, argc, a, b, c);
     }
+
+    private Object forwardFixed(B1Callable target, B1Object self, int argc, Object a, Object b, Object c) {
+        return switch (argc) {
+            case 0 -> target.invoke0(this, self);
+            case 1 -> target.invoke1(this, self, a);
+            case 2 -> target.invoke2(this, self, a, b);
+            default -> target.invoke3(this, self, a, b, c);
+        };
+    }
+
+    private Object forwardUserFuncSlow(B1Callable target, B1Object self, B1Closure boundClosure,
+                                       boolean discard, int argc, Object a, Object b, Object c) {
+        boolean prev = discardNextCall;
+        discardNextCall = discard;
+        try {
+            if (target.hasByRef) target.warnByRefValues(this, argc);
+            if (boundClosure != null) setNextClosure(boundClosure);
+            return switch (argc) {
+                case 0 -> target.invoke0(this, self);
+                case 1 -> target.invoke1(this, self, a);
+                case 2 -> target.invoke2(this, self, a, b);
+                default -> target.invoke3(this, self, a, b, c);
+            };
+        } finally {
+            discardNextCall = prev;
+        }
+    }
+
+    private Object forwardStaticUserFunc(B1Callable target, ClassDef calledDef,
+                                         boolean discard, int argc, Object a, Object b, Object c) {
+        boolean prev = discardNextCall;
+        discardNextCall = discard;
+        try {
+            if (target.hasByRef) target.warnByRefValues(this, argc);
+            classRuntime.prepareCallable(target, calledDef);
+            return switch (argc) {
+                case 0 -> target.invoke0(this, null);
+                case 1 -> target.invoke1(this, null, a);
+                case 2 -> target.invoke2(this, null, a, b);
+                default -> target.invoke3(this, null, a, b, c);
+            };
+        } finally {
+            discardNextCall = prev;
+        }
+    }
+
+    private Object callUserFuncSlow(B1Builtin fn, Object callback, boolean discard,
+                                    int argc, Object a, Object b, Object c) {
+        ResolvedCallable relative = resolveRelativeCallable(fn, callback, 0);
+        B1Callable target;
+        B1Object self;
+        B1Object held = null;
+        Object invoked = callback;
+        if (relative != null) {
+            target = relative.target();
+            self = relative.self();
+            invoked = null;
+        } else {
+            target = B1ArrayBuiltins.callback(this, fn, callback, 0, false);
+            invoked = closureCallback(callback);
+            self = receiver(invoked);
+            held = referencedReceiver(invoked, self);
+        }
+        Object result = null;
+        Throwable pending = null;
+        boolean prev = discardNextCall;
+        discardNextCall = discard;
+        try {
+            if (target.hasByRef) target.warnByRefValues(this, argc);
+            if (invoked instanceof B1Closure closure) setNextClosure(closure);
+            result = switch (argc) {
+                case 0 -> target.invoke0(this, self);
+                case 1 -> target.invoke1(this, self, a);
+                case 2 -> target.invoke2(this, self, a, b);
+                default -> target.invoke3(this, self, a, b, c);
+            };
+        } catch (Throwable ex) {
+            pending = ex;
+        } finally {
+            discardNextCall = prev;
+        }
+        if (held != null) pending = B1Thrown.released(this, held, pending);
+        if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
+        return result;
+    }
+
+    Object callUserFuncMany(B1Builtin fn, Object[] args) {
+        boolean direct = takeDirectCall(fn);
+        B1Frame caller = leaf == null ? current : frame();
+        boolean discard = caller != null && caller.hasDiscard() && caller.takeDiscard(fn) && direct;
+        returnRef = false;
+        Object callback = args[0];
+        ResolvedCallable relative = resolveRelativeCallable(fn, callback, 0);
+        B1Callable target;
+        B1Object self;
+        B1Object held = null;
+        Object invoked = callback;
+        if (relative != null) {
+            target = relative.target();
+            self = relative.self();
+            invoked = null;
+        } else {
+            target = B1ArrayBuiltins.callback(this, fn, callback, 0, false);
+            invoked = closureCallback(callback);
+            self = receiver(invoked);
+            held = referencedReceiver(invoked, self);
+        }
+        Object[] userArgs = Arrays.copyOfRange(args, 1, args.length);
+        Object result = null;
+        Throwable pending = null;
+        boolean prev = discardNextCall;
+        discardNextCall = discard;
+        try {
+            if (target.hasByRef) target.warnByRefValues(this, userArgs.length);
+            if (invoked instanceof B1Closure closure) setNextClosure(closure);
+            result = target.invoke(this, self, userArgs);
+        } catch (Throwable ex) {
+            pending = ex;
+        } finally {
+            discardNextCall = prev;
+        }
+        if (held != null) pending = B1Thrown.released(this, held, pending);
+        if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
+        return result;
+    }
+
+    private Object callUserFuncExtras(B1Builtin fn, Object callback, int argc, Object a, Object b, Object c) {
+        Object[] args = switch (argc) {
+            case 0 -> new Object[] {callback};
+            case 1 -> new Object[] {callback, a};
+            case 2 -> new Object[] {callback, a, b};
+            default -> new Object[] {callback, a, b, c};
+        };
+        return callUserFuncWithExtras(fn, args);
+    }
+
+    Object callUserFuncWithExtras(B1Builtin fn, Object[] args) {
+        boolean direct = takeDirectCall(fn);
+        B1Frame caller = frame();
+        boolean discard = caller != null && caller.takeDiscard(fn) && direct;
+        B1Array extra = nextNamedExtras;
+        nextNamedExtras = null;
+        Object callback = args[0];
+        B1Array fwdArgs = null;
+        ResolvedCallable relative = null;
+        try {
+            relative = resolveRelativeCallable(fn, callback, 0);
+            if (relative == null) B1ArrayBuiltins.callback(this, fn, callback, 0, false);
+            int posCount = args.length - 1;
+            fwdArgs = new B1Array(posCount + (extra == null ? 0 : extra.size()));
+            for (int i = 1; i < args.length; i++) fwdArgs.append(this, args[i]);
+            if (extra != null) {
+                for (int i = 0; i < extra.size(); i++) fwdArgs.putInit(this, extra.keyAt(i), extra.valueAt(i));
+            }
+        } catch (Throwable ex) {
+            Throwable pending = ex;
+            if (fwdArgs != null) pending = B1Thrown.released(this, fwdArgs, pending);
+            if (extra != null) pending = B1Thrown.released(this, extra, pending);
+            B1Thrown.propagate(pending);
+            return null;
+        }
+        if (extra != null) {
+            try { extra.release(this); }
+            catch (Throwable ex) {
+                B1Thrown.propagate(B1Thrown.released(this, fwdArgs, ex));
+                return null;
+            }
+        }
+        boolean previous = discardNextCall;
+        discardNextCall = discard;
+        try {
+            if (relative != null) return forwardResolvedOwned(relative.target(), relative.self(), fwdArgs);
+            return forwardOwned(callback, fwdArgs);
+        } finally {
+            discardNextCall = previous;
+        }
+    }
+
+    public Object forward(Object value, Object source, Object offsetValue, Object lengthValue, boolean sliced) {
+        returnRef = false;
+        // call_user_func_array($f, $args) and call_user_func_array($f, array_slice($args, int, ?int)) over a packed
+        // array: the callee reads its arguments directly for 0..3 args without callSlice; everything else takes forwardSlow.
+        if (!(source instanceof B1Array args && args.packed())) {
+            return forwardSlow(value, source, offsetValue, lengthValue, sliced);
+        }
+        if (sliced) {
+            if (!(offsetValue instanceof Long) || (lengthValue != null && !(lengthValue instanceof Long))) {
+                return forwardSlow(value, source, offsetValue, lengthValue, true);
+            }
+            int start = args.sliceStart((Long) offsetValue);
+            int count = args.sliceLength(start, lengthValue == null ? Long.MAX_VALUE : (Long) lengthValue);
+            return forwardPackedSlice(value, args, start, count, offsetValue, lengthValue, true);
+        }
+        return forwardPackedSlice(value, args, 0, args.size(), null, null, false);
+    }
+
+    private Object forwardPackedSlice(Object value, B1Array args, int start, int count,
+                                      Object offsetValue, Object lengthValue, boolean sliced) {
+        B1Callable target = null;
+        B1Object self = null;
+        B1Closure boundClosure = null;
+        if (value instanceof B1Closure closure) {
+            target = closure.body.linked(this);
+            self = closure.self;
+            if (needsClosureBinding(closure)) boundClosure = closure;
+        } else if (value instanceof B1Array pair && pair.size() == 2) {
+            return forwardPairPacked(pair, args, start, count, offsetValue, lengthValue, sliced);
+        } else if (value instanceof B1Bytes name && !scopedName(name) && !name.symbolKey().startsWith("\\")) {
+            target = functionBytes(name);
+        } else if (value instanceof B1Object obj) {
+            B1Callable fn = obj.definition().methodAt(this, "__invoke", invokableSymbol());
+            if (fn != null && fn.access == 1) { target = fn; self = obj; }
+        }
+        if (target == null) return forwardSlow(value, args, offsetValue, lengthValue, sliced);
+        return forwardPackedTarget(target, self, boundClosure, null, args, start, count);
+    }
+
+    private Object forwardPairPacked(B1Array pair, B1Array args, int start, int count,
+                                     Object offsetValue, Object lengthValue, boolean sliced) {
+        boolean packed = pair.packed();
+        Object fnName = packed ? pair.valueAt(1) : pair.get(1L);
+        if (!(fnName instanceof B1Bytes name)) return forwardSlow(pair, args, offsetValue, lengthValue, sliced);
+        // as stored: an object reached through a reference ([&$obj, 'method']) takes forwardSlow
+        Object receiver = packed ? pair.rawAt(0) : pair.rawGet(0L);
+        B1Callable target;
+        B1Object self = null;
+        B1Closure boundClosure = null;
+        ClassDef calledDef = null;
+        if (receiver instanceof B1Object obj) {
+            target = resolveBytes(obj, name);
+            self = obj;
+        } else if (receiver instanceof B1Bytes cls) {
+            ClassDef def = classAtBytes(cls);
+            B1Callable fn = def == null ? null : def.methodAtBytes(this, name, name.symbol(this));
+            if (fn != null && fn.isStatic && (fn.visibility == 1 || callableFromScope(fn))) {
+                if (!fn.usesCalled || def.lower().equals(fn.scope)) {
+                    target = fn;
+                } else if (!fn.hasByRef) {
+                    target = fn;
+                    calledDef = def;
+                } else {
+                    target = callable(pair);
+                }
+            } else {
+                target = callable(pair);
+            }
+        } else if (receiver instanceof B1Closure closure && name.symbolKey().equals("__invoke")) {
+            target = closure.body.linked(this);
+            self = closure.self;
+            if (needsClosureBinding(closure)) boundClosure = closure;
+        } else {
+            return forwardSlow(pair, args, offsetValue, lengthValue, sliced);
+        }
+        return forwardPackedTarget(target, self, boundClosure, calledDef, args, start, count);
+    }
+
+    private Object forwardPackedTarget(B1Callable target, B1Object self, B1Closure boundClosure,
+                                       ClassDef calledDef, B1Array args, int start, int count) {
+        if (target.hasByRef) return forwardByRef(target, self, boundClosure, args, start, count);
+        if (boundClosure != null) setNextClosure(boundClosure);
+        if (calledDef != null) classRuntime.prepareCallable(target, calledDef);
+        return switch (count) {
+            case 0 -> target.invoke0(this, self);
+            case 1 -> target.invoke1(this, self, args.valueAt(start));
+            case 2 -> target.invoke2(this, self, args.valueAt(start), args.valueAt(start + 1));
+            case 3 -> target.invoke3(this, self, args.valueAt(start), args.valueAt(start + 1), args.valueAt(start + 2));
+            default -> target.callSlice(this, self, args, start, count);
+        };
+    }
+
+    private Object forwardByRef(B1Callable target, B1Object self, B1Closure boundClosure,
+                                B1Array args, int start, int count) {
+        return switch (count) {
+            case 0 -> {
+                if (boundClosure != null) setNextClosure(boundClosure);
+                yield target.invoke0(this, self);
+            }
+            case 1 -> {
+                Object a0 = target.forwarded(this, args, start, 0);
+                if (boundClosure != null) setNextClosure(boundClosure);
+                yield target.invoke1(this, self, a0);
+            }
+            case 2 -> {
+                Object a0 = target.forwarded(this, args, start, 0);
+                Object a1 = target.forwarded(this, args, start + 1, 1);
+                if (boundClosure != null) setNextClosure(boundClosure);
+                yield target.invoke2(this, self, a0, a1);
+            }
+            case 3 -> {
+                Object a0 = target.forwarded(this, args, start, 0);
+                Object a1 = target.forwarded(this, args, start + 1, 1);
+                Object a2 = target.forwarded(this, args, start + 2, 2);
+                if (boundClosure != null) setNextClosure(boundClosure);
+                yield target.invoke3(this, self, a0, a1, a2);
+            }
+            default -> {
+                Object[] vals = new Object[count];
+                for (int i = 0; i < count; i++) vals[i] = target.forwarded(this, args, start + i, i);
+                if (boundClosure != null) setNextClosure(boundClosure);
+                yield target.invoke(this, self, vals);
+            }
+        };
+    }
+
     /**
      * call_user_func_array($f, [...]) over an array the call owns (a temporary: ZEND_SEND_ARRAY copies its elements
      * into the callee's frame and frees it). A builtin callee gets them as its own arguments (B1Builtin, moved),
@@ -767,29 +1133,137 @@ public final class B1RequestContext {
      */
     public Object forwardOwned(Object value, Object source) {
         returnRef = false;
+        if (source instanceof B1Array args && args.packed()) {
+            B1Callable target = null;
+            B1Object self = null;
+            B1Closure boundClosure = null;
+            if (value instanceof B1Closure closure) {
+                target = closure.body.linked(this);
+                self = closure.self;
+                if (needsClosureBinding(closure)) boundClosure = closure;
+            } else if (value instanceof B1Array pair && pair.size() == 2) {
+                return forwardOwnedPairPacked(pair, args);
+            } else if (value instanceof B1Bytes name && !scopedName(name) && !name.symbolKey().startsWith("\\")) {
+                target = tryFunctionBytes(name);
+                if (target instanceof B1Builtin builtin) return forwardOwnedBuiltinPacked(builtin, args);
+            } else if (value instanceof B1Object obj) {
+                B1Callable found = obj.definition().methodAt(this, "__invoke", invokableSymbol());
+                if (found != null && found.access == 1) { target = found; self = obj; }
+            }
+            if (target != null) return forwardOwnedPacked(target, self, boundClosure, null, args);
+        }
+        return forwardOwnedSlow(value, source);
+    }
+
+    private Object forwardOwnedPairPacked(B1Array pair, B1Array args) {
+        boolean packed = pair.packed();
+        Object fnName = packed ? pair.valueAt(1) : pair.get(1L);
+        if (fnName instanceof B1Bytes name) {
+            Object recv = packed ? pair.rawAt(0) : pair.rawGet(0L);
+            if (recv instanceof B1Object obj) {
+                B1Callable target = tryResolveBytes(obj, name);
+                if (target != null) return forwardOwnedPacked(target, obj, null, null, args);
+            } else if (recv instanceof B1Bytes cls) {
+                ClassDef def = classAtBytes(cls);
+                B1Callable found = def == null ? null : def.methodAtBytes(this, name, name.symbol(this));
+                if (found != null && found.isStatic && (found.visibility == 1 || callableFromScope(found))) {
+                    if (!found.usesCalled || def.lower().equals(found.scope))
+                        return forwardOwnedPacked(found, null, null, null, args);
+                    if (!found.hasByRef)
+                        return forwardOwnedPacked(found, null, null, def, args);
+                }
+            } else if (recv instanceof B1Closure closure && name.symbolKey().equals("__invoke")) {
+                B1Closure bound = needsClosureBinding(closure) ? closure : null;
+                return forwardOwnedPacked(closure.body.linked(this), closure.self, bound, null, args);
+            }
+        }
+        return forwardOwnedSlow(pair, args);
+    }
+
+    private Object forwardOwnedBuiltinPacked(B1Builtin builtin, B1Array args) {
+        if (builtin.hasByRef) return forwardOwnedBuiltinSlow(builtin, args);
+        int n = args.size();
+        if (n == 0) {
+            B1Object.release(this, args);
+            moved = builtin;
+            return builtin.invoke0(this, null);
+        }
+        if (n == 1) {
+            Object a0 = B1Object.retain(args.valueAt(0));
+            B1Object.release(this, args);
+            moved = builtin;
+            return builtin.invoke1(this, null, a0);
+        }
+        if (n == 2) {
+            Object a0 = B1Object.retain(args.valueAt(0));
+            Object a1 = B1Object.retain(args.valueAt(1));
+            B1Object.release(this, args);
+            moved = builtin;
+            return builtin.invoke2(this, null, a0, a1);
+        }
+        if (n == 3) {
+            Object a0 = B1Object.retain(args.valueAt(0));
+            Object a1 = B1Object.retain(args.valueAt(1));
+            Object a2 = B1Object.retain(args.valueAt(2));
+            B1Object.release(this, args);
+            moved = builtin;
+            return builtin.invoke3(this, null, a0, a1, a2);
+        }
+        return forwardOwnedBuiltinSlow(builtin, args);
+    }
+
+    private Object forwardOwnedBuiltinSlow(B1Builtin builtin, B1Array source) {
+        Object[] args;
+        try { args = builtin.namedArguments(this, source, 0, source.size()); }
+        catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, source, ex)); throw ex; }
+        for (Object arg : args) if (arg != B1Callable.OMITTED) B1Object.retain(arg);
+        B1Object.release(this, source); // every element is counted again, so no destructor runs here
+        moved = builtin;
+        return switch (args.length) {
+            case 0 -> builtin.invoke0(this, null);
+            case 1 -> builtin.invoke1(this, null, args[0]);
+            case 2 -> builtin.invoke2(this, null, args[0], args[1]);
+            case 3 -> builtin.invoke3(this, null, args[0], args[1], args[2]);
+            default -> builtin.invoke(this, null, args);
+        };
+    }
+
+    private Object forwardOwnedPacked(B1Callable target, B1Object self, B1Closure boundClosure,
+                                      ClassDef calledDef, B1Array args) {
+        Object result = null;
+        Throwable pending = null;
+        try {
+            if (target.hasByRef) {
+                result = forwardByRef(target, self, boundClosure, args, 0, args.size());
+            } else {
+                if (boundClosure != null) setNextClosure(boundClosure);
+                if (calledDef != null) classRuntime.prepareCallable(target, calledDef);
+                int n = args.size();
+                result = switch (n) {
+                    case 0 -> target.invoke0(this, self);
+                    case 1 -> target.invoke1(this, self, args.valueAt(0));
+                    case 2 -> target.invoke2(this, self, args.valueAt(0), args.valueAt(1));
+                    case 3 -> target.invoke3(this, self, args.valueAt(0), args.valueAt(1), args.valueAt(2));
+                    default -> target.callSlice(this, self, args, 0, n);
+                };
+            }
+        } catch (Throwable ex) {
+            pending = ex;
+        }
+        pending = B1Thrown.released(this, args, pending);
+        if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
+        return result;
+    }
+
+    private Object forwardOwnedSlow(Object value, Object source) {
         value = closureCallback(value);
         B1Builtin builtin = value instanceof B1Bytes name && source instanceof B1Array
                 && functions.get(name.symbolKey()) instanceof B1Builtin b ? b : null;
+        if (builtin != null) return forwardOwnedBuiltinSlow(builtin, (B1Array) source);
         Object result = null;
         Throwable pending = null;
-        if (builtin == null) {
-            try { result = forward(value, source, null, null, false); }
-            catch (Throwable ex) { pending = ex; }
-        } else {
-            Object[] args;
-            try { args = builtin.namedArguments(this, (B1Array) source, 0, ((B1Array) source).size()); }
-            catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(this, source, ex)); throw ex; }
-            for (Object arg : args) if (arg != B1Callable.OMITTED) B1Object.retain(arg);
-            B1Object.release(this, source); // every element is counted again, so no destructor runs here
-            moved = builtin;
-            return switch (args.length) {
-                case 0 -> builtin.invoke0(this, null);
-                case 1 -> builtin.invoke1(this, null, args[0]);
-                case 2 -> builtin.invoke2(this, null, args[0], args[1]);
-                case 3 -> builtin.invoke3(this, null, args[0], args[1], args[2]);
-                default -> builtin.invoke(this, null, args);
-            };
-        }
+        try { result = forward(value, source, null, null, false); }
+        catch (Throwable ex) { pending = ex; }
         pending = B1Thrown.released(this, source, pending);
         if (pending != null) B1Thrown.propagate(B1Thrown.released(this, result, pending));
         return result;
@@ -1378,6 +1852,34 @@ public final class B1RequestContext {
             smallArrayPool[top] = a;
             smallArrayTop = top + 1;
         }
+    }
+
+    /** LIFO freelist for short-lived spread / named-arg B1ArgCollector instances (safe under recursion). */
+    private final B1ArgCollector[] argCollectorPool = new B1ArgCollector[16];
+    private int argCollectorTop;
+    B1ArgCollector borrowArgCollector() {
+        int top = argCollectorTop;
+        if (top > 0) {
+            B1ArgCollector c = argCollectorPool[--top];
+            argCollectorPool[top] = null;
+            argCollectorTop = top;
+            return c;
+        }
+        return new B1ArgCollector();
+    }
+    void recycleArgCollector(B1ArgCollector c) {
+        int top = argCollectorTop;
+        if (top < argCollectorPool.length) {
+            argCollectorPool[top] = c;
+            argCollectorTop = top + 1;
+        }
+    }
+
+    /** Cached symbol id for "__invoke" in this request's symbol registry (-1 until first invokable object lookup). */
+    private int invokableSym = -1;
+    private int invokableSymbol() {
+        int id = invokableSym;
+        return id >= 0 ? id : (invokableSym = symbols().of("__invoke"));
     }
 
     /** Per-context bounded cache of sealed B1Bytes for property/method names passed to magic handlers. */
@@ -2745,6 +3247,7 @@ public final class B1RequestContext {
         if (ownSymbols != null) throw new IllegalStateException("share the code cache before linking code");
         if (classes.size() != builtinCount) throw new IllegalStateException("share the code cache before declaring classes");
         code = cache;
+        invokableSym = -1;
         useBuiltinClasses(cache.builtinClasses());
     }
     /** Shares a host-owned compiled PCRE2 pattern cache across workers; the host closes it after all workers shut down. */
@@ -2884,6 +3387,7 @@ public final class B1RequestContext {
                 case 0 -> target.invoke0(this, self);
                 case 1 -> target.invoke1(this, self, args[0]);
                 case 2 -> target.invoke2(this, self, args[0], args[1]);
+                case 3 -> target.invoke3(this, self, args[0], args[1], args[2]);
                 default -> target.invoke(this, self, args.clone());
             };
         } finally { pop(host); }
@@ -3247,6 +3751,18 @@ public final class B1RequestContext {
             if (fn != null) return fn;
         }
         return linkFunction(name.symbolKey(), symbol);
+    }
+    /** Non-throwing function lookup by bytes (returns null when undefined so call_user_func can throw TypeError). */
+    private B1Callable tryFunctionBytes(B1Bytes name) {
+        int symbol = name.symbol(this);
+        B1Callable[] sites = functionSites;
+        if (symbol < sites.length) {
+            B1Callable fn = sites[symbol];
+            if (fn != null) return fn;
+        }
+        String key = name.symbolKey();
+        if (!functions.containsKey(key)) return null;
+        return linkFunction(key, symbol);
     }
     @HotPath
     public static B1Callable function(B1RequestContext ctx, String lower, int symbol) {
@@ -3900,6 +4416,25 @@ public final class B1RequestContext {
         if (target == null || target.access != 1) return methodAccess(recv, target, name.symbolKey(), name.toString());
         return target;
     }
+    /** Non-throwing method lookup for call_user_func / forwardOwned; returns null when not callable. */
+    private B1Callable tryResolveBytes(B1Object recv, B1Bytes name) {
+        B1Callable target = recv.definition().methodAtBytes(this, name, name.symbol(this));
+        if (target != null && target.access == 1) return target;
+        return tryResolveBytesSlow(recv, target, name);
+    }
+    private B1Callable tryResolveBytesSlow(B1Object recv, B1Callable target, B1Bytes name) {
+        String lowerName = name.symbolKey();
+        String scope = scope();
+        if (scope != null && (target == null || !scope.equals(target.scope)) && !scope.equals(recv.type)) {
+            ClassDef scopeDef = findClass(this, scope);
+            if (scopeDef != null && recv.definition().isA(scopeDef)) {
+                B1Callable own = scopeDef.method(this, lowerName);
+                if (own != null && own.visibility == 4 && scope.equals(own.scope)) return own.linked(this);
+            }
+        }
+        if (target != null && callableFromScope(target)) return target;
+        return recv.layout.magicCall(this, name.toString());
+    }
     public B1Callable resolve(B1Object recv, String lowerName, String name) {
         B1Callable target = recv.method(this,lowerName);
         if (target == null || target.access != 1) return methodAccess(recv, target, lowerName, name);
@@ -4113,19 +4648,20 @@ public final class B1RequestContext {
                     };
                     B1Object.release(this, res);
                 } else {
-                    B1ArgCollector col = new B1ArgCollector(ctor, false);
+                    Object res;
+                    B1ArgCollector col = B1ArgCollector.acquire(this, ctor, false);
                     try {
                         for (int i = 0; i < args.length; i++) {
                             if (unpacks != null && unpacks[i]) col.unpackValue(this, args[i]);
                             else if (names != null && names[i] != null) col.addNamedValue(this, names[i], args[i], false);
                             else col.addValueChecked(this, args[i], false);
                         }
-                        Object res = col.invoke(this, obj, null, frame(), false, false, null, null);
-                        B1Object.release(this, res);
+                        res = col.invoke(this, obj, null, frame(), false, false, null, null);
                     } catch (Throwable ex) {
                         col.unwind(this, ex);
                         throw ex;
                     }
+                    B1Object.release(this, res);
                 }
             }
             obj.constructing = false;

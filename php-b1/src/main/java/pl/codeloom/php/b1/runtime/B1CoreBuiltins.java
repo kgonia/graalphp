@@ -122,11 +122,13 @@ final class B1CoreBuiltins extends B1Module {
                 if (a != null) B1ArrayBuiltins.callback(ctx, fn, a, 0, true);
                 yield ctx.setExceptionHandler(a);
             }
+            case CALL_USER_FUNC -> ctx.callUserFunc0(fn, a);
             default -> run(ctx, fn, new Object[] {a});
         };
     }
 
     @Override protected Object run2(B1RequestContext ctx, B1Builtin fn, Object a, Object b) {
+        if (fn.id == CALL_USER_FUNC) return ctx.callUserFunc1(fn, a, b);
         if (fn.id == VAR_DUMP) {
             B1Dump dump = new B1Dump(ctx);
             dump.value(a, 0);
@@ -134,6 +136,11 @@ final class B1CoreBuiltins extends B1Module {
             return null;
         }
         return run(ctx, fn, new Object[] {a, b});
+    }
+
+    @Override protected Object run3(B1RequestContext ctx, B1Builtin fn, Object a, Object b, Object c) {
+        if (fn.id == CALL_USER_FUNC) return ctx.callUserFunc2(fn, a, b, c);
+        return run(ctx, fn, new Object[] {a, b, c});
     }
 
     @Override protected Object run(B1RequestContext ctx, B1Builtin fn, Object[] args) {
@@ -299,45 +306,16 @@ final class B1CoreBuiltins extends B1Module {
     }
 
     private static Object callUserFunc(B1RequestContext ctx, B1Builtin fn, Object[] args) {
-        boolean direct = ctx.takeDirectCall(fn);
-        B1Frame caller = ctx.frame();
-        boolean discard = caller != null && caller.takeDiscard(fn) && direct;
-        B1Array extra = ctx.nextNamedExtras;
-        ctx.nextNamedExtras = null;
-        Object callback = args[0];
-        B1Array fwdArgs = null;
-        B1RequestContext.ResolvedCallable relative = null;
-        try {
-            relative = ctx.resolveRelativeCallable(fn, callback, 0);
-            if (relative == null) B1ArrayBuiltins.callback(ctx, fn, callback, 0, false);
-            int posCount = args.length - 1;
-            fwdArgs = new B1Array(posCount + (extra == null ? 0 : extra.size()));
-            for (int i = 1; i < args.length; i++) fwdArgs.append(ctx, args[i]);
-            if (extra != null) {
-                for (int i = 0; i < extra.size(); i++) fwdArgs.putInit(ctx, extra.keyAt(i), extra.valueAt(i));
-            }
-        } catch (Throwable ex) {
-            Throwable pending = ex;
-            if (fwdArgs != null) pending = B1Thrown.released(ctx, fwdArgs, pending);
-            if (extra != null) pending = B1Thrown.released(ctx, extra, pending);
-            B1Thrown.propagate(pending);
-            return null;
+        if (ctx.nextNamedExtras == null) {
+            return switch (args.length) {
+                case 1 -> ctx.callUserFunc0(fn, args[0]);
+                case 2 -> ctx.callUserFunc1(fn, args[0], args[1]);
+                case 3 -> ctx.callUserFunc2(fn, args[0], args[1], args[2]);
+                case 4 -> ctx.callUserFunc3(fn, args[0], args[1], args[2], args[3]);
+                default -> ctx.callUserFuncMany(fn, args);
+            };
         }
-        if (extra != null) {
-            try { extra.release(ctx); }
-            catch (Throwable ex) {
-                B1Thrown.propagate(B1Thrown.released(ctx, fwdArgs, ex));
-                return null;
-            }
-        }
-        boolean previous = ctx.discardNextCall;
-        ctx.discardNextCall = discard;
-        try {
-            if (relative != null) return ctx.forwardResolvedOwned(relative.target(), relative.self(), fwdArgs);
-            return ctx.forwardOwned(callback, fwdArgs);
-        } finally {
-            ctx.discardNextCall = previous;
-        }
+        return ctx.callUserFuncWithExtras(fn, args);
     }
 
     /**

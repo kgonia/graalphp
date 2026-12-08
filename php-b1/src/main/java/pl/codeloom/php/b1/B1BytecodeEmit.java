@@ -450,10 +450,10 @@ final class B1BytecodeEmit {
                 c.pop();
                 if (collectorSlot >= 0) {
                     slots.storeTemp(collectorSlot, true, () -> {
-                        c.new_(COLLECTOR).dup();
+                        c.aload(0);
                         slots.loadTemp(calleeSlot);
                         c.checkcast(CALLABLE).loadConstant(target.kind() == Dispatch.CONSTRUCTOR ? 1 : 0)
-                                .invokespecial(COLLECTOR, "<init>", sig(CD_void, CALLABLE, CD_boolean));
+                                .invokestatic(COLLECTOR, "acquireForFrame", sig(COLLECTOR, CTX, CALLABLE, CD_boolean));
                     });
                     c.pop();
                 }
@@ -3083,9 +3083,9 @@ final class B1BytecodeEmit {
         c.aconst_null().astore(dynamic);
         resolve(call.target(), receiver, dynamic);
         c.astore(callee);
-        c.new_(COLLECTOR).dup().aload(callee)
+        c.aload(0).aload(callee)
                 .loadConstant(call.target().kind() == Dispatch.CONSTRUCTOR ? 1 : 0)
-                .invokespecial(COLLECTOR, "<init>", sig(CD_void, CALLABLE, CD_boolean))
+                .invokestatic(COLLECTOR, "acquire", sig(COLLECTOR, CTX, CALLABLE, CD_boolean))
                 .astore(collector);
         Label tryStart = c.newBoundLabel(), tryEnd = c.newLabel(), catchAll = c.newLabel(), done = c.newLabel();
         if (fragment && !call.args().isEmpty()) {
