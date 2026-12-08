@@ -4739,34 +4739,18 @@ public final class B1RequestContext {
     }
 
     /** Fast frames outside fibers are strictly nested: the request reuses one frame per depth (grown on demand,
-     * pre-populated so every slot below fastFrames.length is non-null). */
-    private static final B1Frame[] NO_FAST_FRAMES = {};
-    private B1Frame[] fastFrames = NO_FAST_FRAMES;
+     * bounded by the deepest fast call stack of this request). */
+    private B1Frame[] fastFrames = new B1Frame[32];
     private int fastDepth;
-    /** A fast frame: CVs and temporaries live in the generated method. Cold paths outlined to enterFastSlow. */
+    /** A fast frame: CVs and temporaries live in the generated method. */
     public B1Frame enterFast(B1Callable fn) {
-        B1Frame caller = current;
-        int depth = fastDepth;
-        B1Frame[] pool = fastFrames;
-        if (leaf != null || caller == null || caller.nextClosure != null || depth >= pool.length)
-            return enterFastSlow(fn);
-        fastDepth = depth + 1;
-        returnRef = false;
-        discardNextCall = false;
-        return current = pool[depth].reenter(caller, fn);
-    }
-    private B1Frame enterFastSlow(B1Callable fn) {
         // First: reading the caller can build a deferred leaf call's frame, which takes the pool slot below ours.
         B1Frame caller = leaf == null ? current : frame();
         B1Frame[] pool = fastFrames;
         int depth = fastDepth;
         B1Frame f;
-        if (depth < pool.length) {
-            fastDepth = depth + 1;
-            f = pool[depth];
-        } else {
-            f = allocFastFrame(depth);
-        }
+        if (depth < pool.length && (f = pool[depth]) != null) fastDepth = depth + 1;
+        else f = allocFastFrame(depth);
         f.reenter(caller, fn);
         returnRef = false;
         discardNextCall = false;
@@ -4783,16 +4767,11 @@ public final class B1RequestContext {
     }
     private B1Frame allocFastFrame(int depth) {
         B1Frame[] pool = fastFrames;
-        if (depth >= pool.length) {
-            int oldLen = pool.length;
-            int nextLen = oldLen == 0 ? 32 : oldLen * 2;
-            while (nextLen <= depth) nextLen *= 2;
-            B1Frame[] grown = java.util.Arrays.copyOf(pool, nextLen);
-            for (int i = oldLen; i < nextLen; i++) grown[i] = B1Frame.pooled();
-            pool = fastFrames = grown;
-        }
+        if (depth == pool.length) pool = fastFrames = java.util.Arrays.copyOf(pool, depth * 2);
+        B1Frame f = pool[depth];
+        if (f == null) f = pool[depth] = B1Frame.pooled();
         fastDepth = depth + 1;
-        return pool[depth];
+        return f;
     }
     private void enterFastOrphan(B1Frame f) {
         if (currentFiber != null) {
@@ -4862,21 +4841,14 @@ public final class B1RequestContext {
         } else if (frame.caller == null && orphanClosure != null) { frame.setClosure(orphanClosure); orphanClosure = null; }
         return frame;
     }
-    private static void unbalancedFrame() { throw new IllegalStateException("unbalanced PHP frame"); }
-    private static void unbalancedFastFrame() { throw new IllegalStateException("unbalanced fast PHP frame"); }
     void pop(B1Frame f) {
-        if (current != f || leaf != null) unbalancedFrame();
+        if (current != f || leaf != null) throw new IllegalStateException("unbalanced PHP frame");
         current = f.caller;
     }
-    /** The fast frame finished leaving (after its CVs were destructed): its pool slot is free again. <= 29 B. */
+    /** The fast frame finished leaving (after its CVs were destructed): its pool slot is free again. */
     void release(B1Frame f) {
-        if (fastFrames[--fastDepth] != f) unbalancedFastFrame();
+        if (fastFrames[--fastDepth] != f) throw new IllegalStateException("unbalanced fast PHP frame");
         f.retire();
-    }
-    /** Combined pop + release for clean 0-releasable-CV fast leaves (leave0). <= 11 B. */
-    void popAndRelease(B1Frame f) {
-        pop(f);
-        release(f);
     }
     /** The pooled frame-mode frame finished leaving: clear its stack slice and return the frame to the pool. */
     void releaseFrame(B1Frame f) {
@@ -6462,19 +6434,13 @@ public final class B1RequestContext {
     private B1Thrown diagnosticException;
     private B1Frame diagnosticFrame;
     private final IdentityHashMap<B1Frame, B1Thrown> suspendedDiagnostics = new IdentityHashMap<>();
-    /** Fast flag: true iff diagnosticException != null || !suspendedDiagnostics.isEmpty(). Avoids IdentityHashMap lookup on every frame leave. */
-    boolean hasDiagnostic;
     private void clearDiagnostic() {
-        if (!hasDiagnostic) return;
         B1Thrown held = diagnosticException;
         diagnosticException = null;
         diagnosticFrame = null;
-        hasDiagnostic = false;
         if (held != null) B1Object.release(this, held.exception);
-        if (!suspendedDiagnostics.isEmpty()) {
-            for (B1Thrown suspended : suspendedDiagnostics.values()) B1Object.release(this, suspended.exception);
-            suspendedDiagnostics.clear();
-        }
+        for (B1Thrown suspended : suspendedDiagnostics.values()) B1Object.release(this, suspended.exception);
+        suspendedDiagnostics.clear();
     }
     void deferDiagnosticException(B1Thrown thrown) {
         B1Frame owner = frame();
@@ -6484,38 +6450,27 @@ public final class B1RequestContext {
         }
         if (diagnosticException == null) { diagnosticException = thrown; diagnosticFrame = frame(); }
         else diagnosticException = (B1Thrown) B1Thrown.chain(this, thrown, diagnosticException);
-        hasDiagnostic = true;
     }
     private B1Thrown takeDiagnostic() {
-        if (!hasDiagnostic) return null;
-        B1Thrown held;
-        if (diagnosticException == null || diagnosticFrame != frame()) {
-            held = suspendedDiagnostics.remove(frame());
-        } else {
-            held = diagnosticException;
-            diagnosticException = null;
-            diagnosticFrame = null;
-        }
-        hasDiagnostic = diagnosticException != null || !suspendedDiagnostics.isEmpty();
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return null;
+        if (diagnosticException == null || diagnosticFrame != frame()) return suspendedDiagnostics.remove(frame());
+        B1Thrown held = diagnosticException;
+        diagnosticException = null;
+        diagnosticFrame = null;
         return held;
     }
     boolean hasDiagnostic() {
-        if (!hasDiagnostic) return false;
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return false;
         return diagnosticException != null && diagnosticFrame == frame() || suspendedDiagnostics.containsKey(frame());
     }
     public Throwable failedDiagnostic(Throwable failure) {
-        return !hasDiagnostic ? failure : failedDiagnosticSlow(failure);
-    }
-    private Throwable failedDiagnosticSlow(Throwable failure) {
         B1Thrown earlier = takeDiagnostic();
         if (earlier == null) return failure;
         return B1Thrown.chain(this, failure, earlier);
     }
-    /** A frame must never carry an opcode's deferred diagnostic into its caller or a later request. <= 14 B. */
+    /** A frame must never carry an opcode's deferred diagnostic into its caller or a later request. */
     Throwable leavingDiagnostic(Throwable failure) {
-        return !hasDiagnostic ? failure : leavingDiagnosticSlow(failure);
-    }
-    private Throwable leavingDiagnosticSlow(Throwable failure) {
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return failure;
         B1Thrown held = takeDiagnostic();
         return held == null ? failure : failure == null ? held : B1Thrown.chain(this, failure, held);
     }
@@ -6527,11 +6482,9 @@ public final class B1RequestContext {
         try { diagnostic(level, message); }
         catch (B1Thrown thrown) { deferDiagnosticException(thrown); }
     }
-    /** The generated opcode has completed its mutation; now transfer the handler's exception. <= 11 B. */
+    /** The generated opcode has completed its mutation; now transfer the handler's exception. */
     public void finishDiagnostic() {
-        if (hasDiagnostic) finishDiagnosticSlow();
-    }
-    private void finishDiagnosticSlow() {
+        if (diagnosticException == null && suspendedDiagnostics.isEmpty()) return;
         B1Thrown thrown = takeDiagnostic();
         if (thrown != null) throw thrown;
     }

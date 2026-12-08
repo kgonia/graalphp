@@ -1020,9 +1020,6 @@ final class B1BytecodeEmit {
         else if (value instanceof Long n) {
             if (n == 0L) c.getstatic(FRAME, "L0", CD_Object);
             else if (n == 1L) c.getstatic(FRAME, "L1", CD_Object);
-            else if (n == -1L) c.getstatic(FRAME, "LM1", CD_Object);
-            else if (n == 2L) c.getstatic(FRAME, "L2", CD_Object);
-            else if (n == 3L) c.getstatic(FRAME, "L3", CD_Object);
             else { c.loadConstant(n); boxLong(); }
         }
         else if (value instanceof Boolean b) c.getstatic(CD_Boolean,b ? "TRUE" : "FALSE",CD_Boolean);
@@ -4138,15 +4135,8 @@ final class B1BytecodeEmit {
             line(f.at().line());
             Label general = c.newLabel(), bound = c.newLabel();
             boolean hasVariadic = !f.params().isEmpty() && f.params().getLast().variadic();
-            String bindHelper = hasVariadic ? "bindFast" : switch (f.params().size()) {
-                case 0 -> "bindFast0";
-                case 1 -> "bindFast1";
-                case 2 -> "bindFast2";
-                case 3, 4 -> "bindFast3";
-                default -> "bindFastFixed";
-            };
             c.aload(frame).aload(0).aload(2).aload(3).aload(4).aload(5).aload(6)
-                    .invokevirtual(FRAME, bindHelper,
+                    .invokevirtual(FRAME, hasVariadic ? "bindFast" : "bindFastFixed",
                     sig(CD_boolean,CTX,CALLABLE,ARGS,CD_Object,CD_Object,CD_Object)).ifeq(general);
             // Positional fixed-arity call: argument i is local 4 + i.
             int nonVariadic = 0;
@@ -4425,7 +4415,7 @@ final class B1BytecodeEmit {
         void incrementLongSlow(int id, boolean up, boolean prefix) {
             int old = ref(), next = ref();
             readLongCvBoxed(id); c.astore(old);
-            c.aload(0).aload(old).getstatic(FRAME, up ? "L1" : "LM1", CD_Object);
+            c.aload(0).aload(old).loadConstant(up ? 1L : -1L); boxLong();
             c.invokevirtual(CTX, "add", sig(CD_Object, CD_Object, CD_Object)).astore(next);
             c.aload(next).astore(cvs[id]);
             c.aload(prefix ? next : old);
@@ -4448,7 +4438,7 @@ final class B1BytecodeEmit {
             deferredCv = true;
             readCv(id); c.astore(old);
             deferredCv = false;
-            c.aload(0).aload(old).getstatic(FRAME, up ? "L1" : "LM1", CD_Object);
+            c.aload(0).aload(old).loadConstant(up ? 1L : -1L); boxLong();
             c.invokevirtual(CTX,"add",sig(CD_Object,CD_Object,CD_Object)).astore(next);
             c.aload(next); storeCv(id);
             c.aload(prefix ? next : old);
