@@ -13,7 +13,8 @@ import pl.codeloom.php.core.SystemCore;
 final class B1SystemBuiltins extends B1Module {
     private static final int STRTOK = 0, SETLOCALE = 1, SETTYPE = 2, PHP_UNAME = 3, GETENV = 4, INI_RESTORE = 5,
             ERROR_GET_LAST = 6, ERROR_CLEAR_LAST = 7, MEMORY_GET_USAGE = 8, MEMORY_GET_PEAK_USAGE = 9,
-            PARSE_INI_STRING = 10, PARSE_INI_FILE = 11;
+            PARSE_INI_STRING = 10, PARSE_INI_FILE = 11, MEMORY_RESET_PEAK_USAGE = 12, GC_STATUS = 13,
+            GC_ENABLE = 14, GC_DISABLE = 15, GC_MEM_CACHES = 16;
     /**
      * What memory_get_usage() and memory_get_peak_usage() report, real or not: one Zend MM chunk (2 MiB, php-cli's
      * real usage at startup). B1's heap is the JVM's and shared by requests, so a stable figure stands in for it.
@@ -32,6 +33,11 @@ final class B1SystemBuiltins extends B1Module {
         b.add("error_clear_last", m, ERROR_CLEAR_LAST);
         b.add("memory_get_usage", m, MEMORY_GET_USAGE);
         b.add("memory_get_peak_usage", m, MEMORY_GET_PEAK_USAGE);
+        b.add("memory_reset_peak_usage", m, MEMORY_RESET_PEAK_USAGE);
+        b.add("gc_status", m, GC_STATUS);
+        b.add("gc_enable", m, GC_ENABLE);
+        b.add("gc_disable", m, GC_DISABLE);
+        b.add("gc_mem_caches", m, GC_MEM_CACHES);
         b.add("parse_ini_string", m, PARSE_INI_STRING);
         b.add("parse_ini_file", m, PARSE_INI_FILE);
     }
@@ -81,6 +87,26 @@ final class B1SystemBuiltins extends B1Module {
             case MEMORY_GET_USAGE, MEMORY_GET_PEAK_USAGE: {
                 if (has(args, 0)) bool(ctx, fn, args[0], 0);
                 return MEMORY;
+            }
+            case MEMORY_RESET_PEAK_USAGE: return null;
+            case GC_ENABLE: ctx.iniSet("zend.enable_gc", "1"); return null;
+            case GC_DISABLE: ctx.iniSet("zend.enable_gc", "0"); return null;
+            case GC_MEM_CACHES: return 0L;
+            case GC_STATUS: {
+                B1Array status = B1Array.hashed(12);
+                status.put(ctx, ascii("runs"), 0L);
+                status.put(ctx, ascii("collected"), 0L);
+                status.put(ctx, ascii("threshold"), 10001L);
+                status.put(ctx, ascii("roots"), (long) ctx.gcRootCount());
+                status.put(ctx, ascii("running"), Boolean.FALSE);
+                status.put(ctx, ascii("protected"), Boolean.FALSE);
+                status.put(ctx, ascii("full"), Boolean.FALSE);
+                status.put(ctx, ascii("buffer_size"), 16384L);
+                status.put(ctx, ascii("application_time"), 0.0);
+                status.put(ctx, ascii("collector_time"), 0.0);
+                status.put(ctx, ascii("destructor_time"), 0.0);
+                status.put(ctx, ascii("free_time"), 0.0);
+                return status;
             }
             case PARSE_INI_STRING: {
                 byte[] ini = str(ctx, fn, args[0], 0);

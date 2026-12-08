@@ -14,7 +14,8 @@ final class B1ClassBuiltins extends B1Module {
             INTERFACE_EXISTS = 4, TRAIT_EXISTS = 5, ENUM_EXISTS = 6, METHOD_EXISTS = 7, PROPERTY_EXISTS = 8, IS_A = 9,
             IS_SUBCLASS_OF = 10, GET_CLASS_METHODS = 11, GET_CLASS_VARS = 12, CLASS_IMPLEMENTS = 13, CLASS_PARENTS = 14,
             CLASS_USES = 15, SPL_AUTOLOAD_REGISTER = 16, SPL_AUTOLOAD_UNREGISTER = 17, SPL_AUTOLOAD_FUNCTIONS = 18,
-            SPL_AUTOLOAD_CALL = 19, ITERATOR_TO_ARRAY = 20, ITERATOR_COUNT = 21, ITERATOR_APPLY = 22, CLASS_ALIAS = 23, CLONE = 24;
+            SPL_AUTOLOAD_CALL = 19, ITERATOR_TO_ARRAY = 20, ITERATOR_COUNT = 21, ITERATOR_APPLY = 22, CLASS_ALIAS = 23,
+            CLONE = 24, GET_DECLARED_CLASSES = 25, GET_DECLARED_INTERFACES = 26, GET_DECLARED_TRAITS = 27;
 
     static void register(B1BuiltinRegistry.Builder b) {
         B1ClassBuiltins m = new B1ClassBuiltins();
@@ -43,6 +44,9 @@ final class B1ClassBuiltins extends B1Module {
         b.add("iterator_to_array", m, ITERATOR_TO_ARRAY);
         b.add("iterator_count", m, ITERATOR_COUNT);
         b.add("iterator_apply", m, ITERATOR_APPLY);
+        b.add("get_declared_classes", m, GET_DECLARED_CLASSES);
+        b.add("get_declared_interfaces", m, GET_DECLARED_INTERFACES);
+        b.add("get_declared_traits", m, GET_DECLARED_TRAITS);
     }
 
     // ------------------------------------------------------------------ ext/spl's iterator functions
@@ -305,6 +309,7 @@ final class B1ClassBuiltins extends B1Module {
                 String cls = className(name(ctx, fn, args[1], 1));
                 yield isAOrSubclass(ctx, fn, args[0], cls, has(args, 2) ? bool(ctx, fn, args[2], 2) : fn.id == IS_SUBCLASS_OF);
             }
+            case GET_DECLARED_CLASSES, GET_DECLARED_INTERFACES, GET_DECLARED_TRAITS -> declaredOfKind(ctx, fn.id);
             case GET_CLASS_METHODS -> {
                 Object target = args[0];
                 if (!(target instanceof B1Object || target instanceof B1Bytes || target instanceof String))
@@ -439,6 +444,22 @@ final class B1ClassBuiltins extends B1Module {
         }
         for (Map.Entry<String, B1RequestContext.Property> e : cls.properties().entrySet())
             if (e.getValue().isStatic()) ordered.putIfAbsent(e.getKey(), e.getValue());
+    }
+
+    private static B1Array declaredOfKind(B1RequestContext ctx, int id) {
+        B1Array names = new B1Array(0);
+        for (Map.Entry<String, B1RequestContext.ClassDef> e : ctx.classes.entrySet()) {
+            B1RequestContext.ClassDef cls = e.getValue();
+            if (!e.getKey().equals(cls.lower())) continue; // skip class_alias entries
+            boolean match = switch (id) {
+                case GET_DECLARED_CLASSES -> !cls.isInterface() && !cls.isTrait();
+                case GET_DECLARED_INTERFACES -> cls.isInterface();
+                case GET_DECLARED_TRAITS -> cls.isTrait();
+                default -> false;
+            };
+            if (match) names.append(ctx, B1Bytes.ofUtf8(cls.name()));
+        }
+        return names;
     }
 
     /** spl_autoload_register: a loader joins the list once (at its front when prepended); it is held. */

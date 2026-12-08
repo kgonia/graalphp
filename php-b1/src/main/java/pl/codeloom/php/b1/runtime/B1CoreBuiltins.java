@@ -256,7 +256,7 @@ final class B1CoreBuiltins extends B1Module {
                 }
                 yield state.responseCode == 0 ? Boolean.FALSE : (Object) state.responseCode;
             }
-            case GC_ENABLED -> Boolean.TRUE;
+            case GC_ENABLED -> !"0".equals(ctx.iniValue("zend.enable_gc"));
             case EXIT -> {
                 Object status = has(args, 0) ? args[0] : null;
                 if (status instanceof Boolean flag) status = flag ? 1L : 0L;
