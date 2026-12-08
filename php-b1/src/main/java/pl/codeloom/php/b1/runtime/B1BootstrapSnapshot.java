@@ -682,11 +682,6 @@ public final class B1BootstrapSnapshot {
                 ctx.initializeStatics(ctx.staticProperties, ctx.pendingStatics, lower, def);
             }
         });
-        // evaluate any pending statics immediately so slots exist
-        for (String lower : List.copyOf(ctx.pendingStatics.keySet())) {
-            B1RequestContext.ClassDef cls = ctx.classes.get(lower);
-            if (cls != null) ctx.updateStatics(cls);
-        }
 
         B1Object[] objects = new B1Object[objectPlans.size()];
         B1Closure[] closures = new B1Closure[closurePlans.size()];
@@ -708,6 +703,19 @@ public final class B1BootstrapSnapshot {
         for (int i = 0; i < closures.length; i++) closurePlans.get(i).fill(closures[i], ctx, objects, closures, refs, arrays);
         for (int i = 0; i < refs.length; i++) refPlans.get(i).fill(refs[i], ctx, objects, closures, refs, arrays);
         for (int i = 0; i < arrays.length; i++) arrayPlans.get(i).fill(arrays[i], ctx, objects, closures, refs, arrays);
+
+        // P0-1 fix: restore constants BEFORE evaluating pendingStatics (which may reference global constants like HOUR_IN_SECONDS)
+        constants.forEach((name, encoded) -> {
+            Object resolved = resolve(encoded, objects, closures, refs, arrays);
+            B1Object.retain(resolved);
+            ctx.constants.put(name, resolved);
+        });
+
+        // evaluate any pending statics now that bootstrap constants are restored, so slots exist for staticProps
+        for (String lower : List.copyOf(ctx.pendingStatics.keySet())) {
+            B1RequestContext.ClassDef cls = ctx.classes.get(lower);
+            if (cls != null) ctx.updateStatics(cls);
+        }
 
         // P0-1 fix: restore globals with proper ref.bind() for aliased refs
         globals.forEach((name, encoded) -> {
@@ -750,13 +758,6 @@ public final class B1BootstrapSnapshot {
             resolvedStaticVars.put(key, resolved);
         });
         ctx.unboundStatics = new HashMap<>(resolvedStaticVars);
-
-        // P0-1 fix: restore constants with proper retain
-        constants.forEach((name, encoded) -> {
-            Object resolved = resolve(encoded, objects, closures, refs, arrays);
-            B1Object.retain(resolved);
-            ctx.constants.put(name, resolved);
-        });
 
         ctx.included.addAll(included);
 
