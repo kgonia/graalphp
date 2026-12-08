@@ -205,3 +205,10 @@
   - Laravel 13 `mix3`: **496.5 vs 499.0 req/s (`-0.5%`)** — B1=498.2, A1=485.4, A2=507.5, B2=499.7 (`1/2` par); `mix2`: `+1.1%`, `mix1`: `+0.4%`, `/chirps` p50: 10.15 vs 10.00 ms, youngGC: 445 vs 450.5, `diffs=0/207`.
   - WordPress `wp-k8` `--mode=fpm` (1 para): 27.19 vs 26.44 req/s (`+2.8%`, p50 577 vs 595 ms — w granicach szumu pojedynczej pary).
 - **Wniosek:** Brak mierzalnego zysku na Laravelu (większe buforowanie tablic zrównoważyło mniejszą liczbę `grow()`). Cofnięte (`e36389a4`). Raport: `scratch/w5-11-exp014-bench-report.md`.
+
+## exp015 — `81394fb8` — **DISCARD** (`+0.6%` mix3, `1/2` par wygranych, reverted `2ce1c60d`)
+- **Hipoteza:** Uniknięcie materializacji ramki (`materializeLeaf()`) dla leaf-callerów w `callUserFuncPositional` oraz sprawdzenie `firstByte() != '\\'` zamiast `symbolKey().startsWith("\\")` przyspieszy kręgosłup `call_user_func` we wszystkich frameworkach.
+- **Wyniki (symetryczny ABBA na `balanced` vs `exp010`, `work-laptop`):**
+  - Laravel 13 `mix3`: **502.8 vs 499.9 req/s (`+0.6%`)** — B1=507.7, A1=492.5, A2=513.1, B2=492.0 (`1/2` par); `mix2`: `-0.1%`, `mix1`: `+0.6%`, `/chirps` p50: 10.11 vs 10.30 ms, youngGC: 450 vs 457, `diffs=0/207`.
+  - WordPress `wp-k8` `--mode=freeze` (1 para): 44.16 vs 43.96 req/s (`+0.5%`, 1-VU 137.7 vs 143.5 ms).
+- **Wniosek:** Kierunek pozytywny na obu aplikacjach, ale poniżej progu `keep` (`+1.5%`) i tylko `1/2` par. Cofnięte (`2ce1c60d`). Raport: `scratch/w5-11-exp015-bench-report.md`.
