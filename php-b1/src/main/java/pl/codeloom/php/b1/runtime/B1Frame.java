@@ -235,15 +235,11 @@ public final class B1Frame {
     // func_get_args) and extra arguments.
     /** An undefined CV in a fast frame's JVM local. Never a PHP value. */
     public static final Object UNDEF = new Object();
-    public static final Long[] SMALL_LONGS = new Long[2048];
+    public static final Object L0 = Long.valueOf(0L), L1 = Long.valueOf(1L);
+    private static final Long[] SMALL_LONGS = new Long[2048];
     static {
         for (int i = 0; i < SMALL_LONGS.length; i++) SMALL_LONGS[i] = Long.valueOf(i);
     }
-    public static final Object LM1 = Long.valueOf(-1L), L0 = SMALL_LONGS[0], L1 = SMALL_LONGS[1],
-            L2 = SMALL_LONGS[2], L3 = SMALL_LONGS[3], L4 = SMALL_LONGS[4], L5 = SMALL_LONGS[5],
-            L6 = SMALL_LONGS[6], L7 = SMALL_LONGS[7], L8 = SMALL_LONGS[8], L9 = SMALL_LONGS[9],
-            L10 = SMALL_LONGS[10], L11 = SMALL_LONGS[11], L12 = SMALL_LONGS[12], L13 = SMALL_LONGS[13],
-            L14 = SMALL_LONGS[14], L15 = SMALL_LONGS[15], L16 = SMALL_LONGS[16];
     /** Fast boxing for small non-negative ints (0..2047) without heap allocation; <= 17 B (C2 MaxInlineSize). */
     public static Long boxLong(long v) {
         return (v & ~2047L) == 0L ? SMALL_LONGS[(int) v] : Long.valueOf(v);

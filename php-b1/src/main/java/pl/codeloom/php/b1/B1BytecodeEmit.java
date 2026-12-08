@@ -1018,9 +1018,8 @@ final class B1BytecodeEmit {
     void literal(Object value) {
         if (value == null) c.aconst_null();
         else if (value instanceof Long n) {
-            if (n == -1L) c.getstatic(FRAME, "LM1", CD_Object);
-            else if (n >= 0L && n <= 16L) c.getstatic(FRAME, "L" + n, CD_Object);
-            else if (n > 16L && n < 2048L) c.getstatic(FRAME, "SMALL_LONGS", CD_Long.arrayType()).loadConstant(n.intValue()).aaload();
+            if (n == 0L) c.getstatic(FRAME, "L0", CD_Object);
+            else if (n == 1L) c.getstatic(FRAME, "L1", CD_Object);
             else { c.loadConstant(n); boxLong(); }
         }
         else if (value instanceof Boolean b) c.getstatic(CD_Boolean,b ? "TRUE" : "FALSE",CD_Boolean);
