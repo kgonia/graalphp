@@ -5,16 +5,22 @@ package pl.codeloom.php.b1.runtime;
  * __callStatic with the method's name and its arguments as an array. Arguments are borrowed (it consumes none).
  */
 final class B1MagicCall extends B1Callable {
+    private static final boolean[] EMPTY_BY_REF = new boolean[0];
+    private static final String[] MAGIC_LOCALS = new String[]{"arguments"};
     private final B1Callable handler;
     private final String name;
     /** The name __call receives (an immutable string, one per stand-in). */
     private final B1Bytes nameBytes;
 
     B1MagicCall(B1Callable handler, String name, boolean isStatic) {
-        super(new boolean[0], new String[]{"arguments"});
+        this(handler, name, B1Bytes.ofUtf8(name), isStatic);
+    }
+
+    B1MagicCall(B1Callable handler, String name, B1Bytes nameBytes, boolean isStatic) {
+        super(EMPTY_BY_REF, MAGIC_LOCALS);
         this.handler = handler;
         this.name = name;
-        this.nameBytes = B1Bytes.ofUtf8(name);
+        this.nameBytes = nameBytes;
         this.isStatic = isStatic;
         this.scope = handler.scope;
         this.display = handler.display == null ? name : handler.display.substring(0, Math.max(0, handler.display.indexOf("::") + 2)) + name;

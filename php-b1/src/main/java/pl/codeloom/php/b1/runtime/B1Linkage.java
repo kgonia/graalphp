@@ -123,6 +123,12 @@ public final class B1Linkage {
     String[] ownStaticNames;
     String[] ownStaticKeys;
     B1RequestContext.Property[] ownStaticProps;
+    /** Immutable UTF-8 bytes of the class's declared name (set once when ClassDef is constructed). */
+    B1Bytes nameBytes;
+
+    void initNameBytes(String name) {
+        if (nameBytes == null) nameBytes = B1Bytes.ofUtf8(name);
+    }
 
     void initOwnStatics(Map<String, B1RequestContext.Property> properties) {
         if (properties.isEmpty()) return;
@@ -270,7 +276,7 @@ public final class B1Linkage {
         }
         B1Array out = new B1Array(4);
         for (B1RequestContext.ClassDef p = parent; p != null; p = p.parent()) {
-            B1Bytes b = B1Bytes.ofUtf8(p.name()).sealed();
+            B1Bytes b = p.nameBytes();
             out.put(ctx, b, b);
         }
         out.freeze();

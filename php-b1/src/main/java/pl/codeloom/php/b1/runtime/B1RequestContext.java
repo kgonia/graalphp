@@ -267,8 +267,11 @@ public final class B1RequestContext {
             interfaces = Set.copyOf(interfaces);
             if (link == null) link = B1Linkage.plain(name, interfaces, methods);
             link.initOwnStatics(properties);
+            link.initNameBytes(name);
             if (sites == null) sites = new MethodSites(props, visibility, properties, methods);
         }
+        /** The declared class name as an immutable UTF-8 B1Bytes (cached once on link, shared across requests). */
+        public B1Bytes nameBytes() { return link.nameBytes; }
         /** The folded name. */
         public String lower() { return link.lower; }
         public ClassDef parent() { return link.parent; }
@@ -1790,44 +1793,44 @@ public final class B1RequestContext {
                     diagnostic("Warning", "get_called_class() called from outside a class");
                     return Boolean.FALSE;
                 }
-                return B1Bytes.ofUtf8(called.name());
+                return called.nameBytes();
             }
             case "#getclass":
                 diagnostic("Deprecated", "Calling get_class() without arguments is deprecated");
             case "#scope": {
                 String scope = scope();
                 if (scope == null) throw error("Error", "get_class() without arguments must be called from within a class");
-                return B1Bytes.ofUtf8(findClass(this, scope).name());
+                return findClass(this, scope).nameBytes();
             }
             case "#getparent":
                 diagnostic("Deprecated", "Calling get_parent_class() without arguments is deprecated");
             case "#parent": {
                 String scope = scope();
                 ClassDef parent = scope == null ? null : findClass(this, scope).parent();
-                return parent == null ? Boolean.FALSE : B1Bytes.ofUtf8(parent.name());
+                return parent == null ? Boolean.FALSE : parent.nameBytes();
             }
             default: break;
         }
-        if (name.equals("class")) return B1Bytes.ofUtf8(className(cls));
+        if (name.equals("class")) return classNameDef(cls).nameBytes();
         return classRuntime.constant(classRuntime.reference(cls, true), name);
     }
     /** ZEND_FETCH_CLASS_NAME: Class::class, self::class, parent::class, static::class (no autoloading). */
-    private String className(String cls) {
+    private ClassDef classNameDef(String cls) {
         switch (cls) {
             case "self", "parent" -> {
                 String scope = scope();
                 if (scope == null) throw error("Error", "Cannot use \"" + cls + "\" in the global scope");
                 ClassDef def = findClass(this, scope);
-                if (cls.equals("self")) return def.name();
+                if (cls.equals("self")) return def;
                 if (def.parent() == null) throw error("Error", "Cannot use \"parent\" when current class scope has no parent");
-                return def.parent().name();
+                return def.parent();
             }
             case "static" -> {
                 ClassDef called = classRuntime.calledOrNull();
                 if (called == null) throw error("Error", "Cannot use \"static\" in the global scope");
-                return called.name();
+                return called;
             }
-            default -> { return classRuntime.reference(cls, true).name(); }
+            default -> { return classRuntime.reference(cls, true); }
         }
     }
     /** Class::{expr} and $obj::{expr} (ZEND_FETCH_CLASS_CONSTANT with a TMP name): the class is fetched first, then
@@ -1836,17 +1839,17 @@ public final class B1RequestContext {
     public Object dynamicClassConstant(Object cls, Object name) {
         ClassDef def;
         if (cls instanceof String written) def = switch (written) {
-            case "self", "parent", "static" -> classRuntime.reference(className(written), true);
+            case "self", "parent", "static" -> classNameDef(written);
             default -> classRuntime.reference(written, true);
         };
         else if (cls instanceof B1Object obj) def = obj.definition();
         else if (cls instanceof B1Closure) def = classRuntime.reference("Closure", true);
-        else if (cls instanceof B1Bytes || cls instanceof String) def = classRuntime.reference(cls.toString(), true);
+        else if (cls instanceof B1Bytes bytes) def = classAtBytesOrLoad(bytes);
         else throw error("Error", "Class name must be a valid object or a string");
         if (name instanceof B1Ref ref) name = ref.get();
         if (!(name instanceof B1Bytes || name instanceof String)) throw invalidClassConstantName(name);
         String constant = name.toString();
-        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return B1Bytes.ofUtf8(def.name());
+        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return def.nameBytes();
         return classRuntime.constant(def, constant);
     }
     /** Class::{expr} with a pre-resolved class definition (from fetchDynamicClass): class validated before name. */
@@ -1855,7 +1858,7 @@ public final class B1RequestContext {
         if (name instanceof B1Ref ref) name = ref.get();
         if (!(name instanceof B1Bytes || name instanceof String)) throw invalidClassConstantName(name);
         String constant = name.toString();
-        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return B1Bytes.ofUtf8(def.name());
+        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return def.nameBytes();
         return classRuntime.constant(def, constant);
     }
     /** zend_invalid_class_constant_type_error. */
@@ -1873,7 +1876,7 @@ public final class B1RequestContext {
     /** $obj::NAME and $obj::class (a name string names the class for a constant). */
     public Object objectClassConstant(Object value, String name) {
         if (value instanceof B1Object obj) {
-            if (name.equals("class")) return B1Bytes.ofUtf8(obj.definition().name());
+            if (name.equals("class")) return obj.definition().nameBytes();
             return classRuntime.constant(obj.definition(), name);
         }
         if (name.equals("class")) throw error("TypeError", "Cannot use \"::class\" on " + typeName(value));
@@ -2007,9 +2010,9 @@ public final class B1RequestContext {
     private B1Callable staticFallback(ClassDef def, String method, B1Object self) {
         B1Callable call = def.method(this, "__call");
         if (call != null && self != null && self.definition().isA(def))
-            return new B1MagicCall(call, method, false);
+            return new B1MagicCall(call.linked(this), method, false);
         B1Callable callStatic = def.method(this, "__callstatic");
-        return callStatic == null ? null : new B1MagicCall(callStatic, method, true);
+        return callStatic == null ? null : new B1MagicCall(callStatic.linked(this), method, true);
     }
     /** $class::method(): the class an object (its class) or a name string. */
     public B1Callable dynamicStaticMethod(Object cls, String lowerMethod, String method, B1Object self) {
@@ -2203,10 +2206,11 @@ public final class B1RequestContext {
         }
         return new B1Closure(this, fn, boundSelf, called, true);
     }
-    private ClassDef dynamicClass(Object cls) {
+    ClassDef dynamicClass(Object cls) {
         if (cls instanceof B1Object obj) return obj.definition();
         if (cls instanceof B1Closure) return classRuntime.reference("Closure", true);
-        if (cls instanceof B1Bytes || cls instanceof String) return classRuntime.reference(cls.toString(), true);
+        if (cls instanceof B1Bytes bytes) return classAtBytesOrLoad(bytes);
+        if (cls instanceof String s) return classRuntime.reference(s, true);
         throw error("Error", "Class name must be a valid object or a string");
     }
     /** A non-static method called statically keeps a compatible $this; PHP 8 rejects every other case. */
@@ -2239,6 +2243,7 @@ public final class B1RequestContext {
     /** The running call's called class, or null outside a class. */
     ClassDef calledClassOrNull() { return classRuntime.calledOrNull(); }
 
+    void visibleError(B1Callable fn) { visible(fn); }
     private void visible(B1Callable fn) {
         if (callableFromScope(fn)) return;
         throw error("Error","Call to " + (fn.visibility == 2 ? "protected" : "private") + " method " + fn.display + "() from " + scopeName());
@@ -3293,6 +3298,48 @@ public final class B1RequestContext {
             if (def != null) return def;
         }
         return classAt(cls.symbolKey(), symbol);
+    }
+    ClassDef classAtIfPresent(int symbol) {
+        ClassDef[] sites = classSites;
+        return symbol < sites.length ? sites[symbol] : null;
+    }
+    void cacheClassAt(int symbol, ClassDef def) {
+        if (symbol >= classSites.length) classSites = Arrays.copyOf(classSites, Math.max(symbol + 1, classSites.length * 2));
+        if (symbol >= classSitesUsed) classSitesUsed = symbol + 1;
+        classSites[symbol] = def;
+    }
+    ClassDef classAtOrLoad(String cls, int symbol) {
+        ClassDef[] sites = classSites;
+        if (symbol < sites.length) {
+            ClassDef def = sites[symbol];
+            if (def != null) return def;
+        }
+        return classAtOrLoadSlow(cls, symbol);
+    }
+    private ClassDef classAtOrLoadSlow(String cls, int symbol) {
+        ClassDef def = classRuntime.reference(cls, true);
+        cacheClassAt(symbol, def);
+        return def;
+    }
+    ClassDef classAtBytesOrLoad(B1Bytes cls) {
+        if (cls.length() > 0 && !cls.startsWithBackslash()) {
+            int symbol = cls.symbol(this);
+            ClassDef[] sites = classSites;
+            if (symbol < sites.length) {
+                ClassDef def = sites[symbol];
+                if (def != null) return def;
+            }
+            return classAtBytesOrLoadSlow(cls, symbol);
+        }
+        return classRuntime.reference(cls.toString(), true);
+    }
+    private ClassDef classAtBytesOrLoadSlow(B1Bytes cls, int symbol) {
+        String lower = cls.symbolKey();
+        ClassDef def = classRuntime.reference(cls.toString(), true);
+        if (!lower.equals("self") && !lower.equals("parent") && !lower.equals("static")) {
+            cacheClassAt(symbol, def);
+        }
+        return def;
     }
     ClassDef classAt(String lower, int symbol) {
         if (symbol < classSites.length) {

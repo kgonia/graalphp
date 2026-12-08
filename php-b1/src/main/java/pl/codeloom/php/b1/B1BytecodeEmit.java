@@ -146,8 +146,26 @@ final class B1BytecodeEmit {
     int sym(String folded) { return fragments.symbols.of(folded); }
     SiteRef methodSiteDesc(String name) { return fragments.methodSite(name, sym(lower(name))); }
     SiteRef propSiteDesc(String name) { return fragments.propSite(name, sym("->" + name)); }
+    private int classSymbol(String cls) {
+        if (cls.isEmpty() || cls.equals("static")) return -1;
+        if (cls.equals("self") || cls.equals("parent")) {
+            String owner = f.owner();
+            if (owner == null || owner.contains("@anonymous")) return -1;
+            return sym(lower(owner));
+        }
+        String stripped = cls.startsWith("\\") ? cls.substring(1) : cls;
+        return sym(lower(stripped));
+    }
+    SiteRef staticSiteDesc(String cls, String method) {
+        return fragments.staticSite(cls, method, classSymbol(cls), sym(lower(method)));
+    }
+    SiteRef constSiteDesc(String cls, String name) {
+        return fragments.constSite(cls, name, classSymbol(cls));
+    }
     void methodSite(String name) { methodSiteDesc(name).load(c); }
     void propSite(String name) { propSiteDesc(name).load(c); }
+    void staticSite(String cls, String method) { staticSiteDesc(cls, method).load(c); }
+    void constSite(String cls, String name) { constSiteDesc(cls, name).load(c); }
 
     /** A call site's cache: a constant of its own, or an element of the table of a class past its pool budget. */
     record SiteRef(DynamicConstantDesc<?> own, DynamicConstantDesc<?> table, int index) {
@@ -370,9 +388,17 @@ final class B1BytecodeEmit {
                         }
                         case STATIC -> {
                             if (fiberStatic(t)) c.aconst_null();
-                            else if (t.receiver() instanceof Literal(Object cls)) c.aload(0).aload(calleeLocal).aload(1).ldc((String) cls)
-                                    .invokevirtual(CTX,"staticReceiver",sig(OBJ,CALLABLE,OBJ,CD_String));
-                            else {
+                            else if (t.receiver() instanceof Literal(Object clsObj)) {
+                                String cls = (String) clsObj;
+                                if (t.dynamicName() == null && !cls.isEmpty() && !t.name().startsWith("$")) {
+                                    staticSite(cls, t.name());
+                                    c.aload(0).aload(calleeLocal).aload(1)
+                                            .invokevirtual(STATIC_SITE, "receiver", sig(OBJ, CTX, CALLABLE, OBJ));
+                                } else {
+                                    c.aload(0).aload(calleeLocal).aload(1).ldc(cls)
+                                            .invokevirtual(CTX,"staticReceiver",sig(OBJ,CALLABLE,OBJ,CD_String));
+                                }
+                            } else {
                                 slots.loadTemp(t.receiver() instanceof StoreTemp st ? st.id() : ((LoadTemp) t.receiver()).id()); c.astore(dynamic);
                                 c.aload(0).aload(calleeLocal).aload(1).aload(dynamic)
                                         .invokevirtual(CTX,"dynamicStaticReceiver",sig(OBJ,CALLABLE,OBJ,CD_Object));
@@ -1864,8 +1890,21 @@ final class B1BytecodeEmit {
                 c.invokevirtual(CTX,"dynamicClassConstantResolved",sig(CD_Object,CD_Object,CD_Object));
             }
             case ClassConstant(Expr cls, String name, _) -> {
-                if (cls instanceof Literal(String owner)) c.aload(0).ldc(owner).ldc(name).invokevirtual(CTX,"classConstant",sig(CD_Object,CD_String,CD_String));
-                else { c.aload(0); expr(cls); c.ldc(name).invokevirtual(CTX,"objectClassConstant",sig(CD_Object,CD_Object,CD_String)); }
+                if (cls instanceof Literal(String owner)) {
+                    if (name.startsWith("#") || owner.isEmpty()) {
+                        c.aload(0).ldc(owner).ldc(name).invokevirtual(CTX,"classConstant",sig(CD_Object,CD_String,CD_String));
+                    } else {
+                        constSite(owner, name);
+                        c.aload(0).invokevirtual(CONST_SITE, "read", sig(CD_Object, CTX));
+                    }
+                } else if (name.equals("class") || name.startsWith("#")) {
+                    c.aload(0); expr(cls); c.ldc(name).invokevirtual(CTX,"objectClassConstant",sig(CD_Object,CD_Object,CD_String));
+                } else {
+                    int clsVal = ref();
+                    expr(cls); c.astore(clsVal);
+                    constSite("", name);
+                    c.aload(0).aload(clsVal).invokevirtual(CONST_SITE, "readDynamic", sig(CD_Object, CTX, CD_Object));
+                }
             }
             case Clone(Expr value) -> { c.aload(0); expr(value); c.invokevirtual(CTX,"cloneValue",sig(CD_Object,CD_Object)); }
             case NamedProperty(Expr recv, Expr name, boolean quiet) -> {
@@ -2581,16 +2620,27 @@ final class B1BytecodeEmit {
                 } else if (t.receiver() instanceof Literal(Object named)) {
                     String cls = (String) named;
                     int target = ref();
-                    c.aload(0).ldc(lower(cls)).ldc(lower(t.name())).ldc(cls).ldc(t.name()).aload(1)
-                            .invokevirtual(CTX,"staticMethod",sig(CALLABLE,CD_String,CD_String,CD_String,CD_String,OBJ));
-                    c.dup().astore(target).aload(0).aload(target).aload(1).ldc(cls)
-                            .invokevirtual(CTX,"staticReceiver",sig(OBJ,CALLABLE,OBJ,CD_String)).astore(receiver);
+                    if (!cls.isEmpty() && !t.name().startsWith("$")) {
+                        SiteRef site = staticSiteDesc(cls, t.name());
+                        site.load(c);
+                        c.aload(0).aload(1).invokevirtual(STATIC_SITE, "resolve", sig(CALLABLE, CTX, OBJ));
+                        c.dup().astore(target);
+                        site.load(c);
+                        c.aload(0).aload(target).aload(1)
+                                .invokevirtual(STATIC_SITE, "receiver", sig(OBJ, CTX, CALLABLE, OBJ)).astore(receiver);
+                    } else {
+                        c.aload(0).ldc(lower(cls)).ldc(lower(t.name())).ldc(cls).ldc(t.name()).aload(1)
+                                .invokevirtual(CTX,"staticMethod",sig(CALLABLE,CD_String,CD_String,CD_String,CD_String,OBJ));
+                        c.dup().astore(target).aload(0).aload(target).aload(1).ldc(cls)
+                                .invokevirtual(CTX,"staticReceiver",sig(OBJ,CALLABLE,OBJ,CD_String)).astore(receiver);
+                    }
                 } else {
                     // $class::method(): the class operand is held in the receiver temporary
                     int target = ref();
                     expr(t.receiver()); c.astore(dynamic);
-                    c.aload(0).aload(dynamic).ldc(lower(t.name())).ldc(t.name()).aload(1)
-                            .invokevirtual(CTX,"dynamicStaticMethod",sig(CALLABLE,CD_Object,CD_String,CD_String,OBJ));
+                    staticSite("", t.name());
+                    c.aload(0).aload(dynamic).aload(1)
+                            .invokevirtual(STATIC_SITE, "resolveDynamic", sig(CALLABLE, CTX, CD_Object, OBJ));
                     c.dup().astore(target).aload(0).aload(target).aload(1).aload(dynamic)
                             .invokevirtual(CTX,"dynamicStaticReceiver",sig(OBJ,CALLABLE,OBJ,CD_Object)).astore(receiver);
                 }
@@ -3142,9 +3192,17 @@ final class B1BytecodeEmit {
         }
         if (t.kind() == Dispatch.STATIC && !fiberStatic(t)) {
             // late static binding: the callee's called class
-            if (t.receiver() instanceof Literal(Object cls)) c.aload(0).aload(callee).ldc((String) cls).aload(receiver).aload(1)
-                    .invokevirtual(CTX,"prepareStatic",sig(CD_void,CALLABLE,CD_String,OBJ,OBJ));
-            else c.aload(0).aload(callee).aload(dynamic).aload(receiver)
+            if (t.receiver() instanceof Literal(Object clsObj)) {
+                String cls = (String) clsObj;
+                if (t.dynamicName() == null && !cls.isEmpty() && !t.name().startsWith("$")) {
+                    staticSite(cls, t.name());
+                    c.aload(0).aload(callee).aload(receiver).aload(1)
+                            .invokevirtual(STATIC_SITE, "prepare", sig(CD_void, CTX, CALLABLE, OBJ, OBJ));
+                } else {
+                    c.aload(0).aload(callee).ldc(cls).aload(receiver).aload(1)
+                            .invokevirtual(CTX,"prepareStatic",sig(CD_void,CALLABLE,CD_String,OBJ,OBJ));
+                }
+            } else c.aload(0).aload(callee).aload(dynamic).aload(receiver)
                     .invokevirtual(CTX,"prepareDynamicStatic",sig(CD_void,CALLABLE,CD_Object,OBJ));
         }
         if (t.kind() == Dispatch.DYNAMIC
@@ -4774,7 +4832,9 @@ final class B1BytecodeEmit {
         final B1ClassFileEmitter.Texts texts;
         /** Whether run/step/value helpers carry three fixed arguments (RUN3/STEP3/VALUE3). */
         final boolean threeArgs;
-        int methodSiteCount, propSiteCount;
+        int methodSiteCount, propSiteCount, staticSiteCount, constSiteCount;
+        final Map<String, SiteRef> namedStaticSites = new HashMap<>();
+        final Map<String, SiteRef> namedConstSites = new HashMap<>();
 
         Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
                   boolean noCold, int grain, B1ClassFileEmitter.Texts texts, boolean threeArgs) {
@@ -4804,6 +4864,32 @@ final class B1BytecodeEmit {
             }
             return new SiteRef(null, DynamicConstantDesc.ofNamed(PROP_SITES_BOOTSTRAP, "propSites", PROP_SITE.arrayType(), texts.propBlob),
                     texts.propSite(name, symbol));
+        }
+        SiteRef staticSite(String cls, String method, int clsSymbol, int methodSymbol) {
+            if (texts == null) {
+                if (!cls.isEmpty()) {
+                    return namedStaticSites.computeIfAbsent(cls + "\0" + method, k -> new SiteRef(
+                            DynamicConstantDesc.ofNamed(STATIC_SITE_BOOTSTRAP, "s" + staticSiteCount++, STATIC_SITE,
+                                    cls, method, clsSymbol, methodSymbol), null, 0));
+                }
+                return new SiteRef(DynamicConstantDesc.ofNamed(STATIC_SITE_BOOTSTRAP, "s" + staticSiteCount++, STATIC_SITE,
+                        cls, method, clsSymbol, methodSymbol), null, 0);
+            }
+            return new SiteRef(null, DynamicConstantDesc.ofNamed(STATIC_SITES_BOOTSTRAP, "staticSites",
+                    STATIC_SITE.arrayType(), texts.staticBlob), texts.staticSite(cls, method, clsSymbol, methodSymbol));
+        }
+        SiteRef constSite(String cls, String name, int clsSymbol) {
+            if (texts == null) {
+                if (!cls.isEmpty()) {
+                    return namedConstSites.computeIfAbsent(cls + "\0" + name, k -> new SiteRef(
+                            DynamicConstantDesc.ofNamed(CONST_SITE_BOOTSTRAP, "c" + constSiteCount++, CONST_SITE,
+                                    cls, name, clsSymbol), null, 0));
+                }
+                return new SiteRef(DynamicConstantDesc.ofNamed(CONST_SITE_BOOTSTRAP, "c" + constSiteCount++, CONST_SITE,
+                        cls, name, clsSymbol), null, 0);
+            }
+            return new SiteRef(null, DynamicConstantDesc.ofNamed(CONST_SITES_BOOTSTRAP, "constSites",
+                    CONST_SITE.arrayType(), texts.constBlob), texts.constSite(cls, name, clsSymbol));
         }
         String helper(MethodTypeDesc type, Consumer<B1BytecodeEmit> emit) {
             String name = "fragment" + methods.size();

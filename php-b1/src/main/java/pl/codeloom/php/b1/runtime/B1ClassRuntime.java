@@ -164,6 +164,8 @@ final class B1ClassRuntime {
     void prepareCallable(B1Callable fn, B1RequestContext.ClassDef called) {
         if (fn.usesCalled) nextCalled = called;
     }
+    /** Sets the called class for the next entered frame (used by B1StaticSite.prepare). */
+    void setNextCalled(B1RequestContext.ClassDef called) { nextCalled = called; }
     /** The prologue of a function that reads its called class. */
     void takeCalled(B1Frame frame, B1Object self) {
         B1RequestContext.ClassDef c = self != null ? self.definition()
@@ -373,6 +375,20 @@ final class B1ClassRuntime {
         deprecatedConstant(def, c);
         return value(c);
     }
+    /** Whether this constant or enum case carries a #[\Deprecated] attribute or is DateTimeInterface::RFC7231. */
+    boolean isDeprecatedConstant(B1RequestContext.ClassDef def, B1Linkage.ConstDef c) {
+        if (c == B1Linkage.DATETIME_RFC7231) return true;
+        java.util.Map<String, java.util.List<IrUnit.Attribute>> attributes = (c.owner() == def.lower() || c.owner().equals(def.lower()))
+                ? def.link().constantAttributes : ctx.classDefinition(c.owner()).link().constantAttributes;
+        if (attributes.isEmpty()) return false;
+        java.util.List<IrUnit.Attribute> own = attributes.get(c.name());
+        return own != null && IrUnit.Attribute.suffix(own, "deprecated") != null;
+    }
+    /** Evaluates a constant whose visibility has already been checked, reporting any #[\Deprecated] diagnostic. */
+    Object constantChecked(B1RequestContext.ClassDef def, B1Linkage.ConstDef c) {
+        deprecatedConstant(def, c);
+        return value(c);
+    }
     /** zend_deprecated_class_constant: a #[\Deprecated] class constant or enum case reports each fetch. */
     private void deprecatedConstant(B1RequestContext.ClassDef def, B1Linkage.ConstDef c) {
         java.util.Map<String, java.util.List<IrUnit.Attribute>> attributes = (c.owner() == def.lower() || c.owner().equals(def.lower()))
@@ -468,7 +484,7 @@ final class B1ClassRuntime {
                     case "static" -> throw ctx.error("Error", "\"static::\" is not allowed in compile-time constants");
                     default -> reference(ref, true);
                 };
-                if (pl.codeloom.php.ir.AsciiCase.lower(name).equals("class")) yield B1Bytes.ofUtf8(def.name());
+                if (pl.codeloom.php.ir.AsciiCase.lower(name).equals("class")) yield def.nameBytes();
                 B1Linkage.ConstDef c = def.link().constant(name);
                 if (c == null) throw ctx.error("Error", "Undefined constant " + def.name() + "::" + name);
                 if (c.visibility() != 1 && !visibleFrom(c.visibility(), c.owner(), owner))
