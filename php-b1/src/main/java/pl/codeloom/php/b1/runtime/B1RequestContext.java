@@ -759,7 +759,7 @@ public final class B1RequestContext {
 
     private Object callUserFuncPositional(B1Builtin fn, Object callback, int argc, Object a, Object b, Object c) {
         boolean direct = takeDirectCall(fn);
-        B1Frame caller = leaf == null ? current : frame();
+        B1Frame caller = leaf == null ? current : null;
         boolean discard = caller != null && caller.hasDiscard() && caller.takeDiscard(fn) && direct;
         returnRef = false;
         B1Callable target = null;
@@ -772,7 +772,7 @@ public final class B1RequestContext {
         } else if (callback instanceof B1Array pair) {
             return callUserFuncPair(fn, pair, caller, discard, argc, a, b, c);
         } else if (callback instanceof B1Bytes name) {
-            if (!scopedName(name) && !name.symbolKey().startsWith("\\")) target = tryFunctionBytes(name);
+            if (!scopedName(name) && name.firstByte() != '\\') target = tryFunctionBytes(name);
         } else if (callback instanceof B1Object obj) {
             B1Callable found = obj.definition().methodAt(this, "__invoke", invokableSymbol());
             if (found != null && found.access == 1) { target = found; self = obj; }
@@ -781,10 +781,7 @@ public final class B1RequestContext {
         if (target.hasByRef || discard || discardNextCall) {
             return forwardUserFuncSlow(target, self, boundClosure, discard, argc, a, b, c);
         }
-        if (boundClosure != null) {
-            if (caller != null) caller.nextClosure = boundClosure;
-            else orphanClosure = boundClosure;
-        }
+        if (boundClosure != null) setNextClosure(boundClosure);
         return forwardFixed(target, self, argc, a, b, c);
     }
 
@@ -820,10 +817,7 @@ public final class B1RequestContext {
         if (target.hasByRef || discard || discardNextCall) {
             return forwardUserFuncSlow(target, self, boundClosure, discard, argc, a, b, c);
         }
-        if (boundClosure != null) {
-            if (caller != null) caller.nextClosure = boundClosure;
-            else orphanClosure = boundClosure;
-        }
+        if (boundClosure != null) setNextClosure(boundClosure);
         return forwardFixed(target, self, argc, a, b, c);
     }
 
@@ -914,7 +908,7 @@ public final class B1RequestContext {
 
     Object callUserFuncMany(B1Builtin fn, Object[] args) {
         boolean direct = takeDirectCall(fn);
-        B1Frame caller = leaf == null ? current : frame();
+        B1Frame caller = leaf == null ? current : null;
         boolean discard = caller != null && caller.hasDiscard() && caller.takeDiscard(fn) && direct;
         returnRef = false;
         Object callback = args[0];
