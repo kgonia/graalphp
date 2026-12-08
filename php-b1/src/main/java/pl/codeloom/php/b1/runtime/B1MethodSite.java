@@ -61,12 +61,12 @@ public final class B1MethodSite {
     private B1Callable miss(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls) {
         B1Callable target = cls.methodAt(ctx, lower, symbol);
         if (target != null && target.access == 1) {
-            B1Callable cached = maybeSpecialize(ctx, obj, cls, target);
+            B1Callable cached = maybeGetter(ctx, obj, cls, target);
             cache(cls, null, cached);
             return cached;
         }
         B1Callable resolved = ctx.resolve(obj, lower, name, symbol).linked(ctx);
-        B1Callable cached = maybeSpecialize(ctx, obj, cls, resolved);
+        B1Callable cached = maybeGetter(ctx, obj, cls, resolved);
         if (!(target == null && obj instanceof B1InternalObject)) {
             if (target == null && resolved instanceof B1MagicCall && !hasAncestorPrivate(cls, lower)) {
                 cache(cls, null, cached);
@@ -80,193 +80,19 @@ public final class B1MethodSite {
         return cached;
     }
 
-    private static B1Callable maybeSpecialize(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls, B1Callable fn) {
-        if (fn.isStatic || fn.returnsByRef || obj.getClass() != B1Object.class || fn instanceof B1LazyCallable) {
-            return fn;
-        }
+    private static B1Callable maybeGetter(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls, B1Callable fn) {
         String prop = fn.trivialGetterProp;
-        if (prop != null && fn.trivialGetterType != 0 && fn.arity() == 0) {
-            int slot = resolveSlot(ctx, cls, prop, fn.scope);
-            return slot >= 0 ? new B1GetterCallable(fn, slot, fn.trivialGetterType) : fn;
-        }
-        int kind = fn.trivialKind;
-        if (kind == B1Callable.TRIVIAL_NONE) return fn;
-        if (kind == B1Callable.TRIVIAL_CONST_LITERAL) return maybeConstLiteral(fn);
-        if (kind == B1Callable.TRIVIAL_CONST_CLASS) return maybeConstClass(ctx, cls, fn);
-        if (kind == B1Callable.TRIVIAL_SETTER_VOID || kind == B1Callable.TRIVIAL_SETTER_THIS) {
-            return maybeSetter(ctx, cls, fn, kind == B1Callable.TRIVIAL_SETTER_THIS);
-        }
-        return fn;
-    }
-
-    private static B1Callable maybeConstLiteral(B1Callable fn) {
-        if (fn.arity() != 0 || fn.trivialConstBox == null || fn.trivialConstBox.isEmpty()) return fn;
-        Object val = fn.trivialConstBox.getFirst();
-        if (val == null && "void".equals(fn.returnType)) {
-            return new B1ConstGetterCallable(fn, null);
-        }
-        if (!constReturnMatches(fn.returnType, val)) return fn;
-        return new B1ConstGetterCallable(fn, val);
-    }
-
-    private static B1Callable maybeConstClass(B1RequestContext ctx, B1RequestContext.ClassDef cls, B1Callable fn) {
-        if (fn.arity() != 0) return fn;
-        String constName = fn.trivialConstName;
-        String ref = fn.trivialTarget;
-        if (constName == null || ref == null) return fn;
-        B1RequestContext.ClassDef targetDef;
-        if ("static".equals(ref)) {
-            targetDef = cls;
-        } else if ("self".equals(ref)) {
-            targetDef = findClassOnChain(cls, fn.scope);
-        } else {
+        if (prop == null || fn.trivialGetterType == 0 || fn.isStatic || fn.arity() != 0 || fn.returnsByRef
+                || obj.getClass() != B1Object.class || fn instanceof B1LazyCallable) {
             return fn;
         }
-        if (targetDef == null) return fn;
-        Object val;
-        if (AsciiCase.lower(constName).equals("class")) {
-            val = B1Bytes.ofUtf8(targetDef.name()).sealed();
-        } else {
-            B1Linkage.ConstDef c = targetDef.link().constant(constName);
-            if (c == null || !c.evaluated()) return fn;
-            if (c.visibility() != 1 && !ctx.classRuntime.visibleFrom(c.visibility(), c.owner(), fn.scope)) {
-                return fn;
-            }
-            if (isDeprecatedConst(ctx, targetDef, c)) return fn;
-            val = c.value();
-            if (c.type() != null && !constReturnMatches(c.type(), val)) return fn;
-            if (!isImmutableConstValue(val)) return fn;
-        }
-        if (!constReturnMatches(fn.returnType, val)) return fn;
-        return new B1ConstGetterCallable(fn, val);
-    }
-
-    private static B1Callable maybeSetter(B1RequestContext ctx, B1RequestContext.ClassDef cls, B1Callable fn, boolean returnsThis) {
-        String prop = fn.trivialTarget;
-        if (fn.arity() != 1 || fn.locals.length < 1 || fn.hasByRef || fn.variadic || fn.trivialParamType == 0
-                || prop == null) {
-            return fn;
-        }
-        if (cls.isReadonly() || cls.isEnum()) return fn;
-        if (returnsThis) {
-            if (!thisReturnMatches(cls, fn.returnType)) return fn;
-        } else if (fn.returnType != null && !"void".equals(fn.returnType) && !constReturnMatches(fn.returnType, null)) {
-            return fn;
-        }
-        int slot = resolveSlot(ctx, cls, prop, fn.scope);
-        if (slot < 0) return fn;
-        B1RequestContext.MethodSites layout = cls.sites();
-        B1RequestContext.Property decl = layout.declarations[slot];
-        if (decl != null && decl.isReadonly()) return fn;
-        int propTypeKind;
-        if (layout.inlineTyped[slot]) {
-            propTypeKind = layout.typeKind[slot];
-            if (propTypeKind == B1RequestContext.MethodSites.TYPE_OTHER) return fn;
-        } else {
-            if (decl != null && decl.type() != null) return fn;
-            propTypeKind = B1RequestContext.MethodSites.TYPE_MIXED;
-        }
-        return new B1SetterCallable(fn, slot, fn.trivialParamType, propTypeKind, returnsThis);
-    }
-
-    private static B1RequestContext.ClassDef findClassOnChain(B1RequestContext.ClassDef cls, String scope) {
-        if (scope == null) return null;
-        for (B1RequestContext.ClassDef c = cls; c != null; c = c.parent()) {
-            if (c.lower() == scope || c.lower().equals(scope)) return c;
-        }
-        return null;
-    }
-
-    private static boolean isDeprecatedConst(B1RequestContext ctx, B1RequestContext.ClassDef targetDef, B1Linkage.ConstDef c) {
-        if (c.name().equals("RFC7231") && c.owner().equals("datetimeinterface")) return true;
-        B1RequestContext.ClassDef ownerDef = (c.owner() == targetDef.lower() || c.owner().equals(targetDef.lower()))
-                ? targetDef : ctx.classDefinition(c.owner());
-        if (ownerDef == null) return true;
-        java.util.Map<String, java.util.List<pl.codeloom.php.ir.IrUnit.Attribute>> attrs = ownerDef.link().constantAttributes;
-        if (attrs.isEmpty()) return false;
-        java.util.List<pl.codeloom.php.ir.IrUnit.Attribute> own = attrs.get(c.name());
-        return own != null && pl.codeloom.php.ir.IrUnit.Attribute.any(own, "deprecated");
-    }
-
-    private static boolean isImmutableConstValue(Object val) {
-        return val == null || val instanceof Boolean || val instanceof Long || val instanceof Double
-                || val instanceof B1Bytes || (val instanceof B1Array a && a.frozen);
-    }
-
-    private static boolean constReturnMatches(String returnType, Object value) {
-        if (returnType == null || returnType.equals("mixed")) return true;
-        if (returnType.equals("void")) return false;
-        if (returnType.startsWith("?")) {
-            if (value == null) return true;
-            return singleConstTypeMatches(returnType.substring(1), value);
-        }
-        if (returnType.indexOf('|') < 0) {
-            return returnType.indexOf('&') < 0 && singleConstTypeMatches(returnType, value);
-        }
-        int start = 0;
-        while (start <= returnType.length()) {
-            int bar = returnType.indexOf('|', start);
-            String part = bar < 0 ? returnType.substring(start) : returnType.substring(start, bar);
-            if (part.indexOf('&') < 0 && singleConstTypeMatches(part, value)) return true;
-            if (bar < 0) break;
-            start = bar + 1;
-        }
-        return false;
-    }
-
-    private static boolean singleConstTypeMatches(String type, Object value) {
-        if (type.isEmpty()) return false;
-        String lower = AsciiCase.lower(type);
-        if (lower.equals("mixed")) return true;
-        if (value == null) return lower.equals("null");
-        if (value instanceof Boolean b) return lower.equals("bool") || (b ? lower.equals("true") : lower.equals("false"));
-        if (value instanceof Long) return lower.equals("int");
-        if (value instanceof Double) return lower.equals("float");
-        if (value instanceof B1Bytes) return lower.equals("string");
-        if (value instanceof B1Array) return lower.equals("array") || lower.equals("iterable");
-        return false;
-    }
-
-    private static boolean thisReturnMatches(B1RequestContext.ClassDef cls, String returnType) {
-        if (returnType == null || returnType.equals("mixed") || returnType.equals("static")
-                || returnType.equals("self") || returnType.equals("object")) {
-            return true;
-        }
-        String body = returnType.startsWith("?") ? returnType.substring(1) : returnType;
-        if (body.indexOf('&') >= 0) return false;
-        if (body.indexOf('|') < 0) {
-            return singleThisTypeMatches(cls, body);
-        }
-        int start = 0;
-        while (start <= body.length()) {
-            int bar = body.indexOf('|', start);
-            String part = bar < 0 ? body.substring(start) : body.substring(start, bar);
-            if (singleThisTypeMatches(cls, part)) return true;
-            if (bar < 0) break;
-            start = bar + 1;
-        }
-        return false;
-    }
-
-    private static boolean singleThisTypeMatches(B1RequestContext.ClassDef cls, String type) {
-        if (type.isEmpty()) return false;
-        if (type.charAt(0) == '\\') type = type.substring(1);
-        String lower = AsciiCase.lower(type);
-        if (lower.equals("mixed") || lower.equals("static") || lower.equals("self") || lower.equals("object")) {
-            return true;
-        }
-        if (lower.equals("parent") || lower.equals("int") || lower.equals("float") || lower.equals("string")
-                || lower.equals("bool") || lower.equals("array") || lower.equals("null") || lower.equals("void")
-                || lower.equals("never") || lower.equals("true") || lower.equals("false") || lower.equals("callable")
-                || lower.equals("iterable")) {
-            return false;
-        }
-        return cls.isA(lower);
+        int slot = resolveGetterSlot(ctx, cls, prop, fn.scope);
+        return slot >= 0 ? new B1GetterCallable(fn, slot, fn.trivialGetterType) : fn;
     }
 
     private static final int SHADOWED_PRIVATE = 8;
 
-    private static int resolveSlot(B1RequestContext ctx, B1RequestContext.ClassDef cls, String prop, String scope) {
+    private static int resolveGetterSlot(B1RequestContext ctx, B1RequestContext.ClassDef cls, String prop, String scope) {
         B1RequestContext.MethodSites layout = cls.sites();
         int i = layout.slotOf(prop);
         if (i < 0) return -1;
