@@ -27,6 +27,18 @@ public abstract class B1Callable implements Cloneable {
     /** Non-null for trivial 0-arg 1-property getters ({@code return $this->prop;}): property name and TYPE_* kind. */
     public String trivialGetterProp;
     public int trivialGetterType;
+    /** Trivial method specialization kind for {@link B1MethodSite}: literal/const 0-arg getters and 1-arg setters. */
+    public static final int TRIVIAL_NONE = 0, TRIVIAL_CONST_LITERAL = 1, TRIVIAL_CONST_CLASS = 2,
+            TRIVIAL_SETTER_VOID = 3, TRIVIAL_SETTER_THIS = 4;
+    public int trivialKind;
+    /** Class ref "self"/"static" (TRIVIAL_CONST_CLASS) or target property name (TRIVIAL_SETTER_*). */
+    public String trivialTarget;
+    /** Class constant name for TRIVIAL_CONST_CLASS. */
+    public String trivialConstName;
+    /** Single-element list holding the immutable value (including null) for TRIVIAL_CONST_LITERAL. */
+    public java.util.List<Object> trivialConstBox = java.util.List.of();
+    /** Simple parameter TYPE_* kind for TRIVIAL_SETTER_*. */
+    public int trivialParamType;
     /** Immutable cached backtrace metadata (file, function, optional class) safely published across workers. */
     record TraceMeta(B1Bytes file, B1Bytes func, B1Bytes cls) {}
     private static final B1Bytes EVAL_BYTES = B1Bytes.ofUtf8("eval").sealed();
@@ -145,6 +157,11 @@ public abstract class B1Callable implements Cloneable {
         functionCode = from.functionCode;
         trivialGetterProp = from.trivialGetterProp;
         trivialGetterType = from.trivialGetterType;
+        trivialKind = from.trivialKind;
+        trivialTarget = from.trivialTarget;
+        trivialConstName = from.trivialConstName;
+        trivialConstBox = from.trivialConstBox;
+        trivialParamType = from.trivialParamType;
         traceMeta = null;
     }
 

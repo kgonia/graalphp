@@ -45,6 +45,7 @@ final class B1UnitCode {
     private final MethodHandles.Lookup definer;
     private final B1Symbols symbols;
     private final Set<Integer> plainFinalMethods;
+    private final Set<Integer> traitMethods;
     private final Map<Integer, Set<String>> scalarMethodsByFunc;
     private final AtomicInteger classes = new AtomicInteger(), helpers = new AtomicInteger(), maxCode = new AtomicInteger();
     /** Every defined class's method sizes, in definition order, when recorded (recordSizes). Guarded by itself. */
@@ -69,6 +70,7 @@ final class B1UnitCode {
         this.recordSizes = recordSizes;
         this.symbols = symbols;
         this.plainFinalMethods = plainFinalMethods(unit);
+        this.traitMethods = traitMethods(unit);
     }
 
     int classes() { return classes.get(); }
@@ -282,30 +284,153 @@ final class B1UnitCode {
             callable.extendedLanguage = extended;
             B1Compiler.attributes(callable, f);
             callable.takesOwned = true;
-            detectTrivialGetter(callable, f);
+            detectTrivialMethod(callable, f, traitMethods.contains(f.id()));
         }
 
-        private static void detectTrivialGetter(B1Callable callable, IrUnit.IrFunction f) {
+        private static void detectTrivialMethod(B1Callable callable, IrUnit.IrFunction f, boolean isTrait) {
             if (f.owner() == null || f.closure() || f.generator() || f.isStatic() || f.returnsByRef()
-                    || !f.params().isEmpty() || B1Analysis.propertyHook(f) || B1Analysis.callAttributed(f)) {
+                    || B1Analysis.propertyHook(f) || B1Analysis.callAttributed(f)) {
                 return;
             }
-            int typeKind = B1RequestContext.MethodSites.getterTypeKind(f.returnType());
-            if (typeKind == 0) return;
+            int arity = f.params().size();
+            if (arity == 0) {
+                detectTrivialZeroArg(callable, f, isTrait);
+            } else if (arity == 1) {
+                detectTrivialSetter(callable, f);
+            }
+        }
+
+        private static boolean isTrailingMissingReturn(IrUnit.Statement stmt) {
+            return stmt instanceof IrUnit.Region(_, IrUnit.Return(IrUnit.CheckedReturn(IrUnit.Expr v, boolean missing)), _, _)
+                    && missing && v == null;
+        }
+
+        private static void detectTrivialZeroArg(B1Callable callable, IrUnit.IrFunction f, boolean isTrait) {
             List<IrUnit.Statement> body = f.body();
-            boolean validSize = body.size() == 1
-                    || (body.size() == 2 && body.get(1) instanceof IrUnit.Region(_, IrUnit.Return(IrUnit.CheckedReturn(IrUnit.Expr v, boolean missing)), _, _)
-                    && missing && v == null);
-            if (!validSize || !(body.getFirst() instanceof IrUnit.Region(_, IrUnit.Return(IrUnit.Expr val), _, _))) {
+            if (body.isEmpty()) {
+                if (f.returnType() == null || "void".equals(f.returnType())) {
+                    callable.trivialKind = B1Callable.TRIVIAL_CONST_LITERAL;
+                    callable.trivialConstBox = java.util.Collections.singletonList(null);
+                }
                 return;
             }
-            if (val instanceof IrUnit.CheckedReturn(IrUnit.Expr inner, boolean ref)) {
-                if (ref || inner == null) return;
+            boolean validSize = body.size() == 1
+                    || (body.size() == 2 && isTrailingMissingReturn(body.get(1)));
+            if (!validSize || !(body.getFirst() instanceof IrUnit.Region(_, IrUnit.Return(IrUnit.Expr val),
+                    IrUnit.ReleaseTemps normal, IrUnit.ReleaseTemps exc))) {
+                return;
+            }
+            if (val == null) {
+                if (body.size() == 1 && normal.slots().isEmpty() && exc.slots().isEmpty()
+                        && (f.returnType() == null || "void".equals(f.returnType()))) {
+                    callable.trivialKind = B1Callable.TRIVIAL_CONST_LITERAL;
+                    callable.trivialConstBox = java.util.Collections.singletonList(null);
+                }
+                return;
+            }
+            if (val instanceof IrUnit.CheckedReturn(IrUnit.Expr inner, boolean missing)) {
+                if (missing || inner == null) return;
                 val = inner;
             }
             if (val instanceof IrUnit.Property(IrUnit.This _, String prop)) {
-                callable.trivialGetterProp = prop;
-                callable.trivialGetterType = typeKind;
+                if (!normal.slots().isEmpty() || !exc.slots().isEmpty()) return;
+                int typeKind = B1RequestContext.MethodSites.getterTypeKind(f.returnType());
+                if (typeKind != 0) {
+                    callable.trivialGetterProp = prop;
+                    callable.trivialGetterType = typeKind;
+                }
+                return;
+            }
+            if (val instanceof IrUnit.Literal(Object lit)) {
+                if (!normal.slots().isEmpty() || !exc.slots().isEmpty()) return;
+                if (lit == null) {
+                    callable.trivialKind = B1Callable.TRIVIAL_CONST_LITERAL;
+                    callable.trivialConstBox = java.util.Collections.singletonList(null);
+                } else if (!"void".equals(f.returnType())
+                        && (lit instanceof Boolean || lit instanceof Long || lit instanceof Double
+                        || lit instanceof String || lit instanceof byte[])) {
+                    callable.trivialKind = B1Callable.TRIVIAL_CONST_LITERAL;
+                    callable.trivialConstBox = java.util.Collections.singletonList(B1LiteralBlob.propertyDefault(val));
+                }
+                return;
+            }
+            if ("void".equals(f.returnType())) return;
+            IrUnit.Expr arrExpr = val instanceof IrUnit.StoreTemp(_, IrUnit.Expr stored) ? stored : val;
+            if (arrExpr instanceof IrUnit.ArrayValue arr) {
+                if (B1LiteralBlob.useBlob(arr) && B1LiteralBlob.validAppendKeys(arr)) {
+                    callable.trivialKind = B1Callable.TRIVIAL_CONST_LITERAL;
+                    callable.trivialConstBox = java.util.Collections.singletonList(B1LiteralBlob.propertyDefault(arr));
+                }
+                return;
+            }
+            if (val instanceof IrUnit.ClassConstant(IrUnit.Expr clsExpr, String constName, IrUnit.Expr dynamicName)) {
+                if (!normal.slots().isEmpty() || !exc.slots().isEmpty()) return;
+                if (dynamicName != null || constName == null || constName.startsWith("#")) return;
+                if (!(clsExpr instanceof IrUnit.Literal(Object clsVal)) || !(clsVal instanceof String clsRef)) return;
+                String normalized;
+                if ("static".equals(clsRef) || "self".equals(clsRef)) {
+                    normalized = clsRef;
+                } else if (!isTrait && lower(clsRef).equals(lower(f.owner()))) {
+                    normalized = "self";
+                } else {
+                    return;
+                }
+                callable.trivialKind = B1Callable.TRIVIAL_CONST_CLASS;
+                callable.trivialTarget = normalized;
+                callable.trivialConstName = constName;
+            }
+        }
+
+        private static void detectTrivialSetter(B1Callable callable, IrUnit.IrFunction f) {
+            IrUnit.Param p = f.params().getFirst();
+            if (p.byRef() || p.variadic() || f.locals().isEmpty() || !f.locals().getFirst().equals(p.name())) {
+                return;
+            }
+            int paramType = B1RequestContext.MethodSites.getterTypeKind(p.type());
+            if (paramType == 0) return;
+            List<IrUnit.Statement> body = f.body();
+            if (body.isEmpty() || body.size() > 3) return;
+            if (!(body.getFirst() instanceof IrUnit.Region(_, IrUnit.WriteProperty(IrUnit.This _, String prop, IrUnit.Read(int local)),
+                    IrUnit.ReleaseTemps normal0, IrUnit.ReleaseTemps exc0))
+                    || local != 0 || !normal0.slots().isEmpty() || !exc0.slots().isEmpty()) {
+                return;
+            }
+            if (body.size() == 1) {
+                if (f.returnType() == null || "void".equals(f.returnType())) {
+                    callable.trivialKind = B1Callable.TRIVIAL_SETTER_VOID;
+                    callable.trivialTarget = prop;
+                    callable.trivialParamType = paramType;
+                }
+                return;
+            }
+            if (body.size() == 3 && !isTrailingMissingReturn(body.get(2))) {
+                return;
+            }
+            if (!(body.get(1) instanceof IrUnit.Region(_, IrUnit.Return(IrUnit.Expr ret),
+                    IrUnit.ReleaseTemps normal1, IrUnit.ReleaseTemps exc1))
+                    || !normal1.slots().isEmpty() || !exc1.slots().isEmpty()) {
+                return;
+            }
+            if (ret == null) {
+                if (body.size() == 2 && (f.returnType() == null || "void".equals(f.returnType()))) {
+                    callable.trivialKind = B1Callable.TRIVIAL_SETTER_VOID;
+                    callable.trivialTarget = prop;
+                    callable.trivialParamType = paramType;
+                }
+                return;
+            }
+            if (ret instanceof IrUnit.CheckedReturn(IrUnit.Expr inner, boolean missing)) {
+                if (missing || inner == null) return;
+                ret = inner;
+            }
+            if (ret instanceof IrUnit.Literal(Object lit) && lit == null) {
+                callable.trivialKind = B1Callable.TRIVIAL_SETTER_VOID;
+                callable.trivialTarget = prop;
+                callable.trivialParamType = paramType;
+            } else if (!"void".equals(f.returnType()) && ret instanceof IrUnit.This _) {
+                callable.trivialKind = B1Callable.TRIVIAL_SETTER_THIS;
+                callable.trivialTarget = prop;
+                callable.trivialParamType = paramType;
             }
         }
     }
@@ -325,5 +450,16 @@ final class B1UnitCode {
             if (!hasGet) result.addAll(cls.methods());
         }
         return result;
+    }
+
+    /** Method IDs declared directly on traits in this unit. */
+    private static Set<Integer> traitMethods(IrUnit unit) {
+        Set<Integer> result = null;
+        for (IrUnit.IrClass cls : unit.classes()) {
+            if ((cls.flags() & IrUnit.IrClass.CLASS_TRAIT) == 0) continue;
+            if (result == null) result = new HashSet<>();
+            result.addAll(cls.methods());
+        }
+        return result == null ? Set.of() : result;
     }
 }
