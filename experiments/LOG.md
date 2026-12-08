@@ -72,3 +72,14 @@
   1. Wbrew intuicji, `B1StaticSite`/`B1ConstSite` (+1 559 LOC) nie przyspieszyło `mix3` — wręcz przeciwnie, 4-slot + 64-overflow site na wywołaniach statycznych/stałych był wolniejszy w C2 niż dotychczasowa ścieżka.
   2. **Kluczowa obserwacja z `exp001`–`exp004`:** jedynym czystym `keep` (`exp002`, `+4.9%`) była zmiana, która **usuwała** pracę/kod z gorącej ścieżki (zero nowych dużych struktur w bajtkodzie).
   3. Kolejne kroki: (a) szybki re-test gotowego `b1-exp003-mr.jar` na czystym `balanced` + symetrycznym ABBA (`B1→A1→A2→B2`), (b) **`exp005` (M4 — Unified `CountedValue` single-`instanceof` RC, ~150 LOC!)** celujące prosto w `8.5%` CPU na RC w JFR.
+
+---
+
+## exp003b — M1b Re-test on `balanced` + Symmetric ABBA (`ee8ebaf5`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Poprzedni `discard` `exp003` był artefaktem throttlingu `performance` w niesymetrycznej kolejności `BABA`. Pod płaskim `powerprofilesctl=balanced` i symetrycznym ABBA (`B1 → A1 → A2 → B2`) `exp003` wygra czysto z `exp002`.
+- **Wyniki (`b1-exp003-mr.jar` vs `b1-exp002-mr.jar`, `balanced` start+end, ABBA):**
+  - `mix3`: `B1 = 456.6`, **`A1 = 482.5` (`+5.7%`)**, **`A2 = 497.0` (`+2.4%`)**, `B2 = 485.4` → **avg `489.8` vs `471.0` (`+4.0%`, 2/2 win!)**
+  - `mix2`: **`245.1` vs `229.8` (`+6.7%`)**, `mix1`: **`1618.1` vs `1585.4` (`+2.1%`)**, `/chirps` 1-VU: **`10.31` vs `10.66 ms` (`−3.3%`)**, `diffs = 0/207`.
+- **Decyzja:** **`keep`** (przywrócono `exp003` jako `ee8ebaf5` — nowy baseline to **`exp002 + exp003`**, łącznie **~+9.1%** nad `exp000`!).
+- **Kolejny krok (`exp005` — M4):** Unified `CountedValue` (depth-1 primary-super `instanceof` RC, `retainB=14`, `releaseB=13`, `arrayReleaseB=35`).
