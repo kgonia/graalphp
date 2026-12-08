@@ -156,6 +156,15 @@ final class B1Analysis {
 
     // ---------------------------------------------------------------- slot strategy eligibility
 
+    /** Whether a function's CVs and temporaries cannot be addressed by name or suspended across yields, so
+     * {@link #facts(B1Cfg, Set)} are sound for both {@code Mode.JVM_LOCAL} and {@code Mode.FRAME} bodies. */
+    static boolean factsEligible(B1Cfg cfg) {
+        IrFunction f = cfg.function();
+        if (f.generator() || f.fileBody() || f.returnsByRef()) return false;
+        for (B1Cfg.Block block : cfg.blocks()) if (generatorStep(block.op())) return false;
+        return walk(f.body(), FACTS_NODES);
+    }
+
     /** A function whose CVs and temporaries can live in JVM locals: nothing addresses them by name or across
      * suspensions (no eval, include, generator or by-reference places of this extended set). A static variable's
      * CV holds its binding (a B1Ref, as a global's does); the function's other CVs stay unboxed. */
@@ -176,6 +185,32 @@ final class B1Analysis {
                  B1Cfg.Leave _ -> false;
         };
     }
+
+    private static final Visitor FACTS_NODES = new Visitor() {
+        @Override public boolean action(Action a) {
+            return switch (a) {
+                case WriteGlobal w when w.local() -> false;
+                case Write _, CoalesceDim _, WriteDim _, Unset _, Bind _, BindRef _, WriteStatic _, Global _, WriteGlobal _, WriteNamedProperty _,
+                     WriteProperty _, Echo _, Return _, Raise _, Evaluate _, StaticVar _ -> true;
+            };
+        }
+        @Override public boolean expr(Expr e) {
+            return switch (e) {
+                case GlobalVar g when g.local() -> false;
+                case Eval _, Include _ -> false;  // read and write CVs by name
+                case Call call when call.target().kind() == Dispatch.FUNCTION
+                        && java.util.Set.of("extract", "compact", "get_defined_vars")
+                                .contains(pl.codeloom.php.ir.AsciiCase.lower(call.target().name())) -> false;
+                case Yield _ -> false;            // suspends the frame
+                case ByReference _, GlobalVar _, Silence _, ListDim _, AssignAction _, CoalesceAssign _,
+                     Match _, MatchError _, CallableConvert _, Nullsafe _, ThrowExpr _, BitNot _, ConstNew _,
+                     Literal _, Read _, This _, Property _, ArrayValue _, Prepared _, LoadTemp _, Dim _, QuietRead _,
+                     IsSet _, Not _, Choose _, Update _, Cast _, CheckedReturn _, PassedArguments _, IncrementPlace _,
+                     Increment _, Closure _, Forward _, DynamicAllocate _, Binary _, StoreTemp _, Allocate _, Call _,
+                     Assign _, InstanceOf _, UpdatePlace _, Convert _, Constant _, StaticProperty _, QuietProperty _, ClassConstant _, Clone _, NamedProperty _ -> true;
+            };
+        }
+    };
 
     private static final Visitor JVM_LOCAL_NODES = new Visitor() {
         @Override public boolean action(Action a) {
@@ -1227,15 +1262,16 @@ final class B1Analysis {
 
     // ---------------------------------------------------------------- CV and temporary facts
 
-    /** What the JVM-local slot strategies know about a function: the temporaries that can hold counted values,
-     * the temporaries actually used by any read/release, the CVs that can hold a binding (B1Ref), the CVs that
+    /** What the slot strategies know about a function: the temporaries that can hold counted values,
+     * the temporaries actually used by any read/release, the CVs that can hold a binding (B1Ref), the CVs written
+     * by single-key WriteDim or direct-CV array intrinsics (unboxed in JVM_LOCAL, boxed in FRAME), the CVs that
      * only ever hold uncounted scalars, the CVs that only ever hold B1Arrays (or UNDEF), per block the CVs
-     * definitely assigned on entry, and the float CVs. */
+     * definitely assigned on entry, and the float/int CVs. */
     record Facts(Set<Integer> counted, Set<Integer> frozenTemps, Set<Integer> usedTemps, Set<Integer> loadedTemps, Set<Integer> boxable,
-                 Set<Integer> scalarCvs, Set<Integer> arrayCvs, BitSet[] defined, BitSet[] mayBeAssigned,
+                 Set<Integer> dimWritten, Set<Integer> scalarCvs, Set<Integer> arrayCvs, BitSet[] defined, BitSet[] mayBeAssigned,
                  BitSet[] liveOut, Set<String> scalarMethods, Doubles doubles, Longs longs) {
-        /** Frame-backed bodies keep every CV and temporary in the frame and use none of these. */
-        static final Facts NONE = new Facts(Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
+        /** Bodies without static facts (generators, file bodies, eval/extract, fiber bodies). */
+        static final Facts NONE = new Facts(Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
                 null, null, null, Set.of(), Doubles.NONE, Longs.NONE);
     }
 
@@ -1253,7 +1289,7 @@ final class B1Analysis {
         Doubles doubles = doubleCvs(cfg, uses, defined);
         Longs longs = longCvs(cfg, uses, defined, doubles.cvs());
         return new Facts(refined.counted, refined.frozenTemps, refined.usedTemps, Set.copyOf(uses.loaded), uses.boxable,
-                scalarCvs, arrayCvs, defined, mayBeAssigned, liveOut, methods, doubles, longs);
+                Set.copyOf(uses.dimWritten), scalarCvs, arrayCvs, defined, mayBeAssigned, liveOut, methods, doubles, longs);
     }
 
     private record RefinedTemps(Set<Integer> counted, Set<Integer> frozenTemps, Set<Integer> usedTemps) {}
@@ -1456,6 +1492,8 @@ final class B1Analysis {
         for (int i = 0; i < f.temps().size(); i++) if (f.temps().get(i) != TempKind.VALUE) { uses.counted.add(i); uses.usedTemps.add(i); }
         for (int i = 0; i < f.params().size(); i++) if (f.params().get(i).byRef()) uses.boxable.add(i);
         for (Capture capture : f.captures()) if (capture.byRef()) uses.boxable.add(capture.inner());
+        // B1CfgLowerer introduces a hidden #receiver local for WriteDim(This, ...) in the CFG blocks without rewriting f.body().
+        for (int i = 0; i < f.locals().size(); i++) if ("#receiver".equals(f.locals().get(i))) uses.boxable.add(i);
         walk(f.body(), uses);
         return uses;
     }

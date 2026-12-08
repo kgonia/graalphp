@@ -211,7 +211,11 @@ final class B1CfgLayout {
         private static final Set<String> PURE = Set.of("java/lang/Long.valueOf", "java/lang/Double.valueOf",
                 "java/lang/Boolean.valueOf", "java/util/Objects.nonNull", "java/util/Objects.isNull",
                 "pl/codeloom/php/b1/runtime/B1Object.retain", "pl/codeloom/php/b1/runtime/B1Frame.quiet",
-                "pl/codeloom/php/b1/runtime/B1Frame.box", "pl/codeloom/php/b1/runtime/B1RequestContext.truth",
+                "pl/codeloom/php/b1/runtime/B1Frame.box", "pl/codeloom/php/b1/runtime/B1Frame.putTemp",
+                "pl/codeloom/php/b1/runtime/B1Frame.forgetTemp", "pl/codeloom/php/b1/runtime/B1Frame.readDefined",
+                "pl/codeloom/php/b1/runtime/B1Frame.writeScalar", "pl/codeloom/php/b1/runtime/B1Frame.assignScalar",
+                "pl/codeloom/php/b1/runtime/B1Frame.writePlainFirst", "pl/codeloom/php/b1/runtime/B1Frame.supplied",
+                "pl/codeloom/php/b1/runtime/B1RequestContext.truth",
                 "pl/codeloom/php/b1/runtime/B1RequestContext.identicalTest", "pl/codeloom/php/b1/runtime/B1Builtins.isString",
                 "pl/codeloom/php/b1/runtime/B1Builtins.isObject", "pl/codeloom/php/b1/runtime/B1RequestContext.inFiber",
                 "pl/codeloom/php/b1/runtime/B1RequestContext.keptMark", "java/lang/Math.sqrt",
@@ -254,12 +258,15 @@ final class B1CfgLayout {
     private static final Pattern CODE_OVERFLOW = Pattern.compile(
             "^Code length ([0-9]+) is outside the allowed range in (runLeaf|run|resumeBody|fragmentBlock([0-9]+)|fragment[0-9]+)\\(");
 
+    /** One build's emitted bytes and whether its run method uses JVM-local CVs (Mode.JVM_LOCAL). */
+    record Built(byte[] bytes, boolean fast) {}
+
     /** Builds the class for one partition: the chunks outlined as fragmentBlock methods, the blocks fragmented
      * at value boundaries, whether the leaf entry is given up, the leaf's padding, the items
      * per array range helper, and whether string literals are pooled. */
     interface Build {
-        byte[] build(List<Chunk> chunks, Set<Integer> fragmented, boolean noLeaf, boolean noCold, int leafPad,
-                     int grain, boolean pooled, List<byte[]> blobs);
+        Built build(List<Chunk> chunks, Set<Integer> fragmented, boolean noLeaf, boolean noCold, int leafPad,
+                    int grain, boolean pooled, List<byte[]> blobs);
     }
 
     /** Builds the class, measures every method and repartitions until each fits the budget: run (or a
@@ -303,8 +310,8 @@ final class B1CfgLayout {
         boolean pooled = false;
         while (true) {
             List<byte[]> blobs = new ArrayList<>();
-            byte[] bytes;
-            try { bytes = build.build(chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs); }
+            Built built;
+            try { built = build.build(chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs); }
             catch (IllegalArgumentException ex) {
                 Matcher match = CODE_OVERFLOW.matcher(String.valueOf(ex.getMessage()));
                 if (!match.find()) throw ex;
@@ -317,6 +324,7 @@ final class B1CfgLayout {
                 else throw ex;
                 continue;
             }
+            byte[] bytes = built.bytes();
             // one parse measures the build: the leaf's padding, the constant pool, every method's length
             java.lang.classfile.ClassModel model = ClassFile.of().parse(bytes);
             List<MethodModel> methods = model.methods();
@@ -324,13 +332,11 @@ final class B1CfgLayout {
             String[] names = new String[count];
             int[] lengths = new int[count];
             int leaf = 0;
-            boolean fast = false;
             for (int i = 0; i < count; i++) {
                 MethodModel method = methods.get(i);
                 names[i] = method.methodName().stringValue();
                 lengths[i] = method.findAttribute(Attributes.code()).orElseThrow().codeLength();
                 if (names[i].equals("runLeaf")) leaf = lengths[i];
-                if (names[i].equals("run")) fast = method.methodTypeSymbol().equals(B1ClassFileEmitter.RUN3);
             }
             if (leafPad == 0 && leaf > 0 && leaf < LEAF_INLINE_LIMIT) { leafPad = LEAF_INLINE_LIMIT - leaf; continue; }
             List<Chunk> next = new ArrayList<>(chunks);
@@ -355,7 +361,7 @@ final class B1CfgLayout {
                 } else if (name.startsWith("fragment") && grain > 0) coarse = true;
                 else throw overflow(name, length, limit);
             }
-            if (max <= limit) return new Emission(bytes, blobs, helpers, max, leaf > 0, fast, names, lengths);
+            if (max <= limit) return new Emission(bytes, blobs, helpers, max, leaf > 0, built.fast(), names, lengths);
             if (coarse) grain /= 2;
             if (!retry) chunks = next;
         }
@@ -381,24 +387,26 @@ final class B1CfgLayout {
     }
 
     /** The method that runs the region holding frame.pc: a binary search over the chunks' first blocks. */
-    static String dispatcher(ClassBuilder cb, ClassDesc cls, List<Chunk> chunks) {
+    static String dispatcher(ClassBuilder cb, ClassDesc cls, List<Chunk> chunks, boolean threeArgs) {
         if (chunks.size() == 1) return "fragmentBlock" + chunks.getFirst().first();
         int mid = chunks.size() / 2;
-        String left = dispatcher(cb, cls, chunks.subList(0,mid));
-        String right = dispatcher(cb, cls, chunks.subList(mid,chunks.size()));
+        String left = dispatcher(cb, cls, chunks.subList(0,mid), threeArgs);
+        String right = dispatcher(cb, cls, chunks.subList(mid,chunks.size()), threeArgs);
         String name = "dispatchRegion" + chunks.get(mid).first();
-        cb.withMethodBody(name,STEP,ACC_PRIVATE | ACC_STATIC,c -> {
+        int frameSlot = threeArgs ? 7 : 6;
+        cb.withMethodBody(name, threeArgs ? STEP3 : STEP, ACC_PRIVATE | ACC_STATIC, c -> {
             Label upper = c.newLabel();
-            c.aload(6).getfield(FRAME,"pc",CD_int).loadConstant(chunks.get(mid).first()).if_icmpge(upper);
-            step(c,cls,left,6); c.ireturn().labelBinding(upper);
-            step(c,cls,right,6); c.ireturn();
+            c.aload(frameSlot).getfield(FRAME,"pc",CD_int).loadConstant(chunks.get(mid).first()).if_icmpge(upper);
+            step(c, cls, left, frameSlot, threeArgs); c.ireturn().labelBinding(upper);
+            step(c, cls, right, frameSlot, threeArgs); c.ireturn();
         });
         return name;
     }
 
-    /** Calls a region method with run's six arguments and the frame; it returns the pc of the next block to run. */
-    static void step(CodeBuilder c, ClassDesc cls, String name, int frame) {
-        for (int i = 0; i < 6; i++) c.aload(i);
-        c.aload(frame).invokestatic(cls,name,STEP);
+    /** Calls a region method with run's arguments and the frame; it returns the pc of the next block to run. */
+    static void step(CodeBuilder c, ClassDesc cls, String name, int frame, boolean threeArgs) {
+        int runParams = threeArgs ? 7 : 6;
+        for (int i = 0; i < runParams; i++) c.aload(i);
+        c.aload(frame).invokestatic(cls, name, threeArgs ? STEP3 : STEP);
     }
 }

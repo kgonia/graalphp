@@ -1528,6 +1528,51 @@ public final class B1Frame {
         }
         return v;
     }
+    /** Read of a definitely-assigned (or quiet) non-boxable CV in a non-top/non-eval frame (<= 16 B, C2 MaxInlineSize). */
+    public Object readDefined(int id) {
+        Object v = stack[localBase + id];
+        return v == DEFINED_NULL ? null : v;
+    }
+    /** Write to a non-boxable scalar (or first-write uncounted) CV in a non-top/non-eval frame (<= 18 B). */
+    public void writeScalar(int id, Object value) {
+        stack[localBase + id] = value == null ? DEFINED_NULL : value;
+    }
+    /** Assign to a non-boxable scalar (or first-write uncounted) CV, returning value (<= 20 B). */
+    public Object assignScalar(int id, Object value) {
+        stack[localBase + id] = value == null ? DEFINED_NULL : value;
+        return value;
+    }
+    /** First write to an unassigned non-boxable CV in a non-top/non-eval frame (skips old-value release). */
+    public void writePlainFirst(int id, Object value) {
+        B1Object.retain(value);
+        stack[localBase + id] = value == null ? DEFINED_NULL : value;
+    }
+    /** Write an uncounted (or transferred owned) value to a non-boxable CV in a non-top/non-eval frame. */
+    public void writeUncounted(B1RequestContext ctx, int id, Object value) {
+        int idx = localBase + id;
+        Object cur = stack[idx];
+        stack[idx] = value == null ? DEFINED_NULL : value;
+        if (cur instanceof B1Counted || cur instanceof pl.codeloom.php.core.PhpResource)
+            B1Object.releaseOther(ctx, cur);
+    }
+    /** Assign an uncounted value to a non-boxable CV in a non-top/non-eval frame, returning value. */
+    public Object assignUncounted(B1RequestContext ctx, int id, Object value) {
+        int idx = localBase + id;
+        Object cur = stack[idx];
+        stack[idx] = value == null ? DEFINED_NULL : value;
+        if (cur instanceof B1Counted || cur instanceof pl.codeloom.php.core.PhpResource)
+            B1Object.releaseOther(ctx, cur);
+        return value;
+    }
+    /** Write to a non-boxable CV in a non-top/non-eval frame (skips top/eval/B1Ref checks). */
+    public void writePlain(B1RequestContext ctx, int id, Object value) {
+        int idx = localBase + id;
+        Object cur = stack[idx];
+        B1Object.retain(value);
+        stack[idx] = value == null ? DEFINED_NULL : value;
+        if (cur instanceof B1Counted || cur instanceof pl.codeloom.php.core.PhpResource)
+            B1Object.releaseOther(ctx, cur);
+    }
     public Object readDeferred(B1RequestContext ctx, int id) {
         try { return read(ctx, id); }
         catch (B1Thrown thrown) { ctx.deferDiagnosticException(thrown); return null; }
@@ -1563,7 +1608,7 @@ public final class B1Frame {
         return slot(ctx, id).setOwned(ctx, value);
     }
     public Object send(B1RequestContext ctx, int id, B1Callable target, int index) {
-        if (target != null && target.byRef(index)) {
+        if (target != null && target.hasByRef && target.byRef(index)) {
             B1Ref slot = slot(ctx, id);
             slot.markReference(ctx);
             return slot;
@@ -1641,6 +1686,10 @@ public final class B1Frame {
 
     /** Transfer every passed zval before RECV can raise. Traces include later parameters and extras. */
     public void bindArguments(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second) {
+        bindArguments(ctx, fn, args, first, second, B1Callable.OMITTED);
+    }
+    /** Three-fixed-argument binding for non-generator Mode.FRAME bodies (RUN3 / invoke3). */
+    public void bindArguments(B1RequestContext ctx, B1Callable fn, Object[] args, Object first, Object second, Object third) {
         boolean moved = ctx.moved == fn && !(first instanceof B1Callable.ShortNamed);
         if (ctx.moved == fn) ctx.moved = null;
         if (caller != null) {
@@ -1649,10 +1698,10 @@ public final class B1Frame {
         }
         B1Callable.ShortNamed named = first instanceof B1Callable.ShortNamed values ? values : null;
         int count = named != null ? named.count() : args != null ? args.length
-                : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
+                : third != B1Callable.OMITTED ? 3 : second != B1Callable.OMITTED ? 2 : first != B1Callable.OMITTED ? 1 : 0;
         passed = Math.min(count,fn.arity() - (fn.variadic ? 1 : 0));
         for (int i = 0; i < passed; i++) {
-            Object value = named != null ? named.at(i) : args != null ? args[i] : i == 0 ? first : second;
+            Object value = named != null ? named.at(i) : args != null ? args[i] : i == 0 ? first : i == 1 ? second : third;
             if (value == B1Callable.OMITTED) continue;
             if (fn.byRef(i) && value instanceof B1Ref ref) {
                 if (!moved) ref.bind();
@@ -1660,7 +1709,8 @@ public final class B1Frame {
             } else if (value instanceof B1Ref ref) {
                 write(ctx, i, ref.get());
                 if (moved) ref.unbind(ctx);
-            } else if (moved && !top && !eval) {
+            } else if (!top && !eval) {
+                if (!moved) B1Object.retain(value);
                 stack[localBase + i] = value == null ? DEFINED_NULL : value;
             } else {
                 write(ctx, i, value);
@@ -1671,7 +1721,10 @@ public final class B1Frame {
         if (count > passed) {
             extras = args == null ? new Object[count - passed] : java.util.Arrays.copyOfRange(args, passed, count);
             for (int i = 0; i < extras.length; i++) {
-                if (args == null) extras[i] = passed + i == 0 ? first : second;
+                if (args == null) {
+                    int idx = passed + i;
+                    extras[i] = idx == 0 ? first : idx == 1 ? second : third;
+                }
                 if (!moved) {
                     B1Object.retain(extras[i]);
                     takeSend(ctx, passed + i);
@@ -1830,6 +1883,11 @@ public final class B1Frame {
         stack[tempBase + id] = value;
         return value;
     }
+    /** Stores an already-owned or uncounted value into temporary slot id (<= 11 B, C2 MaxInlineSize). */
+    public Object putTemp(int id, Object value) {
+        stack[tempBase + id] = value;
+        return value;
+    }
 
     public Object temp(int id) { return stack[tempBase + id]; }
     /** Temporary id's value was handed over: the slot forgets it unreleased. */
@@ -1861,6 +1919,7 @@ public final class B1Frame {
             B1Object.releaseOther(ctx, old);
     }
     public Throwable unwindTemp(B1RequestContext ctx, int id, Throwable pending) {
+        if (outgoingCount != 0) { java.util.Arrays.fill(outgoing, 0); outgoingCount = 0; }
         try { releaseTemp(ctx, id); return pending; }
         catch (Throwable ex) { return B1Thrown.chain(ctx, ex, pending); }
     }

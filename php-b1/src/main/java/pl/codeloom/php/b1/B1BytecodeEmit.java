@@ -110,7 +110,7 @@ final class B1BytecodeEmit {
         this.facts = facts;
         this.coldSelf = coldSelf;
         f = cfg.function();
-        frame = coldSelf != null ? 3 : chunk == null ? ref() : 6;
+        frame = coldSelf != null ? 3 : chunk == null ? ref() : fragments.runParams();
         result = ref();
         pending = ref();
         scalarCvs = facts.scalarCvs();
@@ -122,8 +122,8 @@ final class B1BytecodeEmit {
         labels = new Label[chunk != null && chunk.end() == 0 ? 0 : cfg.blocks().size()];
         for (int i = 0; i < labels.length; i++) labels[i] = c.newLabel();
         ranges = new B1CfgLayout.Ranges(c, lines, labels.length);
-        doubles = coldSelf != null ? Doubles.NONE : facts.doubles();
-        longCvs = coldSelf != null ? Longs.NONE : facts.longs();
+        doubles = mode == Mode.FRAME || coldSelf != null ? Doubles.NONE : facts.doubles();
+        longCvs = mode == Mode.FRAME || coldSelf != null ? Longs.NONE : facts.longs();
         if (mode == Mode.JVM_LOCAL && chunk == null && fragments.blocks.isEmpty() && !fragments.noCold) {
             for (ColdBranch cb : B1Analysis.coldBranches(cfg, facts)) {
                 coldEntries.put(cb.entry(), cb);
@@ -131,7 +131,7 @@ final class B1BytecodeEmit {
             }
         }
         slots = switch (mode) {
-            case FRAME -> new Frame();
+            case FRAME -> new Frame(facts);
             case JVM_LOCAL -> new JvmLocal(facts);
             case LEAF -> new Leaf(facts);
             case COLD -> new Cold(facts, coldSelf);
@@ -544,6 +544,19 @@ final class B1BytecodeEmit {
                         jl.setCv(id);
                     }
                 }
+                else if (slots instanceof Frame fr && fr.hasFacts
+                        && !fr.boxable.contains(id) && !scalarCvs.contains(id)
+                        && value instanceof StoreTemp(int t, Expr inner) && B1Analysis.owned(inner)
+                        && fr.rcTemp(t) && !facts.loadedTemps().contains(t)) {
+                    // Transfer owned temp directly into non-boxable frame CV: skips retain + releaseTemp + cycles.dropped.
+                    boolean mayAssigned = cvMayBeAssigned(id, value);
+                    if (mayAssigned) frameCtx(); else c.aload(frame);
+                    c.loadConstant(id);
+                    expr(value);
+                    slots.forgetTemp(t);
+                    if (mayAssigned) c.invokevirtual(FRAME, "writeUncounted", sig(CD_void, CTX, CD_int, CD_Object));
+                    else c.invokevirtual(FRAME, "writeScalar", sig(CD_void, CD_int, CD_Object));
+                }
                 else slots.writeCv(id, value, () -> expr(value));
             }
             case Bind(int id, Expr source) -> slots.bindCv(id, () -> place(source));
@@ -781,9 +794,10 @@ final class B1BytecodeEmit {
                     emitReturnByRef(value);
                     break;
                 }
-                if (slots instanceof JvmLocal jl && !(slots instanceof Leaf leaf && leaf.pure)
-                        && value instanceof StoreTemp(int t, Expr inner) && B1Analysis.owned(inner)
-                        && jl.rcTemp(t) && !facts.loadedTemps().contains(t)) {
+                if (value instanceof StoreTemp(int t, Expr inner) && B1Analysis.owned(inner)
+                        && !facts.loadedTemps().contains(t)
+                        && ((slots instanceof JvmLocal jl && !(slots instanceof Leaf leaf && leaf.pure) && jl.rcTemp(t))
+                            || (slots instanceof Frame fr && fr.hasFacts && fr.rcTemp(t)))) {
                     expr(value);
                     slots.forgetTemp(t);
                     c.astore(result);
@@ -806,9 +820,7 @@ final class B1BytecodeEmit {
                     break;
                 }
                 expr(value);
-                boolean scalarRet = (slots instanceof JvmLocal
-                        ? B1Analysis.uncounted(value, scalarCvs, scalarMethods)
-                        : B1Analysis.scalar(value, scalarCvs))
+                boolean scalarRet = B1Analysis.uncounted(value, scalarCvs, scalarMethods)
                         || (value instanceof CheckedReturn && B1Analysis.scalarType(f.returnType()));
                 if (!scalarRet) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
                 c.astore(result);
@@ -928,14 +940,16 @@ final class B1BytecodeEmit {
             for (int i = start; i < end; i++) item.emit(this,i,carrier);
             return;
         }
-        MethodTypeDesc signature = STEP.changeReturnType(CD_void).insertParameterTypes(7,type);
+        int runParams = fragments.runParams();
+        int carrierSlot = runParams + 1;
+        MethodTypeDesc signature = fragments.stepSig().changeReturnType(CD_void).insertParameterTypes(carrierSlot, type);
         String name = fragments.helper(signature, body -> {
             int mid = (start + end) >>> 1;
-            body.range(type,7,start,mid,batch,item);
-            body.range(type,7,mid,end,batch,item);
+            body.range(type, carrierSlot, start, mid, batch, item);
+            body.range(type, carrierSlot, mid, end, batch, item);
             body.c.return_();
         });
-        for (int i = 0; i < 6; i++) c.aload(i);
+        for (int i = 0; i < runParams; i++) c.aload(i);
         c.aload(frame).aload(carrier).invokestatic(fragments.cls,name,signature);
     }
 
@@ -1567,8 +1581,9 @@ final class B1BytecodeEmit {
         });
         if (fragment && !assigned && !(value instanceof Read || value instanceof Literal || value instanceof This || value instanceof LoadTemp)
                 && delegated(value)) {
-            for (int i = 0; i < 6; i++) c.aload(i);
-            c.aload(frame).invokestatic(fragments.cls,fragments.value(value, inConstExpr),VALUE);
+            int runParams = fragments.runParams();
+            for (int i = 0; i < runParams; i++) c.aload(i);
+            c.aload(frame).invokestatic(fragments.cls,fragments.value(value, inConstExpr),fragments.valueSig());
         } else inline(value);
     }
 
@@ -1707,7 +1722,7 @@ final class B1BytecodeEmit {
                     c.labelBinding(ok);
                     break;
                 }
-                if (slots instanceof JvmLocal && B1Analysis.simpleReturnType(rt)) {
+                if (!f.returnsByRef() && B1Analysis.simpleReturnType(rt)) {
                     if ("void".equals(rt) && missing) { c.aconst_null(); break; }
                     if (!missing && (B1Analysis.simpleType(rt) || "null".equals(rt))) {
                         expr(value);
@@ -2790,7 +2805,7 @@ final class B1BytecodeEmit {
             }
             return;
         }
-        MethodTypeDesc sigType = resultSlot >= 0 ? STEP.changeReturnType(CD_void) : VALUE;
+        MethodTypeDesc sigType = resultSlot >= 0 ? fragments.stepSig().changeReturnType(CD_void) : fragments.valueSig();
         String helper = fragments.helper(sigType, body -> {
             MatchArm arm = arms.get(from);
             Label matched = body.c.newLabel(), done = body.c.newLabel();
@@ -2810,7 +2825,8 @@ final class B1BytecodeEmit {
             body.c.labelBinding(done);
             if (resultSlot >= 0) body.c.return_(); else body.c.areturn();
         });
-        for (int i = 0; i < 6; i++) c.aload(i);
+        int runParams = fragments.runParams();
+        for (int i = 0; i < runParams; i++) c.aload(i);
         c.aload(frame).invokestatic(fragments.cls, helper, sigType);
     }
 
@@ -2970,18 +2986,20 @@ final class B1BytecodeEmit {
 
     /** Outlines B1ArgCollector argument feeding into per-argument / binary-split helpers under small budgets. */
     void feedCollectorRange(List<Argument> args, int collector, int start, int end) {
-        MethodTypeDesc signature = STEP.changeReturnType(CD_void).insertParameterTypes(7, COLLECTOR);
+        int runParams = fragments.runParams();
+        int carrierSlot = runParams + 1;
+        MethodTypeDesc signature = fragments.stepSig().changeReturnType(CD_void).insertParameterTypes(carrierSlot, COLLECTOR);
         String name = fragments.helper(signature, body -> {
             if (end - start == 1) {
-                body.emitFeedCollector(args.get(start), 7);
+                body.emitFeedCollector(args.get(start), carrierSlot);
             } else {
                 int mid = (start + end) >>> 1;
-                body.feedCollectorRange(args, 7, start, mid);
-                body.feedCollectorRange(args, 7, mid, end);
+                body.feedCollectorRange(args, carrierSlot, start, mid);
+                body.feedCollectorRange(args, carrierSlot, mid, end);
             }
             body.c.return_();
         });
-        for (int i = 0; i < 6; i++) c.aload(i);
+        for (int i = 0; i < runParams; i++) c.aload(i);
         c.aload(frame).aload(collector).invokestatic(fragments.cls, name, signature);
     }
 
@@ -3518,8 +3536,37 @@ final class B1BytecodeEmit {
     }
 
     /** CVs and temporaries in the B1Frame's slots, addressed by index. A frame function's run (a fast function's
-     * fiber body's too), a generator's resume body, and the outlined regions and fragments (which get the frame passed). */
+     * fiber body's too), a generator's resume body, and the outlined regions and fragments (which get the frame passed).
+     * When {@link #hasFacts} is true (non-generator, non-fiber-body functions without dynamic CV access), static facts
+     * elide RC/frame overhead on scalar/uncounted temporaries, definitely-assigned CVs, and scalar/non-boxable CVs. */
     final class Frame extends SlotStrategy {
+        final boolean hasFacts;
+        final Set<Integer> counted, frozenTemps, usedTemps, boxable;
+        final BitSet[] defined;
+        /** The CVs definitely assigned at the start of the current block. */
+        BitSet here = new BitSet();
+
+        Frame(Facts facts) {
+            this.hasFacts = facts != Facts.NONE;
+            this.counted = facts.counted();
+            this.frozenTemps = facts.frozenTemps();
+            this.usedTemps = facts.usedTemps();
+            if (hasFacts && !facts.dimWritten().isEmpty()) {
+                Set<Integer> all = new java.util.HashSet<>(facts.boxable());
+                all.addAll(facts.dimWritten());
+                this.boxable = Set.copyOf(all);
+            } else {
+                this.boxable = facts.boxable();
+            }
+            this.defined = facts.defined();
+        }
+
+        boolean rcTemp(int id) { return !hasFacts || (counted.contains(id) && !frozenTemps.contains(id)); }
+        boolean usedTemp(int id) { return !hasFacts || usedTemps.contains(id); }
+        boolean plain(int id) { return hasFacts && !boxable.contains(id) && here.get(id); }
+
+        @Override void enterBlock(int label) { here = defined == null ? new BitSet() : defined[label]; }
+
         @Override boolean prologue(ClassDesc cls, String dispatcher) {
             if (chunk != null) {
                 c.aload(frame).getfield(FRAME,"result",CD_Object).astore(result);
@@ -3543,7 +3590,7 @@ final class B1BytecodeEmit {
                 // The entry block binds arguments and captures synchronously, even for an
                 // unstarted generator. PHP starts the body only on its first iteration.
                 c.aload(frame).loadConstant(cfg.entry()).putfield(FRAME,"pc",CD_int);
-                B1CfgLayout.step(c,cls,dispatcher,frame);
+                B1CfgLayout.step(c, cls, dispatcher, frame, fragments.threeArgs);
                 c.aload(0).aload(1).aload(2).aload(frame)
                         .invokestatic(GENERATOR,"create",sig(GENERATOR,CD_int,CTX,OBJ,CALLABLE,FRAME)).areturn();
                 return false;
@@ -3554,7 +3601,7 @@ final class B1BytecodeEmit {
                 c.aload(frame).aload(result).putfield(FRAME,"result",CD_Object);
                 c.aload(frame).loadConstant(cfg.entry()).putfield(FRAME,"pc",CD_int);
                 Label loop = c.newBoundLabel();
-                c.aload(frame); B1CfgLayout.step(c,cls,dispatcher,frame);
+                c.aload(frame); B1CfgLayout.step(c, cls, dispatcher, frame, fragments.threeArgs);
                 c.dup_x1().putfield(FRAME,"pc",CD_int).ifne(loop);
                 frameCtx(); c.aload(frame).getfield(FRAME,"pending",CD_Throwable)
                         .aload(frame).getfield(FRAME,"result",CD_Object)
@@ -3570,7 +3617,10 @@ final class B1BytecodeEmit {
         @Override void bind() {
             line(f.at().line());
             frameCtx();
-            c.aload(2).aload(3).aload(4).aload(5).invokevirtual(FRAME,"bindArguments",
+            c.aload(2).aload(3).aload(4).aload(5);
+            if (fragments.threeArgs) c.aload(6).invokevirtual(FRAME,"bindArguments",
+                    sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object,CD_Object));
+            else c.invokevirtual(FRAME,"bindArguments",
                     sig(CD_void,CTX,CALLABLE,ARGS,CD_Object,CD_Object));
             int required = f.requiredParams();
             // A fragment's helpers are frame bodies too.
@@ -3585,6 +3635,17 @@ final class B1BytecodeEmit {
                     .invokevirtual(FRAME,"bindCapture",sig(CD_void,CTX,CD_int,CD_int));
         }
 
+        private void emitDefaultWrite(int i, Expr defaultValue) {
+            frameCtx(); c.loadConstant(i); emitConstExpr(defaultValue);
+            int defaultSlot = -1;
+            if (B1Analysis.owned(defaultValue)) {
+                defaultSlot = ref();
+                c.dup().astore(defaultSlot);
+            }
+            c.invokevirtual(FRAME,"write",sig(CD_void,CTX,CD_int,CD_Object));
+            if (defaultSlot >= 0) c.aload(0).aload(defaultSlot).invokestatic(OBJ,"release",sig(CD_void,CTX,CD_Object));
+        }
+
         void parameter(int i, int required) {
             Param p = f.params().get(i);
             line(p.at().line());
@@ -3595,18 +3656,32 @@ final class B1BytecodeEmit {
                 return;
             }
             Label checked = c.newLabel();
-            if (p.defaultValue() != null) {
+            boolean hasDefault = p.defaultValue() != null;
+            if (hasDefault) {
+                if (p.type() == null || p.type().equals("mixed")) {
+                    c.aload(frame).loadConstant(i).invokevirtual(FRAME,"supplied",sig(CD_boolean,CD_int)).ifne(checked);
+                    emitDefaultWrite(i, p.defaultValue());
+                    c.labelBinding(checked);
+                    return;
+                }
                 Label given = c.newLabel();
                 c.aload(frame).loadConstant(i).invokevirtual(FRAME,"supplied",sig(CD_boolean,CD_int)).ifne(given);
-                frameCtx(); c.loadConstant(i); emitConstExpr(p.defaultValue());
-                int defaultSlot = -1;
-                if (B1Analysis.owned(p.defaultValue())) {
-                    defaultSlot = ref();
-                    c.dup().astore(defaultSlot);
-                }
-                c.invokevirtual(FRAME,"write",sig(CD_void,CTX,CD_int,CD_Object));
-                if (defaultSlot >= 0) c.aload(0).aload(defaultSlot).invokestatic(OBJ,"release",sig(CD_void,CTX,CD_Object));
+                emitDefaultWrite(i, p.defaultValue());
                 c.goto_(checked).labelBinding(given);
+            }
+            if (p.type() == null || p.type().equals("mixed")) {
+                c.aload(frame).loadConstant(i).invokevirtual(FRAME,"supplied",sig(CD_boolean,CD_int)).ifne(checked);
+            } else if (hasFacts && !p.byRef() && B1Analysis.simpleType(p.type())) {
+                c.aload(frame).loadConstant(i).invokevirtual(FRAME,"readDefined",sig(CD_Object,CD_int))
+                        .instanceOf(simpleTypeDesc(p.type())).ifne(checked);
+            } else if (hasFacts && !p.byRef() && B1Analysis.nullableSimpleType(p.type())) {
+                Label needCheck = hasDefault ? null : c.newLabel();
+                if (needCheck != null) c.aload(frame).loadConstant(i).invokevirtual(FRAME,"supplied",sig(CD_boolean,CD_int)).ifeq(needCheck);
+                int val = ref();
+                c.aload(frame).loadConstant(i).invokevirtual(FRAME,"readDefined",sig(CD_Object,CD_int)).astore(val);
+                c.aload(val).ifnull(checked);
+                c.aload(val).instanceOf(simpleTypeDesc(p.type().substring(1))).ifne(checked);
+                if (needCheck != null) c.labelBinding(needCheck);
             }
             int fixedCount = f.params().size() - (!f.params().isEmpty() && f.params().getLast().variadic() ? 1 : 0);
             frameCtx(); c.loadConstant(i).loadConstant(required).loadConstant(fixedCount);
@@ -3622,20 +3697,98 @@ final class B1BytecodeEmit {
         @Override void storeLine(CodeBuilder b, int line) { b.aload(frame).loadConstant(line).putfield(FRAME,"line",CD_int); }
 
         @Override void readCv(int id) {
+            if (plain(id)) {
+                c.aload(frame).loadConstant(id).invokevirtual(FRAME,"readDefined",sig(CD_Object,CD_int));
+                return;
+            }
             if (deferredCv) diagnosticBoundary = true;
             frameCtx(); c.loadConstant(id).invokevirtual(FRAME,deferredCv ? "readDeferred" : "read",sig(CD_Object,CTX,CD_int));
         }
-        @Override void quietCv(int id) { frameCtx(); c.loadConstant(id).invokevirtual(FRAME,"quiet",sig(CD_Object,CTX,CD_int)); }
-        @Override void implicitCv(int id) { frameCtx(); c.loadConstant(id).invokevirtual(FRAME,"implicit",sig(CD_Object,CTX,CD_int)); }
+        @Override void quietCv(int id) {
+            if (hasFacts && !boxable.contains(id)) {
+                c.aload(frame).loadConstant(id).invokevirtual(FRAME,"readDefined",sig(CD_Object,CD_int));
+                return;
+            }
+            frameCtx(); c.loadConstant(id).invokevirtual(FRAME,"quiet",sig(CD_Object,CTX,CD_int));
+        }
+        @Override void implicitCv(int id) {
+            if (plain(id)) {
+                c.aload(frame).loadConstant(id).invokevirtual(FRAME,"readDefined",sig(CD_Object,CD_int));
+                return;
+            }
+            frameCtx(); c.loadConstant(id).invokevirtual(FRAME,"implicit",sig(CD_Object,CTX,CD_int));
+        }
+        @Override void writeCv(int id, Expr expr, Runnable value) {
+            if (hasFacts && scalarCvs.contains(id)) {
+                c.aload(frame).loadConstant(id); value.run();
+                c.invokevirtual(FRAME,"writeScalar",sig(CD_void,CD_int,CD_Object));
+                return;
+            }
+            if (hasFacts && !boxable.contains(id)) {
+                boolean mayAssigned = cvMayBeAssigned(id, expr);
+                if (B1Analysis.uncounted(expr, scalarCvs, scalarMethods)) {
+                    if (mayAssigned) {
+                        frameCtx(); c.loadConstant(id); value.run();
+                        c.invokevirtual(FRAME,"writeUncounted",sig(CD_void,CTX,CD_int,CD_Object));
+                    } else {
+                        c.aload(frame).loadConstant(id); value.run();
+                        c.invokevirtual(FRAME,"writeScalar",sig(CD_void,CD_int,CD_Object));
+                    }
+                    return;
+                }
+                if (mayAssigned) {
+                    frameCtx(); c.loadConstant(id); value.run();
+                    c.invokevirtual(FRAME,"writePlain",sig(CD_void,CTX,CD_int,CD_Object));
+                } else {
+                    c.aload(frame).loadConstant(id); value.run();
+                    c.invokevirtual(FRAME,"writePlainFirst",sig(CD_void,CD_int,CD_Object));
+                }
+                return;
+            }
+            writeCv(id, value);
+        }
         @Override void writeCv(int id, Runnable value) {
+            if (hasFacts && scalarCvs.contains(id)) {
+                c.aload(frame).loadConstant(id); value.run();
+                c.invokevirtual(FRAME,"writeScalar",sig(CD_void,CD_int,CD_Object));
+                return;
+            }
             frameCtx(); c.loadConstant(id); value.run();
             c.invokevirtual(FRAME,"write",sig(CD_void,CTX,CD_int,CD_Object));
         }
+        @Override void assignCv(int id, Expr expr, Runnable value) {
+            if (hasFacts && scalarCvs.contains(id)) {
+                c.aload(frame).loadConstant(id); value.run();
+                c.invokevirtual(FRAME,"assignScalar",sig(CD_Object,CD_int,CD_Object));
+                return;
+            }
+            if (hasFacts && !boxable.contains(id) && B1Analysis.uncounted(expr, scalarCvs, scalarMethods)) {
+                if (cvMayBeAssigned(id, expr)) {
+                    frameCtx(); c.loadConstant(id); value.run();
+                    c.invokevirtual(FRAME,"assignUncounted",sig(CD_Object,CTX,CD_int,CD_Object));
+                } else {
+                    c.aload(frame).loadConstant(id); value.run();
+                    c.invokevirtual(FRAME,"assignScalar",sig(CD_Object,CD_int,CD_Object));
+                }
+                return;
+            }
+            assignCv(id, value);
+        }
         @Override void assignCv(int id, Runnable value) {
+            if (hasFacts && scalarCvs.contains(id)) {
+                c.aload(frame).loadConstant(id); value.run();
+                c.invokevirtual(FRAME,"assignScalar",sig(CD_Object,CD_int,CD_Object));
+                return;
+            }
             frameCtx(); c.loadConstant(id); value.run();
             c.invokevirtual(FRAME,"assign",sig(CD_Object,CTX,CD_int,CD_Object));
         }
         @Override void updateCv(int id, Runnable value) {
+            if (hasFacts && scalarCvs.contains(id)) {
+                c.aload(frame).loadConstant(id); value.run();
+                c.invokevirtual(FRAME,"assignScalar",sig(CD_Object,CD_int,CD_Object));
+                return;
+            }
             frameCtx(); c.loadConstant(id); value.run();
             int saved = ref(); c.dup().astore(saved).invokevirtual(FRAME,"write",sig(CD_void,CTX,CD_int,CD_Object)).aload(saved);
         }
@@ -3666,8 +3819,17 @@ final class B1BytecodeEmit {
         }
 
         @Override void storeTemp(int id, boolean owned, Runnable value) {
+            if (!usedTemp(id)) {
+                value.run();
+                return;
+            }
+            if (owned || !rcTemp(id)) {
+                c.aload(frame).loadConstant(id); value.run();
+                c.invokevirtual(FRAME,"putTemp",sig(CD_Object,CD_int,CD_Object));
+                return;
+            }
             frameCtx(); c.loadConstant(id); value.run();
-            c.loadConstant(owned ? 1 : 0).invokevirtual(FRAME,"storeTemp",sig(CD_Object,CTX,CD_int,CD_Object,CD_boolean));
+            c.iconst_0().invokevirtual(FRAME,"storeTemp",sig(CD_Object,CTX,CD_int,CD_Object,CD_boolean));
         }
         @Override void holdArray(int id) {
             int partial = ref();
@@ -3676,17 +3838,23 @@ final class B1BytecodeEmit {
             c.checkcast(ARRAY);
         }
         @Override void loadTemp(int id) { c.aload(frame).loadConstant(id).invokevirtual(FRAME,"temp",sig(CD_Object,CD_int)); }
-        @Override void forgetTemp(int id) { c.aload(frame).loadConstant(id).invokevirtual(FRAME,"forgetTemp",sig(CD_void,CD_int)); }
+        @Override void forgetTemp(int id) {
+            if (rcTemp(id)) c.aload(frame).loadConstant(id).invokevirtual(FRAME,"forgetTemp",sig(CD_void,CD_int));
+        }
         @Override void release(ReleaseTemps temps, boolean unwind) {
-            if (temps.slots().size() > 6) {
+            int[] ids = hasFacts
+                    ? temps.slots().stream().mapToInt(ReleaseTemp::id).filter(this::rcTemp).toArray()
+                    : temps.slots().stream().mapToInt(ReleaseTemp::id).toArray();
+            if (ids.length == 0) return;
+            if (ids.length > 6) {
                 frameCtx();
-                indices(temps.slots().stream().mapToInt(ReleaseTemp::id).toArray());
+                indices(ids);
                 if (unwind) c.aload(pending).invokevirtual(FRAME,"unwindAll",sig(CD_Throwable,CTX,INTS,CD_Throwable)).astore(pending);
                 else c.invokevirtual(FRAME,"releaseAll",sig(CD_void,CTX,INTS));
                 return;
             }
-            for (ReleaseTemp t : temps.slots()) {
-                frameCtx(); c.loadConstant(t.id());
+            for (int id : ids) {
+                frameCtx(); c.loadConstant(id);
                 if (unwind) c.aload(pending).invokevirtual(FRAME,"unwindTemp",sig(CD_Throwable,CTX,CD_int,CD_Throwable)).astore(pending);
                 else c.invokevirtual(FRAME,"releaseTemp",sig(CD_void,CTX,CD_int));
             }
@@ -3714,15 +3882,36 @@ final class B1BytecodeEmit {
                 return;
             }
             Label byValue = c.newLabel(), done = c.newLabel();
-            c.aload(callee).ifnull(byValue).aload(callee).loadConstant(index).invokevirtual(CALLABLE,"byRef",sig(CD_boolean,CD_int)).ifeq(byValue);
+            c.aload(callee).ifnull(byValue);
+            if (!fragment) c.aload(callee).getfield(CALLABLE,"hasByRef",CD_boolean).ifeq(byValue);
+            c.aload(callee).loadConstant(index).invokevirtual(CALLABLE,"byRef",sig(CD_boolean,CD_int)).ifeq(byValue);
             place(value); c.aload(0).invokevirtual(REF,"asReference",sig(REF,CTX)).goto_(done).labelBinding(byValue);
             expr(value); c.labelBinding(done);
         }
+        private boolean hasRcSend(int[] sent) {
+            if (!hasFacts) return sent.length > 0;
+            for (int slot : sent) if (rcTemp(slot)) return true;
+            return false;
+        }
         @Override void registerOutgoing(int callee, int[] sent) {
-            if (sent.length > 2) {
+            if (!hasFacts) {
+                if (sent.length > 2) {
+                    c.aload(frame).aload(callee); indices(sent);
+                    c.invokevirtual(FRAME,"outgoingAll",sig(CD_void,CALLABLE,INTS));
+                } else for (int i = 0; i < sent.length; i++) {
+                    c.aload(frame).aload(callee).loadConstant(i).loadConstant(sent[i])
+                            .invokevirtual(FRAME,"outgoing",sig(CD_void,CALLABLE,CD_int,CD_int));
+                }
+                return;
+            }
+            int rcCount = 0;
+            for (int slot : sent) if (rcTemp(slot)) rcCount++;
+            if (rcCount == 0) return;
+            if (rcCount > 2) {
                 c.aload(frame).aload(callee); indices(sent);
                 c.invokevirtual(FRAME,"outgoingAll",sig(CD_void,CALLABLE,INTS));
             } else for (int i = 0; i < sent.length; i++) {
+                if (!rcTemp(sent[i])) continue;
                 c.aload(frame).aload(callee).loadConstant(i).loadConstant(sent[i])
                         .invokevirtual(FRAME,"outgoing",sig(CD_void,CALLABLE,CD_int,CD_int));
             }
@@ -3733,7 +3922,7 @@ final class B1BytecodeEmit {
         }
         @Override void moveArguments(int callee, int[] sent, boolean frameless, boolean owned) {
             // A generated callee takes the registered sends at its entry (B1Frame.bound); a builtin takes them now.
-            if (frameless || sent.length == 0) return;
+            if (frameless || !hasRcSend(sent)) return;
             frameCtx(); c.aload(callee).loadConstant(sent.length).invokevirtual(FRAME,"handOver",sig(CD_void,CTX,CALLABLE,CD_int));
         }
         @Override void constructing(int receiverTemp) { frameCtx(); c.loadConstant(receiverTemp); }
@@ -4583,12 +4772,15 @@ final class B1BytecodeEmit {
         final int grain;
         /** The class's pooled string literals, or null when each literal is its own condy. */
         final B1ClassFileEmitter.Texts texts;
+        /** Whether run/step/value helpers carry three fixed arguments (RUN3/STEP3/VALUE3). */
+        final boolean threeArgs;
         int methodSiteCount, propSiteCount;
 
         Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
-                  boolean noCold, int grain, B1ClassFileEmitter.Texts texts) {
+                  boolean noCold, int grain, B1ClassFileEmitter.Texts texts, boolean threeArgs) {
             this.grain = grain;
             this.texts = texts;
+            this.threeArgs = threeArgs;
             this.cls = cls;
             this.blocks = blocks;
             this.symbols = symbols;
@@ -4596,6 +4788,9 @@ final class B1BytecodeEmit {
             this.plainThis = plainThis;
             this.noCold = noCold;
         }
+        int runParams() { return threeArgs ? 7 : 6; }
+        MethodTypeDesc stepSig() { return threeArgs ? STEP3 : STEP; }
+        MethodTypeDesc valueSig() { return threeArgs ? VALUE3 : VALUE; }
         SiteRef methodSite(String name, int symbol) {
             if (texts == null) {
                 return new SiteRef(DynamicConstantDesc.ofNamed(METHOD_SITE_BOOTSTRAP, "m" + methodSiteCount++, METHOD_SITE, name, symbol), null, 0);
@@ -4678,7 +4873,7 @@ final class B1BytecodeEmit {
         }
 
         String value(Expr e, boolean constExpr) {
-            return ids.computeIfAbsent(e, ignored -> helper(VALUE, body -> { body.inConstExpr = constExpr; body.inline(e); body.c.areturn(); }));
+            return ids.computeIfAbsent(e, ignored -> helper(valueSig(), body -> { body.inConstExpr = constExpr; body.inline(e); body.c.areturn(); }));
         }
     }
 }

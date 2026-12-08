@@ -62,14 +62,18 @@ final class B1ClassFileEmitter {
             PROP_SITE, "bootstrap", PROP_SITE, CD_String, CD_int);
     static final ClassDesc INTS = CD_int.arrayType();
     static final ClassDesc ARGS = CD_Object.arrayType(), BOOLS = CD_boolean.arrayType(), NAMES = CD_String.arrayType();
-    /** run(ctx, self, callable, argv, arg0, arg1): the body of every call. */
+    /** run(ctx, self, callable, argv, arg0, arg1): generator and fiber-body run. */
     static final MethodTypeDesc RUN = sig(CD_Object, CTX, OBJ, CALLABLE, ARGS, CD_Object, CD_Object);
-    /** A fast function's run: a third fixed argument (invoke3), no step helpers. */
+    /** run with three fixed arguments (invoke3): used by fast and non-generator frame functions. */
     static final MethodTypeDesc RUN3 = sig(CD_Object, CTX, OBJ, CALLABLE, ARGS, CD_Object, CD_Object, CD_Object);
-    /** An outlined region: run's arguments and the frame; returns the next block's pc. */
+    /** An outlined region (2 fixed args): run's arguments and the frame; returns the next block's pc. */
     static final MethodTypeDesc STEP = sig(CD_int, CTX, OBJ, CALLABLE, ARGS, CD_Object, CD_Object, FRAME);
-    /** A fragment helper computing one value. */
+    /** An outlined region (3 fixed args): RUN3's arguments and the frame; returns the next block's pc. */
+    static final MethodTypeDesc STEP3 = sig(CD_int, CTX, OBJ, CALLABLE, ARGS, CD_Object, CD_Object, CD_Object, FRAME);
+    /** A fragment helper computing one value (2 fixed args). */
     static final MethodTypeDesc VALUE = STEP.changeReturnType(CD_Object);
+    /** A fragment helper computing one value (3 fixed args). */
+    static final MethodTypeDesc VALUE3 = STEP3.changeReturnType(CD_Object);
     private static final MethodTypeDesc CTOR = sig(CD_void, BOOLS, NAMES);
 
     static MethodTypeDesc sig(ClassDesc ret, ClassDesc... args) { return MethodTypeDesc.of(ret, args); }
@@ -100,7 +104,7 @@ final class B1ClassFileEmitter {
     }
     static byte[] emit(B1Cfg cfg, List<byte[]> blobs) {
         return build(cfg, blobs, List.of(), Set.of(), new B1Symbols(), false, false, false, 0, false,
-                B1CfgLayout.grain(7500), false, false, facts(cfg, null));
+                B1CfgLayout.grain(7500), false, false, facts(cfg, null)).bytes();
     }
 
     static Emission measured(B1Cfg cfg, int limit) { return measured(cfg, limit, new B1Symbols(), false); }
@@ -176,9 +180,9 @@ final class B1ClassFileEmitter {
         }
     }
 
-    private static byte[] build(B1Cfg cfg, List<byte[]> blobs, List<Chunk> chunks, Set<Integer> fragmented, B1Symbols symbols,
-                                boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis,
-                                int grain, boolean pooled, boolean fiberBody, java.util.function.Supplier<B1Analysis.Facts> known) {
+    private static B1CfgLayout.Built build(B1Cfg cfg, List<byte[]> blobs, List<Chunk> chunks, Set<Integer> fragmented, B1Symbols symbols,
+                                           boolean noFast, boolean noLeaf, boolean noCold, int leafPad, boolean plainThis,
+                                           int grain, boolean pooled, boolean fiberBody, java.util.function.Supplier<B1Analysis.Facts> known) {
         ClassDesc cls = ClassDesc.of(B1Compiler.PROFILE_CLASSES ? "pl.codeloom.php.b1.P" + PROFILE_SEQ.incrementAndGet() + "_"
                 + (cfg.function().owner() == null ? "" : cfg.function().owner() + "__") + cfg.function().name().replaceAll("[^A-Za-z0-9_]", "_")
                 : "pl.codeloom.php.b1.Compiled" + cfg.function().id());
@@ -186,17 +190,19 @@ final class B1ClassFileEmitter {
         if (pooled) {
             texts = new Texts(blobs);
         }
-        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis, noCold, grain, texts);
+        boolean threeArgs = !fiberBody && !cfg.function().generator();
+        boolean fast = !noFast && chunks.isEmpty() && B1Analysis.fastEligible(cfg);
+        Fragments fragments = new Fragments(cls, fragmented, symbols, leafPad, plainThis, noCold, grain, texts, threeArgs);
         byte[] bytes = ClassFile.of().build(cls, cb -> {
             cb.withFlags(ACC_FINAL | ACC_SUPER).withSuperclass(CALLABLE);
             cb.withMethodBody("<init>", CTOR, ACC_PUBLIC, c ->
                     c.aload(0).aload(1).aload(2).invokespecial(CALLABLE, "<init>", CTOR).return_());
-            String dispatch = chunks.isEmpty() ? (cfg.function().generator() ? "resumeBody" : null) : B1CfgLayout.dispatcher(cb,cls,chunks);
-            boolean fast = !noFast && dispatch == null && B1Analysis.fastEligible(cfg);
-            MethodTypeDesc run = fast ? RUN3 : RUN;
-            int fixedArgs = fast ? 3 : 2;
+            String dispatch = chunks.isEmpty() ? (cfg.function().generator() ? "resumeBody" : null) : B1CfgLayout.dispatcher(cb, cls, chunks, threeArgs);
+            MethodTypeDesc run = threeArgs ? RUN3 : RUN;
+            MethodTypeDesc stepSig = threeArgs ? STEP3 : STEP;
+            int fixedArgs = threeArgs ? 3 : 2;
             boolean leaf = fast && !noLeaf && fragmented.isEmpty() && B1Analysis.leafEligible(cfg);
-            B1Analysis.Facts facts = fast ? known.get() : B1Analysis.Facts.NONE;
+            B1Analysis.Facts facts = !fiberBody && B1Analysis.factsEligible(cfg) ? known.get() : B1Analysis.Facts.NONE;
             int params = cfg.function().params().size();
             int required = cfg.function().requiredParams();
             cb.withMethodBody("invoke", sig(CD_Object, CTX, OBJ, ARGS), ACC_PUBLIC, c -> {
@@ -243,8 +249,8 @@ final class B1ClassFileEmitter {
                     c -> c.aload(1).aload(2).aload(3).aload(4).aload(5).aload(6).invokestatic(cls, "run", RUN).areturn());
             if (leaf) cb.withMethodBody("runLeaf", RUN3, ACC_PRIVATE | ACC_STATIC, c -> body(c,cls,cfg,blobs,null,fragments,
                     Mode.LEAF,facts,b -> b.emit(cls,null)));
-            for (Chunk chunk : chunks) cb.withMethodBody("fragmentBlock" + chunk.first(), STEP, ACC_PRIVATE | ACC_STATIC,
-                    c -> body(c,cls,cfg,blobs,chunk,fragments,Mode.FRAME,B1Analysis.Facts.NONE,b -> b.emit(cls,null)));
+            for (Chunk chunk : chunks) cb.withMethodBody("fragmentBlock" + chunk.first(), stepSig, ACC_PRIVATE | ACC_STATIC,
+                    c -> body(c,cls,cfg,blobs,chunk,fragments,Mode.FRAME,facts,b -> b.emit(cls,null)));
             // Helpers can add helpers while they are emitted.
             for (int i = 0; i < fragments.methods.size(); i++) {
                 Fragments.Helper method = fragments.methods.get(i);
@@ -253,7 +259,7 @@ final class B1ClassFileEmitter {
                         LineStores lines = new LineStores(cls);
                         c.transforming(lines, in -> method.cold().accept(in, lines));
                     } else {
-                        body(c,cls,cfg,blobs,new Chunk(0,0),fragments,Mode.FRAME,B1Analysis.Facts.NONE,body -> {
+                        body(c,cls,cfg,blobs,new Chunk(0,0),fragments,Mode.FRAME,facts,body -> {
                             body.fragment = true;
                             method.emit().accept(body);
                         });
@@ -267,7 +273,7 @@ final class B1ClassFileEmitter {
             blobs.set(texts.methodBlob, B1LiteralBlob.encodeSites(texts.methodNames, texts.methodSymbols));
             blobs.set(texts.propBlob, B1LiteralBlob.encodeSites(texts.propNames, texts.propSymbols));
         }
-        return bytes;
+        return new B1CfgLayout.Built(bytes, fast);
     }
 
     /** Emits one method body through its line-store transform (see {@link LineStores}). */
