@@ -907,11 +907,11 @@ public final class B1RequestContext {
 
     private ResolvedCallable relativeMagic(ClassDef def, String method, B1Object recv, ClassDef calledScope) {
         if (recv != null) {
-            B1Callable call = def.method(this, "__call");
-            if (call != null) return new ResolvedCallable(new B1MagicCall(call, method, false), recv);
+            B1Callable call = def.sites().magicCall(this, method);
+            if (call != null) return new ResolvedCallable(call, recv);
         }
-        B1Callable callStatic = def.method(this, "__callstatic");
-        if (callStatic != null) return new ResolvedCallable(B1CalledCallable.of(new B1MagicCall(callStatic, method, true), calledScope), null);
+        B1Callable callStatic = def.sites().magicCallStatic(this, method);
+        if (callStatic != null) return new ResolvedCallable(B1CalledCallable.of(callStatic, calledScope), null);
         return null;
     }
 
@@ -1218,13 +1218,13 @@ public final class B1RequestContext {
         if (fn == null) {
             B1Linkage.Abstract abs = def.link().abstracts.get(foldedMethod);
             if (abs != null) throw error("Error", "Cannot call abstract method " + abs.ownerName() + "::" + abs.name() + "()");
-            B1Callable magic = def.method(this, "__callstatic");
-            if (magic != null) return B1CalledCallable.of(new B1MagicCall(magic, method, true), def);
+            B1Callable magic = def.sites().magicCallStatic(this, method);
+            if (magic != null) return B1CalledCallable.of(magic, def);
             throw error("Error", "Call to undefined method " + def.name() + "::" + method + "()");
         }
         if (!callableFromScope(fn)) {
-            B1Callable magic = def.method(this, "__callstatic");
-            if (magic != null) return B1CalledCallable.of(new B1MagicCall(magic, method, true), def);
+            B1Callable magic = def.sites().magicCallStatic(this, method);
+            if (magic != null) return B1CalledCallable.of(magic, def);
             visible(fn);
         }
         if (!fn.isStatic) throw error("Error", "Non-static method " + fn.display + "() cannot be called statically");
@@ -1359,8 +1359,8 @@ public final class B1RequestContext {
     B1Array lastArray;
     B1Bytes lastKey;
     int lastVersion, lastPos;
-    /** Small packed-array freelist (capacity 2..4) to recycle short-lived variadic/preg/trace arrays. */
-    private final B1Array[] smallArrayPool = new B1Array[8];
+    /** Small packed-array freelist (capacity 2..4) to recycle short-lived variadic/magic/preg/trace arrays. */
+    private final B1Array[] smallArrayPool = new B1Array[16];
     private int smallArrayTop;
     B1Array borrowSmallArray() {
         int top = smallArrayTop;
@@ -1378,6 +1378,59 @@ public final class B1RequestContext {
             smallArrayPool[top] = a;
             smallArrayTop = top + 1;
         }
+    }
+
+    /** Per-context bounded cache of sealed B1Bytes for property/method names passed to magic handlers. */
+    private static final int MAGIC_NAME_CACHE_MAX = 4096;
+    private String[] magicNameKeys;
+    private B1Bytes[] magicNameVals;
+    private int magicNameCount;
+
+    B1Bytes magicNameBytes(String name) {
+        if (name.isEmpty()) return B1Bytes.EMPTY;
+        String[] ks = magicNameKeys;
+        if (ks != null) {
+            int mask = ks.length - 1;
+            int h = name.hashCode();
+            int s = (h ^ (h >>> 16)) & mask;
+            for (String k; (k = ks[s]) != null; s = (s + 1) & mask) {
+                if (k == name || k.equals(name)) return magicNameVals[s];
+            }
+        }
+        return magicNameBytesSlow(name);
+    }
+
+    private B1Bytes magicNameBytesSlow(String name) {
+        B1Bytes bytes = B1Bytes.ofUtf8(name).sealed();
+        if (magicNameCount >= MAGIC_NAME_CACHE_MAX) return bytes;
+        if (magicNameKeys == null) {
+            magicNameKeys = new String[64];
+            magicNameVals = new B1Bytes[64];
+        } else if ((magicNameCount + 1) * 2 > magicNameKeys.length) {
+            int nextCap = magicNameKeys.length * 2;
+            String[] nk = new String[nextCap];
+            B1Bytes[] nv = new B1Bytes[nextCap];
+            int nm = nextCap - 1;
+            for (int i = 0; i < magicNameKeys.length; i++) {
+                String k = magicNameKeys[i];
+                if (k == null) continue;
+                int h = k.hashCode();
+                int at = (h ^ (h >>> 16)) & nm;
+                while (nk[at] != null) at = (at + 1) & nm;
+                nk[at] = k;
+                nv[at] = magicNameVals[i];
+            }
+            magicNameKeys = nk;
+            magicNameVals = nv;
+        }
+        int mask = magicNameKeys.length - 1;
+        int h = name.hashCode();
+        int at = (h ^ (h >>> 16)) & mask;
+        while (magicNameKeys[at] != null) at = (at + 1) & mask;
+        magicNameKeys[at] = name;
+        magicNameVals[at] = bytes;
+        magicNameCount++;
+        return bytes;
     }
 
     private boolean issetArrayNonBytes(B1Array a, Object key) {
@@ -2005,11 +2058,9 @@ public final class B1RequestContext {
     }
     /** get_static_method_fallback: __call when $this is an instance of the class, else __callStatic. */
     private B1Callable staticFallback(ClassDef def, String method, B1Object self) {
-        B1Callable call = def.method(this, "__call");
-        if (call != null && self != null && self.definition().isA(def))
-            return new B1MagicCall(call, method, false);
-        B1Callable callStatic = def.method(this, "__callstatic");
-        return callStatic == null ? null : new B1MagicCall(callStatic, method, true);
+        if (self != null && def.sites().hasMagicCall && self.definition().isA(def))
+            return def.sites().magicCall(this, method);
+        return def.sites().magicCallStatic(this, method);
     }
     /** $class::method(): the class an object (its class) or a name string. */
     public B1Callable dynamicStaticMethod(Object cls, String lowerMethod, String method, B1Object self) {
@@ -3468,6 +3519,133 @@ public final class B1RequestContext {
         final boolean hasReadonly;
         /** True when the class (or an ancestor) defines {@code __destruct}. */
         final boolean hasDestructor;
+        /** True when the class (or an ancestor) defines {@code __call} or {@code __callStatic}. */
+        final boolean hasMagicCall;
+        final boolean hasMagicCallStatic;
+        /** Lazily linked magic property and call handlers for this class (published once, immutable thereafter). */
+        private volatile B1Callable magicGet, magicSet, magicIsset, magicUnset, magicCallFn, magicCallStaticFn;
+
+        B1Callable magicPropertyHandler(B1RequestContext ctx, int kind) {
+            B1Callable fn = switch (kind) {
+                case B1Object.IN_GET -> magicGet;
+                case B1Object.IN_SET -> magicSet;
+                case B1Object.IN_ISSET -> magicIsset;
+                case B1Object.IN_UNSET -> magicUnset;
+                default -> null;
+            };
+            return fn != null ? fn : resolveMagicPropertyHandler(ctx, kind);
+        }
+
+        private B1Callable resolveMagicPropertyHandler(B1RequestContext ctx, int kind) {
+            String name = switch (kind) {
+                case B1Object.IN_GET -> "__get";
+                case B1Object.IN_SET -> "__set";
+                case B1Object.IN_ISSET -> "__isset";
+                case B1Object.IN_UNSET -> "__unset";
+                default -> throw new IllegalArgumentException("Unknown magic kind " + kind);
+            };
+            B1Callable fn = methodMap.get(name).linked(ctx);
+            switch (kind) {
+                case B1Object.IN_GET -> magicGet = fn;
+                case B1Object.IN_SET -> magicSet = fn;
+                case B1Object.IN_ISSET -> magicIsset = fn;
+                case B1Object.IN_UNSET -> magicUnset = fn;
+                default -> {}
+            }
+            return fn;
+        }
+
+        private static final int MAGIC_CALL_CACHE_MAX = 256;
+
+        /** Immutable open-addressed cache of case-preserving B1MagicCall stand-ins for this class. */
+        private static final class MagicCallTable {
+            final String[] names;
+            final B1MagicCall[] fns;
+            final int mask;
+            final int size;
+            MagicCallTable(int capacity, int size) {
+                this.names = new String[capacity];
+                this.fns = new B1MagicCall[capacity];
+                this.mask = capacity - 1;
+                this.size = size;
+            }
+            B1MagicCall get(String name) {
+                String[] ks = names;
+                int m = mask;
+                int h = name.hashCode();
+                int s = (h ^ (h >>> 16)) & m;
+                for (String k; (k = ks[s]) != null; s = (s + 1) & m) {
+                    if (k == name || k.equals(name)) return fns[s];
+                }
+                return null;
+            }
+        }
+
+        private volatile MagicCallTable magicCalls;
+        private volatile MagicCallTable magicStaticCalls;
+
+        B1MagicCall magicCall(B1RequestContext ctx, String name) {
+            if (!hasMagicCall) return null;
+            MagicCallTable table = magicCalls;
+            if (table != null) {
+                B1MagicCall hit = table.get(name);
+                if (hit != null) return hit;
+            }
+            return linkMagicCall(ctx, name, false);
+        }
+
+        B1MagicCall magicCallStatic(B1RequestContext ctx, String name) {
+            if (!hasMagicCallStatic) return null;
+            MagicCallTable table = magicStaticCalls;
+            if (table != null) {
+                B1MagicCall hit = table.get(name);
+                if (hit != null) return hit;
+            }
+            return linkMagicCall(ctx, name, true);
+        }
+
+        private B1MagicCall linkMagicCall(B1RequestContext ctx, String name, boolean isStatic) {
+            B1Callable handler = isStatic ? magicCallStaticFn : magicCallFn;
+            if (handler == null) {
+                handler = methodMap.get(isStatic ? "__callstatic" : "__call").linked(ctx);
+                if (isStatic) magicCallStaticFn = handler; else magicCallFn = handler;
+            }
+            B1Bytes sealed = ctx.magicNameBytes(name);
+            B1MagicCall created = new B1MagicCall(handler, name, sealed, isStatic);
+            return storeMagicCall(name, created, isStatic);
+        }
+
+        private synchronized B1MagicCall storeMagicCall(String name, B1MagicCall created, boolean isStatic) {
+            MagicCallTable current = isStatic ? magicStaticCalls : magicCalls;
+            if (current != null) {
+                B1MagicCall existing = current.get(name);
+                if (existing != null) return existing;
+                if (current.size >= MAGIC_CALL_CACHE_MAX) return created;
+            }
+            int nextSize = current == null ? 1 : current.size + 1;
+            int capacity = current == null ? 8 : current.names.length;
+            while (nextSize * 2 > capacity) capacity *= 2;
+            MagicCallTable next = new MagicCallTable(capacity, nextSize);
+            int mask = next.mask;
+            if (current != null) {
+                for (int i = 0; i < current.names.length; i++) {
+                    String k = current.names[i];
+                    if (k == null) continue;
+                    int h = k.hashCode();
+                    int at = (h ^ (h >>> 16)) & mask;
+                    while (next.names[at] != null) at = (at + 1) & mask;
+                    next.names[at] = k;
+                    next.fns[at] = current.fns[i];
+                }
+            }
+            int h = name.hashCode();
+            int at = (h ^ (h >>> 16)) & mask;
+            while (next.names[at] != null) at = (at + 1) & mask;
+            next.names[at] = name;
+            next.fns[at] = created;
+            if (isStatic) magicStaticCalls = next; else magicCalls = next;
+            return created;
+        }
         /** The declared slots' B1Ref declarations, built on first use for the class whose layout this is;
          * published copy-on-write via volatile holder so concurrent workers sharing ClassDef observe full slots. */
         private record RefDecls(ClassDef owner, B1Ref.Decl[] decls) {}
@@ -3553,6 +3731,8 @@ public final class B1RequestContext {
                            Map<String, B1Callable> methodTable) {
             this.methodMap = methodTable.isEmpty() ? MethodMap.EMPTY : MethodMap.of(methodTable);
             this.hasDestructor = methodTable.containsKey("__destruct");
+            this.hasMagicCall = methodTable.containsKey("__call");
+            this.hasMagicCallStatic = methodTable.containsKey("__callstatic");
             int n = slots.size();
             names = new String[n]; keys = new B1Bytes[n]; declarations = new Property[n]; visibility = new int[n];
             owners = new String[n]; ownerNames = new String[n]; roots = new String[n]; access = new int[n];
@@ -3703,8 +3883,8 @@ public final class B1RequestContext {
         if (hit != null && hit.cls() == def && hit.symbol() == symbol && java.util.Objects.equals(scope, hit.scope())) {
             B1Callable fn = hit.fn();
             if (!(fn instanceof B1MagicCall magic)) return fn;
-            if (magic.name() == name) return magic;
-            B1MagicCall renamed = new B1MagicCall(magic.handler(), name, false);
+            if (magic.name() == name || magic.name().equals(name)) return magic;
+            B1MagicCall renamed = def.sites().magicCall(this, name);
             scopedMethods[index] = new ScopedMethod(def, symbol, scope, renamed);
             return renamed;
         }
@@ -3737,8 +3917,8 @@ public final class B1RequestContext {
             }
         }
         if (target != null && callableFromScope(target)) return target;
-        B1Callable call = recv.method(this, "__call");
-        if (call != null) return new B1MagicCall(call.linked(this), name, false);
+        B1Callable magic = recv.layout.magicCall(this, name);
+        if (magic != null) return magic;
         if (target == null && recv instanceof B1InternalObject in) {
             B1Callable forwarded = B1SplIters.forwardedMethod(this, in, lowerName, name);
             if (forwarded != null) return forwarded;
@@ -5116,6 +5296,7 @@ public final class B1RequestContext {
         if (!staticsReady.isEmpty()) staticsReady.clear();
         if (!staticSlots.isEmpty()) staticSlots.clear();
         if (parsedTypes.size() > 4096) parsedTypes.clear();
+        if (magicNameCount >= MAGIC_NAME_CACHE_MAX) { magicNameKeys = null; magicNameVals = null; magicNameCount = 0; }
         globalSitesOff = false;
         LinkedHashMap<String,B1Ref> nextGlobals = new LinkedHashMap<>();
         LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();
@@ -5196,6 +5377,7 @@ public final class B1RequestContext {
         if (!staticsReady.isEmpty()) staticsReady.clear();
         if (!staticSlots.isEmpty()) staticSlots.clear();
         if (parsedTypes.size() > 4096) parsedTypes.clear();
+        if (magicNameCount >= MAGIC_NAME_CACHE_MAX) { magicNameKeys = null; magicNameVals = null; magicNameCount = 0; }
         globalSitesOff = false;
         // fresh statics from builtins
         LinkedHashMap<String,B1Ref> nextStatics = new LinkedHashMap<>();

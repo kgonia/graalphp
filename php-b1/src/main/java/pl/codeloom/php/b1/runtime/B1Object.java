@@ -173,9 +173,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
 
     /** Offsets besides slots: an undeclared (or another class's private) property, an inaccessible one. */
     static final int DYNAMIC = -1, WRONG = -2;
-    private static final int IN_GET = 1, IN_SET = 2, IN_UNSET = 4, IN_ISSET = 8;
-    /** Per property name, the magic handlers running for it on this object (zend_get_property_guard). */
-    private java.util.HashMap<String,Integer> guards;
+    static final int IN_GET = 1, IN_SET = 2, IN_UNSET = 4, IN_ISSET = 8;
+    /** Per property name, the magic handlers running for it on this object (zend_get_property_guard).
+     * Stores a single active property name directly with bits in {@link #guardMask}; promotes to a HashMap
+     * only when two different property names are concurrently guarded on the same object. */
+    private Object guards;
+    private byte guardMask;
 
     private String owner(int i) { String o = layout.owners[i]; return o == null ? type : o; }
     /** Whether slot i's property has hooks (or none, virtual): zend_std_write_property never reaches __set for it. */
@@ -227,26 +230,75 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     private int magic() { return definition.link().magic; }
     private boolean guarded(String name, int kind) {
-        Integer g = guards == null ? null : guards.get(name);
-        return g != null && (g & kind) != 0;
+        Object g = guards;
+        if (g == null) return false;
+        if (g instanceof String s) return (guardMask & kind) != 0 && (s == name || s.equals(name));
+        return guardedSlow(g, name, kind);
     }
-    private void guard(String name, int kind, boolean on) {
-        if (guards == null) guards = new java.util.HashMap<>();
-        int g = guards.getOrDefault(name, 0);
-        g = on ? g | kind : g & ~kind;
-        if (g == 0) guards.remove(name); else guards.put(name, g);
+    @SuppressWarnings("unchecked")
+    private static boolean guardedSlow(Object g, String name, int kind) {
+        Integer v = ((java.util.HashMap<String, Integer>) g).get(name);
+        return v != null && (v & kind) != 0;
+    }
+    private void guardEnter(String name, int kind) {
+        Object g = guards;
+        if (g == null) {
+            guards = name;
+            guardMask = (byte) kind;
+            return;
+        }
+        guardEnterSlow(g, name, kind);
+    }
+    @SuppressWarnings("unchecked")
+    private void guardEnterSlow(Object g, String name, int kind) {
+        if (g instanceof String s) {
+            if (s == name || s.equals(name)) {
+                guardMask = (byte) (guardMask | kind);
+                return;
+            }
+            java.util.HashMap<String, Integer> map = new java.util.HashMap<>(4);
+            map.put(s, (int) guardMask);
+            map.put(name, kind);
+            guards = map;
+            guardMask = 0;
+            return;
+        }
+        java.util.HashMap<String, Integer> map = (java.util.HashMap<String, Integer>) g;
+        map.put(name, map.getOrDefault(name, 0) | kind);
+    }
+    private void guardExit(String name, int kind) {
+        Object g = guards;
+        if (g instanceof String) {
+            int next = guardMask & ~kind;
+            guardMask = (byte) next;
+            if (next == 0) guards = null;
+            return;
+        }
+        guardExitSlow(g, name, kind);
+    }
+    @SuppressWarnings("unchecked")
+    private void guardExitSlow(Object g, String name, int kind) {
+        if (g == null) return;
+        java.util.HashMap<String, Integer> map = (java.util.HashMap<String, Integer>) g;
+        int next = map.getOrDefault(name, 0) & ~kind;
+        if (next == 0) {
+            map.remove(name);
+            if (map.isEmpty()) guards = null;
+        } else {
+            map.put(name, next);
+        }
     }
     /** Calls a magic handler for name under its guard, the object held for the call. Returns the owned result. */
-    private Object callMagic(B1RequestContext ctx, String handler, int kind, String name, Object value, boolean withValue) {
-        B1Callable fn = method(ctx, handler);
-        B1Bytes key = B1Bytes.ofUtf8(name);
+    private Object callMagic(B1RequestContext ctx, int kind, String name, Object value, boolean withValue) {
+        B1Callable fn = layout.magicPropertyHandler(ctx, kind);
+        B1Bytes key = ctx.magicNameBytes(name);
         count++;
-        guard(name, kind, true);
+        guardEnter(name, kind);
         Throwable pending = null;
         Object result = null;
         try { result = withValue ? fn.invoke2(ctx, this, key, value) : fn.invoke1(ctx, this, key); }
         catch (Throwable ex) { pending = ex; }
-        guard(name, kind, false);
+        guardExit(name, kind);
         try { drop(ctx); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
         if (pending != null) {
             try { release(ctx, result); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
@@ -400,14 +452,14 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         } else if (!get) return null;
         if (quiet && (magic & B1Linkage.MAGIC_ISSET) != 0) {
             if (guarded(name, IN_ISSET)) return null;
-            Object isset = callMagic(ctx, "__isset", IN_ISSET, name, null, false);
+            Object isset = callMagic(ctx, IN_ISSET, name, null, false);
             boolean present = B1RequestContext.truth(isset);
             release(ctx, isset);
             if (!present) return null;
         }
         if (get) {
             if (!guarded(name, IN_GET)) {
-                Object got = callMagic(ctx, "__get", IN_GET, name, null, false);
+                Object got = callMagic(ctx, IN_GET, name, null, false);
                 if (typed) got = checkMagicType(ctx, i, name, got);
                 return ctx.keep(got);
             }
@@ -420,7 +472,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private Object checkMagicType(B1RequestContext ctx, int i, String name, Object got) {
         String type = layout.declarations[i].type();
         if (type == null || type.equals("mixed") || got == null && type.startsWith("?")) return got;
-        B1Callable get = method(ctx, "__get");
+        B1Callable get = layout.magicPropertyHandler(ctx, IN_GET);
         Object coerced = B1Types.accept(ctx, got, type, get.strictTypes, owner(i));
         if (coerced != B1Types.REJECT) {
             if (coerced != got) { release(ctx, got); retain(coerced); }
@@ -459,7 +511,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (set) {
             if (!guarded(name, IN_SET)) {
                 ctx.finishDiagnostic();
-                release(ctx, callMagic(ctx, "__set", IN_SET, name, value, true));
+                release(ctx, callMagic(ctx, IN_SET, name, value, true));
                 return value;
             }
             if (i == WRONG) { offset(ctx, name, false); return value; }
@@ -488,7 +540,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         if (set) {
             if (!guarded(name, IN_SET)) {
                 ctx.finishDiagnostic();
-                release(ctx, callMagic(ctx, "__set", IN_SET, name, value, true));
+                release(ctx, callMagic(ctx, IN_SET, name, value, true));
                 return;
             }
             if (i == WRONG) { offset(ctx, name, false); return; }
@@ -526,12 +578,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             if (d >= 0 && defined(dynValues[d])) return found(value(dynValues[d]), empty);
         }
         if ((magic & B1Linkage.MAGIC_ISSET) == 0 || guarded(name, IN_ISSET)) return false;
-        Object isset = callMagic(ctx, "__isset", IN_ISSET, name, null, false);
+        Object isset = callMagic(ctx, IN_ISSET, name, null, false);
         boolean result = B1RequestContext.truth(isset);
         release(ctx, isset);
         if (empty && result) {
             if ((magic & B1Linkage.MAGIC_GET) == 0 || guarded(name, IN_GET)) return false;
-            Object got = callMagic(ctx, "__get", IN_GET, name, null, false);
+            Object got = callMagic(ctx, IN_GET, name, null, false);
             result = B1RequestContext.truth(got);
             release(ctx, got);
         }
@@ -594,7 +646,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             }
         } else if (!magic) return;
         if (magic) {
-            if (!guarded(name, IN_UNSET)) release(ctx, callMagic(ctx, "__unset", IN_UNSET, name, null, false));
+            if (!guarded(name, IN_UNSET)) release(ctx, callMagic(ctx, IN_UNSET, name, null, false));
             else if (i == WRONG) offset(ctx, name, false);
         }
     }
@@ -793,7 +845,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             ctx.diagnostic("Warning", "Undefined property: " + definition.name() + "::$" + name);
             return ctx.keep(new B1Ref());
         }
-        Object got = callMagic(ctx, "__get", IN_GET, name, null, false);
+        Object got = callMagic(ctx, IN_GET, name, null, false);
         if (got instanceof B1Ref ref) return ctx.keep(ref);
         if (!(got instanceof B1Object))
             ctx.diagnostic("Notice", "Indirect modification of overloaded property " + definition.name() + "::$" + name + " has no effect");
