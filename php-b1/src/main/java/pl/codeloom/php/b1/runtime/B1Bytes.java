@@ -82,7 +82,8 @@ public final class B1Bytes {
         Tail t = tail;
         return t == null ? this : new B1Bytes(Arrays.copyOf(t.buf, len));
     }
-    private byte[] backing() {
+    /** Read-only backing array (valid in [0..len)); callers must never mutate it. */
+    byte[] backing() {
         Tail t = tail;
         return t == null ? bytes : t.buf;
     }
@@ -264,7 +265,7 @@ public final class B1Bytes {
         }
         byte[] lSrc = left.backing();
         byte[] rSrc = right.backing();
-        if (lLen >= 32 && left.joined) {
+        if (lLen >= 16 && left.joined) {
             int cap = Math.max(needed * 2, 64);
             byte[] buf = Arrays.copyOf(lSrc, cap);
             System.arraycopy(rSrc, 0, buf, lLen, rLen);
@@ -283,9 +284,21 @@ public final class B1Bytes {
         if (cLen == 0) return concat(a, b);
         int needed = aLen + bLen + cLen;
         Tail t = a.tail;
-        if (t != null && aLen == t.used) return concat(concat(a, b), c);
+        if (t != null && aLen == t.used) {
+            byte[] bSrc = b.backing(), cSrc = c.backing();
+            if (needed > t.buf.length) {
+                int cap = Math.max(needed, t.buf.length * 2);
+                t.buf = Arrays.copyOf(t.buf, cap);
+                if (b.tail == t) bSrc = t.buf;
+                if (c.tail == t) cSrc = t.buf;
+            }
+            System.arraycopy(bSrc, 0, t.buf, aLen, bLen);
+            System.arraycopy(cSrc, 0, t.buf, aLen + bLen, cLen);
+            t.used = needed;
+            return new B1Bytes(t, needed);
+        }
         byte[] aSrc = a.backing(), bSrc = b.backing(), cSrc = c.backing();
-        if (aLen >= 32 && a.joined) {
+        if (aLen >= 16 && a.joined) {
             int cap = Math.max(needed * 2, 64);
             byte[] buf = Arrays.copyOf(aSrc, cap);
             System.arraycopy(bSrc, 0, buf, aLen, bLen);
@@ -297,6 +310,90 @@ public final class B1Bytes {
         System.arraycopy(bSrc, 0, joined, aLen, bLen);
         System.arraycopy(cSrc, 0, joined, aLen + bLen, cLen);
         return joined(new B1Bytes(joined));
+    }
+    /** Four-way string concatenation into a single byte[] (or single Tail append). */
+    static B1Bytes concat4(B1Bytes a, B1Bytes b, B1Bytes c, B1Bytes d) {
+        int aLen = a.len, bLen = b.len, cLen = c.len, dLen = d.len;
+        int needed = aLen + bLen + cLen + dLen;
+        if (needed == 0) return EMPTY;
+        if (aLen == needed) return a;
+        if (bLen == needed) return b;
+        if (cLen == needed) return c;
+        if (dLen == needed) return d;
+        Tail t = a.tail;
+        if (t != null && aLen == t.used && aLen > 0) {
+            byte[] bSrc = b.backing(), cSrc = c.backing(), dSrc = d.backing();
+            if (needed > t.buf.length) {
+                int cap = Math.max(needed, t.buf.length * 2);
+                t.buf = Arrays.copyOf(t.buf, cap);
+                if (b.tail == t) bSrc = t.buf;
+                if (c.tail == t) cSrc = t.buf;
+                if (d.tail == t) dSrc = t.buf;
+            }
+            int pos = aLen;
+            if (bLen > 0) { System.arraycopy(bSrc, 0, t.buf, pos, bLen); pos += bLen; }
+            if (cLen > 0) { System.arraycopy(cSrc, 0, t.buf, pos, cLen); pos += cLen; }
+            if (dLen > 0) System.arraycopy(dSrc, 0, t.buf, pos, dLen);
+            t.used = needed;
+            return new B1Bytes(t, needed);
+        }
+        byte[] out;
+        boolean useTail = aLen >= 16 && a.joined;
+        if (useTail) {
+            out = Arrays.copyOf(a.backing(), Math.max(needed * 2, 64));
+        } else {
+            out = new byte[needed];
+            if (aLen > 0) System.arraycopy(a.backing(), 0, out, 0, aLen);
+        }
+        int pos = aLen;
+        if (bLen > 0) { System.arraycopy(b.backing(), 0, out, pos, bLen); pos += bLen; }
+        if (cLen > 0) { System.arraycopy(c.backing(), 0, out, pos, cLen); pos += cLen; }
+        if (dLen > 0) System.arraycopy(d.backing(), 0, out, pos, dLen);
+        return useTail ? new B1Bytes(new Tail(out, needed), needed) : joined(new B1Bytes(out));
+    }
+    /** Five-way string concatenation into a single byte[] (or single Tail append). */
+    static B1Bytes concat5(B1Bytes a, B1Bytes b, B1Bytes c, B1Bytes d, B1Bytes e) {
+        int aLen = a.len, bLen = b.len, cLen = c.len, dLen = d.len, eLen = e.len;
+        int needed = aLen + bLen + cLen + dLen + eLen;
+        if (needed == 0) return EMPTY;
+        if (aLen == needed) return a;
+        if (bLen == needed) return b;
+        if (cLen == needed) return c;
+        if (dLen == needed) return d;
+        if (eLen == needed) return e;
+        Tail t = a.tail;
+        if (t != null && aLen == t.used && aLen > 0) {
+            byte[] bSrc = b.backing(), cSrc = c.backing(), dSrc = d.backing(), eSrc = e.backing();
+            if (needed > t.buf.length) {
+                int cap = Math.max(needed, t.buf.length * 2);
+                t.buf = Arrays.copyOf(t.buf, cap);
+                if (b.tail == t) bSrc = t.buf;
+                if (c.tail == t) cSrc = t.buf;
+                if (d.tail == t) dSrc = t.buf;
+                if (e.tail == t) eSrc = t.buf;
+            }
+            int pos = aLen;
+            if (bLen > 0) { System.arraycopy(bSrc, 0, t.buf, pos, bLen); pos += bLen; }
+            if (cLen > 0) { System.arraycopy(cSrc, 0, t.buf, pos, cLen); pos += cLen; }
+            if (dLen > 0) { System.arraycopy(dSrc, 0, t.buf, pos, dLen); pos += dLen; }
+            if (eLen > 0) System.arraycopy(eSrc, 0, t.buf, pos, eLen);
+            t.used = needed;
+            return new B1Bytes(t, needed);
+        }
+        byte[] out;
+        boolean useTail = aLen >= 16 && a.joined;
+        if (useTail) {
+            out = Arrays.copyOf(a.backing(), Math.max(needed * 2, 64));
+        } else {
+            out = new byte[needed];
+            if (aLen > 0) System.arraycopy(a.backing(), 0, out, 0, aLen);
+        }
+        int pos = aLen;
+        if (bLen > 0) { System.arraycopy(b.backing(), 0, out, pos, bLen); pos += bLen; }
+        if (cLen > 0) { System.arraycopy(c.backing(), 0, out, pos, cLen); pos += cLen; }
+        if (dLen > 0) { System.arraycopy(d.backing(), 0, out, pos, dLen); pos += dLen; }
+        if (eLen > 0) System.arraycopy(e.backing(), 0, out, pos, eLen);
+        return useTail ? new B1Bytes(new Tail(out, needed), needed) : joined(new B1Bytes(out));
     }
     /** Concatenates prefix + decimal(value) + suffix in one byte[] allocation. */
     static B1Bytes concatBytesLongBytes(B1Bytes a, long value, B1Bytes c) {

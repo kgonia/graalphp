@@ -239,7 +239,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** Calls a magic handler for name under its guard, the object held for the call. Returns the owned result. */
     private Object callMagic(B1RequestContext ctx, String handler, int kind, String name, Object value, boolean withValue) {
         B1Callable fn = method(ctx, handler);
-        B1Bytes key = B1Bytes.ofUtf8(name);
+        B1Bytes key = ctx.magicNameBytes(name);
         count++;
         guard(name, kind, true);
         Throwable pending = null;
@@ -1708,23 +1708,59 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             dynIndex = null;
             return;
         }
-        boolean plain = true;
-        for (int i = 0; plain && i < slots.length; i++) plain = uncounted(slots[i]);
-        for (int i = 0; plain && i < dynCount; i++) plain = uncounted(dynValues[i]);
-        if (plain) {
+        int countedCount = 0;
+        Object single = null;
+        for (int i = 0; i < slots.length; i++) {
+            Object v = slots[i];
+            if (!uncounted(v)) {
+                countedCount++;
+                single = v;
+            }
+        }
+        for (int i = 0; i < dynCount; i++) {
+            Object v = dynValues[i];
+            if (!uncounted(v)) {
+                countedCount++;
+                single = v;
+            }
+        }
+        if (countedCount == 0) {
             java.util.Arrays.fill(slots, null);
             if (dynCount != 0) java.util.Arrays.fill(dynValues, 0, dynCount, null);
             dynCount = 0;
             dynIndex = null;
             return;
         }
-        var values = new java.util.ArrayList<Object>(slots.length + dynCount);
-        for (int i = 0; i < slots.length; i++) { values.add(slots[i]); slots[i] = null; }
-        for (int i = 0; i < dynCount; i++) { values.add(dynValues[i]); dynValues[i] = null; }
+        if (countedCount == 1) {
+            java.util.Arrays.fill(slots, null);
+            if (dynCount != 0) java.util.Arrays.fill(dynValues, 0, dynCount, null);
+            dynCount = 0;
+            dynIndex = null;
+            if (single instanceof B1Ref ref) ref.detachProperty();
+            release(ctx, single);
+            return;
+        }
+        Object[] values = new Object[countedCount];
+        int k = 0;
+        for (int i = 0; i < slots.length; i++) {
+            Object v = slots[i];
+            slots[i] = null;
+            if (!uncounted(v)) values[k++] = v;
+        }
+        for (int i = 0; i < dynCount; i++) {
+            Object v = dynValues[i];
+            dynValues[i] = null;
+            if (!uncounted(v)) values[k++] = v;
+        }
         dynCount = 0;
         dynIndex = null;
-        for (Object v : values) if (v instanceof B1Ref ref) ref.detachProperty();
-        releaseElements(ctx,values);
+        for (int i = 0; i < k; i++) if (values[i] instanceof B1Ref ref) ref.detachProperty();
+        Throwable pending = null;
+        for (int i = 0; i < k; i++) {
+            try { release(ctx, values[i]); }
+            catch (Throwable next) { pending = B1Thrown.chain(ctx, next, pending); }
+        }
+        B1Thrown.propagate(pending);
     }
 
     boolean uniquelyHeld() { return count == 1; }

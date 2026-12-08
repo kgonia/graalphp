@@ -53,9 +53,14 @@ final class B1OutputBuiltins extends B1Module {
      * in the handler's buffer, which the handler's result replaces, and deprecates it).
      */
     static void buffer(B1RequestContext ctx, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return;
+        buffer(ctx, bytes, 0, bytes.length);
+    }
+
+    static void buffer(B1RequestContext ctx, byte[] bytes, int off, int len) {
         B1BuiltinState state = state(ctx);
         if (state.running != null) throw ctx.unsupported("output from an output buffer's handler");
-        below(ctx, state.buffers.size(), bytes);
+        below(ctx, state.buffers.size(), bytes, off, len);
     }
 
     /**
@@ -64,13 +69,18 @@ final class B1OutputBuiltins extends B1Module {
      */
     private static void below(B1RequestContext ctx, int index, byte[] bytes) {
         if (bytes == null || bytes.length == 0) return;
+        below(ctx, index, bytes, 0, bytes.length);
+    }
+
+    private static void below(B1RequestContext ctx, int index, byte[] bytes, int off, int len) {
+        if (bytes == null || len <= 0) return;
         java.util.ArrayList<B1BuiltinState.OutputBuffer> buffers = state(ctx).buffers;
         int target = Math.min(index, buffers.size()) - 1;
         while (target >= 0 && buffers.get(target).disabled) target--;
-        if (target < 0) { ctx.write(bytes); return; }
+        if (target < 0) { ctx.write(bytes, off, len); return; }
         B1BuiltinState.OutputBuffer lower = buffers.get(target);
-        lower.grow(bytes.length);
-        lower.data.writeBytes(bytes);
+        lower.grow(len);
+        lower.data.write(bytes, off, len);
         if (lower.chunkSize > 0 && lower.data.size() >= lower.chunkSize) pass(ctx, target, 0);
     }
 
