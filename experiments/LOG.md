@@ -212,3 +212,10 @@
   - Laravel 13 `mix3`: **502.8 vs 499.9 req/s (`+0.6%`)** — B1=507.7, A1=492.5, A2=513.1, B2=492.0 (`1/2` par); `mix2`: `-0.1%`, `mix1`: `+0.6%`, `/chirps` p50: 10.11 vs 10.30 ms, youngGC: 450 vs 457, `diffs=0/207`.
   - WordPress `wp-k8` `--mode=freeze` (1 para): 44.16 vs 43.96 req/s (`+0.5%`, 1-VU 137.7 vs 143.5 ms).
 - **Wniosek:** Kierunek pozytywny na obu aplikacjach, ale poniżej progu `keep` (`+1.5%`) i tylko `1/2` par. Cofnięte (`2ce1c60d`). Raport: `scratch/w5-11-exp015-bench-report.md`.
+
+## exp016 — `297d80e2` — **KEEP** (`+2.6%` mix3, `+2.6%` mix2 NEW RECORD, `+1.7%` WP-freeze, `-3.0%` youngGC)
+- **Hipoteza:** Dieta alokacji w 3 przekrojowych hotspotach JFR: zero-alloc `PhpNumericString.parse` dla liczb całkowitych `<= 18` cyfr (bez `new String`), zero-`ArrayList` w `B1Object.clear` (do 4 zliczanych pól w lokalnych zmiennych, 1 przelot), oraz in-place `B1Bytes.concat3` na `Tail`.
+- **Wyniki (symetryczny ABBA na `balanced` vs `exp010`, `work-laptop`):**
+  - Laravel 13 `mix3`: **518.1 vs 505.0 req/s (`+2.6%`)** — B1=516.7, A1=515.7, A2=520.4, B2=493.2; `mix2`: **261.8 vs 255.3 (`+2.6%`, rekord!)**, `mix1`: **1685.0 vs 1674.4 (`+0.6%`, rekord!)**, `/chirps` p50: **9.95 vs 10.00 ms**, youngGC: **441 vs 454.5 (`-3.0%`)**, `diffs=0/207`.
+  - WordPress `wp-k8` `--mode=freeze`: **44.49 vs 43.75 req/s (`+1.7%`)**, p50 355 vs 359 ms, p95 **518 vs 565 ms (`-8.3%`)**.
+- **Wniosek:** Czysty, przekrojowy zysk na obu frameworkach, spadek Young GC o 3%, 0 diffów. **KEEP** jako nowy baseline (`b1-exp016-mr.jar`). Raport: `scratch/w5-11-exp016-bench-report.md`.
