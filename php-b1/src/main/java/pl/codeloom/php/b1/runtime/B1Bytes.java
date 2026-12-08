@@ -283,7 +283,19 @@ public final class B1Bytes {
         if (cLen == 0) return concat(a, b);
         int needed = aLen + bLen + cLen;
         Tail t = a.tail;
-        if (t != null && aLen == t.used) return concat(concat(a, b), c);
+        if (t != null && aLen == t.used) {
+            byte[] bSrc = b.backing(), cSrc = c.backing();
+            if (needed > t.buf.length) {
+                int cap = Math.max(needed, t.buf.length * 2);
+                t.buf = Arrays.copyOf(t.buf, cap);
+                if (b.tail == t) bSrc = t.buf;
+                if (c.tail == t) cSrc = t.buf;
+            }
+            System.arraycopy(bSrc, 0, t.buf, aLen, bLen);
+            System.arraycopy(cSrc, 0, t.buf, aLen + bLen, cLen);
+            t.used = needed;
+            return new B1Bytes(t, needed);
+        }
         byte[] aSrc = a.backing(), bSrc = b.backing(), cSrc = c.backing();
         if (aLen >= 32 && a.joined) {
             int cap = Math.max(needed * 2, 64);

@@ -1760,23 +1760,69 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
             dynIndex = null;
             return;
         }
-        boolean plain = true;
-        for (int i = 0; plain && i < slots.length; i++) plain = uncounted(slots[i]);
-        for (int i = 0; plain && i < dynCount; i++) plain = uncounted(dynValues[i]);
-        if (plain) {
-            java.util.Arrays.fill(slots, null);
-            if (dynCount != 0) java.util.Arrays.fill(dynValues, 0, dynCount, null);
+        Object c0 = null, c1 = null, c2 = null, c3 = null;
+        Object[] overflow = null;
+        int n = 0;
+        for (int i = 0; i < slots.length; i++) {
+            Object v = slots[i];
+            slots[i] = null;
+            if (counted(v)) {
+                if (v instanceof B1Ref ref) ref.detachProperty();
+                if (n == 0) c0 = v;
+                else if (n == 1) c1 = v;
+                else if (n == 2) c2 = v;
+                else if (n == 3) c3 = v;
+                else {
+                    if (overflow == null) {
+                        overflow = new Object[slots.length + dynCount];
+                        overflow[0] = c0; overflow[1] = c1; overflow[2] = c2; overflow[3] = c3;
+                    }
+                    overflow[n] = v;
+                }
+                n++;
+            }
+        }
+        int dc = dynCount;
+        if (dc != 0) {
+            for (int i = 0; i < dc; i++) {
+                Object v = dynValues[i];
+                dynValues[i] = null;
+                if (counted(v)) {
+                    if (v instanceof B1Ref ref) ref.detachProperty();
+                    if (n == 0) c0 = v;
+                    else if (n == 1) c1 = v;
+                    else if (n == 2) c2 = v;
+                    else if (n == 3) c3 = v;
+                    else {
+                        if (overflow == null) {
+                            overflow = new Object[4 + (dc - i)];
+                            overflow[0] = c0; overflow[1] = c1; overflow[2] = c2; overflow[3] = c3;
+                        } else if (n == overflow.length) {
+                            overflow = java.util.Arrays.copyOf(overflow, overflow.length + (dc - i));
+                        }
+                        overflow[n] = v;
+                    }
+                    n++;
+                }
+            }
             dynCount = 0;
             dynIndex = null;
+        }
+        if (n == 0) return;
+        if (overflow != null) {
+            Throwable pending = null;
+            for (int i = 0; i < n; i++) {
+                try { release(ctx, overflow[i]); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+            }
+            B1Thrown.propagate(pending);
             return;
         }
-        var values = new java.util.ArrayList<Object>(slots.length + dynCount);
-        for (int i = 0; i < slots.length; i++) { values.add(slots[i]); slots[i] = null; }
-        for (int i = 0; i < dynCount; i++) { values.add(dynValues[i]); dynValues[i] = null; }
-        dynCount = 0;
-        dynIndex = null;
-        for (Object v : values) if (v instanceof B1Ref ref) ref.detachProperty();
-        releaseElements(ctx,values);
+        Throwable pending = null;
+        try { release(ctx, c0); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        if (n > 1) try { release(ctx, c1); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        if (n > 2) try { release(ctx, c2); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        if (n > 3) try { release(ctx, c3); } catch (Throwable ex) { pending = B1Thrown.chain(ctx, ex, pending); }
+        B1Thrown.propagate(pending);
     }
 
     boolean uniquelyHeld() { return count == 1; }

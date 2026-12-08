@@ -91,6 +91,13 @@ public final class PhpNumericString {
         if (i < n && !allowTrailing) {
             return null;
         }
+        if (!isDouble && intDigits <= 18) {
+            long value = 0L;
+            for (int k = digitsStart; k < end; k++) {
+                value = value * 10L + (s[k] - '0');
+            }
+            return s[start] == '-' ? -value : value;
+        }
         String text = new String(s, start, end - start, java.nio.charset.StandardCharsets.ISO_8859_1);
         if (!isDouble) {
             try {
