@@ -83,3 +83,16 @@
   - `mix2`: **`245.1` vs `229.8` (`+6.7%`)**, `mix1`: **`1618.1` vs `1585.4` (`+2.1%`)**, `/chirps` 1-VU: **`10.31` vs `10.66 ms` (`−3.3%`)**, `diffs = 0/207`.
 - **Decyzja:** **`keep`** (przywrócono `exp003` jako `ee8ebaf5` — nowy baseline to **`exp002 + exp003`**, łącznie **~+9.1%** nad `exp000`!).
 - **Kolejny krok (`exp005` — M4):** Unified `CountedValue` (depth-1 primary-super `instanceof` RC, `retainB=14`, `releaseB=13`, `arrayReleaseB=35`).
+
+---
+
+## exp005 — M4: Unified `CountedValue` Single-`instanceof` RC (`fd5e2e28`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Zastąpienie podwójnego sprawdzenia `B1Counted || PhpResource` pojedynczym depth-1 primary-super `instanceof CountedValue` (`retain=14 B`, `release=13 B`, `B1Array.release=35 B`) obniży narzut RC (`8.5%` CPU w JFR) i podniesie `mix3` o `+3–6%`. Falsyfikacja: `< +1.5%` lub regresja.
+- **Wyniki (balanced ABBA vs `b1-exp003-mr.jar`, `t18z`):**
+  - `mix3`: `B1 = 467.6`, `A1 = 473.9`, `A2 = 469.0`, `B2 = 499.0` → **avg `471.5` vs `483.3` (`−2.5%`)**
+  - `mix2`: `234.4` vs `241.2` (`−2.8%`), `mix1`: `1622.2` vs `1620.7` (`+0.1%`), `/chirps` p50: `10.63` vs `10.36 ms` (`+2.6%`), `youngGC`: `484.5` vs `486.5`, `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert fd5e2e28`).
+- **Wnioski:**
+  1. W HotSpot C2 obecny rozdział `B1Counted` (szybka, monomorficzna/wąska ścieżka) + `PhpResource` (zimna ścieżka w `retainOther`/`releaseOther`) był szybszy niż ogólna nadklasa `CountedValue` wymagająca dodatkowego downcastu na gorącej ścieżce.
+  2. Kolejny krok (**`exp006` — M3a**): eliminacja alokacji `new Held(a, b, c, d)` w `B1DateClasses.dispatch` (`820 MB/min` w JFR na gorącej ścieżce Carbona!).

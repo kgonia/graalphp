@@ -5,3 +5,4 @@ exp002	68a09efa	keep	467.8	+4.9%	222.6	1546.0	10.22	447	828.0	0	M1a: Mode.FRAME 
 exp003	0885f9e1	discard	458.9	-0.8%	238.1	1596.0	9.82	495	838.0	0	M1b: generalized coldBranches outlining (3-round mix3: R1 +9.3% 512.1, R2 -10.5% 423.5, R3 -1.1% 441.2 vs 445.9; -5.8% 1-VU chirps but -0.8% mix3 + 1479 LOC; reverted)
 exp004	512038e7	discard	458.4	-1.4%	238.3	1632.1	10.05	449	864.0	0	M2: B1StaticSite + B1ConstSite PICs (R1 +3.3%, R2 -11.8%, R3 reverse A3=426.2 vs B3=455.1 -6.4%; ABBA -1.4%, 6-run -4.9%, +1559 LOC; reverted)
 exp003b	ee8ebaf5	keep	489.8	+4.0%	245.1	1618.1	10.31	-	-	0	M1b retest on balanced + symmetric ABBA (B1=456.6 A1=482.5 A2=497.0 B2=485.4; +4.0% mix3, +6.7% mix2, +2.1% mix1, -3.3% chirps; reapplied!)
+exp005	fd5e2e28	discard	471.5	-2.5%	234.4	1622.2	10.63	485	-	0	M4: unified CountedValue single-instanceof RC (balanced ABBA vs exp003: B1=467.6 A1=473.9 A2=469.0 B2=499.0; -2.5% mix3, -2.8% mix2; reverted)
