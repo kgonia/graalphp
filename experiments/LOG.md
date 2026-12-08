@@ -128,3 +128,16 @@
   - `mix2`: **`260.1` vs `243.8` (`+6.7%`)**, `mix1`: **`1 653.1` vs `1 608.9` (`+2.8%`, 1.86× PHP-FPM!)**, `/chirps` 1-VU p50: **`9.87` vs `10.34 ms` (`−4.5%`)**, `youngGC`: **`476` vs `487` (`−2.3%`)**, `diffs = 0/207`.
 - **Decyzja:** **`keep`** (`d2d34f41` staje się nowym baseline = **`516.4 req/s` `balanced` = `86.9%` PHP-FPM `594.5`!**).
 - **Kolejny krok (`exp008` — M3c):** Bezpośrednia ścieżka callbacków w `array_map` / `array_filter` (`invoke1`/`invoke2` bez `Object[]`/`B1ArgCollector`/7-ramkowego `callSlice`) + redukcja zbędnych `B1ArgFrame` w `B1Builtin` (celuje w `array_map` `65%` incl. CPU i `Object[]` `10.5%` alokacji w JFR).
+
+---
+
+## exp008 — M3c: Direct Callback Fast Paths in `B1ArrayBuiltins` + `B1Builtin` `B1ArgFrame` Trim (`4c317f4f`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Bezpośrednie wywołania `invoke1`/`invoke2` dla callbacków w `B1ArrayBuiltins` (`map`/`filter`/`reduce`/`walk`) bez `Object[]`/`B1ArgCollector` + przycięcie zbędnych `B1ArgFrame` w `B1Builtin` podniesie `mix3` o `+3–6%` względem `exp007`. Falsyfikacja: `< +1.5%` lub regresja.
+- **Wyniki (balanced ABBA vs `b1-exp007-mr.jar`, `t18z`):**
+  - `mix3`: `B1 = 519.5`, `A1 = 508.6`, `A2 = 488.9`, `B2 = 491.8` → **avg `498.8` vs `505.7` (`−1.4%`, przegrana w 2/2 par!)**
+  - `mix2`: `255.0` vs `255.4` (`−0.2%`), `mix1`: `1 639.3` vs `1 664.8` (`−1.5%`), `/chirps` p50: `10.07` vs `9.64 ms` (`+4.5%`), `youngGC`: `466` vs `464`, `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert 4c317f4f`).
+- **Wnioski:**
+  1. `exp007` (`d2d34f41`, szczyt `519.5 req/s` na `balanced`, `/chirps = 9.64–9.87 ms` = **87% PHP-FPM**) pozostaje naszym najlepszym baseline.
+  2. Czas na **nowy 60-sekundowy profil JFR na `b1-exp007-mr.jar`** (po skumulowanych `exp002 + exp003 + exp007`), żeby z chirurgiczną precyzją zobaczyć nowe Top-5 wąskich gardeł pod ostatnie `+15%` do pobicia PHP-FPM (`594.5 req/s`).
