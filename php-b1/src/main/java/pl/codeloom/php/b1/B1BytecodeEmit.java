@@ -524,7 +524,7 @@ final class B1BytecodeEmit {
 
     void action(Action action) {
         switch (action) {
-            case Echo(Expr value) -> emitEcho(value);
+            case Echo(Expr value) -> { c.aload(0); expr(value); c.invokevirtual(CTX,"echo",sig(CD_void,CD_Object)); }
             case Write(int id, Expr value) -> {
                 if (doubleSlots.containsKey(id)) { emitDouble(value); c.dstore(doubleSlots.get(id)); }
                 else if (longCvSlots.containsKey(id)) writeLongCv(id, value);
@@ -1949,76 +1949,6 @@ final class B1BytecodeEmit {
         }
     }
 
-    private void emitEcho(Expr value) {
-        if (!fragment && value instanceof Binary b && b.op() == Operator.CONCAT && !b.deferredLeft()) {
-            java.util.ArrayList<Expr> parts = collectConcatChain(b, 4);
-            if (parts != null) {
-                int n = parts.size();
-                c.aload(0);
-                for (int i = 0; i < n; i++) expr(parts.get(i));
-                if (n == 3) c.invokevirtual(CTX, "echo3", sig(CD_void, CD_Object, CD_Object, CD_Object));
-                else c.invokevirtual(CTX, "echo4", sig(CD_void, CD_Object, CD_Object, CD_Object, CD_Object));
-                cleanup(b.consumed(), false);
-                return;
-            }
-            c.aload(0);
-            expr(b.left());
-            expr(b.right());
-            c.invokevirtual(CTX, "echo2", sig(CD_void, CD_Object, CD_Object));
-            cleanup(b.consumed(), false);
-            return;
-        }
-        c.aload(0);
-        expr(value);
-        c.invokevirtual(CTX, "echo", sig(CD_void, CD_Object));
-    }
-
-    private boolean isPureConcatRight(Expr expr) {
-        if (expr instanceof Literal) return true;
-        return expr instanceof Read(int id) && !facts.boxable().contains(id)
-                && facts.defined() != null && currentBlock >= 0 && facts.defined()[currentBlock].get(id);
-    }
-
-    private boolean isNoToStringExpr(Expr expr) {
-        if (expr instanceof Literal) return true;
-        if (expr instanceof Read(int id)) return scalarCvs.contains(id);
-        if (expr instanceof Binary b) return b.op() == Operator.CONCAT;
-        if (expr instanceof StoreTemp t) return isNoToStringExpr(t.value());
-        return false;
-    }
-
-    /**
-     * Flattens a left-associative chain of CONCAT operations into 3..maxParts operands when evaluation order
-     * and __toString() side effects are provably preserved. Returns null when fewer than 3 parts can be flattened.
-     */
-    private java.util.ArrayList<Expr> collectConcatChain(Binary top, int maxParts) {
-        java.util.ArrayList<Expr> reversed = new java.util.ArrayList<>(maxParts);
-        Binary cur = top;
-        while (reversed.size() < maxParts - 2) {
-            Expr right = cur.right();
-            Expr leftInner = cur.left();
-            if (leftInner instanceof StoreTemp t) {
-                if (facts.loadedTemps().contains(t.id()) || facts.counted().contains(t.id())) break;
-                leftInner = t.value();
-            }
-            if (!(leftInner instanceof Binary inner) || inner.op() != Operator.CONCAT
-                    || inner.deferredLeft() || !inner.consumed().slots().isEmpty()) {
-                break;
-            }
-            if (!isPureConcatRight(right) && !(isNoToStringExpr(inner.left()) && isNoToStringExpr(inner.right()))) {
-                break;
-            }
-            reversed.add(right);
-            cur = inner;
-        }
-        if (reversed.isEmpty()) return null;
-        java.util.ArrayList<Expr> parts = new java.util.ArrayList<>(reversed.size() + 2);
-        parts.add(cur.left());
-        parts.add(cur.right());
-        for (int i = reversed.size() - 1; i >= 0; i--) parts.add(reversed.get(i));
-        return parts;
-    }
-
     void binary(Binary binary) {
         Operator op = binary.op();
         if (op == Operator.AND || op == Operator.OR) {
@@ -2036,15 +1966,24 @@ final class B1BytecodeEmit {
             c.pop(); expr(binary.right()); c.labelBinding(done);
             return;
         }
-        if (!fragment && op == Operator.CONCAT && !binary.deferredLeft()) {
-            java.util.ArrayList<Expr> parts = collectConcatChain(binary, 5);
-            if (parts != null) {
-                int n = parts.size();
+        if (!fragment && op == Operator.CONCAT && !binary.deferredLeft()
+                && (binary.right() instanceof Literal || binary.right() instanceof Read(int id)
+                    && !facts.boxable().contains(id) && facts.defined() != null && currentBlock >= 0
+                    && facts.defined()[currentBlock].get(id))) {
+            Expr leftInner = binary.left();
+            int skippedTemp = -1;
+            if (leftInner instanceof StoreTemp t && !facts.loadedTemps().contains(t.id()) && !facts.counted().contains(t.id())) {
+                skippedTemp = t.id();
+                leftInner = t.value();
+            }
+            if (leftInner instanceof Binary inner && inner.op() == Operator.CONCAT
+                    && !inner.deferredLeft() && inner.consumed().slots().isEmpty()
+                    && (skippedTemp < 0 || !facts.counted().contains(skippedTemp))) {
                 c.aload(0);
-                for (int i = 0; i < n; i++) expr(parts.get(i));
-                if (n == 3) c.invokevirtual(CTX, "concat3", sig(CD_Object, CD_Object, CD_Object, CD_Object));
-                else if (n == 4) c.invokevirtual(CTX, "concat4", sig(CD_Object, CD_Object, CD_Object, CD_Object, CD_Object));
-                else c.invokevirtual(CTX, "concat5", sig(CD_Object, CD_Object, CD_Object, CD_Object, CD_Object, CD_Object));
+                expr(inner.left());
+                expr(inner.right());
+                expr(binary.right());
+                c.invokevirtual(CTX, "concat3", sig(CD_Object, CD_Object, CD_Object, CD_Object));
                 cleanup(binary.consumed(), false);
                 return;
             }

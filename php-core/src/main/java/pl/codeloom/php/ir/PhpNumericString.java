@@ -40,34 +40,25 @@ public final class PhpNumericString {
      * as in arithmetic and (int) casts.
      */
     public static Number parse(byte[] s, boolean allowTrailing) {
-        return parse(s, s.length, allowTrailing);
-    }
-
-    /**
-     * Parses a PHP numeric string prefix {@code s[0..len)} as php-src's _is_numeric_string_ex does.
-     * Avoids allocating a {@link String} on the common integer fast path.
-     */
-    public static Number parse(byte[] s, int len, boolean allowTrailing) {
+        int n = s.length;
         int i = 0;
-        while (i < len && isWhitespace(s[i])) {
+        while (i < n && isWhitespace(s[i])) {
             i++;
         }
         int start = i;
-        boolean negative = false;
-        if (i < len && (s[i] == '+' || s[i] == '-')) {
-            negative = s[i] == '-';
+        if (i < n && (s[i] == '+' || s[i] == '-')) {
             i++;
         }
         int digitsStart = i;
-        while (i < len && s[i] >= '0' && s[i] <= '9') {
+        while (i < n && s[i] >= '0' && s[i] <= '9') {
             i++;
         }
         int intDigits = i - digitsStart;
         boolean isDouble = false;
         int fracDigits = 0;
-        if (i < len && s[i] == '.') {
+        if (i < n && s[i] == '.') {
             int j = i + 1;
-            while (j < len && s[j] >= '0' && s[j] <= '9') {
+            while (j < n && s[j] >= '0' && s[j] <= '9') {
                 j++;
             }
             fracDigits = j - i - 1;
@@ -79,13 +70,13 @@ public final class PhpNumericString {
         if (intDigits == 0 && fracDigits == 0) {
             return null;
         }
-        if (i < len && (s[i] == 'e' || s[i] == 'E')) {
+        if (i < n && (s[i] == 'e' || s[i] == 'E')) {
             int j = i + 1;
-            if (j < len && (s[j] == '+' || s[j] == '-')) {
+            if (j < n && (s[j] == '+' || s[j] == '-')) {
                 j++;
             }
             int expStart = j;
-            while (j < len && s[j] >= '0' && s[j] <= '9') {
+            while (j < n && s[j] >= '0' && s[j] <= '9') {
                 j++;
             }
             if (j > expStart) {
@@ -94,102 +85,21 @@ public final class PhpNumericString {
             }
         }
         int end = i;
-        while (i < len && isWhitespace(s[i])) {
+        while (i < n && isWhitespace(s[i])) {
             i++;
         }
-        if (i < len && !allowTrailing) {
+        if (i < n && !allowTrailing) {
             return null;
-        }
-        if (!isDouble) {
-            long acc = 0;
-            long limit = negative ? Long.MIN_VALUE : -Long.MAX_VALUE;
-            boolean overflow = false;
-            for (int k = digitsStart; k < end; k++) {
-                int digit = s[k] - '0';
-                if (acc < limit / 10) { overflow = true; break; }
-                acc *= 10;
-                if (acc < limit + digit) { overflow = true; break; }
-                acc -= digit;
-            }
-            if (!overflow) {
-                return Long.valueOf(negative ? acc : -acc);
-            }
-            String text = new String(s, start, end - start, java.nio.charset.StandardCharsets.ISO_8859_1);
-            return Double.parseDouble(text);
         }
         String text = new String(s, start, end - start, java.nio.charset.StandardCharsets.ISO_8859_1);
-        return Double.parseDouble(text);
-    }
-
-    /**
-     * Zero-allocation fast path for PHP {@code (int)} cast of a byte string {@code s[0..len)}.
-     * Matches {@code parse(s, len, true)} followed by finite-double-to-long truncation without boxing {@link Long}
-     * or allocating {@link String} on integer strings.
-     */
-    public static long parseLongCast(byte[] s, int len) {
-        int i = 0;
-        while (i < len && isWhitespace(s[i])) {
-            i++;
-        }
-        int start = i;
-        boolean negative = false;
-        if (i < len && (s[i] == '+' || s[i] == '-')) {
-            negative = s[i] == '-';
-            i++;
-        }
-        int digitsStart = i;
-        while (i < len && s[i] >= '0' && s[i] <= '9') {
-            i++;
-        }
-        int intDigits = i - digitsStart;
-        boolean isDouble = false;
-        int fracDigits = 0;
-        if (i < len && s[i] == '.') {
-            int j = i + 1;
-            while (j < len && s[j] >= '0' && s[j] <= '9') {
-                j++;
-            }
-            fracDigits = j - i - 1;
-            if (intDigits > 0 || fracDigits > 0) {
-                isDouble = true;
-                i = j;
-            }
-        }
-        if (intDigits == 0 && fracDigits == 0) {
-            return 0L;
-        }
-        if (i < len && (s[i] == 'e' || s[i] == 'E')) {
-            int j = i + 1;
-            if (j < len && (s[j] == '+' || s[j] == '-')) {
-                j++;
-            }
-            int expStart = j;
-            while (j < len && s[j] >= '0' && s[j] <= '9') {
-                j++;
-            }
-            if (j > expStart) {
-                isDouble = true;
-                i = j;
-            }
-        }
-        int end = i;
         if (!isDouble) {
-            long acc = 0;
-            long limit = negative ? Long.MIN_VALUE : -Long.MAX_VALUE;
-            boolean overflow = false;
-            for (int k = digitsStart; k < end; k++) {
-                int digit = s[k] - '0';
-                if (acc < limit / 10) { overflow = true; break; }
-                acc *= 10;
-                if (acc < limit + digit) { overflow = true; break; }
-                acc -= digit;
-            }
-            if (!overflow) {
-                return negative ? acc : -acc;
+            try {
+                return Long.parseLong(text.startsWith("+") ? text.substring(1) : text);
+            } catch (NumberFormatException overflow) {
+                return Double.parseDouble(text);
             }
         }
-        double d = Double.parseDouble(new String(s, start, end - start, java.nio.charset.StandardCharsets.ISO_8859_1));
-        return Double.isFinite(d) ? (long) d : 0L;
+        return Double.parseDouble(text);
     }
 
 }

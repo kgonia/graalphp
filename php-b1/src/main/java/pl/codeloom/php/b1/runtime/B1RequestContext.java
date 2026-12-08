@@ -5338,74 +5338,15 @@ public final class B1RequestContext {
         return f.closure != null ? f.closure.scope : f.scope();
     }
 
-    private java.util.HashMap<String, B1Bytes> magicNames;
-    /** Cached sealed B1Bytes for property/method names passed to PHP magic handlers (__get/__set/__isset/__unset). */
-    B1Bytes magicNameBytes(String name) {
-        java.util.HashMap<String, B1Bytes> map = magicNames;
-        if (map == null) magicNames = map = new java.util.HashMap<>(64);
-        B1Bytes cached = map.get(name);
-        if (cached != null) return cached;
-        B1Bytes created = B1Bytes.ofUtf8(name).sealed();
-        if (map.size() < 4096) map.put(name, created);
-        return created;
-    }
-
     public void echo(Object value) {
-        if (value instanceof B1Bytes b) {
-            writeEchoBytes(b.backing(), 0, b.length());
-            return;
-        }
         byte[] bytes = stringBytes(value);
-        writeEchoBytes(bytes, 0, bytes.length);
-    }
-    public void echo2(Object a, Object b) {
-        Object pa = echoPart(a);
-        Object pb = echoPart(b);
-        writeEchoPart(pa);
-        writeEchoPart(pb);
-    }
-    public void echo3(Object a, Object b, Object c) {
-        Object pa = echoPart(a);
-        Object pb = echoPart(b);
-        Object pc = echoPart(c);
-        writeEchoPart(pa);
-        writeEchoPart(pb);
-        writeEchoPart(pc);
-    }
-    public void echo4(Object a, Object b, Object c, Object d) {
-        Object pa = echoPart(a);
-        Object pb = echoPart(b);
-        Object pc = echoPart(c);
-        Object pd = echoPart(d);
-        writeEchoPart(pa);
-        writeEchoPart(pb);
-        writeEchoPart(pc);
-        writeEchoPart(pd);
-    }
-    private Object echoPart(Object value) {
-        if (value instanceof B1Bytes b) return b;
-        if (value instanceof Long n) return B1Bytes.ofLong(n.longValue());
-        return stringBytes(value);
-    }
-    private void writeEchoPart(Object part) {
-        if (part instanceof B1Bytes b) writeEchoBytes(b.backing(), 0, b.length());
-        else {
-            byte[] bytes = (byte[]) part;
-            writeEchoBytes(bytes, 0, bytes.length);
-        }
-    }
-    private void writeEchoBytes(byte[] bytes, int off, int len) {
-        if (!builtins.buffers.isEmpty()) { B1OutputBuiltins.buffer(this, bytes, off, len); return; }
-        write(bytes, off, len);
+        if (!builtins.buffers.isEmpty()) { B1OutputBuiltins.buffer(this, bytes); return; }
+        write(bytes);
     }
     /** Bytes for the SAPI (past every output buffer). */
     void write(byte[] bytes) {
-        write(bytes, 0, bytes.length);
-    }
-    void write(byte[] bytes, int off, int len) {
-        if (len != 0 && !outputStarted) startOutput();
-        if (len == 0) return;
-        try { output.write(bytes, off, len); }
+        if (bytes.length != 0 && !outputStarted) startOutput();
+        try { output.write(bytes); }
         catch (IOException ex) { throw new UncheckedIOException(ex); }
     }
     /** php_output_header: the first output sends the headers and records where the script was (if it runs). */
@@ -6146,18 +6087,7 @@ public final class B1RequestContext {
             if (b instanceof B1Bytes bb) return B1Bytes.concat3(ba, bb, bc);
             if (b instanceof Long n) return B1Bytes.concatBytesLongBytes(ba, n.longValue(), bc);
         }
-        return B1Bytes.concat3(toB1Bytes(a), toB1Bytes(b), toB1Bytes(c));
-    }
-    public Object concat4(Object a, Object b, Object c, Object d) {
-        return B1Bytes.concat4(toB1Bytes(a), toB1Bytes(b), toB1Bytes(c), toB1Bytes(d));
-    }
-    public Object concat5(Object a, Object b, Object c, Object d, Object e) {
-        return B1Bytes.concat5(toB1Bytes(a), toB1Bytes(b), toB1Bytes(c), toB1Bytes(d), toB1Bytes(e));
-    }
-    private B1Bytes toB1Bytes(Object value) {
-        if (value instanceof B1Bytes b) return b;
-        if (value instanceof Long n) return B1Bytes.ofLong(n.longValue());
-        return B1Bytes.wrap(stringBytes(value));
+        return concat(concat(a, b), c);
     }
     public Object concatObjLong(Object left, long right) {
         if (left instanceof B1Bytes l) return B1Bytes.concatLong(l, right);
@@ -6173,20 +6103,11 @@ public final class B1RequestContext {
         if (value instanceof Number n) return n;
         if (value instanceof Boolean flag) return flag ? 1L : 0L;
         if (value == null) return leading ? 0L : null;
-        byte[] bytes;
-        int len;
-        if (value instanceof B1Bytes b) {
-            bytes = b.backing();
-            len = b.length();
-        } else if (value instanceof String s) {
-            bytes = s.getBytes(StandardCharsets.UTF_8);
-            len = bytes.length;
-        } else {
-            return null;
-        }
-        Number number = pl.codeloom.php.ir.PhpNumericString.parse(bytes, len, false);
+        if (!(value instanceof String || value instanceof B1Bytes)) return null;
+        byte[] bytes = B1Bytes.bytes(value);
+        Number number = pl.codeloom.php.ir.PhpNumericString.parse(bytes, false);
         if (number == null && leading) {
-            number = pl.codeloom.php.ir.PhpNumericString.parse(bytes, len, true);
+            number = pl.codeloom.php.ir.PhpNumericString.parse(bytes, true);
             if (number != null) diagnostic("Warning", "A non-numeric value encountered");
         }
         return number;
@@ -6237,14 +6158,8 @@ public final class B1RequestContext {
             diagnostic("Warning","Object of class " + typeName(value) + " could not be converted to int");
             return 1L;
         }
-        if (value instanceof B1Bytes b) {
-            return pl.codeloom.php.ir.PhpNumericString.parseLongCast(b.backing(), b.length());
-        }
-        if (value instanceof String s) {
-            byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
-            return pl.codeloom.php.ir.PhpNumericString.parseLongCast(bytes, bytes.length);
-        }
-        Number n = number(value, true);
+        Number n = value instanceof B1Bytes || value instanceof String
+                ? pl.codeloom.php.ir.PhpNumericString.parse(B1Bytes.bytes(value),true) : number(value,true);
         if (n instanceof Double d) {
             if (!Double.isFinite(d)) return 0L;
         }
