@@ -198,3 +198,10 @@
   - `mix3`: **491.2 vs 508.9 req/s (`-3.5%`)** — B1=524.7, A1=500.1, A2=482.3, B2=493.1 (`A1 < B1`, `A2 < B2`, `0/2` par).
   - `mix2`: 247.1 vs 248.9 (`-0.7%`), `mix1`: 1653.5 vs 1652.0 (`+0.1%`), `/chirps` p50: 10.19 vs 10.10 ms, youngGC: 449 vs 448.5, `diffs=0/207`, `truffle=0`.
 - **Wniosek:** Brak oszczędności alokacji (youngGC identyczny) przy dodatkowym koszcie polimorfizmu `B1Callable` (nowe podklasy w `B1MethodSite`). Cofnięte (`8b7fbe90`). Raport: `scratch/w5-11-exp013-bench-report.md`.
+
+## exp014 — `133b9fa6` — **DISCARD** (`-0.5%` mix3, `1/2` par wygranych, reverted `e36389a4`)
+- **Hipoteza:** Zmiana wzrostu `B1Array` z `1.5×` (min `4`) na `2×` power-of-2 (min `8`, jak Zend `HT_MIN_SIZE = 8`) zmniejszy o połowę liczbę wywołań `grow()` + `rehash()` (nr 1 alokacji w JFR dla WP 2.86 GB/30 s i Woo 1.73 GB/30 s).
+- **Wyniki (symetryczny ABBA na `balanced` vs `exp010`, `work-laptop`):**
+  - Laravel 13 `mix3`: **496.5 vs 499.0 req/s (`-0.5%`)** — B1=498.2, A1=485.4, A2=507.5, B2=499.7 (`1/2` par); `mix2`: `+1.1%`, `mix1`: `+0.4%`, `/chirps` p50: 10.15 vs 10.00 ms, youngGC: 445 vs 450.5, `diffs=0/207`.
+  - WordPress `wp-k8` `--mode=fpm` (1 para): 27.19 vs 26.44 req/s (`+2.8%`, p50 577 vs 595 ms — w granicach szumu pojedynczej pary).
+- **Wniosek:** Brak mierzalnego zysku na Laravelu (większe buforowanie tablic zrównoważyło mniejszą liczbę `grow()`). Cofnięte (`e36389a4`). Raport: `scratch/w5-11-exp014-bench-report.md`.
