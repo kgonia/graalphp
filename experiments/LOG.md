@@ -191,3 +191,10 @@
   - **3-parowa średnia:** `mix3 = 495.5` vs `491.9` (**`+0.7%`** — szum, 1/3 par wygrana), `mix2 +0.2%`, `mix1 +0.5%`, `/chirps` `10.32` vs `10.19 ms`, `diffs = 0/207`.
 - **Decyzja:** **`discard`** (`git revert 786b2fdc`).
 - **Kolejny krok (`exp013` — M7):** Frameless trivial setters (`$this->p = $v; return $this;`) + trivial literal/const-returning getters (`return $this->p;` już mamy; dodajemy `return <const/literal/true/false/null>;`) w `B1MethodSite` + rozszerzenie `B1IrInliner` (uderza w setki małych metod Eloquenta/Carbona/Collection w pętli per-rekord `/api/v1/chirps`).
+
+## exp013 — `2eed27bc` — **DISCARD** (`-3.5%` mix3, `0/2` par wygranych, reverted `8b7fbe90`)
+- **Hipoteza (M7):** Frameless specjalizacja trywialnych 0-arg const/literal getterów (`B1ConstGetterCallable`, 15 B) oraz 1-arg void/fluent setterów (`B1SetterCallable`) w `B1MethodSite.miss` wyeliminuje alokacje ramek dla małych metod Eloquenta/Carbona.
+- **Wyniki (symetryczny ABBA na `balanced` vs `exp010`, `work-laptop`):**
+  - `mix3`: **491.2 vs 508.9 req/s (`-3.5%`)** — B1=524.7, A1=500.1, A2=482.3, B2=493.1 (`A1 < B1`, `A2 < B2`, `0/2` par).
+  - `mix2`: 247.1 vs 248.9 (`-0.7%`), `mix1`: 1653.5 vs 1652.0 (`+0.1%`), `/chirps` p50: 10.19 vs 10.10 ms, youngGC: 449 vs 448.5, `diffs=0/207`, `truffle=0`.
+- **Wniosek:** Brak oszczędności alokacji (youngGC identyczny) przy dodatkowym koszcie polimorfizmu `B1Callable` (nowe podklasy w `B1MethodSite`). Cofnięte (`8b7fbe90`). Raport: `scratch/w5-11-exp013-bench-report.md`.
