@@ -28,7 +28,7 @@ final class B1StringBuiltins extends B1Module {
             URLDECODE = 56, RAWURLENCODE = 57, RAWURLDECODE = 58, BASE64_ENCODE = 59, BASE64_DECODE = 60,
             MD5 = 61, SHA1 = 62, HASH = 63, HASH_HMAC = 64, HASH_EQUALS = 65, CRC32 = 66, BIN2HEX = 67,
             HEX2BIN = 68, VERSION_COMPARE = 69, DIRNAME = 70, BASENAME = 71, PATHINFO = 72, SPRINTF = 73,
-            VSPRINTF = 74, LEVENSHTEIN = 75, SIMILAR_TEXT = 76, CTYPE = 77;
+            VSPRINTF = 74, LEVENSHTEIN = 75, SIMILAR_TEXT = 76, CTYPE = 77, LOCALECONV = 78;
 
     private static final String[] CTYPES = {"digit", "alpha", "alnum", "space", "xdigit", "upper", "lower", "punct",
         "print", "graph", "cntrl"};
@@ -114,6 +114,7 @@ final class B1StringBuiltins extends B1Module {
         b.add("vsprintf", m, VSPRINTF);
         b.add("levenshtein", m, LEVENSHTEIN);
         b.add("similar_text", m, SIMILAR_TEXT);
+        b.add("localeconv", m, LOCALECONV);
         for (int i = 0; i < CTYPES.length; i++) b.add("ctype_" + CTYPES[i], m, CTYPE + 100 + i);
     }
 
@@ -358,6 +359,7 @@ final class B1StringBuiltins extends B1Module {
                 if (has(args, 2)) assign(ctx, args[2], x.length + y.length == 0 ? 0.0 : sim * 200.0 / (x.length + y.length));
                 return sim;
             }
+            case LOCALECONV: return localeconv(ctx);
             default:
                 if (fn.id >= CTYPE + 100 && fn.id < CTYPE + 100 + CTYPES.length) {
                     if (a instanceof Long || a instanceof Double || a == null || a instanceof Boolean)
@@ -366,6 +368,21 @@ final class B1StringBuiltins extends B1Module {
                 }
                 throw new IllegalStateException(fn.name);
         }
+    }
+
+    private static B1Array localeconv(B1RequestContext ctx) {
+        B1Array conventions = new B1Array(18);
+        for (String key : new String[] {"decimal_point", "thousands_sep", "int_curr_symbol", "currency_symbol",
+            "mon_decimal_point", "mon_thousands_sep", "positive_sign", "negative_sign"}) {
+            conventions.put(ctx, B1Bytes.ofUtf8(key), key.equals("decimal_point") ? text(DOT) : text(EMPTY));
+        }
+        for (String key : new String[] {"int_frac_digits", "frac_digits", "p_cs_precedes", "p_sep_by_space",
+            "n_cs_precedes", "n_sep_by_space", "p_sign_posn", "n_sign_posn"}) {
+            conventions.put(ctx, B1Bytes.ofUtf8(key), 127L);
+        }
+        conventions.put(ctx, B1Bytes.ofUtf8("grouping"), new B1Array(0));
+        conventions.put(ctx, B1Bytes.ofUtf8("mon_grouping"), new B1Array(0));
+        return conventions;
     }
 
     private static final byte[] EMPTY = {}, SPACE = {' '}, NEWLINE = {'\n'}, CRLF = {'\r', '\n'}, DOT = {'.'},
