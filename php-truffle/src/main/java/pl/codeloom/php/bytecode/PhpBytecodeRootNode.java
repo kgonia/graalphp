@@ -8127,6 +8127,18 @@ public abstract class PhpBytecodeRootNode extends RootNode implements BytecodeRo
         }
     }
 
+    /**
+     * What the defaults target returns: its frame arguments, as filled. A compiled call may hand the target a copy of
+     * the caller's array (Truffle's argument type speculation), so the caller adopts this one (BindingPlan.adopt).
+     */
+    @Operation
+    public static final class FrameArguments {
+        @Specialization
+        public static Object[] get(VirtualFrame frame) {
+            return frame.getArguments();
+        }
+    }
+
     /** A required parameter left out: php-src's ArgumentCountError "f(): Argument #2 ($b) not passed". */
     @Operation
     @ConstantOperand(type = int.class)

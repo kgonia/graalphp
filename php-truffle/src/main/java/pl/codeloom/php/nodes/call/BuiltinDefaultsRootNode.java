@@ -34,8 +34,10 @@ public final class BuiltinDefaultsRootNode extends RootNode implements Backtrace
 
     @Override
     public Object execute(VirtualFrame frame) {
-        fill(frame.getArguments());
-        return null;
+        Object[] arguments = frame.getArguments();
+        fill(arguments);
+        // the filled arguments: a call may have handed this root a copy, which the caller adopts (BindingPlan.adopt)
+        return arguments;
     }
 
     @TruffleBoundary

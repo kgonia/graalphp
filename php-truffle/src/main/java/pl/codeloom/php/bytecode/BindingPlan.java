@@ -265,14 +265,14 @@ public final class BindingPlan {
     void enter(Object[] frame, Object[] arguments, PhpFunction callee, DirectCallNode defaults) {
         if (extraNames.length == 0) {
             if (holes.length != 0) {
-                defaults.call(frame);
+                adopt(frame, defaults.call(frame));
             }
             return;
         }
         NamedExtras extras = extras(frame[PhpFunction.ARG_CLOSURE], arguments, callee);
         frame[PhpFunction.ARG_CLOSURE] = extras;
         if (holes.length != 0) {
-            defaults.call(frame);
+            adopt(frame, defaults.call(frame));
             frame[PhpFunction.ARG_CLOSURE] = extras;
         }
     }
@@ -280,15 +280,26 @@ public final class BindingPlan {
     void enter(Object[] frame, Object[] arguments, PhpFunction callee, IndirectCallNode callNode) {
         if (extraNames.length == 0) {
             if (holes.length != 0) {
-                callNode.call(defaultsTarget(callee), frame);
+                adopt(frame, callNode.call(defaultsTarget(callee), frame));
             }
             return;
         }
         NamedExtras extras = extras(frame[PhpFunction.ARG_CLOSURE], arguments, callee);
         frame[PhpFunction.ARG_CLOSURE] = extras;
         if (holes.length != 0) {
-            callNode.call(defaultsTarget(callee), frame);
+            adopt(frame, callNode.call(defaultsTarget(callee), frame));
             frame[PhpFunction.ARG_CLOSURE] = extras;
+        }
+    }
+
+    /**
+     * The frame as the defaults target filled it. The target fills the holes in the arguments it is given and returns
+     * them; a compiled call may give it a copy (Truffle's argument type speculation casts the arguments into a new
+     * array), so what it filled is copied back into the call's own frame.
+     */
+    static void adopt(Object[] frame, Object filled) {
+        if (filled != frame) {
+            System.arraycopy((Object[]) filled, 0, frame, 0, frame.length);
         }
     }
 

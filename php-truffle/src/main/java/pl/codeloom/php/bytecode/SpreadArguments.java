@@ -344,7 +344,8 @@ public final class SpreadArguments {
         }
         if (holes) {
             // in the call's place, as php-src's fake frame is the call's
-            Backtrace.callFrom(site, () -> BindingPlan.defaultsTarget(callee).call(frame));
+            BindingPlan.adopt(frame,
+                    Backtrace.callFrom(site, () -> BindingPlan.defaultsTarget(callee).call(frame)));
             if (extras != null) {
                 frame[PhpFunction.ARG_CLOSURE] = extras;
             }

@@ -820,8 +820,9 @@ public final class BytecodeTranslator {
                 b.endIfThen();
                 endLine(param.line);
             }
+            // the filled arguments: the caller adopts them if the call handed this root a copy
             b.beginReturn();
-            b.emitLoadConstant(PhpNull.NULL);
+            b.emitFrameArguments();
             b.endReturn();
             if (source != null) {
                 b.endSource();
