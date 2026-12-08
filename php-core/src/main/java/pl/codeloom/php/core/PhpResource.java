@@ -6,7 +6,7 @@ package pl.codeloom.php.core;
  * values (B1) counts a resource's references here, as php-src's zend_resource refcount: the last one going frees
  * it ({@link StreamCore#freeResource}); Truffle PHP's collector frees resources instead and leaves the count alone.
  */
-public final class PhpResource extends CountedValue {
+public final class PhpResource {
     private final int id;
     private final String type;
     private Object handle;

@@ -1,7 +1,5 @@
 package pl.codeloom.php.b1.runtime;
 
-import pl.codeloom.php.core.CountedValue;
-
 /** Logical PHP frame. Generated code names CVs and live ranges by stable index. */
 public final class B1Frame {
     private static final class HostCallee extends B1Callable {
@@ -91,7 +89,7 @@ public final class B1Frame {
     }
     /** A leaf call's positional argument becomes its CV (flags of B1RequestContext.enterLeaf: 1 moved). */
     public static Object takeArgument(B1RequestContext ctx, Object value, int flags) {
-        if (value instanceof CountedValue)
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             return takeArgumentCounted(ctx, value, flags);
         return value;
     }
@@ -310,9 +308,9 @@ public final class B1Frame {
         if (slowOutgoing) boundSlow(ctx);
         return values;
     }
-    /** A passed positional argument becomes the CV's own value (moved, or counted again). <= 16 B (C2 MaxInlineSize). */
+    /** A passed positional argument becomes the CV's own value (moved, or counted again). <= 18 B (C2 MaxInlineSize). */
     public Object take(B1RequestContext ctx, Object value) {
-        if (value instanceof CountedValue)
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             return takeCounted(ctx, value);
         return value;
     }
@@ -770,13 +768,13 @@ public final class B1Frame {
         return cv instanceof B1Array a && a.uniqueScalar();
     }
     /** Owned values (CVs and temporaries): release, or chain into the pending exception while unwinding.
-     * Kept <= 16 B (C2 MaxInlineSize): single primary-super check skips all scalars, UNDEF, MOVED, null. */
+     * Kept <= 18 B (C2 MaxInlineSize): single primary-super check skips all scalars, UNDEF, MOVED, null. */
     public static void releaseOwned(B1RequestContext ctx, Object value) {
-        if (value instanceof CountedValue)
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             B1Object.releaseOther(ctx, value);
     }
     public static Throwable unwindOwned(B1RequestContext ctx, Object value, Throwable pending) {
-        if (value instanceof CountedValue)
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             return unwindSlow(ctx, value, pending);
         return pending;
     }
@@ -859,10 +857,10 @@ public final class B1Frame {
     }
     /** Release/unwind of a pureStartEach iterator: borrowed B1Arrays are skipped, owned Cursors are released. */
     public static void pureRelease(B1RequestContext ctx, Object value) {
-        if (value instanceof CountedValue && !(value instanceof B1Array)) B1Object.releaseCounted(ctx, value);
+        if (value instanceof B1Counted && !(value instanceof B1Array)) B1Object.releaseCounted(ctx, value);
     }
     public static Throwable pureUnwind(B1RequestContext ctx, Object value, Throwable pending) {
-        if (value instanceof CountedValue && !(value instanceof B1Array)) return unwindSlow(ctx, value, pending);
+        if (value instanceof B1Counted && !(value instanceof B1Array)) return unwindSlow(ctx, value, pending);
         return pending;
     }
     /** FE_RESET_R into a fast iterator temporary. Array fast path kept <= 17 B (C2 MaxInlineSize). */
@@ -910,7 +908,7 @@ public final class B1Frame {
         result = returned;
         if (discardReturn && pending == null) {
             result = null;
-            if (returned instanceof CountedValue) {
+            if (returned instanceof B1Counted || returned instanceof pl.codeloom.php.core.PhpResource) {
                 try { B1Object.releaseOther(ctx, returned); } catch (Throwable ex) { pending = ex; }
             }
         }
@@ -1021,7 +1019,8 @@ public final class B1Frame {
         return discardReturn ? leaveDiscarded(ctx, pending, returned, a, b, c, d, e, f) : leave6(ctx, pending, returned, a, b, c, d, e, f);
     }
     public Object endLeave(B1RequestContext ctx, Throwable pending) {
-        if (pending == null && extras == null && (!hasExtra0 || !(extra0 instanceof CountedValue))) {
+        if (pending == null && extras == null && (!hasExtra0 || (!(extra0 instanceof B1Counted)
+                && !(extra0 instanceof pl.codeloom.php.core.PhpResource)))) {
             Object returned = result;
             ctx.release(this);
             return returned;
@@ -1553,7 +1552,7 @@ public final class B1Frame {
         int idx = localBase + id;
         Object cur = stack[idx];
         stack[idx] = value == null ? DEFINED_NULL : value;
-        if (cur instanceof CountedValue)
+        if (cur instanceof B1Counted || cur instanceof pl.codeloom.php.core.PhpResource)
             B1Object.releaseOther(ctx, cur);
     }
     /** Assign an uncounted value to a non-boxable CV in a non-top/non-eval frame, returning value. */
@@ -1561,7 +1560,7 @@ public final class B1Frame {
         int idx = localBase + id;
         Object cur = stack[idx];
         stack[idx] = value == null ? DEFINED_NULL : value;
-        if (cur instanceof CountedValue)
+        if (cur instanceof B1Counted || cur instanceof pl.codeloom.php.core.PhpResource)
             B1Object.releaseOther(ctx, cur);
         return value;
     }
@@ -1571,7 +1570,7 @@ public final class B1Frame {
         Object cur = stack[idx];
         B1Object.retain(value);
         stack[idx] = value == null ? DEFINED_NULL : value;
-        if (cur instanceof CountedValue)
+        if (cur instanceof B1Counted || cur instanceof pl.codeloom.php.core.PhpResource)
             B1Object.releaseOther(ctx, cur);
     }
     public Object readDeferred(B1RequestContext ctx, int id) {
@@ -1585,7 +1584,7 @@ public final class B1Frame {
             if (cur instanceof B1Ref ref) { ref.set(ctx, value); return; }
             B1Object.retain(value);
             stack[idx] = value == null ? DEFINED_NULL : value;
-            if (cur instanceof CountedValue) B1Object.releaseOther(ctx, cur);
+            if (cur != null && cur != DEFINED_NULL) B1Object.release(ctx, cur);
             return;
         }
         slot(ctx, id).set(ctx, value);
@@ -1600,8 +1599,8 @@ public final class B1Frame {
             B1Object.retain(value);
             B1Object.retain(value);
             stack[idx] = value == null ? DEFINED_NULL : value;
-            if (cur instanceof CountedValue) {
-                try { B1Object.releaseOther(ctx, cur); }
+            if (cur != null && cur != DEFINED_NULL) {
+                try { B1Object.release(ctx, cur); }
                 catch (Throwable ex) { B1Thrown.propagate(B1Thrown.released(ctx, value, ex)); }
             }
             return value;
@@ -1916,7 +1915,7 @@ public final class B1Frame {
         Object old = stack[idx];
         if (old == null) return;
         stack[idx] = null;
-        if (old instanceof CountedValue)
+        if (old instanceof B1Counted || old instanceof pl.codeloom.php.core.PhpResource)
             B1Object.releaseOther(ctx, old);
     }
     public Throwable unwindTemp(B1RequestContext ctx, int id, Throwable pending) {
@@ -2012,7 +2011,8 @@ public final class B1Frame {
                 Object slot = s[lb + i];
                 if (slot == null) continue;
                 s[lb + i] = null;
-                if (slot instanceof CountedValue && (names == null || names[i].startsWith("#"))) {
+                if (slot == DEFINED_NULL || (names != null && !names[i].startsWith("#"))) continue;
+                if (slot instanceof B1Counted || slot instanceof pl.codeloom.php.core.PhpResource) {
                     pending = unwindSlow(ctx, slot, pending);
                 }
             }
@@ -2040,7 +2040,7 @@ public final class B1Frame {
                 Object old = s[tb + i];
                 if (old != null) {
                     s[tb + i] = null;
-                    if (old instanceof CountedValue) {
+                    if (old instanceof B1Counted || old instanceof pl.codeloom.php.core.PhpResource) {
                         pending = unwindSlow(ctx, old, pending);
                     }
                 }

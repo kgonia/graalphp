@@ -1,6 +1,5 @@
 package pl.codeloom.php.b1.runtime;
 
-import pl.codeloom.php.core.CountedValue;
 import pl.codeloom.php.core.ErrorLevels;
 
 import java.io.OutputStream;
@@ -5268,7 +5267,7 @@ public final class B1RequestContext {
     }
     /** Records a magic handler's owned result so the consuming expression/statement releases it via {@link #drainKept}. */
     <T> T keep(T owned) {
-        if (!(owned instanceof CountedValue)) return owned;
+        if (!(owned instanceof B1Counted || owned instanceof pl.codeloom.php.core.PhpResource)) return owned;
         if (kept == null) kept = new KeptStack();
         kept.push(owned);
         keptSize = kept.size;

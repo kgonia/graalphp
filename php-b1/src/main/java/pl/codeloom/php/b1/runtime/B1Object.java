@@ -1,7 +1,5 @@
 package pl.codeloom.php.b1.runtime;
 
-import pl.codeloom.php.core.CountedValue;
-
 import java.util.List;
 
 /** A request-local instance. The registry tracks destructors independently of the JVM garbage collector.
@@ -13,7 +11,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     private static final Object[] NO_SLOTS = {};
     /** An inline typed slot never written yet (php-src's IS_UNDEF with IS_PROP_UNINIT): no value, no edge. */
     static final Object UNINIT = new Object();
-    /** Ensure PhpResource is loaded before C2 compiles retainRare/releaseRare instanceof checks. */
+    /** Ensure PhpResource is loaded before C2 compiles retain/release instanceof checks. */
     private static final Class<?> RESOURCE_CLASS = pl.codeloom.php.core.PhpResource.class;
     final long id;
     final String type;
@@ -38,7 +36,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     boolean constructing = true;
 
     static boolean counted(Object v) {
-        return v instanceof CountedValue;
+        return v instanceof B1Counted || v instanceof pl.codeloom.php.core.PhpResource;
     }
     void markCounted() { hasCounted = true; }
 
@@ -1596,28 +1594,28 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         release(ctx, old);
     }
 
-    /** Retains value if counted and returns true iff value is counted (single check for container writes). <= 14 B. */
+    /** Retains value if counted and returns true iff value is counted (single check for container writes). <= 18 B. */
     static boolean retainCheck(Object value) {
-        if (value instanceof CountedValue)
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             return retainCheckOther(value);
         return false;
     }
     private static boolean retainCheckOther(Object value) {
-        if (value instanceof B1Array) ((B1Array) value).retain();
-        else if (value instanceof B1Object) ((B1Object) value).count++;
+        if (value instanceof B1Array a) a.retain();
+        else if (value instanceof B1Object o) o.count++;
         else retainRare(value);
         return true;
     }
 
-    /** <= 14 B (C2 MaxInlineSize): single primary-super check skips all scalars, UNDEF, MOVED, null. */
+    /** <= 18 B (C2 MaxInlineSize): single primary-super check skips all scalars, UNDEF, MOVED, null. */
     public static Object retain(Object value) {
-        if (value instanceof CountedValue)
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             return retainOther(value);
         return value;
     }
     private static Object retainOther(Object value) {
-        if (value instanceof B1Array) ((B1Array) value).retain();
-        else if (value instanceof B1Object) ((B1Object) value).count++;
+        if (value instanceof B1Array a) a.retain();
+        else if (value instanceof B1Object o) o.count++;
         else retainRare(value);
         return value;
     }
@@ -1628,16 +1626,16 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
         else if (value instanceof B1BoundCallable b) b.count++;
     }
 
-    /** <= 13 B (C2 MaxInlineSize): single primary-super check skips all scalars, UNDEF, MOVED, null. */
+    /** <= 18 B (C2 MaxInlineSize). */
     public static void release(B1RequestContext ctx, Object value) {
-        if (value instanceof CountedValue)
+        if (value instanceof B1Counted || value instanceof pl.codeloom.php.core.PhpResource)
             releaseOther(ctx, value);
     }
-    /** <= 38 B (FreqInlineSize): dispatches B1Array/B1Object inline, rare counted types out-of-line. */
+    /** <= 24 B (C2 MaxInlineSize). */
     static void releaseOther(B1RequestContext ctx, Object value) {
-        if (value instanceof B1Array) { ((B1Array) value).release(ctx); return; }
-        if (value instanceof B1Object) { ((B1Object) value).drop(ctx); return; }
-        releaseRare(ctx, value);
+        if (value instanceof B1Array a) a.release(ctx);
+        else if (value instanceof B1Object o) o.drop(ctx);
+        else releaseRare(ctx, value);
     }
     static void releaseCounted(B1RequestContext ctx, Object value) { releaseOther(ctx, value); }
     private static void releaseRare(B1RequestContext ctx, Object value) {
@@ -1699,7 +1697,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     /** A value whose release and detach do nothing. */
     private static boolean uncounted(Object v) {
-        return !(v instanceof CountedValue);
+        return !counted(v);
     }
     void clear(B1RequestContext ctx) {
         cachedVars = null;
@@ -1775,7 +1773,7 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     /** A property value that holds nothing counted (a typed or referenced one through its slot). */
     private static boolean scalar(Object v) {
         Object value = v instanceof B1Ref ref ? ref.get() : v;
-        return !(value instanceof CountedValue);
+        return uncounted(value) || value instanceof String;
     }
     /** The destructed object's properties released and its id given back. */
     private Throwable free(B1RequestContext ctx, Throwable pending) {
