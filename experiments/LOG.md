@@ -40,3 +40,19 @@
 - **Wnioski:**
   1. Klif `Mode.FRAME` jest w 100% realny — sama część M1a (`Facts` + `RUN3` bez wychodzenia z `Mode.FRAME`) dała czyste, powtarzalne **`+4.9%` / `+4.8%`** w obu rundach!
   2. Kolejny krok (**`exp003` — M1b**): uogólnienie `B1Analysis.coldBranches` outlining (usunięcie bramki `hasPassedArgs`-only w `B1Analysis.java:2270`), żeby `Carbon::isoFormat` i `Carbon::get` mogły wyjść z chunkowania `Mode.FRAME` do `Mode.JVM_LOCAL` (z unboxed `long`/`double` i lokalnymi rejestrami JVM).
+
+---
+
+## exp003 — M1b: Generalized Budget-Triggered `coldBranches` Outlining (`0885f9e1`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Uogólnienie `B1Analysis.coldBranches` outlining (usunięcie bramki `hasPassedArgs`-only) przeniesie duże metody z `switch`/`if` (8/10 Carbon, 17/22 Laravel, 280/407 WP) z chunkowanego `Mode.FRAME` do `Mode.JVM_LOCAL` i podniesie `mix3` o `+5–15%` względem `exp002`. Falsyfikacja: `< +1.5%` na `mix3` lub złamany guardrail.
+- **Wyniki (3 rundy interleaved B1/A1, B2/A2, B3/A3 vs `68a09efa`, `performance` + 45 s cool-down):**
+  - R1: `mix3 = 512.1` vs `468.6` (`+9.3%`), `mix2 = 259.7` vs `230.2` (`+12.8%`), `/chirps = 9.39` vs `10.54 ms`
+  - R2: `mix3 = 423.5` vs `473.0` (`−10.5%`), `mix2 = 234.9` vs `225.2` (`+4.3%`), `/chirps = 10.08` vs `10.50 ms`
+  - R3 (tie-breaker): `mix3 = 441.2` vs `445.9` (`−1.1%`), B wygrało `mix1`/`mix2`/`mix3`.
+  - **3-rundowa średnia:** **`mix3 = 458.9` vs `462.5` (`−0.8%`)**, `mix2 +3.0%`, `mix1 −0.3%`, `/chirps` 1-VU `9.82` vs `10.42 ms` (`−5.8%`), `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert 0885f9e1`).
+- **Wnioski:**
+  1. Protokół z parą rozstrzygającą B3/A3 uratował nas przed wciągnięciem +1 479 linii złożonego kodu na podstawie jednego szczytowego przebiegu R1 (`512.1`).
+  2. Na 1 VU outlining przyspieszył `/chirps` o `−5.8%`, ale na 4 wątkach (16 VU) dodatkowy kod/helpery i wyższe alokacje Young GC (`+6.7%`) skasowały zysk.
+  3. Kolejny krok (**`exp004` — M3a**): zamiast powiększać generowany bajtkod, uderzamy w **małe, chirurgiczne zero-alloc hot-pathy w runtime** wskazane jednocześnie przez JFR i Neona — najpierw **M3a: zero-alloc `B1DateClasses$Held` (`820 MB/min` w JFR) + `B1MagicCall` bez `new B1Array`? Nie — 1 hipoteza = 1 eksperyment!** Najpierw samo **`B1DateClasses` (`Held` elimination)**, albo **`M4` (Unified `CountedValue` single-`instanceof` RC — celuje w `8.5%` CPU w JFR w 150 LOC!)**.

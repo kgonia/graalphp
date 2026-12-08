@@ -2,3 +2,4 @@ exp_id	commit	status	mix3_rps	delta_pct	mix2_rps	mix1_rps	chirps_p50_ms	young_gc
 exp000	c112f0a5	keep	492.0	+0.0%	238.8	1572.0	10.12	447	837.5	0	Baseline W5-10f2 JDK28 J28-A (4w/16VU, 2-round avg B1=486.7 B2=497.2)
 exp001	029136a0	discard	425.2	-13.6%	207.4	1495.6	10.15	387	832.5	0	Bundled 5-change string diet (Tail 32->16, echo2..4, concat4..5, numeric parse, magicNames, clear); -13.4% YoungGC but -13.6% mix3; reverted
 exp002	68a09efa	keep	467.8	+4.9%	222.6	1546.0	10.22	447	828.0	0	M1a: Mode.FRAME Facts + RUN3 (B1=476.7->A1=500.0 +4.9%, B2=415.5->A2=435.6 +4.8%, r2 thermal throttled; peak 500.0 rps = 80.6% FPM)
+exp003	0885f9e1	discard	458.9	-0.8%	238.1	1596.0	9.82	495	838.0	0	M1b: generalized coldBranches outlining (3-round mix3: R1 +9.3% 512.1, R2 -10.5% 423.5, R3 -1.1% 441.2 vs 445.9; -5.8% 1-VU chirps but -0.8% mix3 + 1479 LOC; reverted)
