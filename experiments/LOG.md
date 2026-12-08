@@ -219,3 +219,10 @@
   - Laravel 13 `mix3`: **518.1 vs 505.0 req/s (`+2.6%`)** — B1=516.7, A1=515.7, A2=520.4, B2=493.2; `mix2`: **261.8 vs 255.3 (`+2.6%`, rekord!)**, `mix1`: **1685.0 vs 1674.4 (`+0.6%`, rekord!)**, `/chirps` p50: **9.95 vs 10.00 ms**, youngGC: **441 vs 454.5 (`-3.0%`)**, `diffs=0/207`.
   - WordPress `wp-k8` `--mode=freeze`: **44.49 vs 43.75 req/s (`+1.7%`)**, p50 355 vs 359 ms, p95 **518 vs 565 ms (`-8.3%`)**.
 - **Wniosek:** Czysty, przekrojowy zysk na obu frameworkach, spadek Young GC o 3%, 0 diffów. **KEEP** jako nowy baseline (`b1-exp016-mr.jar`). Raport: `scratch/w5-11-exp016-bench-report.md`.
+
+## exp017 — `11f0f303` — **DISCARD** (`-1.2%` mix3, `0/2` par wygranych, reverted `c946d578`)
+- **Hipoteza:** Bezwywołaniowe ładowanie literałów całkowitych (`-1..16` przez `getstatic`, `17..2047` przez `SMALL_LONGS[n]`) wyeliminuje wywołania `B1Frame.boxLong` (4.1% leaf CPU w WP i Woo).
+- **Wyniki (symetryczny ABBA na `balanced` vs `exp016`, `work-laptop`):**
+  - Laravel 13 `mix3`: **510.4 vs 516.6 req/s (`-1.2%`)** — B1=517.7, A1=506.3, A2=514.4, B2=515.4 (`0/2` par); `mix2`: `-2.3%`, `mix1`: `+1.8%`, `/chirps` p50: 10.20 vs 9.78 ms, `diffs=0/207`.
+  - WordPress `wp-k8` `--mode=freeze`: 43.69 vs 44.01 req/s (`-0.7%`).
+- **Wniosek:** `boxLong` dla literałów nie był głównym źródłem (C2 już zwijał stałe; główny koszt `boxLong` pochodzi z dynamicznych `long` wartości/indeksów). Cofnięte (`c946d578`). Raport: `scratch/w5-11-exp017-bench-report.md`.
