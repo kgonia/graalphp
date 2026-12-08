@@ -14,7 +14,7 @@ final class B1SystemBuiltins extends B1Module {
     private static final int STRTOK = 0, SETLOCALE = 1, SETTYPE = 2, PHP_UNAME = 3, GETENV = 4, INI_RESTORE = 5,
             ERROR_GET_LAST = 6, ERROR_CLEAR_LAST = 7, MEMORY_GET_USAGE = 8, MEMORY_GET_PEAK_USAGE = 9,
             PARSE_INI_STRING = 10, PARSE_INI_FILE = 11, MEMORY_RESET_PEAK_USAGE = 12, GC_STATUS = 13,
-            GC_ENABLE = 14, GC_DISABLE = 15, GC_MEM_CACHES = 16;
+            GC_ENABLE = 14, GC_DISABLE = 15, GC_MEM_CACHES = 16, GETMYPID = 17;
     /**
      * What memory_get_usage() and memory_get_peak_usage() report, real or not: one Zend MM chunk (2 MiB, php-cli's
      * real usage at startup). B1's heap is the JVM's and shared by requests, so a stable figure stands in for it.
@@ -38,6 +38,7 @@ final class B1SystemBuiltins extends B1Module {
         b.add("gc_enable", m, GC_ENABLE);
         b.add("gc_disable", m, GC_DISABLE);
         b.add("gc_mem_caches", m, GC_MEM_CACHES);
+        b.add("getmypid", m, GETMYPID);
         b.add("parse_ini_string", m, PARSE_INI_STRING);
         b.add("parse_ini_file", m, PARSE_INI_FILE);
     }
@@ -92,6 +93,7 @@ final class B1SystemBuiltins extends B1Module {
             case GC_ENABLE: ctx.iniSet("zend.enable_gc", "1"); return null;
             case GC_DISABLE: ctx.iniSet("zend.enable_gc", "0"); return null;
             case GC_MEM_CACHES: return 0L;
+            case GETMYPID: return ProcessHandle.current().pid();
             case GC_STATUS: {
                 B1Array status = B1Array.hashed(12);
                 status.put(ctx, ascii("runs"), 0L);

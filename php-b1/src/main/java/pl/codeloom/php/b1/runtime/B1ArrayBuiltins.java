@@ -926,9 +926,44 @@ final class B1ArrayBuiltins extends B1Module {
     private Object range(B1RequestContext ctx, B1Builtin fn, Object[] args) {
         Object start = args[0], end = args[1];
         Object step = has(args, 2) ? args[2] : 1L;
-        if (!(start instanceof Long || start instanceof Double) || !(end instanceof Long || end instanceof Double)
-                || !(step instanceof Long || step instanceof Double))
-            throw ctx.unsupported("range() of strings or non-numbers");
+        if (!(step instanceof Long || step instanceof Double))
+            throw typeError(ctx, fn, 2, "int|float", step);
+        boolean startStr = start instanceof B1Bytes || start instanceof String;
+        boolean endStr = end instanceof B1Bytes || end instanceof String;
+        if (startStr && endStr) {
+            byte[] sb = B1Bytes.bytes(start), eb = B1Bytes.bytes(end);
+            Number sn = pl.codeloom.php.ir.PhpNumericString.parse(sb, false);
+            Number en = pl.codeloom.php.ir.PhpNumericString.parse(eb, false);
+            if (sn != null && en != null) {
+                start = sn;
+                end = en;
+            } else {
+                if (sb.length == 0) throw valueError(ctx, fn, 0, "must not be empty");
+                if (eb.length == 0) throw valueError(ctx, fn, 1, "must not be empty");
+                if (sb.length > 1) ctx.diagnostic("Warning", "range(): Argument #1 ($start) must be a single byte string if it is not a numeric string");
+                if (eb.length > 1) ctx.diagnostic("Warning", "range(): Argument #2 ($end) must be a single byte string if it is not a numeric string");
+                if (!(step instanceof Long st)) throw valueError(ctx, fn, 2, "must be an integer for string ranges");
+                if (st == Long.MIN_VALUE) throw valueError(ctx, fn, 2, "must be greater than " + Long.MIN_VALUE);
+                long by = st < 0 ? -st : st;
+                if (by == 0) throw valueError(ctx, fn, 2, "cannot be 0");
+                int s = sb[0] & 0xFF, e = eb[0] & 0xFF;
+                if (e > s && st < 0) throw valueError(ctx, fn, 2, "must be greater than 0 for increasing ranges");
+                if (s == e) {
+                    B1Array single = new B1Array(1);
+                    single.append(ctx, B1Bytes.single((byte) s));
+                    return single;
+                }
+                if (Math.abs(e - s) < by)
+                    throw valueError(ctx, fn, 2, "must be less than the range spanned by argument #1 ($start) and argument #2 ($end)");
+                int count = (int) (Math.abs(e - s) / by) + 1;
+                B1Array result = new B1Array(count);
+                if (s <= e) for (int c = s; c <= e; c += (int) by) result.append(ctx, B1Bytes.single((byte) c));
+                else for (int c = s; c >= e; c -= (int) by) result.append(ctx, B1Bytes.single((byte) c));
+                return result;
+            }
+        }
+        if (!(start instanceof Long || start instanceof Double) || !(end instanceof Long || end instanceof Double))
+            throw ctx.unsupported("range() of non-numbers");
         if (start instanceof Long s && end instanceof Long e && step instanceof Long st) {
             // PHP_FUNCTION(range): ZEND_LONG_MIN has no positive twin, a negative step only counts down, a step
             // past the span is refused, and start == end is that one element whatever the step
@@ -955,7 +990,25 @@ final class B1ArrayBuiltins extends B1Module {
             else for (long v = s; v >= e; v -= by) { result.appendLong(ctx, v); if (v < Long.MIN_VALUE + by) break; }
             return result;
         }
-        throw ctx.unsupported("range() of floats");
+        double s = ((Number) start).doubleValue(), e = ((Number) end).doubleValue(), st = ((Number) step).doubleValue();
+        if (!Double.isFinite(s)) throw valueError(ctx, fn, 0, "must be a finite number");
+        if (!Double.isFinite(e)) throw valueError(ctx, fn, 1, "must be a finite number");
+        if (!Double.isFinite(st) || st == 0.0) throw valueError(ctx, fn, 2, "cannot be 0");
+        double by = Math.abs(st);
+        if (e > s && st < 0.0) throw valueError(ctx, fn, 2, "must be greater than 0 for increasing ranges");
+        if (s == e) {
+            B1Array single = new B1Array(1);
+            single.append(ctx, s);
+            return single;
+        }
+        double span = Math.abs(e - s);
+        if (span < by) throw valueError(ctx, fn, 2, "must be less than the range spanned by argument #1 ($start) and argument #2 ($end)");
+        long steps = (long) Math.floor(span / by + 1e-12);
+        if (steps >= HT_MAX_SIZE) throw ctx.error("ValueError", "The supplied range exceeds the maximum array size");
+        B1Array result = new B1Array((int) steps + 1);
+        double dir = s <= e ? by : -by;
+        for (long i = 0; i <= steps; i++) result.append(ctx, s + i * dir);
+        return result;
     }
 
     // ------------------------------------------------------------------ sorting

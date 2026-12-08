@@ -679,7 +679,7 @@ public final class B1RequestContext {
         // B1 writes no error log: logging may stay off (error_log is read only while it is on)
         if (name.equals("log_errors") && iniBool(value.trim())) throw unsupported("ini_set(\"log_errors\") on (error logging)");
         // the settings whose change B1 does not need to apply (it enforces no limits and sends no headers)
-        if (!Set.of("display_errors", "zend.assertions", "zend.enable_gc", "memory_limit", "max_execution_time", "html_errors", "default_charset", "implicit_flush",
+        if (!Set.of("display_errors", "zend.assertions", "zend.enable_gc", "precision", "memory_limit", "max_execution_time", "html_errors", "default_charset", "implicit_flush",
                 "max_input_time", "upload_max_filesize", "post_max_size", "log_errors", "error_log").contains(name))
             throw unsupported("ini_set(\"" + name + "\")");
         // B1 enforces no memory limit: a raised one (wp_raise_memory_limit) changes nothing, a lowered one would
