@@ -30,6 +30,10 @@ public final class B1RequestContext {
     LinkedHashMap<String, B1Ref> globals = new LinkedHashMap<>();
     final B1CycleCollector cycles = new B1CycleCollector();
     public int gcRootCount() { return cycles.rootCount(); }
+    public String describeGcRoots(int limit) { return cycles.describeRoots(limit); }
+    public void setWorkingDirectory(String dir) {
+        if (dir != null) builtins.core.files.currentDirectory = B1FileSystem.phpPath(dir);
+    }
     public long collectCycles() { return cycles.collect(this); }
 
     Map<String,B1Ref> staticProperties = new LinkedHashMap<>();
@@ -7214,11 +7218,16 @@ public final class B1RequestContext {
         if (!constants.isEmpty()) pending = dropConstants(constants,pending);
         try { builtins.clearFilterInput(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         entryFile = null;
-        if (cycles.rootCount() > 0) {
-            try { collectCycles(); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
-        }
-        while (!destructibles.isEmpty()) {
-            try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
+        for (int pass = 0; pass < 8; pass++) {
+            int before = cycles.rootCount();
+            if (before > 0) {
+                try { collectCycles(); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
+            }
+            while (!destructibles.isEmpty()) {
+                try { destructibles.getFirst().destruct(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
+            }
+            int after = cycles.rootCount();
+            if (after == 0 || after >= before) break;
         }
         // zend_deactivate frees every object still there (zend_objects_store_free_object_storage, no destructors):
         // a PDO object's free closes its connection, so none outlives the request

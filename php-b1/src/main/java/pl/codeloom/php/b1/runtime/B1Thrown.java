@@ -11,6 +11,17 @@ public final class B1Thrown extends RuntimeException {
         exception = (B1Object) B1Object.retain(obj);
     }
 
+    @Override
+    public String getMessage() {
+        B1RequestContext.ClassDef def = exception.definition();
+        String name = def == null ? "Throwable" : def.name();
+        Object msg = exception.read("message");
+        Object file = exception.read("file");
+        Object line = exception.read("line");
+        return name + ": " + (msg == null ? "" : msg)
+                + (file != null ? " in " + file + ":" + (line == null ? "?" : line) : "");
+    }
+
     public static B1Thrown from(B1RequestContext ctx, Object value) {
         if (value instanceof B1Object obj) {
             if (throwable(obj)) return new B1Thrown(obj);

@@ -420,6 +420,7 @@ public final class B1HttpMain {
             config.ini().forEach(ctx::setIni);
             Path script = config.bootstrapScript();
             ctx.beginCliRequest();
+            ctx.setWorkingDirectory(php(config.docroot()));
             Object result = ctx.runRequest(() -> B1Compiler.runScript(ctx, script, config.budget()));
             B1Object.release(ctx, result);
             if (bootstrapOutput.size() > 0)
@@ -704,7 +705,8 @@ public final class B1HttpMain {
         if (live != 0 || roots != 0 || pdo != 0) {
             serverErrors.incrementAndGet();
             System.err.println("B1HttpMain worker " + worker.id + ": request " + server.get("REQUEST_URI") + " left "
-                    + live + " live destructibles, " + roots + " GC roots, " + pdo + " open PDO connections");
+                    + live + " live destructibles, " + roots + " GC roots, " + pdo + " open PDO connections"
+                    + (roots > 0 ? " " + ctx.describeGcRoots(8) : ""));
             worker.broken = true;
         }
         return response;
@@ -726,7 +728,8 @@ public final class B1HttpMain {
         if (live != 0 || roots != 0 || pdo != 0) {
             serverErrors.incrementAndGet();
             System.err.println("B1HttpMain worker " + worker.id + ": freeze request " + server.get("REQUEST_URI") + " left "
-                    + live + " live destructibles, " + roots + " GC roots, " + pdo + " open PDO connections");
+                    + live + " live destructibles, " + roots + " GC roots, " + pdo + " open PDO connections"
+                    + (roots > 0 ? " " + ctx.describeGcRoots(8) : ""));
             worker.broken = true;
         }
         return response;

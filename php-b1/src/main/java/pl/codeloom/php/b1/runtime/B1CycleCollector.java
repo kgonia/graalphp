@@ -133,6 +133,22 @@ final class B1CycleCollector {
 
     int rootCount() { return live; }
 
+    String describeRoots(int limit) {
+        StringBuilder sb = new StringBuilder("[");
+        int shown = 0;
+        for (int i = 0; i < used && shown < limit; i++) {
+            B1GcNode node = buffer[i];
+            if (node == null) continue;
+            if (shown++ > 0) sb.append(", ");
+            String kind = node instanceof B1Object obj ? obj.definition().name()
+                    : node instanceof B1Array ? "B1Array"
+                    : node instanceof B1Closure ? "B1Closure" : "B1Ref";
+            sb.append(kind).append("(rc=").append(B1GcNode.count(node)).append(')');
+        }
+        if (live > shown) sb.append(", ... +").append(live - shown).append(" more");
+        return sb.append(']').toString();
+    }
+
     /** Index of value in the run's graph, or -1. */
     private int index(Object value) {
         if (!(value instanceof B1GcNode) || !(value instanceof B1Counted node)) return -1;
