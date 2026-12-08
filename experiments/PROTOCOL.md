@@ -8,6 +8,7 @@
 - **Flagi JVM (`J28-A`, stałe):**
   `--enable-preview -Xms512m -Xmx512m -XX:+AlwaysPreTouch -XX:MetaspaceSize=192m -XX:+UseCompactObjectHeaders -XX:+UseParallelGC -XX:NewRatio=1 -XX:ReservedCodeCacheSize=256m -XX:FreqInlineSize=500 -XX:MaxInlineLevel=15 -XX:+UseTransparentHugePages -Dsun.net.httpserver.nodelay=true`
 - **Protokół pomiaru:** 2 rundy interleaved **B1 → A1 → B2 → A2** (60 s warmup → 207-URL diff → 1-VU lat × 200 → 15 s `mix1` / `mix2` / `mix3` @ 16 VU).
+- **Profil zasilania (od `exp003`):** `powerprofilesctl set balanced` na czas serii A/B + `trap 'powerprofilesctl set performance' EXIT` (eliminuje dryf termiczny PL2→PL1 między R1 i R2; decyzja opiera się o deltę % A vs B w tej samej sesji). Finałowe porównanie B1 vs PHP-FPM back-to-back na `performance`.
 
 ## 2. Metryka główna i bramka `keep` / `discard`
 - **Metryka główna:** `mix3_rps` (średnia z A1 i A2 vs średnia z B1 i B2).
