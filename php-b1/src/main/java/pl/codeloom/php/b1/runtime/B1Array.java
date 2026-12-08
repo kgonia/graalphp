@@ -650,7 +650,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
 
     private void appendLongFast(long value) {
         if (size == longValues.length) {
-            longValues = Arrays.copyOf(longValues, Math.max(4, size + (size >> 1)));
+            longValues = Arrays.copyOf(longValues, Math.max(8, size << 1));
             sharedValues = false;
             nextCursor = null;
         } else ownValues();
@@ -660,7 +660,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     }
     private void appendDoubleFast(double value) {
         if (size == doubleValues.length) {
-            doubleValues = Arrays.copyOf(doubleValues, Math.max(4, size + (size >> 1)));
+            doubleValues = Arrays.copyOf(doubleValues, Math.max(8, size << 1));
             sharedValues = false;
             nextCursor = null;
         } else ownValues();
@@ -743,7 +743,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     }
     private void grow() {
         if (size != values.length) return;
-        int capacity = Math.max(4, size + (size >> 1));
+        int capacity = Math.max(8, size << 1);
         values = Arrays.copyOf(values, capacity);
         sharedValues = false;
         nextCursor = null;
@@ -1501,7 +1501,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
     private long unshiftSlow(B1RequestContext ctx, Object value) {
         if (longValues != null) {
             if (value instanceof Long n) {
-                if (size == longValues.length) { longValues = Arrays.copyOf(longValues, Math.max(4, size + (size >> 1))); sharedValues = false; nextCursor = null; }
+                if (size == longValues.length) { longValues = Arrays.copyOf(longValues, Math.max(8, size << 1)); sharedValues = false; nextCursor = null; }
                 else ownValues();
                 if (size > 0) System.arraycopy(longValues, 0, longValues, 1, size);
                 longValues[0] = n.longValue();
@@ -1514,7 +1514,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         }
         if (doubleValues != null) {
             if (value instanceof Double d) {
-                if (size == doubleValues.length) { doubleValues = Arrays.copyOf(doubleValues, Math.max(4, size + (size >> 1))); sharedValues = false; nextCursor = null; }
+                if (size == doubleValues.length) { doubleValues = Arrays.copyOf(doubleValues, Math.max(8, size << 1)); sharedValues = false; nextCursor = null; }
                 else ownValues();
                 if (size > 0) System.arraycopy(doubleValues, 0, doubleValues, 1, size);
                 doubleValues[0] = d.doubleValue();
