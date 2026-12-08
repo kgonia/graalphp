@@ -141,61 +141,46 @@ public final class B1ClassDecl {
     boolean isTrait() { return (flags & B1Linkage.TRAIT) != 0; }
     public boolean standalone() { return parent == null && interfaces.isEmpty() && traits.isEmpty(); }
 
-    private static final int MAX_CACHED_LINKS = 4;
-
-    private record VarianceCheck(String subName, String subLower, String supLower, boolean expected,
-                                 B1RequestContext.ClassDef expectedDef) {}
-
     // Lock-free published link cache (JMM final-field semantics on CachedLink).
     // extraDeps is null when interfaces and traits are both empty (standalone or single-parent class).
-    // variance is null when linking consulted no external classes beyond (parent, parent ancestors, ifaces, traits).
-    // next chains up to MAX_CACHED_LINKS distinct dependency sets (e.g. conditional parent definitions across workers).
-    private record CachedLink(B1RequestContext.ClassDef parent, Object[] extraDeps, VarianceCheck[] variance,
-                              B1RequestContext.ClassDef def, CachedLink next) {}
+    private record CachedLink(B1RequestContext.ClassDef parent, Object[] extraDeps, B1RequestContext.ClassDef def) {}
     private volatile CachedLink cachedLink;
 
     /** Lock-free lookup for a standalone class (no parent, interfaces, or traits), or null on first link. */
     B1RequestContext.ClassDef cachedStandalone() {
         CachedLink c = cachedLink;
-        return c != null && c.parent == null && c.extraDeps == null && c.variance == null ? c.def : null;
+        return c != null && c.parent == null && c.extraDeps == null ? c.def : null;
     }
 
-    /** Lock-free lookup for a single-parent class (no interfaces or traits) without variance checks, or null on miss. */
+    /** Lock-free lookup for a single-parent class (no interfaces or traits), or null on miss. */
     B1RequestContext.ClassDef cachedSingleParent(B1RequestContext.ClassDef parentDef) {
-        for (CachedLink c = cachedLink; c != null; c = c.next) {
-            if (c.parent == parentDef && c.extraDeps == null && c.variance == null) return c.def;
-        }
-        return null;
+        CachedLink c = cachedLink;
+        return c != null && c.parent == parentDef && c.extraDeps == null ? c.def : null;
     }
 
-    /** Lock-free lookup for a class with interfaces/traits without variance checks, or null on miss. */
+    /** Lock-free lookup for a class with interfaces/traits, or null on miss. */
     B1RequestContext.ClassDef cachedFor(B1RequestContext.ClassDef parentDef,
                                         List<B1RequestContext.ClassDef> ifaces, List<B1RequestContext.ClassDef> traitDefs) {
-        for (CachedLink c = cachedLink; c != null; c = c.next) {
-            if (c.parent == parentDef && c.variance == null && sameExtraDeps(c.extraDeps, ifaces, traitDefs)) return c.def;
-        }
-        return null;
+        CachedLink c = cachedLink;
+        return c != null && c.parent == parentDef && sameExtraDeps(c.extraDeps, ifaces, traitDefs) ? c.def : null;
     }
 
     /** The definition for these resolved dependencies (parent, interfaces, traits), linked once per set. */
     B1RequestContext.ClassDef linked(B1RequestContext ctx, B1RequestContext.ClassDef parentDef,
                                      List<B1RequestContext.ClassDef> ifaces, List<B1RequestContext.ClassDef> traitDefs) {
-        for (CachedLink c = cachedLink; c != null; c = c.next) {
-            if (c.parent == parentDef && sameExtraDeps(c.extraDeps, ifaces, traitDefs)
-                    && matchesVariance(ctx, c.variance)) {
-                return c.def;
-            }
-        }
+        B1RequestContext.ClassDef hit = cachedFor(parentDef, ifaces, traitDefs);
+        if (hit != null) return hit;
         return linkedSlow(ctx, parentDef, ifaces, traitDefs);
     }
 
-    private B1RequestContext.ClassDef linkedSlow(B1RequestContext ctx, B1RequestContext.ClassDef parentDef,
-                                                 List<B1RequestContext.ClassDef> ifaces,
-                                                 List<B1RequestContext.ClassDef> traitDefs) {
+    private synchronized B1RequestContext.ClassDef linkedSlow(B1RequestContext ctx, B1RequestContext.ClassDef parentDef,
+                                                              List<B1RequestContext.ClassDef> ifaces,
+                                                              List<B1RequestContext.ClassDef> traitDefs) {
+        B1RequestContext.ClassDef hit = cachedFor(parentDef, ifaces, traitDefs);
+        if (hit != null) return hit;
         Linker linker = new Linker(ctx, parentDef, ifaces, traitDefs);
         B1RequestContext.ClassDef def = linker.link();
-        if (linker.uncacheable) return def;
-        VarianceCheck[] checks = linker.varianceChecks == null ? null : linker.varianceChecks.toArray(new VarianceCheck[0]);
+        if (linker.requestVariance) return def;
         Object[] extra = null;
         int n = ifaces.size() + traitDefs.size();
         if (n > 0) {
@@ -203,62 +188,8 @@ public final class B1ClassDecl {
             for (int i = 0; i < ifaces.size(); i++) extra[i] = ifaces.get(i);
             for (int i = 0; i < traitDefs.size(); i++) extra[ifaces.size() + i] = traitDefs.get(i);
         }
-        synchronized (this) {
-            int count = 0;
-            for (CachedLink c = cachedLink; c != null; c = c.next) {
-                if (c.parent == parentDef && sameExtraDeps(c.extraDeps, ifaces, traitDefs)
-                        && sameVarianceResult(c.variance, checks)) {
-                    return c.def;
-                }
-                count++;
-            }
-            CachedLink tail = count >= MAX_CACHED_LINKS ? trimCachedLinks(cachedLink, MAX_CACHED_LINKS - 1) : cachedLink;
-            cachedLink = new CachedLink(parentDef, extra, checks, def, tail);
-            return def;
-        }
-    }
-
-    private static CachedLink trimCachedLinks(CachedLink head, int limit) {
-        if (head == null || limit <= 0) return null;
-        return new CachedLink(head.parent, head.extraDeps, head.variance, head.def, trimCachedLinks(head.next, limit - 1));
-    }
-
-    private static boolean matchesVariance(B1RequestContext ctx, VarianceCheck[] checks) {
-        if (checks == null) return true;
-        if (ctx == null) return false;
-        for (int i = 0; i < checks.length; i++) {
-            VarianceCheck vc = checks[i];
-            B1RequestContext.ClassDef def = ctx.classDefinition(vc.subLower);
-            if (def != null) {
-                if (def == vc.expectedDef) continue;
-                if (def.isA(vc.supLower) != vc.expected) return false;
-                continue;
-            }
-            List<B1RequestContext.ClassDef> parents = ctx.linkingParents.get(vc.subLower);
-            if (parents != null) {
-                boolean ok = false;
-                for (int j = 0; j < parents.size(); j++) {
-                    if (parents.get(j).isA(vc.supLower)) { ok = true; break; }
-                }
-                if (ok != vc.expected) return false;
-                continue;
-            }
-            def = ctx.classRuntime.lookup(vc.subName, true);
-            if (def == null) return false;
-            if (def != vc.expectedDef && def.isA(vc.supLower) != vc.expected) return false;
-        }
-        return true;
-    }
-
-    private static boolean sameVarianceResult(VarianceCheck[] a, VarianceCheck[] b) {
-        if (a == b) return true;
-        if (a == null || b == null || a.length != b.length) return false;
-        for (int i = 0; i < a.length; i++) {
-            VarianceCheck x = a[i];
-            VarianceCheck y = b[i];
-            if (!x.subLower.equals(y.subLower) || !x.supLower.equals(y.supLower) || x.expected != y.expected) return false;
-        }
-        return true;
+        cachedLink = new CachedLink(parentDef, extra, def);
+        return def;
     }
 
     private static boolean sameExtraDeps(Object[] extra, List<B1RequestContext.ClassDef> ifaces,
@@ -280,8 +211,7 @@ public final class B1ClassDecl {
     // ---------------------------------------------------------------- linking
 
     private final class Linker {
-        boolean uncacheable;
-        List<VarianceCheck> varianceChecks;
+        boolean requestVariance;
         final B1RequestContext ctx;
         final B1RequestContext.ClassDef parentDef;
         final List<B1RequestContext.ClassDef> ifaces, traitDefs;
@@ -704,26 +634,6 @@ public final class B1ClassDecl {
             }
             return SUB_FALSE;
         }
-        private void recordVariance(String subName, String subLower, String supLower, boolean expected,
-                                    B1RequestContext.ClassDef expectedDef) {
-            if (varianceChecks == null) {
-                varianceChecks = new ArrayList<>(4);
-            } else {
-                for (int i = 0; i < varianceChecks.size(); i++) {
-                    VarianceCheck existing = varianceChecks.get(i);
-                    if (existing.subLower.equals(subLower) && existing.supLower.equals(supLower)) return;
-                }
-            }
-            varianceChecks.add(new VarianceCheck(subName, subLower, supLower, expected, expectedDef));
-        }
-        private boolean isDirectDependency(B1RequestContext.ClassDef def) {
-            for (B1RequestContext.ClassDef p = parentDef; p != null; p = p.parent()) {
-                if (p == def) return true;
-            }
-            for (int i = 0; i < ifaces.size(); i++) if (ifaces.get(i) == def) return true;
-            for (int i = 0; i < traitDefs.size(); i++) if (traitDefs.get(i) == def) return true;
-            return false;
-        }
         private int classSubtype(String subName, String supName) {
             String subLower = AsciiCase.lower(subName), supLower = AsciiCase.lower(supName);
             if (subLower.equals(supLower)) return SUB_TRUE;
@@ -731,45 +641,26 @@ public final class B1ClassDecl {
             if (subLower.equals(lower)) return ancestors.contains(supLower) ? SUB_TRUE : SUB_FALSE;
             B1RequestContext.ClassDef def = lookupClassDef(subLower);
             if (ctx != null && def == null) {
+                requestVariance = true;
                 List<B1RequestContext.ClassDef> parents = ctx.linkingParents.get(subLower);
-                if (parents != null) {
-                    boolean ok = false;
-                    for (int i = 0; i < parents.size(); i++) {
-                        if (parents.get(i).isA(supLower)) { ok = true; break; }
-                    }
-                    recordVariance(subName, subLower, supLower, ok, null);
-                    return ok ? SUB_TRUE : SUB_FALSE;
-                }
+                if (parents != null) return parents.stream().anyMatch(p -> p.isA(supLower)) ? SUB_TRUE : SUB_FALSE;
                 def = ctx.classRuntime.lookup(subName, true);
             }
             if (def != null) {
-                boolean ok = def.isA(supLower);
-                if (ctx != null && !isDirectDependency(def)) {
-                    recordVariance(subName, subLower, supLower, ok, def);
-                }
-                return ok ? SUB_TRUE : SUB_FALSE;
+                if (ctx != null && def != parentDef && !ifaces.contains(def) && !traitDefs.contains(def)) requestVariance = true;
+                return def.isA(supLower) ? SUB_TRUE : SUB_FALSE;
             }
-            if (ctx != null) uncacheable = true;
             return SUB_UNKNOWN;
         }
         private B1RequestContext.ClassDef lookupClassDef(String targetLower) {
-            for (B1RequestContext.ClassDef p = parentDef; p != null; p = p.parent()) {
-                if (p.lower().equals(targetLower)) return p;
-            }
-            for (int i = 0; i < ifaces.size(); i++) {
-                B1RequestContext.ClassDef iface = ifaces.get(i);
-                if (iface.lower().equals(targetLower)) return iface;
-            }
-            for (int i = 0; i < traitDefs.size(); i++) {
-                B1RequestContext.ClassDef trait = traitDefs.get(i);
-                if (trait.lower().equals(targetLower)) return trait;
-            }
+            if (parentDef != null && parentDef.lower().equals(targetLower)) return parentDef;
+            for (B1RequestContext.ClassDef iface : ifaces) if (iface.lower().equals(targetLower)) return iface;
+            for (B1RequestContext.ClassDef trait : traitDefs) if (trait.lower().equals(targetLower)) return trait;
             return ctx == null ? null : ctx.classDefinition(targetLower);
         }
         private String parentLowerOf(String scopeLower) {
             if (scopeLower.equals(lower)) return parentDef == null ? null : parentDef.lower();
             B1RequestContext.ClassDef def = lookupClassDef(scopeLower);
-            if (def != null && ctx != null && !isDirectDependency(def)) uncacheable = true;
             return def == null || def.parent() == null ? null : def.parent().lower();
         }
         private String displayClassName(String scopeLower) {
