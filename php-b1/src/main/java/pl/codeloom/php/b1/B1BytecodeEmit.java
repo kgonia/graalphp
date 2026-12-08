@@ -94,6 +94,8 @@ final class B1BytecodeEmit {
     /** True while emitting a constant expression (e.g. parameter default) where property fetch is enum-only. */
     boolean inConstExpr;
 
+    private static final B1Cfg.Op COLD_STUB_OP = new B1Cfg.Enter();
+
     B1BytecodeEmit(B1Cfg cfg, CodeBuilder c, LineStores lines, List<byte[]> blobs, Chunk chunk, Fragments fragments,
                    Mode mode, Facts facts) {
         this(cfg, c, lines, blobs, chunk, fragments, mode, facts, null);
@@ -125,9 +127,15 @@ final class B1BytecodeEmit {
         doubles = mode == Mode.FRAME || coldSelf != null ? Doubles.NONE : facts.doubles();
         longCvs = mode == Mode.FRAME || coldSelf != null ? Longs.NONE : facts.longs();
         if (mode == Mode.JVM_LOCAL && chunk == null && fragments.blocks.isEmpty() && !fragments.noCold) {
-            for (ColdBranch cb : B1Analysis.coldBranches(cfg, facts)) {
+            for (ColdBranch cb : B1Analysis.coldBranches(cfg, facts, fragments.coldBudget, fragments.coldRunBytes)) {
                 coldEntries.put(cb.entry(), cb);
                 coldSkipped.addAll(cb.blocks());
+                collectColdShared(cb, fragments.coldShared);
+            }
+        } else if (coldSelf != null) {
+            for (ColdBranch child : coldSelf.children()) {
+                coldEntries.put(child.entry(), child);
+                coldSkipped.addAll(child.blocks());
             }
         }
         slots = switch (mode) {
@@ -139,6 +147,34 @@ final class B1BytecodeEmit {
         lines.sink = slots::storeLine;
         // A region, fragment or cold branch receives the frame as a parameter; run's prologue activates once it stored it.
         lines.active = chunk != null || coldSelf != null;
+    }
+
+    private static void collectColdShared(ColdBranch cb, Set<Integer> out) {
+        for (int id : cb.sharedCvs()) out.add(id);
+        for (ColdBranch child : cb.children()) collectColdShared(child, out);
+    }
+
+    private static boolean[] reachableBlocks(B1Cfg cfg) {
+        List<B1Cfg.Block> blocks = cfg.blocks();
+        boolean[] reach = new boolean[blocks.size()];
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        reach[cfg.entry()] = true;
+        q.add(cfg.entry());
+        while (!q.isEmpty()) {
+            B1Cfg.Block blk = blocks.get(q.poll());
+            int n = blk.normal();
+            if (n >= 0 && !reach[n]) { reach[n] = true; q.add(n); }
+            if (!(blk.op() instanceof B1Cfg.Pass) && blk.exceptional() >= 0 && !reach[blk.exceptional()]) {
+                reach[blk.exceptional()] = true; q.add(blk.exceptional());
+            }
+            if (blk.op() instanceof B1Cfg.TestBranch(_, int no) && no >= 0 && !reach[no]) {
+                reach[no] = true; q.add(no);
+            }
+            if (blk.op() instanceof B1Cfg.NextEach(_, int end) && end >= 0 && !reach[end]) {
+                reach[end] = true; q.add(end);
+            }
+        }
+        return reach;
     }
 
     int ref() { return c.allocateLocal(TypeKind.REFERENCE); }
@@ -175,12 +211,18 @@ final class B1BytecodeEmit {
         if (coldSelf != null) {
             order = new ArrayList<>();
             for (B1Cfg.Block blk : B1CfgLayout.emissionOrder(cfg, null)) {
-                if (coldSelf.blocks().contains(blk.label())) order.add(blk);
+                if (coldSelf.blocks().contains(blk.label())
+                        && (!coldSkipped.contains(blk.label()) || coldEntries.containsKey(blk.label()))) {
+                    order.add(blk);
+                }
             }
         } else if (!coldSkipped.isEmpty()) {
+            boolean[] reach = reachableBlocks(cfg);
             order = new ArrayList<>();
             for (B1Cfg.Block blk : B1CfgLayout.emissionOrder(cfg, chunk)) {
-                if (!coldSkipped.contains(blk.label()) || coldEntries.containsKey(blk.label())) order.add(blk);
+                if (reach[blk.label()] && (!coldSkipped.contains(blk.label()) || coldEntries.containsKey(blk.label()))) {
+                    order.add(blk);
+                }
             }
         } else {
             order = B1CfgLayout.emissionOrder(cfg, chunk);
@@ -201,13 +243,15 @@ final class B1BytecodeEmit {
             if (cb != null) {
                 int next = k + 1 < order.size() ? order.get(k + 1).label() : -1;
                 Label start = labels[block.label()];
-                B1Cfg.Block stub = new B1Cfg.Block(block.label(), block.op(), cb.merge(), cb.leaveBlock());
+                B1Cfg.Block stub = new B1Cfg.Block(block.label(), COLD_STUB_OP,
+                        cb.normalExits().length == 1 && !cb.hasReturn() ? cb.normalExits()[0] : -1,
+                        cb.hasExcExit() ? cb.excExit() : -1);
                 ranges.enter(stub, start);
                 c.labelBinding(start);
                 int before = lines.emitted;
                 emitColdCall(cb);
                 ranges.extend(stub, before);
-                if (cb.merge() != next) go(cb.merge());
+                emitColdDispatch(cb, next);
                 continue;
             }
             if (keptHandlers != null && block.exceptional() >= 0 && B1Analysis.mayKeepAny(block.op(), fragments.plainThis, arrayCvs))
@@ -259,18 +303,95 @@ final class B1BytecodeEmit {
     }
 
     void emitColdCall(ColdBranch cb) {
-        ClassDesc[] params = new ClassDesc[4 + cb.readCvs().length];
+        ClassDesc[] params = new ClassDesc[4 + cb.readCvs().length + cb.movedCvs().length];
         params[0] = CTX; params[1] = OBJ; params[2] = CALLABLE; params[3] = FRAME;
         Arrays.fill(params, 4, params.length, CD_Object);
-        MethodTypeDesc sig = MethodTypeDesc.of(CD_void, params);
+        MethodTypeDesc sig = MethodTypeDesc.of(cb.returnsInt() ? CD_int : CD_void, params);
         String name = fragments.coldHelper(sig, (code, ls) ->
                 new B1BytecodeEmit(cfg, code, ls, blobs, null, fragments, Mode.COLD, facts, cb).emit(fragments.cls, null));
         JvmLocal jl = (JvmLocal) slots;
         // The caller owns counted cold CVs until its own leave, including exceptional exits.
         for (int id : cb.sharedCvs()) { jl.placeCv(id); c.pop(); }
         c.aload(0).aload(1).aload(2).aload(frame);
-        for (int id : cb.readCvs()) c.aload(jl.cvs[id]);
+        for (int id : cb.readCvs()) {
+            if (doubleSlots.containsKey(id)) {
+                c.dload(doubleSlots.get(id));
+                boxDouble();
+            } else if (longCvSlots.containsKey(id)) {
+                jl.readLongCvBoxed(id);
+            } else if (longs.containsKey(id)) {
+                c.lload(longs.get(id));
+                boxLong();
+            } else {
+                c.aload(jl.cvs[id]);
+            }
+        }
+        for (int id : cb.movedCvs()) {
+            c.aload(jl.cvs[id]);
+            c.getstatic(FRAME, "UNDEF", CD_Object).astore(jl.cvs[id]);
+        }
         c.invokestatic(fragments.cls, name, sig);
+    }
+
+    private void emitColdTakeResult() {
+        c.aload(frame).getfield(FRAME, "result", CD_Object).astore(result);
+        c.aload(frame).aconst_null().putfield(FRAME, "result", CD_Object);
+    }
+
+    private void emitColdDispatch(ColdBranch cb, int next) {
+        int[] exits = cb.normalExits();
+        boolean[] retAt = cb.exitCarriesResult();
+        if (exits.length == 0 && !cb.hasReturn()) {
+            // Pure throw branch: invokestatic always throws via the stub's exception handler.
+            c.aconst_null().athrow();
+            return;
+        }
+        if (exits.length == 0) {
+            emitColdTakeResult();
+            if (cb.leaveBlock() != next) go(cb.leaveBlock());
+            return;
+        }
+        if (exits.length == 1 && !cb.hasReturn()) {
+            if (retAt[0]) emitColdTakeResult();
+            if (exits[0] != next) go(exits[0]);
+            return;
+        }
+        if (exits.length == 1) {
+            // returnsInt(): -1 = return to leaveBlock, 0 = normal exit exits[0]
+            Label merged = c.newLabel();
+            c.ifge(merged);
+            emitColdTakeResult();
+            go(cb.leaveBlock());
+            c.labelBinding(merged);
+            if (retAt[0]) emitColdTakeResult();
+            if (exits[0] != next) go(exits[0]);
+            return;
+        }
+        // Multiple normal exits (0..exits.length-1), and -1 (default) if hasReturn.
+        List<SwitchCase> cases = new ArrayList<>(exits.length);
+        Label[] trampolines = new Label[exits.length];
+        for (int i = 0; i < exits.length; i++) {
+            if (retAt[i]) {
+                trampolines[i] = c.newLabel();
+                cases.add(SwitchCase.of(i, trampolines[i]));
+            } else {
+                cases.add(SwitchCase.of(i, target(exits[i])));
+            }
+        }
+        Label defaultLbl = cb.hasReturn() ? c.newLabel() : cases.getFirst().target();
+        c.tableswitch(0, exits.length - 1, defaultLbl, cases);
+        for (int i = 0; i < exits.length; i++) {
+            if (trampolines[i] != null) {
+                c.labelBinding(trampolines[i]);
+                emitColdTakeResult();
+                go(exits[i]);
+            }
+        }
+        if (cb.hasReturn()) {
+            c.labelBinding(defaultLbl);
+            emitColdTakeResult();
+            if (cb.leaveBlock() != next) go(cb.leaveBlock());
+        }
     }
 
     /** Emits a block's operation; false when the operation ended the block itself (it left or dispatched). */
@@ -3951,6 +4072,7 @@ final class B1BytecodeEmit {
             frozenTemps = facts.frozenTemps();
             usedTemps = facts.usedTemps();
             Set<Integer> shared = new java.util.HashSet<>(facts.boxable());
+            if (!(this instanceof Leaf)) shared.addAll(fragments.coldShared);
             for (ColdBranch cb : coldEntries.values()) for (int id : cb.sharedCvs()) shared.add(id);
             if (coldSelf != null) for (int id : coldSelf.sharedCvs()) shared.add(id);
             boxable = Set.copyOf(shared);
@@ -4117,7 +4239,8 @@ final class B1BytecodeEmit {
             return locals;
         }
         private boolean released(int cv) {
-            return !scalarCvs.contains(cv) && !doubleSlots.containsKey(cv) && !longCvSlots.containsKey(cv) && !longs.containsKey(cv);
+            return boxable.contains(cv)
+                    || (!scalarCvs.contains(cv) && !doubleSlots.containsKey(cv) && !longCvSlots.containsKey(cv) && !longs.containsKey(cv));
         }
         /** Whether a non-variadic parameter after parameter i has a CV the leave does not release. */
         private boolean laterUnreleased(int i) {
@@ -4126,7 +4249,7 @@ final class B1BytecodeEmit {
         }
         /** A Return of CV id at the start of block moves the CV into the result: a counted local, dead after it. */
         boolean returnMoves(int id, BitSet defined, int block) {
-            return !(this instanceof Leaf leaf && leaf.pure) && !boxable.contains(id) && !scalarCvs.contains(id)
+            return !(this instanceof Cold) && !(this instanceof Leaf leaf && leaf.pure) && !boxable.contains(id) && !scalarCvs.contains(id)
                     && !doubleSlots.containsKey(id) && !longCvSlots.containsKey(id) && !longs.containsKey(id)
                     && id >= f.params().size() && defined.get(id)
                     && liveOut != null && block >= 0 && !liveOut[block].get(id);
@@ -4137,6 +4260,7 @@ final class B1BytecodeEmit {
             if (movedReturns == null) {
                 Set<Integer> moved = new TreeSet<>();
                 for (B1Cfg.Block b : cfg.blocks()) {
+                    if (coldSkipped.contains(b.label())) continue;
                     if (b.op() instanceof B1Cfg.Execute(_, Return(Read(int id)))
                             && returnMoves(id, defined == null ? new BitSet() : defined[b.label()], b.label())) moved.add(id);
                 }
@@ -4199,7 +4323,7 @@ final class B1BytecodeEmit {
         boolean plain(int id) { return !boxable.contains(id) && here.get(id); }
         /** Writes the borrowed value on the stack into CV id. */
         void storeCv(int id) {
-            if (scalarCvs.contains(id)) { setCv(id); return; }
+            if (!boxable.contains(id) && scalarCvs.contains(id)) { setCv(id); return; }
             if (!boxable.contains(id)) {
                 c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
                 c.aload(cvs[id]).astore(scratchOld);
@@ -4241,7 +4365,7 @@ final class B1BytecodeEmit {
             c.aload(cvs[id]).invokestatic(FRAME,"implicit",sig(CD_Object,CD_Object));
         }
         @Override void writeCv(int id, Expr expr, Runnable value) {
-            if (scalarCvs.contains(id)) { value.run(); setCv(id); return; }
+            if (!boxable.contains(id) && scalarCvs.contains(id)) { value.run(); setCv(id); return; }
             if (!boxable.contains(id)) {
                 value.run();
                 if (!B1Analysis.uncounted(expr, scalarCvs, scalarMethods)) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
@@ -4258,7 +4382,7 @@ final class B1BytecodeEmit {
         }
         @Override void writeCv(int id, Runnable value) { value.run(); storeCv(id); }
         @Override void assignCv(int id, Expr expr, Runnable value) {
-            if (scalarCvs.contains(id)) { value.run(); c.dup(); setCv(id); return; }
+            if (!boxable.contains(id) && scalarCvs.contains(id)) { value.run(); c.dup(); setCv(id); return; }
             if (!boxable.contains(id) && B1Analysis.uncounted(expr, scalarCvs, scalarMethods)) {
                 int value0 = ref();
                 value.run(); c.dup().astore(value0);
@@ -4392,7 +4516,7 @@ final class B1BytecodeEmit {
             if (rcTemp(slot)) c.iconst_0().invokestatic(FRAME,"temp",sig(CD_Object,CD_Object,CD_boolean));
             c.astore(temps[slot]).goto_(done);
             c.labelBinding(byValue);
-            if (deadMove && value instanceof Read(int id) && rcTemp(slot)) {
+            if (deadMove && !(this instanceof Cold) && value instanceof Read(int id) && rcTemp(slot)) {
                 Label keep = c.newLabel();
                 c.aload(cvs[id]).invokestatic(FRAME,"movable",sig(CD_boolean,CD_Object)).ifeq(keep);
                 c.aload(cvs[id]).astore(temps[slot]).getstatic(FRAME,"UNDEF",CD_Object).astore(cvs[id]).goto_(done);
@@ -4709,19 +4833,21 @@ final class B1BytecodeEmit {
         @Override void epilogue() { for (int i = 0; i < fragments.leafPad; i++) c.nop(); }
     }
 
-    /** Outlined cold branch of a JVM-local method: borrows readCvs from its parameters, owns localCvs locally,
-     * cleans up localCvs on both normal and exceptional exit, and pads past FreqInlineSize so C2 compiles it
-     * independently without polluting the caller's hot path. */
+    /** Outlined cold branch of a JVM-local method: borrows readCvs from its parameters, owns movedCvs and localCvs
+     * locally, cleans up owned CVs on every exit, and optionally pads past FreqInlineSize for 2-context isolation. */
     final class Cold extends JvmLocal {
         final ColdBranch cb;
         Cold(Facts facts, ColdBranch cb) {
             super(facts);
             this.cb = cb;
             for (int i = 0; i < cb.readCvs().length; i++) cvs[cb.readCvs()[i]] = 4 + i;
+            int moveBase = 4 + cb.readCvs().length;
+            for (int i = 0; i < cb.movedCvs().length; i++) cvs[cb.movedCvs()[i]] = moveBase + i;
         }
         @Override boolean prologue(ClassDesc cls, String dispatcher) {
             for (int id : cb.localCvs()) c.getstatic(FRAME, "UNDEF", CD_Object).astore(cvs[id]);
             for (int t : temps) if (t >= 0) c.aconst_null().astore(t);
+            for (int p : positions.values()) c.iconst_0().istore(p);
             c.aconst_null().astore(scratchValue).aconst_null().astore(scratchOld);
             c.aconst_null().astore(result).aconst_null().astore(pending);
             initKept();
@@ -4730,21 +4856,88 @@ final class B1BytecodeEmit {
         }
         @Override void bind() {}
         @Override void leave() {}
+        private boolean hasNonScalarOwned() {
+            if (cb.movedCvs().length > 0) return true;
+            for (int id : cb.localCvs()) if (!scalarCvs.contains(id)) return true;
+            return false;
+        }
+        private void unwindColdOwned() {
+            for (int id : cb.movedCvs()) {
+                c.aload(0).aload(cvs[id]).aload(pending)
+                        .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+            }
+            for (int id : cb.localCvs()) {
+                if (scalarCvs.contains(id)) continue;
+                c.aload(0).aload(cvs[id]).aload(pending)
+                        .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+            }
+        }
         @Override void epilogue() {
-            c.labelBinding(labels[cb.merge()]);
-            for (int id : cb.localCvs()) {
-                c.aload(0).aload(cvs[id]).aload(pending)
-                        .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+            boolean owned = hasNonScalarOwned();
+            boolean retInt = cb.returnsInt();
+            int[] exits = cb.normalExits();
+            boolean[] retAt = cb.exitCarriesResult();
+            for (int i = 0; i < exits.length; i++) {
+                c.labelBinding(labels[exits[i]]);
+                if (owned) {
+                    unwindColdOwned();
+                    Label ok = c.newLabel();
+                    c.aload(pending).ifnull(ok);
+                    if (retAt[i]) {
+                        c.aload(0).aload(result).aload(pending)
+                                .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+                    }
+                    c.aload(pending).athrow().labelBinding(ok);
+                }
+                if (retAt[i]) c.aload(frame).aload(result).putfield(FRAME, "result", CD_Object);
+                if (retInt) c.loadConstant(i).ireturn();
+                else c.return_();
             }
-            Label ok = c.newLabel();
-            c.aload(pending).ifnull(ok).aload(pending).athrow().labelBinding(ok).return_();
-            c.labelBinding(labels[cb.leaveBlock()]);
-            for (int id : cb.localCvs()) {
-                c.aload(0).aload(cvs[id]).aload(pending)
-                        .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+            boolean excIsLeave = cb.hasExcExit() && cb.excExit() == cb.leaveBlock();
+            if (cb.hasReturn() || excIsLeave) {
+                c.labelBinding(labels[cb.leaveBlock()]);
+                if (owned) unwindColdOwned();
+                if (cb.hasReturn() && excIsLeave) {
+                    Label exc = c.newLabel();
+                    c.aload(pending).ifnonnull(exc);
+                    c.aload(frame).aload(result).putfield(FRAME, "result", CD_Object);
+                    if (retInt) c.iconst_m1().ireturn();
+                    else c.return_();
+                    c.labelBinding(exc);
+                    c.aload(0).aload(result).aload(pending)
+                            .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+                    c.aload(pending).athrow();
+                } else if (cb.hasReturn()) {
+                    if (owned) {
+                        Label ok = c.newLabel();
+                        c.aload(pending).ifnull(ok);
+                        c.aload(0).aload(result).aload(pending)
+                                .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+                        c.aload(pending).athrow().labelBinding(ok);
+                    }
+                    c.aload(frame).aload(result).putfield(FRAME, "result", CD_Object);
+                    if (retInt) c.iconst_m1().ireturn();
+                    else c.return_();
+                } else {
+                    if (cb.carriesResult()) {
+                        c.aload(0).aload(result).aload(pending)
+                                .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+                    }
+                    c.aload(pending).athrow();
+                }
             }
-            c.aload(pending).athrow();
-            for (int i = 0; i < B1ClassFileEmitter.LEAF_INLINE_LIMIT; i++) c.nop();
+            if (cb.hasExcExit() && !excIsLeave) {
+                c.labelBinding(labels[cb.excExit()]);
+                if (owned) unwindColdOwned();
+                if (cb.carriesResult()) {
+                    c.aload(0).aload(result).aload(pending)
+                            .invokestatic(FRAME, "unwindOwned", sig(CD_Throwable, CTX, CD_Object, CD_Throwable)).astore(pending);
+                }
+                c.aload(pending).athrow();
+            }
+            if (cb.pad()) {
+                for (int i = 0; i < B1ClassFileEmitter.LEAF_INLINE_LIMIT; i++) c.nop();
+            }
         }
     }
 
@@ -4767,6 +4960,12 @@ final class B1BytecodeEmit {
         final boolean plainThis;
         /** Disabled when the bytecode budget is too small for coldBranch outlining. */
         final boolean noCold;
+        /** Target bytecode budget per method for generalized cold outlining (0: PassedArguments only). */
+        final int coldBudget;
+        /** Measured full run bytecode length from the first pass, used to calibrate per-block estimates. */
+        final int coldRunBytes;
+        /** Union of sharedCvs across all cold branches of run, so every cold helper sees boxed sibling CVs. */
+        final Set<Integer> coldShared = new java.util.HashSet<>();
         /** B1CfgLayout.FRAGMENT_GRAIN as the outline left it: the IR nodes of a value a fragmented block keeps
          * inline, and the items of an array literal one range helper adds. */
         final int grain;
@@ -4777,7 +4976,7 @@ final class B1BytecodeEmit {
         int methodSiteCount, propSiteCount;
 
         Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
-                  boolean noCold, int grain, B1ClassFileEmitter.Texts texts, boolean threeArgs) {
+                  boolean noCold, int coldBudget, int coldRunBytes, int grain, B1ClassFileEmitter.Texts texts, boolean threeArgs) {
             this.grain = grain;
             this.texts = texts;
             this.threeArgs = threeArgs;
@@ -4787,6 +4986,8 @@ final class B1BytecodeEmit {
             this.leafPad = leafPad;
             this.plainThis = plainThis;
             this.noCold = noCold;
+            this.coldBudget = coldBudget;
+            this.coldRunBytes = coldRunBytes;
         }
         int runParams() { return threeArgs ? 7 : 6; }
         MethodTypeDesc stepSig() { return threeArgs ? STEP3 : STEP; }

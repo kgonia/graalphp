@@ -256,27 +256,32 @@ final class B1CfgLayout {
     // A first-pass method above the classfile u2 limit has no parsable Code attribute.
     // JDK 25 reports the measured length and the failing method while writing Code.
     private static final Pattern CODE_OVERFLOW = Pattern.compile(
-            "^Code length ([0-9]+) is outside the allowed range in (runLeaf|run|resumeBody|fragmentBlock([0-9]+)|fragment[0-9]+)\\(");
+            "^Code length ([0-9]+) is outside the allowed range in (runLeaf|run|resumeBody|coldBranch[0-9]+|fragmentBlock([0-9]+)|fragment[0-9]+)\\(");
 
     /** One build's emitted bytes and whether its run method uses JVM-local CVs (Mode.JVM_LOCAL). */
     record Built(byte[] bytes, boolean fast) {}
 
     /** Builds the class for one partition: the chunks outlined as fragmentBlock methods, the blocks fragmented
-     * at value boundaries, whether the leaf entry is given up, the leaf's padding, the items
-     * per array range helper, and whether string literals are pooled. */
+     * at value boundaries, whether the leaf entry is given up, the cold-branch outlining mode/budget, the leaf's
+     * padding, the items per array range helper, and whether string literals are pooled. */
     interface Build {
-        Built build(List<Chunk> chunks, Set<Integer> fragmented, boolean noLeaf, boolean noCold, int leafPad,
-                    int grain, boolean pooled, List<byte[]> blobs);
+        Built build(List<Chunk> chunks, Set<Integer> fragmented, boolean noLeaf, boolean noCold,
+                    int coldBudget, int coldRunBytes, int leafPad, int grain, boolean pooled, List<byte[]> blobs);
     }
 
-    /** Builds the class, measures every method and repartitions until each fits the budget: run (or a
-     * generator's resumeBody) becomes one region, an oversized region is halved, a single oversized block is
-     * fragmented at value boundaries (an oversized helper there, or a fragmented block that still does not fit,
-     * halves the grain once per build), and a fast function whose leaf body does not fit gives it up. A leaf body shorter than LEAF_INLINE_LIMIT is padded to
-     * it. A class past TEXT_POOL_CP constants is built again with its string literals pooled. */
+    /** Builds the class, measures every method and repartitions until each fits the budget: an oversized fastEligible
+     * run first shrinks via generalized cold-branch outlining to stay in Mode.JVM_LOCAL, and if it still exceeds
+     * limit it falls back to chunked Mode.FRAME (run or a generator's resumeBody becomes one region, an oversized
+     * region is halved, a single oversized block is fragmented at value boundaries, and a fast function whose leaf
+     * body does not fit gives it up). A leaf body shorter than LEAF_INLINE_LIMIT is padded to it. A class past
+     * TEXT_POOL_CP constants is built again with its string literals pooled. */
     static Emission outline(B1Cfg cfg, int limit, Build build) {
-        try { return layout(cfg, limit, build); }
-        catch (StackOverflowError deep) { return onDeepStack(() -> layout(cfg, limit, build)); }
+        return outline(cfg, limit, true, build);
+    }
+
+    static Emission outline(B1Cfg cfg, int limit, boolean allowColdShrink, Build build) {
+        try { return layout(cfg, limit, allowColdShrink, build); }
+        catch (StackOverflowError deep) { return onDeepStack(() -> layout(cfg, limit, allowColdShrink, build)); }
     }
 
     /** Stack of the thread a deeply nested function (a 1,000-call fluent chain) is emitted on. Reserved, not
@@ -301,24 +306,42 @@ final class B1CfgLayout {
         return result;
     }
 
-    private static Emission layout(B1Cfg cfg, int limit, Build build) {
+    private static Emission layout(B1Cfg cfg, int limit, boolean allowColdShrink, Build build) {
         if (limit <= 0 || limit > 7500) throw new IllegalArgumentException("Invalid bytecode budget " + limit);
         List<Chunk> chunks = new ArrayList<>();
         Set<Integer> fragmented = new HashSet<>();
         boolean noLeaf = false, noCold = limit <= LEAF_INLINE_LIMIT;
+        int coldBudget = 0, coldRunBytes = 0, coldAttempts = 0;
         int leafPad = 0, grain = grain(limit);
         boolean pooled = false;
+        boolean fastEligible = allowColdShrink && B1Analysis.fastEligible(cfg);
         while (true) {
             List<byte[]> blobs = new ArrayList<>();
             Built built;
-            try { built = build.build(chunks, fragmented, noLeaf, noCold, leafPad, grain, pooled, blobs); }
+            try { built = build.build(chunks, fragmented, noLeaf, noCold, coldBudget, coldRunBytes, leafPad, grain, pooled, blobs); }
             catch (IllegalArgumentException ex) {
                 Matcher match = CODE_OVERFLOW.matcher(String.valueOf(ex.getMessage()));
                 if (!match.find()) throw ex;
                 if (match.group(2).equals("runLeaf")) noLeaf = true;
-                else if (match.group(2).startsWith("coldBranch")) noCold = true;
-                else if (chunks.isEmpty()) chunks.add(new Chunk(1,cfg.blocks().size()));
-                else if (match.group(3) != null && split(chunks, fragmented, Integer.parseInt(match.group(3)))) continue;
+                else if (match.group(2).startsWith("coldBranch")) {
+                    if (coldBudget > 0 && coldAttempts < 4 && coldBudget > Math.max(180, limit / 5)) {
+                        coldAttempts++;
+                        coldBudget = Math.max(180, coldBudget * 2 / 3);
+                    } else {
+                        noCold = true;
+                        coldBudget = 0;
+                    }
+                } else if (chunks.isEmpty() && match.group(2).equals("run") && fastEligible && !noCold
+                        && !Boolean.getBoolean("b1.noColdOutline") && coldAttempts < 4
+                        && (coldBudget == 0 || coldBudget > Math.max(180, limit / 5))) {
+                    if (coldRunBytes == 0) coldRunBytes = Integer.parseInt(match.group(1));
+                    coldAttempts++;
+                    coldBudget = coldBudget == 0 ? Math.max(200, limit * 3 / 4) : Math.max(180, coldBudget * 2 / 3);
+                } else if (chunks.isEmpty()) {
+                    noCold = true;
+                    coldBudget = 0;
+                    chunks.add(new Chunk(1,cfg.blocks().size()));
+                } else if (match.group(3) != null && split(chunks, fragmented, Integer.parseInt(match.group(3)))) continue;
                 else if (match.group(2).startsWith("fragment") && grain > 0) grain /= 2;
                 else if (match.group(3) != null) throw overflow("CFG block " + match.group(3), Integer.parseInt(match.group(1)), limit);
                 else throw ex;
@@ -339,18 +362,28 @@ final class B1CfgLayout {
                 if (names[i].equals("runLeaf")) leaf = lengths[i];
             }
             if (leafPad == 0 && leaf > 0 && leaf < LEAF_INLINE_LIMIT) { leafPad = LEAF_INLINE_LIMIT - leaf; continue; }
+            if (!pooled && model.constantPool().size() > TEXT_POOL_CP) { pooled = true; continue; }
+            if (pooled && model.constantPool().size() > 2000 && coldBudget > 0 && chunks.isEmpty()) {
+                noCold = true;
+                coldBudget = 0;
+                chunks.add(new Chunk(1, cfg.blocks().size()));
+                continue;
+            }
             List<Chunk> next = new ArrayList<>(chunks);
             boolean retry = false, coarse = false;
-            int max = 0, helpers = 0;
-            if (!pooled && model.constantPool().size() > TEXT_POOL_CP) { pooled = true; continue; }
+            boolean leafTooBig = false, runTooBig = false, coldTooBig = false, hasColdMethod = false;
+            int max = 0, helpers = 0, runLen = 0, maxColdLen = 0;
             for (int i = 0; i < count; i++) {
                 int length = lengths[i];
                 String name = names[i];
                 if (name.startsWith("fragment")) helpers++;
+                if (name.startsWith("coldBranch")) { hasColdMethod = true; maxColdLen = Math.max(maxColdLen, length); }
+                if (name.equals("run")) runLen = length;
                 max = Math.max(max,length);
                 if (length <= limit) continue;
-                if (name.equals("runLeaf")) { noLeaf = true; retry = true; }
-                else if (name.startsWith("coldBranch")) { noCold = true; retry = true; }
+                if (name.equals("runLeaf")) { leafTooBig = true; noLeaf = true; retry = true; }
+                else if (name.startsWith("coldBranch")) coldTooBig = true;
+                else if (chunks.isEmpty() && name.equals("run") && built.fast()) runTooBig = true;
                 else if (chunks.isEmpty() && (name.equals("run") || name.equals("resumeBody"))) next.add(new Chunk(1,cfg.blocks().size()));
                 else if (name.startsWith("fragmentBlock")) {
                     String block = name.substring("fragmentBlock".length());
@@ -362,6 +395,31 @@ final class B1CfgLayout {
                 else throw overflow(name, length, limit);
             }
             if (max <= limit) return new Emission(bytes, blobs, helpers, max, leaf > 0, built.fast(), names, lengths);
+            if (!leafTooBig && (runTooBig || coldTooBig)) {
+                if (coldTooBig && coldBudget == 0 && !runTooBig && limit < 1000) {
+                    noCold = true;
+                    retry = true;
+                } else if (allowColdShrink && !noCold && !Boolean.getBoolean("b1.noColdOutline") && built.fast()) {
+                    if (coldAttempts == 0) {
+                        coldRunBytes = Math.max(runLen, runLen + maxColdLen);
+                        coldBudget = Math.max(200, limit * 3 / 4);
+                        coldAttempts = 1;
+                        retry = true;
+                    } else if (hasColdMethod && coldAttempts < 4 && coldBudget > Math.max(180, limit / 5)) {
+                        coldAttempts++;
+                        coldBudget = Math.max(180, coldBudget * 2 / 3);
+                        retry = true;
+                    } else {
+                        noCold = true;
+                        coldBudget = 0;
+                        next.add(new Chunk(1, cfg.blocks().size()));
+                    }
+                } else {
+                    noCold = true;
+                    coldBudget = 0;
+                    next.add(new Chunk(1, cfg.blocks().size()));
+                }
+            }
             if (coarse) grain /= 2;
             if (!retry) chunks = next;
         }
