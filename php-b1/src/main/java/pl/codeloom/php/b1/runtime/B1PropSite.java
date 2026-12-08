@@ -3,19 +3,30 @@ package pl.codeloom.php.b1.runtime;
 import java.lang.invoke.MethodHandles;
 
 /**
- * Data-only ConstantDynamic 3-entry write-once polymorphic inline cache for statically named property accesses
+ * Data-only ConstantDynamic write-once polymorphic inline cache for statically named property accesses
  * ($obj->p, $this->p). Unifies all declared-property fast paths across classes with parents, traits, and
  * protected/private visibility while preserving the invariant that any slot &lt; 0 (hooked, asymmetric-visibility,
- * virtual, dynamic, magic, internal, or PDORow properties) always falls through to the slow path.
+ * virtual, dynamic, magic, internal, or PDORow properties) always falls through to the slow path. Entries are never
+ * overwritten, preventing cross-core cache-line bouncing across concurrent workers and on megamorphic sites.
  */
 public final class B1PropSite {
-    /** Sentinel scope meaning "global / top-level scope (ctx.scope() == null)". Entry.scope == null means ANY_SCOPE. */
-    @SuppressWarnings("StringOperationCanBeSimplified")
-    private static final String GLOBAL_SCOPE = new String("");
+    /** Maximum overflow entries beyond e0/e1/e2 (16 total cached (ClassDef, scope) pairs per site). */
+    private static final int MAX_EXTRA = 13;
 
-    private record Entry(B1RequestContext.ClassDef cls, String scope, int slot) {}
+    /**
+     * Immutable cache entry. For public/ANY_SCOPE resolutions, {@code publicCls == cls} and {@code scope == null},
+     * allowing {@link #slotOf} to verify class identity and public visibility with a single pointer compare.
+     * For scoped resolutions, {@code publicCls == null} and {@code scope} is {@code null} (global scope) or the
+     * interned folded class name.
+     */
+    private record Entry(B1RequestContext.ClassDef publicCls, B1RequestContext.ClassDef cls, String scope, int slot) {}
 
-    private Entry e0, e1, e2;
+    private static final Entry EMPTY = new Entry(null, null, null, -1);
+
+    private Entry e0 = EMPTY;
+    private Entry e1 = EMPTY;
+    private Entry e2 = EMPTY;
+    private volatile Entry[] extra;
     private final String name;
     private final int symbol;
 
@@ -30,70 +41,99 @@ public final class B1PropSite {
     }
 
     private int slotOf(B1RequestContext ctx, B1Object obj) {
-        B1RequestContext.ClassDef cls = obj.definition;
         Entry a = e0;
-        if (a != null && a.cls == cls && (a.scope == null || a.scope == ctx.scope())) return a.slot;
-        return slotOfSlow(ctx, obj, cls);
+        if (a.publicCls == obj.definition) return a.slot;
+        return slotOfSlow(ctx, obj);
     }
 
-    private int slotOfSlow(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls) {
+    private int slotOfSlow(B1RequestContext ctx, B1Object obj) {
         Entry a = e0;
-        if (a != null && a.cls == cls && (a.scope == null || matchesScope(ctx, a.scope))) return a.slot;
+        if (a.cls == obj.definition && a.scope == ctx.scope()) return a.slot;
+        return slotOfPoly(ctx, obj);
+    }
+
+    private int slotOfPoly(B1RequestContext ctx, B1Object obj) {
+        B1RequestContext.ClassDef cls = obj.definition;
+        Entry a = e0;
+        if (matches(a, ctx, cls)) return a.slot;
         Entry b = e1;
-        if (b != null && b.cls == cls && (b.scope == null || matchesScope(ctx, b.scope))) return b.slot;
+        if (matches(b, ctx, cls)) return b.slot;
         Entry c = e2;
-        if (c != null && c.cls == cls && (c.scope == null || matchesScope(ctx, c.scope))) return c.slot;
+        if (matches(c, ctx, cls)) return c.slot;
+        Entry[] ex = extra;
+        if (ex != null) {
+            for (int i = 0; i < ex.length; i++) {
+                Entry e = ex[i];
+                if (matches(e, ctx, cls)) return e.slot;
+            }
+        }
         return slotMiss(ctx, obj, cls);
     }
 
-    private static boolean matchesScope(B1RequestContext ctx, String expected) {
+    private static boolean matches(Entry e, B1RequestContext ctx, B1RequestContext.ClassDef cls) {
+        if (e.publicCls == cls) return true;
+        if (e.cls != cls) return false;
         String scope = ctx.scope();
-        if (scope == null) return expected == GLOBAL_SCOPE;
-        return scope == expected || scope.equals(expected);
+        String expected = e.scope;
+        return scope == expected || (scope != null && scope.equals(expected));
     }
 
     private int slotMiss(B1RequestContext ctx, B1Object obj, B1RequestContext.ClassDef cls) {
         if (obj.getClass() != B1Object.class) {
-            cache(cls, null, -1);
+            cache(cls, true, null, -1);
             return -1;
         }
         B1RequestContext.MethodSites layout = obj.layout;
         int i = layout.slotAt(name, symbol);
         if (i < 0) {
-            cache(cls, null, -1);
+            cache(cls, true, null, -1);
             return -1;
         }
         int access = layout.access[i];
         if ((access & B1RequestContext.MethodSites.SPECIAL) != 0) {
-            cache(cls, null, -1);
+            cache(cls, true, null, -1);
             return -1;
         }
         if (access == 1) {
-            cache(cls, null, i);
+            cache(cls, true, null, i);
             return i;
         }
         int resolved = obj.offset(ctx, name, true);
         int slot = (resolved < 0 || (layout.access[resolved] & B1RequestContext.MethodSites.SPECIAL) != 0) ? -1 : resolved;
         String scope = ctx.scope();
         if (scope == null || isClassOrAncestor(cls, scope)) {
-            cache(cls, scope == null ? GLOBAL_SCOPE : scope.intern(), slot);
+            cache(cls, false, scope, slot);
         }
         return slot;
     }
 
-    private void cache(B1RequestContext.ClassDef cls, String scope, int slot) {
-        Entry a = e0;
-        if (a == null) { e0 = new Entry(cls, scope, slot); return; }
-        if (a.cls == cls && a.scope == scope) return;
-        if (a.scope == scope && a.cls.lower().equals(cls.lower())) { e0 = new Entry(cls, scope, slot); return; }
-        Entry b = e1;
-        if (b == null) { e1 = new Entry(cls, scope, slot); return; }
-        if (b.cls == cls && b.scope == scope) return;
-        if (b.scope == scope && b.cls.lower().equals(cls.lower())) { e1 = new Entry(cls, scope, slot); return; }
-        Entry c = e2;
-        if (c == null || (c.scope == scope && c.cls != cls && c.cls.lower().equals(cls.lower()))) {
-            e2 = new Entry(cls, scope, slot);
+    private void cache(B1RequestContext.ClassDef cls, boolean anyScope, String scope, int slot) {
+        Entry[] ex = extra;
+        if (ex != null && ex.length >= MAX_EXTRA) return;
+        cacheLocked(cls, anyScope, scope, slot);
+    }
+
+    private synchronized void cacheLocked(B1RequestContext.ClassDef cls, boolean anyScope, String scope, int slot) {
+        String expectedScope = anyScope ? null : (scope == null ? null : scope.intern());
+        if (sameKey(e0, cls, anyScope, expectedScope)) return;
+        if (e0 == EMPTY) { e0 = new Entry(anyScope ? cls : null, cls, expectedScope, slot); return; }
+        if (sameKey(e1, cls, anyScope, expectedScope)) return;
+        if (e1 == EMPTY) { e1 = new Entry(anyScope ? cls : null, cls, expectedScope, slot); return; }
+        if (sameKey(e2, cls, anyScope, expectedScope)) return;
+        if (e2 == EMPTY) { e2 = new Entry(anyScope ? cls : null, cls, expectedScope, slot); return; }
+        Entry[] cur = extra;
+        int len = cur == null ? 0 : cur.length;
+        for (int i = 0; i < len; i++) {
+            if (sameKey(cur[i], cls, anyScope, expectedScope)) return;
         }
+        if (len >= MAX_EXTRA) return;
+        Entry[] next = cur == null ? new Entry[1] : java.util.Arrays.copyOf(cur, len + 1);
+        next[len] = new Entry(anyScope ? cls : null, cls, expectedScope, slot);
+        extra = next;
+    }
+
+    private static boolean sameKey(Entry e, B1RequestContext.ClassDef cls, boolean anyScope, String expectedScope) {
+        return e.cls == cls && (e.publicCls != null) == anyScope && e.scope == expectedScope;
     }
 
     private static boolean isClassOrAncestor(B1RequestContext.ClassDef cls, String scope) {
