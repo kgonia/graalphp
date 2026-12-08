@@ -154,3 +154,14 @@
 - **Wnioski:**
   1. Mimo wyeliminowania `e0` overwrite, realny wpływ na `mix3` to tylko `+0.3%` (za mało dla +1 267 LOC).
   2. Nowy cel (**`exp010`**) prosto z #1 w JFR po `exp007`: **`B1Callable.callSlice` (`5.98%` leaf, `57.2%` incl.) + `B1CoreBuiltins.callUserFunc` (`45.0%` incl.) + `B1ArgCollector` (`2.36%` leaf, `950 MB/min` + `8.05 GB/min` `Object[]`)** — bezpośrednia ścieżka `call_user_func` / `call_user_func_array` / `forward` dla 0–3 argumentów bez alokacji `B1ArgCollector` i `Object[]`!
+
+---
+
+## exp010 — Zero-Alloc `call_user_func` / `forward` / `B1ArgCollector` (`0557d234`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Bezpośrednie zero-alloc ścieżki 0–3 arg w `B1CoreBuiltins.callUserFunc` / `B1RequestContext.forward` / `forwardOwned` / `callableResult` + pulowany inline-slot `B1ArgCollector` wyeliminują #1 hotspot z JFR (`B1Callable.callSlice` `5.98%` leaf / `57.2%` incl., `B1ArgCollector` `950 MB/min`, `Object[]` `8.05 GB/min`) i podniosą `mix3` o `+4–8%`. Falsyfikacja: `< +1.5%` lub regresja.
+- **Wyniki (balanced ABBA vs `b1-exp007-mr.jar`, `t18z`):**
+  - `mix3`: `B1 = 493.1`, **`A1 = 532.5`**, **`A2 = 506.1`**, `B2 = 487.6` (B płaskie w 1.1%!) → **avg `519.3` vs `490.4` (`+5.9%`, obie A > obie B!)**
+  - `mix2`: **`260.6` vs `241.1` (`+8.1%`!)**, `mix1`: **`1 684.0` vs `1 640.0` (`+2.7%`, `1.90×` PHP-FPM!)**, `/chirps` 1-VU p50: **`10.04` vs `10.29 ms` (`−2.4%`)**, `youngGC`: `453.5` vs `455.5`, `diffs = 0/207`.
+- **Decyzja:** **`keep`** (`0557d234` staje się nowym baseline — **`+19.6%` kumulatywnie** nad `exp000`, szczyt **`532.5 req/s` `balanced` = `89.6%` PHP-FPM `594.5`!**).
+- **Kolejny krok (`exp011`):** Lean `B1Frame` (`releaseOwned` `2.76%` + `boxLong` `2.08%` + `bindFastFixed` `1.49%` + `unwindOwned` `1.33%` + `enterFast` `0.93%` = `~9%` leaf CPU w JFR!).
