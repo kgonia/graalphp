@@ -28,6 +28,25 @@ public final class B1Builtin extends B1Callable {
     final boolean preferRef;
     /** Builtins that accept and forward arbitrary unknown named arguments (call_user_func). */
     final boolean acceptsNamedExtras;
+    /** Bitmask of argument positions that may invoke string __toString() conversion (0: none, ~1: skip arg 0, -1: any). */
+    private final int convertibleMask;
+
+    /** Builtins outside the array/type modules that never run CoreArgs.string / B1Module.converted on any argument. */
+    private static final java.util.Set<String> NO_ARG_FRAME_BUILTINS = java.util.Set.of(
+            "call_user_func", "spl_object_id", "spl_object_hash", "get_object_vars", "is_callable", "var_dump",
+            "gc_collect_cycles", "gc_enabled", "pdo_drivers", "set_exception_handler", "restore_exception_handler",
+            "set_error_handler", "restore_error_handler", "register_shutdown_function", "error_reporting",
+            "headers_sent", "http_response_code", "headers_list", "ignore_user_abort", "set_time_limit",
+            "get_class", "get_called_class", "get_parent_class", "clone", "class_implements", "class_parents",
+            "class_uses", "get_class_methods", "spl_autoload_register", "spl_autoload_unregister",
+            "spl_autoload_functions", "iterator_to_array", "iterator_count", "iterator_apply",
+            "json_encode", "json_last_error", "json_last_error_msg", "serialize",
+            "func_num_args", "func_get_arg", "func_get_args", "get_defined_vars", "compact", "debug_backtrace"
+    );
+    /** Builtins whose argument #1 is object|string/mixed (never string-converted) while later arguments may convert. */
+    private static final java.util.Set<String> SKIP_ARG0_CONVERT_BUILTINS = java.util.Set.of(
+            "method_exists", "property_exists", "is_a", "is_subclass_of"
+    );
 
     B1Builtin(String name, BuiltinMetadata.Signature signature, B1BuiltinRegistry.Module module, int id, int intrinsic) {
         super(references(signature), signature.params());
@@ -40,6 +59,14 @@ public final class B1Builtin extends B1Callable {
         this.intrinsic = intrinsic;
         preferRef = signature.refMask().indexOf('2') >= 0;
         acceptsNamedExtras = name.equals("call_user_func");
+        if (module instanceof B1ArrayBuiltins || module instanceof B1ArrayExtraBuiltins
+                || module instanceof B1TypeBuiltins || NO_ARG_FRAME_BUILTINS.contains(name)) {
+            convertibleMask = 0;
+        } else if (SKIP_ARG0_CONVERT_BUILTINS.contains(name)) {
+            convertibleMask = ~1;
+        } else {
+            convertibleMask = -1;
+        }
         display = name;
         variadic = signature.variadic();
         refTail = signature.variadic() && signature.refMask().endsWith("*");
@@ -118,8 +145,36 @@ public final class B1Builtin extends B1Callable {
     }
     @Override public Object invoke(B1RequestContext ctx, B1Object self, Object[] args) {
         ctx.returnRef = false;
-        if (ctx.moved == this || ctx.argFrame != null) return framed(ctx, -1, null, null, null, args);
+        if (ctx.argFrame != null) return framed(ctx, -1, null, null, null, args);
+        if (ctx.moved == this) {
+            if (acceptsNamedExtras || anyCounted(args)) return framed(ctx, -1, null, null, null, args);
+            ctx.moved = null;
+        }
         return call(ctx, args);
+    }
+
+    private static boolean anyCounted(Object[] args) {
+        for (int i = 0; i < args.length; i++) if (B1Object.counted(args[i])) return true;
+        return false;
+    }
+
+    private static boolean stringableObject(Object v) {
+        return v instanceof B1Object obj && obj.definition().magic(B1Linkage.MAGIC_TO_STRING);
+    }
+
+    /** True only when this builtin can run string-conversion OBJ_RELEASE on at least one Stringable object argument. */
+    private boolean needsArgFrame(int count, Object a, Object b, Object c, Object[] args) {
+        int mask = convertibleMask;
+        if (mask == 0) return false;
+        if (count < 0) {
+            for (int i = 0; i < args.length; i++) {
+                if ((i >= 32 || (mask & (1 << i)) != 0) && stringableObject(args[i])) return true;
+            }
+            return false;
+        }
+        return count > 0 && (mask & 1) != 0 && stringableObject(a)
+                || count > 1 && (mask & 2) != 0 && stringableObject(b)
+                || count > 2 && (mask & 4) != 0 && stringableObject(c);
     }
     @Override public Object invokeFrameless1(B1RequestContext ctx, B1Object self, Object a) {
         ctx.returnRef = false;
@@ -190,13 +245,13 @@ public final class B1Builtin extends B1Callable {
             named.retain();
         }
         B1ArgFrame outer = ctx.argFrame;
-        B1ArgFrame frame = owns && B1ArgFrame.anyObject(count, a, b, c, args) ? new B1ArgFrame(this, a, b, c, args) : null;
-        ctx.argFrame = frame;
+        B1ArgFrame frame = owns && needsArgFrame(count, a, b, c, args) ? new B1ArgFrame(this, a, b, c, args) : null;
+        if (outer != null || frame != null) ctx.argFrame = frame;
         Object result = null;
         Throwable thrown = null;
         try { result = dispatch(ctx, count, a, b, c, args); }
         catch (Throwable ex) { thrown = ex; }
-        finally { ctx.argFrame = outer; }
+        finally { if (outer != null || frame != null) ctx.argFrame = outer; }
         if (frame != null) {
             Throwable raised = null;
             boolean resultReleased = thrown != null;
