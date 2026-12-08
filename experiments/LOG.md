@@ -165,3 +165,16 @@
   - `mix2`: **`260.6` vs `241.1` (`+8.1%`!)**, `mix1`: **`1 684.0` vs `1 640.0` (`+2.7%`, `1.90×` PHP-FPM!)**, `/chirps` 1-VU p50: **`10.04` vs `10.29 ms` (`−2.4%`)**, `youngGC`: `453.5` vs `455.5`, `diffs = 0/207`.
 - **Decyzja:** **`keep`** (`0557d234` staje się nowym baseline — **`+19.6%` kumulatywnie** nad `exp000`, szczyt **`532.5 req/s` `balanced` = `89.6%` PHP-FPM `594.5`!**).
 - **Kolejny krok (`exp011`):** Lean `B1Frame` (`releaseOwned` `2.76%` + `boxLong` `2.08%` + `bindFastFixed` `1.49%` + `unwindOwned` `1.33%` + `enterFast` `0.93%` = `~9%` leaf CPU w JFR!).
+
+---
+
+## exp011 — Lean `B1Frame` Hot-Path (`8d6bc7d2`)
+- **Data:** 2026-12-08
+- **Hipoteza:** Odchudzenie gorącej ścieżki `B1Frame` (`boxLong` cache 16 384 / `22 B`, `releaseOwned`/`unwindOwned` `20 B`/`23 B`, `bindFast0..3`, `leave0..4 <= 33 B`, pre-populated `enterFast`) podniesie `mix3` o `+3–6%`. Falsyfikacja: `< +1.5%` lub regresja.
+- **Wyniki (balanced ABBA vs `b1-exp010-mr.jar`, `t18z`):**
+  - `mix3`: `B1 = 488.8`, `A1 = 493.1`, `A2 = 490.8`, `B2 = 517.4` → **avg `492.0` vs `503.1` (`−2.2%`)**
+  - `mix2`: `230.0` vs `249.7` (`−7.9%`), `mix1`: `1 596.3` vs `1 662.4` (`−4.0%`), `/chirps` p50: `10.64` vs `10.19 ms`, `youngGC`: `390` vs `451.5` (`−13.6%`), `diffs = 0/207`.
+- **Decyzja:** **`discard`** (`git revert 8d6bc7d2`).
+- **Wnioski:**
+  1. Podobnie jak w `exp001`, spadek Young GC (`−13.6%`) nie przełożył się na throughput — duża tablica `Long[16384]` i pre-populated pool zwiększyły presję na cache L1/L2 pod 4 wątkami (`mix2 −7.9%`).
+  2. Następny krok: szybki test falsyfikacyjny `threads=4/6/8` na `b1-exp010-mr.jar` (4 rdzenie CPU) + świeży 60-sekundowy profil JFR na `b1-exp010-mr.jar` (po `+5.9%`/`+8.1%` z `exp010`), żeby wybrać precyzyjny **`exp012`**.
