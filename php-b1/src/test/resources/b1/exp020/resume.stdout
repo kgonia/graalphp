@@ -1,0 +1,6 @@
+1 boot#boot-secret#boot-level 1/1/boot#boot-secret#boot-level/hidden<CfgChild>/boot-level
+102 boot,req,child#boot-secret#boot-level 102/102/boot,req,child#boot-secret#boot-level/hidden<CfgChild>/boot-level
+1001 1001 boot,req,child,ref#rotated#boot-level 1001/1001/boot,req,child,ref#rotated#boot-level/hidden<CfgChild>/boot-level
+Cannot access private property Cfg::$secret
+Cannot access protected property Cfg::$items
+req-onlyreq-only

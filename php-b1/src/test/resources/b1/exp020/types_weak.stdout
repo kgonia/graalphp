@@ -1,0 +1,238 @@
+tInt............
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 22
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 22
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tFloat..........0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,TE,TE,1000.0,1.0,0.0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tString.........'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3','1','',TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tBool...........false,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true,false,TE,TE,TE,TE,TE,TE,TE,TE,true,true,true,TE,TE,TE,TE,true,true
+tNullInt........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 26
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 26
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,NULL,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tIntString......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 27
+0,1,42,-7,1,1,'1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3',1,0,TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tFloatString....0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,'7','7.0','7.5',' 7','7 ','abc','','1e3',1.0,0.0,TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tIntFloat.......0,1,42,-7,1.0,1.5,1.0E+20,INF,7,7.0,7.5,7,7,TE,TE,1000.0,1,0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tIntBool........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 30
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 30
+0,1,42,-7,1,1,true,true,7,7,7,7,7,true,false,1000,true,false,TE,TE,TE,TE,TE,TE,TE,TE,true,true,true,TE,TE,TE,TE,true,true
+tFloatBool......0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,true,false,1000.0,true,false,TE,TE,TE,TE,TE,TE,TE,TE,true,true,true,TE,TE,TE,TE,true,true
+tStringBool.....'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3',true,false,TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tTrue...........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,true,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tFalse..........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 34
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 34
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,false,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tIntArray.......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 35
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 35
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,array,array,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tCallableInt....
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 36
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 36
+autoload(Nowhere)
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',TE,TE,array,Closure,TE,InvStr,TE,TE
+tCallableString.'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3','1','',TE,TE,TE,'A!','A!',TE,'42',Inv,'strlen','A::nope','Str::x',array,Closure,TE,InvStr,'Nowhere::m','Str::__toString'
+tCallable.......autoload(Nowhere)
+TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',TE,TE,array,Closure,TE,InvStr,TE,TE
+tCallableBool...autoload(Nowhere)
+false,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true,false,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',true,true,array,Closure,TE,InvStr,true,true
+tCallableFloat..autoload(Nowhere)
+0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,TE,TE,1000.0,1.0,0.0,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',TE,TE,array,Closure,TE,InvStr,TE,TE
+tIterable.......TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,array,array,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tIterableInt....
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 42
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 42
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,array,array,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tObject.........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,C,Str,Inv,TE,TE,TE,TE,Closure,TE,InvStr,TE,TE
+tObjectInt......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 44
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 44
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,C,Str,Inv,TE,TE,TE,TE,Closure,TE,InvStr,TE,TE
+tMixed..........0,1,42,-7,1.0,1.5,1.0E+20,INF,'7','7.0','7.5',' 7','7 ','abc','','1e3',true,false,NULL,array,array,A,B,C,Str,Inv,'strlen','A::nope','Str::x',array,Closure,NULL,InvStr,'Nowhere::m','Str::__toString'
+tClass..........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tAlias..........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tClassInt.......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 48
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 48
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tClassString....'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3','1','',TE,TE,TE,A,B,TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tClassFloat.....0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,TE,TE,1000.0,1.0,0.0,TE,TE,TE,TE,TE,C,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tInter..........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tDnf............TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,NULL,TE,TE,A,B,C,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tDnfInt.........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 53
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 53
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tUnknown........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 54
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 54
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tStringable.....
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 55
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 55
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,TE,Str,TE,TE,TE,TE,TE,TE,TE,InvStr,TE,TE
+tClosure........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,Closure,TE,TE,TE,TE
+tInt............
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 22
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 22
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tFloat..........0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,TE,TE,1000.0,1.0,0.0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tString.........'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3','1','',TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tBool...........false,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true,false,TE,TE,TE,TE,TE,TE,TE,TE,true,true,true,TE,TE,TE,TE,true,true
+tNullInt........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 26
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 26
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,NULL,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tIntString......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 27
+0,1,42,-7,1,1,'1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3',1,0,TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tFloatString....0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,'7','7.0','7.5',' 7','7 ','abc','','1e3',1.0,0.0,TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tIntFloat.......0,1,42,-7,1.0,1.5,1.0E+20,INF,7,7.0,7.5,7,7,TE,TE,1000.0,1,0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tIntBool........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 30
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 30
+0,1,42,-7,1,1,true,true,7,7,7,7,7,true,false,1000,true,false,TE,TE,TE,TE,TE,TE,TE,TE,true,true,true,TE,TE,TE,TE,true,true
+tFloatBool......0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,true,false,1000.0,true,false,TE,TE,TE,TE,TE,TE,TE,TE,true,true,true,TE,TE,TE,TE,true,true
+tStringBool.....'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3',true,false,TE,TE,TE,'A!','A!',TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tTrue...........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,true,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tFalse..........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 34
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 34
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,false,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tIntArray.......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 35
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 35
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,array,array,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tCallableInt....
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 36
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 36
+autoload(Nowhere)
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',TE,TE,array,Closure,TE,InvStr,TE,TE
+tCallableString.'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3','1','',TE,TE,TE,'A!','A!',TE,'42',Inv,'strlen','A::nope','Str::x',array,Closure,TE,InvStr,'Nowhere::m','Str::__toString'
+tCallable.......autoload(Nowhere)
+TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',TE,TE,array,Closure,TE,InvStr,TE,TE
+tCallableBool...autoload(Nowhere)
+false,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true,false,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',true,true,array,Closure,TE,InvStr,true,true
+tCallableFloat..autoload(Nowhere)
+0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,TE,TE,1000.0,1.0,0.0,TE,TE,TE,TE,TE,TE,TE,Inv,'strlen',TE,TE,array,Closure,TE,InvStr,TE,TE
+tIterable.......TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,array,array,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tIterableInt....
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 42
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 42
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,array,array,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tObject.........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,C,Str,Inv,TE,TE,TE,TE,Closure,TE,InvStr,TE,TE
+tObjectInt......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 44
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 44
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,C,Str,Inv,TE,TE,TE,TE,Closure,TE,InvStr,TE,TE
+tMixed..........0,1,42,-7,1.0,1.5,1.0E+20,INF,'7','7.0','7.5',' 7','7 ','abc','','1e3',true,false,NULL,array,array,A,B,C,Str,Inv,'strlen','A::nope','Str::x',array,Closure,NULL,InvStr,'Nowhere::m','Str::__toString'
+tClass..........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tAlias..........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tClassInt.......
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 48
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 48
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tClassString....'0','1','42','-7','1','1.5','1.0E+20','INF','7','7.0','7.5',' 7','7 ','abc','','1e3','1','',TE,TE,TE,A,B,TE,'42',TE,'strlen','A::nope','Str::x',TE,TE,TE,'invstr','Nowhere::m','Str::__toString'
+tClassFloat.....0.0,1.0,42.0,-7.0,1.0,1.5,1.0E+20,INF,7.0,7.0,7.5,7.0,7.0,TE,TE,1000.0,1.0,0.0,TE,TE,TE,TE,TE,C,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tInter..........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tDnf............TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,NULL,TE,TE,A,B,C,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tDnfInt.........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 53
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 53
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tUnknown........
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 54
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 54
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tStringable.....
+Deprecated: Implicit conversion from float 1.5 to int loses precision in types_weak.php on line 55
+
+Deprecated: Implicit conversion from float-string "7.5" to int loses precision in types_weak.php on line 55
+0,1,42,-7,1,1,TE,TE,7,7,7,7,7,TE,TE,1000,1,0,TE,TE,TE,A,B,TE,Str,TE,TE,TE,TE,TE,TE,TE,InvStr,TE,TE
+tClosure........TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,Closure,TE,TE,TE,TE
+07 1dNULL23NULL3xB
+6 6
+TypeError: tVariadic(): Argument #2 must be of type int, string given, called in X
+ArgumentCountError: Too few arguments to function tDefault(), 0 passed in types_weak.php on line 73 and at least 1 expected
+TypeError: tDefault(): Argument #2 ($b) must be of type string, array given, called in X
+TypeError: tDefault(): Argument #3 ($c) must be of type ?A, C given, called in X
+ArgumentCountError: Too few arguments to function tInt(), 0 passed in types_weak.php on line 73 and exactly 1 expected
+TypeError: tClass(): Argument #1 ($x) must be of type A, C given, called in X
+TypeError: tInter(): Argument #1 ($x) must be of type I1&I2, C given, called in X
+TypeError: tCallable(): Argument #1 ($x) must be of type callable, string given, called in X
+TypeError: tIntString(): Argument #1 ($x) must be of type string|int, null given, called in X
+TypeError: tUnknown(): Argument #1 ($x) must be of type Missing|int, C given, called in X
+07 1dNULL23NULL3xB
+6 6
+TypeError: tVariadic(): Argument #2 must be of type int, string given, called in X
+ArgumentCountError: Too few arguments to function tDefault(), 0 passed in types_weak.php on line 73 and at least 1 expected
+TypeError: tDefault(): Argument #2 ($b) must be of type string, array given, called in X
+TypeError: tDefault(): Argument #3 ($c) must be of type ?A, C given, called in X
+ArgumentCountError: Too few arguments to function tInt(), 0 passed in types_weak.php on line 73 and exactly 1 expected
+TypeError: tClass(): Argument #1 ($x) must be of type A, C given, called in X
+TypeError: tInter(): Argument #1 ($x) must be of type I1&I2, C given, called in X
+TypeError: tCallable(): Argument #1 ($x) must be of type callable, string given, called in X
+TypeError: tIntString(): Argument #1 ($x) must be of type string|int, null given, called in X
+TypeError: tUnknown(): Argument #1 ($x) must be of type Missing|int, C given, called in X
+make a0
+caught boom a0
+make b0
+destruct a0
+tick a0
+caught boom b0
+make c0
+tick b0
+destruct b0
+caught boom c0
+after 0
+make a1
+destruct c0
+tick c0
+caught boom a1
+make b1
+destruct a1
+tick a1
+caught boom b1
+make c1
+tick b1
+destruct b1
+caught boom c1
+after 1
+P2P1P1P0P2nullP2
+destruct c1
+tick c1
+P1::s(): Argument #1 ($x) must be of type P1, P0 given, called in X
+P1::p(): Argument #1 ($x) must be of type P0, C given, called in X
+P1::wrongStatic(): Return value must be of type P1, P0 returned
+P1::nullable(): Argument #1 ($x) must be of type ?P1, C given, called in X
+P2P1P1P0P2nullP2
+P1::s(): Argument #1 ($x) must be of type P1, P0 given, called in X
+P1::p(): Argument #1 ($x) must be of type P0, C given, called in X
+P1::wrongStatic(): Return value must be of type P1, P0 returned
+P1::nullable(): Argument #1 ($x) must be of type ?P1, C given, called in X

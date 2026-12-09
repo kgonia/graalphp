@@ -1,0 +1,42 @@
+tInt............0,7,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tFloat..........0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tString.........TE,TE,TE,TE,'7','7.5','abc',TE,TE,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tBool...........TE,TE,TE,TE,TE,TE,TE,true,false,TE,TE,TE,TE,TE,TE,TE
+tFloatString....0.0,7.0,1.0,1.5,'7','7.5','abc',TE,TE,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tIntString......0,7,TE,TE,'7','7.5','abc',TE,TE,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tFloatBool......0.0,7.0,1.0,1.5,TE,TE,TE,true,false,TE,TE,TE,TE,TE,TE,TE
+tNullFloat......0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,NULL,TE,TE,TE,TE,TE,TE
+tCallableString.TE,TE,TE,TE,'7','7.5','abc',TE,TE,TE,TE,TE,InvStr,'strlen','Nowhere::m',Closure
+tCallableBool...autoload(Nowhere)
+TE,TE,TE,TE,TE,TE,TE,true,false,TE,TE,TE,InvStr,'strlen',TE,Closure
+tCallableFloat..autoload(Nowhere)
+0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,TE,TE,TE,InvStr,'strlen',TE,Closure
+tClassFloat.....0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,TE,TE,A,TE,TE,TE,TE
+tIterable.......TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tFalseString....TE,TE,TE,TE,'7','7.5','abc',TE,false,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tStringable.....TE,TE,TE,TE,'7','7.5','abc',TE,TE,TE,TE,A,InvStr,'strlen','Nowhere::m',TE
+[5,6,1] [5,"6",7.5]
+tInt(): Argument #1 ($x) must be of type int, string given
+tFloat(): Argument #1 ($x) must be of type float, string given, called in X
+tFloatString(): Argument #1 ($x) must be of type string|float, null given, called in X
+tInt............0,7,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tFloat..........0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,TE
+tString.........TE,TE,TE,TE,'7','7.5','abc',TE,TE,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tBool...........TE,TE,TE,TE,TE,TE,TE,true,false,TE,TE,TE,TE,TE,TE,TE
+tFloatString....0.0,7.0,1.0,1.5,'7','7.5','abc',TE,TE,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tIntString......0,7,TE,TE,'7','7.5','abc',TE,TE,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tFloatBool......0.0,7.0,1.0,1.5,TE,TE,TE,true,false,TE,TE,TE,TE,TE,TE,TE
+tNullFloat......0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,NULL,TE,TE,TE,TE,TE,TE
+tCallableString.TE,TE,TE,TE,'7','7.5','abc',TE,TE,TE,TE,TE,InvStr,'strlen','Nowhere::m',Closure
+tCallableBool...autoload(Nowhere)
+TE,TE,TE,TE,TE,TE,TE,true,false,TE,TE,TE,InvStr,'strlen',TE,Closure
+tCallableFloat..autoload(Nowhere)
+0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,TE,TE,TE,InvStr,'strlen',TE,Closure
+tClassFloat.....0.0,7.0,1.0,1.5,TE,TE,TE,TE,TE,TE,TE,A,TE,TE,TE,TE
+tIterable.......TE,TE,TE,TE,TE,TE,TE,TE,TE,TE,array,TE,TE,TE,TE,TE
+tFalseString....TE,TE,TE,TE,'7','7.5','abc',TE,false,TE,TE,TE,TE,'strlen','Nowhere::m',TE
+tStringable.....TE,TE,TE,TE,'7','7.5','abc',TE,TE,TE,TE,A,InvStr,'strlen','Nowhere::m',TE
+[5,6,1] [5,"6",7.5]
+tInt(): Argument #1 ($x) must be of type int, string given
+tFloat(): Argument #1 ($x) must be of type float, string given, called in X
+tFloatString(): Argument #1 ($x) must be of type string|float, null given, called in X

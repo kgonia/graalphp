@@ -388,11 +388,13 @@ final class B1ClassRuntime {
         return own == null ? null : IrUnit.Attribute.suffix(own, "deprecated");
     }
     /** Whether Class::NAME, read successfully once, reads that value from every scope for the rest of the request
-     * without a diagnostic: a public constant or enum case, not deprecated, of a class that is no trait. */
-    boolean keepsConstant(B1RequestContext.ClassDef def, String name) {
+     * without a diagnostic: a public constant or enum case, not deprecated, of a class that is no trait. fixedScope:
+     * the read's scope is the same for every read (self::NAME, parent::NAME in a method of one class), so the
+     * visibility check it passed passes again whatever the constant's visibility. */
+    boolean keepsConstant(B1RequestContext.ClassDef def, String name, boolean fixedScope) {
         if (def.isTrait()) return false;
         B1Linkage.ConstDef c = def.link().constant(name);
-        return c != null && c.visibility() == 1 && c != B1Linkage.DATETIME_RFC7231 && deprecation(def, c) == null;
+        return c != null && (c.visibility() == 1 || fixedScope) && c != B1Linkage.DATETIME_RFC7231 && deprecation(def, c) == null;
     }
     Object value(B1Linkage.ConstDef c) {
         if (c.isEnumCase()) return enumCase(ctx.classDefinition(c.owner()), c.name(), true);

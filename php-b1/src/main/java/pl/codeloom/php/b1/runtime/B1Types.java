@@ -116,8 +116,14 @@ final class B1Types {
         }
         return accept(ctx, value, ctx.parsedType(type), strict, scope);
     }
-    /** {@link #accept} of a type parsed already (a call site's, by its type id: no lookup by the type's text). A
-     * class member is tested as instanceof tests it ({@link B1RequestContext#instanceOfAt}), by its symbol id. */
+    /**
+     * {@link #accept} of a type parsed already (a call site's, by its type id: no lookup by the type's text), in
+     * zend_check_type's order: a member that takes the value's kind as it is (ZEND_TYPE_CONTAINS_CODE: int, float,
+     * string, bool/true/false, array/iterable, object) accepts it before anything else is tested; an object (or a
+     * closure) is then tested against the class members, as instanceof tests them ({@link
+     * B1RequestContext#instanceOfAt}, by symbol id), and the members decided by name; any other value against
+     * callable (zend_is_callable, which may autoload, runs only then); last, scalar coercion.
+     */
     @HotPath
     static Object accept(B1RequestContext ctx, Object value, Parsed parsed, boolean strict, String scope) {
         if (parsed.mixed) return value;
@@ -127,12 +133,12 @@ final class B1Types {
             return coerced == null ? REJECT : coerced;
         }
         if (value == null) return parsed.acceptsNull ? null : REJECT;
-        String[] parts = parsed.parts, classes = parsed.classes;
-        int[] symbols = parsed.symbols;
-        for (int i = 0; i < parts.length; i++) {
-            String lower = classes[i];
-            if (lower == null ? matches(ctx, value, parts[i], scope) : B1RequestContext.instanceOfAt(ctx, value, symbols[i])) return value;
-        }
+        // kind() only when an exact member can take the value: a class, ?Class or self type has none
+        int exact = parsed.exact;
+        if (exact != 0 && (exact & kind(value)) != 0) return value;
+        if (value instanceof B1Object || value instanceof B1Closure) {
+            if (objectMember(ctx, value, parsed, scope)) return value;
+        } else if ((parsed.named & CALLABLE) != 0 && ctx.isCallable(value)) return value;
         int mask = parsed.mask;
         if (mask == 0 || !(value instanceof Long || value instanceof Double || value instanceof Boolean
                 || value instanceof B1Bytes || value instanceof String || value instanceof B1Object)) return REJECT;
@@ -142,6 +148,36 @@ final class B1Types {
         return weak(ctx, value, mask);
     }
 
+    /** The kind of a value (not null) as a type's exact members take it ({@link Parsed#exact}). */
+    private static int kind(Object value) {
+        if (value instanceof B1Bytes || value instanceof String) return K_STRING;
+        if (value instanceof Long) return K_INT;
+        if (value instanceof B1Object || value instanceof B1Closure) return K_OBJECT;
+        if (value instanceof Boolean b) return b ? K_TRUE : K_FALSE;
+        if (value instanceof B1Array) return K_ARRAY;
+        if (value instanceof Double) return K_FLOAT;
+        return K_OTHER;
+    }
+    /** An object or a closure that no exact member takes: of a class member, else of a member decided by name. */
+    private static boolean objectMember(B1RequestContext ctx, Object value, Parsed parsed, String scope) {
+        int single = parsed.singleClass;
+        if (single >= 0) return B1RequestContext.instanceOfAt(ctx, value, single);
+        for (int symbol : parsed.classSymbols) if (B1RequestContext.instanceOfAt(ctx, value, symbol)) return true;
+        return parsed.named != 0 && namedMember(ctx, value, parsed, scope);
+    }
+    /** The members {@link #matches} decides by name (an intersection, self, parent, iterable, callable, static) for
+     * an object or a closure: none has a side effect there, so their order does not matter. */
+    private static boolean namedMember(B1RequestContext ctx, Object value, Parsed parsed, String scope) {
+        int named = parsed.named;
+        if ((named & INTERSECTION) != 0)
+            for (String part : parsed.intersections) if (matchesIntersection(ctx, value, part, scope)) return true;
+        if ((named & SELF) != 0 && matches(ctx, value, "self", scope)) return true;
+        if ((named & PARENT) != 0 && matches(ctx, value, "parent", scope)) return true;
+        if ((named & ITERABLE) != 0 && matches(ctx, value, "iterable", scope)) return true;
+        if ((named & CALLABLE) != 0 && ctx.isCallable(value)) return true;
+        return (named & STATIC) != 0 && matches(ctx, value, "static", scope);
+    }
+
     /** An intersection type (A&B, or (A&B) inside a DNF union): the value is of every member. */
     private static boolean matchesIntersection(B1RequestContext ctx, Object value, String part, String scope) {
         String intersection = part.startsWith("(") ? part.substring(1, part.length() - 1) : part;
@@ -149,50 +185,96 @@ final class B1Types {
         return true;
     }
 
+    /** Scalar coercion bits ({@link Parsed#mask}). */
     private static final int INT = 1, FLOAT = 2, STRING = 4, BOOL = 8;
+    /** Value kinds an exact member takes as they are ({@link Parsed#exact}, {@link #kind}); K_OTHER: a resource. */
+    private static final int K_INT = 1, K_FLOAT = 2, K_STRING = 4, K_TRUE = 8, K_FALSE = 16, K_ARRAY = 32,
+            K_OBJECT = 64, K_OTHER = 128;
+    /** Members decided by name for an object ({@link Parsed#named}); callable for any value. */
+    private static final int INTERSECTION = 1, SELF = 2, PARENT = 4, ITERABLE = 8, CALLABLE = 16, STATIC = 32;
 
     /**
      * A declared type parsed once (a context keeps one per type text, {@link B1RequestContext#parsedType}, and per
-     * type id, {@link B1RequestContext#parsedTypeAt}): its text, its union members as written, each plain class
-     * member's folded name (null for a keyword or an intersection, which {@link #matches} reads) and that name's
-     * symbol id in the context's registry (its class table slot), whether it accepts null, and its scalar members'
-     * coercion bits. Immutable.
+     * type id, {@link B1RequestContext#parsedTypeAt}): its text, whether it accepts null, the value kinds its
+     * keyword members take as they are (exact: int, float, string, bool, true, false, array and iterable, object;
+     * mixed takes every kind), the symbol ids of its plain class members in the context's registry (their class
+     * table slots; singleClass the one when it is the only member an object can still match, else -1), the members
+     * {@link #matches} decides by name (named; the intersections as written), and its scalar members' coercion bits.
+     * Immutable.
      */
     static final class Parsed {
         final String text;
         /** The whole type is int, string, array or callable (B1Frame.scalar decides it), else null. */
         final String scalar;
         final boolean mixed, never;
-        final String[] parts;
-        final String[] classes;
-        final int[] symbols;
         final boolean acceptsNull;
         final int mask;
+        final int exact;
+        final int[] classSymbols;
+        final int singleClass;
+        final int named;
+        final String[] intersections;
         Parsed(String type, pl.codeloom.php.b1.B1Symbols registry) {
             text = type;
             scalar = switch (type) {
-                case "int", "string", "array", "callable" -> type;
+                case "int" -> "int";
+                case "string" -> "string";
+                case "array" -> "array";
+                case "callable" -> "callable";
                 default -> null;
             };
             mixed = type.equals("mixed");
             never = type.equals("never");
             boolean nullable = type.startsWith("?");
             String body = nullable ? type.substring(1) : type;
-            parts = body.indexOf('|') >= 0 ? body.split("\\|") : new String[]{body};
-            classes = new String[parts.length];
-            symbols = new int[parts.length];
-            int bits = 0;
-            for (int i = 0; i < parts.length; i++) {
-                String p = parts[i];
+            String[] parts = body.indexOf('|') >= 0 ? body.split("\\|") : new String[]{body};
+            int bits = 0, kinds = 0, byName = 0, classes = 0, intersected = 0;
+            int[] symbols = new int[parts.length];
+            String[] intersecting = new String[parts.length];
+            for (String p : parts) {
                 if (p.equals("null") || p.equals("mixed")) nullable = true;
                 bits |= scalarBit(p);
-                if (p.indexOf('&') < 0 && !keyword(p)) {
-                    classes[i] = AsciiCase.lower(p.startsWith("\\") ? p.substring(1) : p);
-                    symbols[i] = registry.of(classes[i]);
-                } else symbols[i] = -1;
+                if (p.indexOf('&') >= 0) {
+                    byName |= INTERSECTION;
+                    intersecting[intersected++] = p;
+                } else if (keyword(p)) {
+                    kinds |= exactKinds(p);
+                    byName |= namedBit(p);
+                } else symbols[classes++] = registry.of(AsciiCase.lower(p.startsWith("\\") ? p.substring(1) : p));
             }
             acceptsNull = nullable;
             mask = bits;
+            exact = kinds;
+            named = byName;
+            classSymbols = java.util.Arrays.copyOf(symbols, classes);
+            singleClass = classes == 1 && byName == 0 ? symbols[0] : -1;
+            intersections = java.util.Arrays.copyOf(intersecting, intersected);
+        }
+        /** The value kinds a keyword member takes as they are. */
+        private static int exactKinds(String part) {
+            return switch (part) {
+                case "int" -> K_INT;
+                case "float" -> K_FLOAT;
+                case "string" -> K_STRING;
+                case "bool" -> K_TRUE | K_FALSE;
+                case "true" -> K_TRUE;
+                case "false" -> K_FALSE;
+                case "array", "iterable" -> K_ARRAY;
+                case "object" -> K_OBJECT;
+                case "mixed" -> K_INT | K_FLOAT | K_STRING | K_TRUE | K_FALSE | K_ARRAY | K_OBJECT | K_OTHER;
+                default -> 0;
+            };
+        }
+        /** A keyword member {@link #matches} decides by name for an object (callable for any value). */
+        private static int namedBit(String part) {
+            return switch (part) {
+                case "self" -> SELF;
+                case "parent" -> PARENT;
+                case "iterable" -> ITERABLE;
+                case "callable" -> CALLABLE;
+                case "static" -> STATIC;
+                default -> 0;
+            };
         }
         /** The members {@link #matches} decides by name (every other one names a class). */
         private static boolean keyword(String part) {

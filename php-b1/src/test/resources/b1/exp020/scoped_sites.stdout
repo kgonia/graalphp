@@ -1,0 +1,62 @@
+B-pubB-protB-privB-pubB-priv C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv
+Base::pub<Base>Base::prot<Base>Base::priv<Base>Base::pub<Base>Base::priv<Base>
+Child::pub<Child>Base::pub<Child>Base::prot<Child>Base::prot<Child>Base::pub<Base>|Base::pub<Child>Base::prot<Child>Base::priv<Child>Child::pub<Child>Base::priv<Base>
+Child::pub<GrandChild>Base::pub<GrandChild>Base::prot<GrandChild>Base::prot<GrandChild>Base::pub<Base>|Base::pub<GrandChild>Base::prot<GrandChild>Base::priv<GrandChild>GrandChild::pub<GrandChild>Base::priv<Base>
+Child::pub<GrandChild>Base::pub<GrandChild>Base::prot<GrandChild>Base::prot<GrandChild>Base::pub<Base>|Base::pub<GrandChild>Base::prot<GrandChild>Base::priv<GrandChild>GrandChild::pub<GrandChild>Base::priv<Base>#C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv
+Base::inst<Child,Child>Base::inst<Child,Child>Base::protInst<Child>Base::inst<Child,Child>|Base::inst<Child,Child>Base::protInst<Child>Base::privInst<Child>Base::privInst<Child>
+Base::inst<GrandChild,GrandChild>Base::inst<GrandChild,GrandChild>Base::protInst<GrandChild>Base::inst<GrandChild,GrandChild>|Base::inst<GrandChild,GrandChild>Base::protInst<GrandChild>Base::privInst<GrandChild>Base::privInst<GrandChild>
+Base::inst<Base,Base>Base::protInst<Base>Base::privInst<Base>Base::privInst<Base>
+Base/Base/Base Child:Child/Child/Base,Child,Base Child:GrandChild/GrandChild/Base,Child,Base ChildChildBaseChild GrandChildGrandChildBaseGrandChild
+selfotherparentparent+selfother
+Base::__callStatic(prot)<Base> Base::__callStatic(nothing)<Child>Base::__callStatic(nothing)<Child> Base::__call(privInst)<Child>
+Base::__callStatic(priv)<Child>Error: Cannot access private constant Base::PRIV
+Error: Cannot access protected constant Base::PROT
+Error: Non-static method Base::inst() cannot be called statically
+
+Deprecated: Constant Base::OLD is deprecated, use PUB in scoped_sites.php on line 22
+B-old
+B-pubB-protB-privB-pubB-priv C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv
+Base::pub<Base>Base::prot<Base>Base::priv<Base>Base::pub<Base>Base::priv<Base>
+Child::pub<Child>Base::pub<Child>Base::prot<Child>Base::prot<Child>Base::pub<Base>|Base::pub<Child>Base::prot<Child>Base::priv<Child>Child::pub<Child>Base::priv<Base>
+Child::pub<GrandChild>Base::pub<GrandChild>Base::prot<GrandChild>Base::prot<GrandChild>Base::pub<Base>|Base::pub<GrandChild>Base::prot<GrandChild>Base::priv<GrandChild>GrandChild::pub<GrandChild>Base::priv<Base>
+Child::pub<GrandChild>Base::pub<GrandChild>Base::prot<GrandChild>Base::prot<GrandChild>Base::pub<Base>|Base::pub<GrandChild>Base::prot<GrandChild>Base::priv<GrandChild>GrandChild::pub<GrandChild>Base::priv<Base>#C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv
+Base::inst<Child,Child>Base::inst<Child,Child>Base::protInst<Child>Base::inst<Child,Child>|Base::inst<Child,Child>Base::protInst<Child>Base::privInst<Child>Base::privInst<Child>
+Base::inst<GrandChild,GrandChild>Base::inst<GrandChild,GrandChild>Base::protInst<GrandChild>Base::inst<GrandChild,GrandChild>|Base::inst<GrandChild,GrandChild>Base::protInst<GrandChild>Base::privInst<GrandChild>Base::privInst<GrandChild>
+Base::inst<Base,Base>Base::protInst<Base>Base::privInst<Base>Base::privInst<Base>
+Base/Base/Base Child:Child/Child/Base,Child,Base Child:GrandChild/GrandChild/Base,Child,Base ChildChildBaseChild GrandChildGrandChildBaseGrandChild
+selfotherparentparent+selfother
+Base::__callStatic(prot)<Base> Base::__callStatic(nothing)<Child>Base::__callStatic(nothing)<Child> Base::__call(privInst)<Child>
+Base::__callStatic(priv)<Child>Error: Cannot access private constant Base::PRIV
+Error: Cannot access protected constant Base::PROT
+Error: Non-static method Base::inst() cannot be called statically
+
+Deprecated: Constant Base::OLD is deprecated, use PUB in scoped_sites.php on line 22
+B-old
+B-pubB-protB-privB-pubB-priv C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv
+Base::pub<Base>Base::prot<Base>Base::priv<Base>Base::pub<Base>Base::priv<Base>
+Child::pub<Child>Base::pub<Child>Base::prot<Child>Base::prot<Child>Base::pub<Base>|Base::pub<Child>Base::prot<Child>Base::priv<Child>Child::pub<Child>Base::priv<Base>
+Child::pub<GrandChild>Base::pub<GrandChild>Base::prot<GrandChild>Base::prot<GrandChild>Base::pub<Base>|Base::pub<GrandChild>Base::prot<GrandChild>Base::priv<GrandChild>GrandChild::pub<GrandChild>Base::priv<Base>
+Child::pub<GrandChild>Base::pub<GrandChild>Base::prot<GrandChild>Base::prot<GrandChild>Base::pub<Base>|Base::pub<GrandChild>Base::prot<GrandChild>Base::priv<GrandChild>GrandChild::pub<GrandChild>Base::priv<Base>#C-pubC-protB-pubB-protB-protC-pub|B-pubB-protB-privC-pubB-priv
+Base::inst<Child,Child>Base::inst<Child,Child>Base::protInst<Child>Base::inst<Child,Child>|Base::inst<Child,Child>Base::protInst<Child>Base::privInst<Child>Base::privInst<Child>
+Base::inst<GrandChild,GrandChild>Base::inst<GrandChild,GrandChild>Base::protInst<GrandChild>Base::inst<GrandChild,GrandChild>|Base::inst<GrandChild,GrandChild>Base::protInst<GrandChild>Base::privInst<GrandChild>Base::privInst<GrandChild>
+Base::inst<Base,Base>Base::protInst<Base>Base::privInst<Base>Base::privInst<Base>
+Base/Base/Base Child:Child/Child/Base,Child,Base Child:GrandChild/GrandChild/Base,Child,Base ChildChildBaseChild GrandChildGrandChildBaseGrandChild
+selfotherparentparent+selfother
+Base::__callStatic(prot)<Base> Base::__callStatic(nothing)<Child>Base::__callStatic(nothing)<Child> Base::__call(privInst)<Child>
+Base::__callStatic(priv)<Child>Error: Cannot access private constant Base::PRIV
+Error: Cannot access protected constant Base::PROT
+Error: Non-static method Base::inst() cannot be called statically
+
+Deprecated: Constant Base::OLD is deprecated, use PUB in scoped_sites.php on line 22
+B-old
+TU1:k1:tk<TU1>:TU1 TU2:k2:tk<TU2>:TU2 TU1:k1:tk<TU1>:TU3 hello1/pk1 hello2/pk2
+TU1:k1:tk<TU1>:TU1 TU2:k2:tk<TU2>:TU2 TU1:k1:tk<TU1>:TU3 hello1/pk1 hello2/pk2
+["PBase(0+)<PGrand>","note<PGrand>"] PChild::m|PBase::m<PGrand,PGrand>|PBase::sm<PGrand>|PBase::sm<PGrand> PChild::m|PBase::m<PChild,PChild>|PBase::sm<PChild>|PBase::sm<PChild>
+Error: Non-static method PChild::m() cannot be called statically
+["PBase(1+)<PGrand>","note<PGrand>"] PChild::m|PBase::m<PGrand,PGrand>|PBase::sm<PGrand>|PBase::sm<PGrand> PChild::m|PBase::m<PChild,PChild>|PBase::sm<PChild>|PBase::sm<PChild>
+Error: Non-static method PChild::m() cannot be called statically
+iksecSHeartsHearts RedBlack ik
+iksecSHeartsHearts RedBlack ik
+autoload(LazyBase)
+lclclm<LazyChild>lm<LazyChild>lclclm<LazyChild>lm<LazyChild>
+destruct tag<DtorChild>d

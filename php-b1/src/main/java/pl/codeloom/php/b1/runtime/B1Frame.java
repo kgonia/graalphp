@@ -482,30 +482,53 @@ public final class B1Frame {
     }
 
     /** ZEND_RECV's checks on a fast CV. Returns the CV, replaced when a scalar parameter was coerced. typeSymbol: the
-     * declared type's id (B1Symbols.ofType), -1 for none. */
+     * declared type's id (B1Symbols.ofType), -1 for none. A passed argument of a declared type is checked by
+     * {@link #checkTyped}; an untyped one passes, a missing one fails ({@link #checkUntyped}). */
+    @HotPath
     public Object checkFast(B1RequestContext ctx, Object local, int id, int required, int total, int typeSymbol) {
+        if (local != UNDEF && typeSymbol >= 0) return checkTyped(ctx, local, id, typeSymbol);
+        return checkUntyped(ctx, local, id, required, total);
+    }
+    /** checkFast of an untyped parameter (the CV as it is) or of one not passed: the ArgumentCountError, the
+     * parameters held for endLeaveSlow first (holdUnchecked). */
+    private Object checkUntyped(B1RequestContext ctx, Object local, int id, int required, int total) {
+        if (local != UNDEF) return local;
+        try {
+            if (passed > id) throw ctx.error("ArgumentCountError", function() + "(): Argument #" + (id + 1)
+                    + " ($" + names()[id] + ") not passed");
+            throw ctx.error("ArgumentCountError", "Too few arguments to function " + function()
+                    + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
+        } catch (RuntimeException | Error ex) {
+            holdUnchecked(id, local);
+            throw ex;
+        }
+    }
+    /** checkFast of a passed argument against its declared type: whatever throws (the TypeError, a weak coercion's
+     * __toString(), a callable test's autoloader) holds the parameters for endLeaveSlow first (holdUnchecked). */
+    private Object checkTyped(B1RequestContext ctx, Object local, int id, int typeSymbol) {
         Object value, coerced;
         try {
-            if (local == UNDEF) {
-                if (passed > id) throw ctx.error("ArgumentCountError", function() + "(): Argument #" + (id + 1)
-                        + " ($" + names()[id] + ") not passed");
-                throw ctx.error("ArgumentCountError", "Too few arguments to function " + function()
-                        + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
-            }
-            if (typeSymbol < 0) return local;
             B1Types.Parsed type = ctx.parsedTypeAt(typeSymbol);
             if (type.mixed) return local;
             value = local instanceof B1Ref ref ? ref.get() : local;
-            String sc = scope();
-            coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes(),sc);
-            if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function() + "(): Argument #" + (id+1)
-                    + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type.text,sc) + ", " + ctx.typeName(value) + " given"
-                    + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
+            coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes(),scope());
+            if (coerced == B1Types.REJECT) throw argumentTypeError(ctx, id, type, value);
         } catch (RuntimeException | Error ex) {
             holdUnchecked(id, local);
             throw ex;
         }
         if (coerced == value) return local;
+        return coerced(ctx, local, id, coerced);
+    }
+    /** zend_verify_arg_error of parameter id. */
+    private B1Thrown argumentTypeError(B1RequestContext ctx, int id, B1Types.Parsed type, Object value) {
+        String sc = scope();
+        return ctx.error("TypeError",function() + "(): Argument #" + (id+1)
+                + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type.text,sc) + ", " + ctx.typeName(value) + " given"
+                + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
+    }
+    /** The CV of parameter id replaced by its coerced value (the frame's mirror too). */
+    private Object coerced(B1RequestContext ctx, Object local, int id, Object coerced) {
         Object next = store(ctx, local, coerced);
         mirror(id, next);
         drop(ctx, local, next);

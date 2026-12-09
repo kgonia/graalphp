@@ -1,0 +1,8 @@
+b-v,b-p,b-v,b-c,b-m,b-m b-v,b-c,b-m b-p
+Cannot access protected property Shared::$v
+Cannot access protected constant Shared::C
+Call to protected method Shared::m() from global scope
+b0,b0,b0,b-c,b-m,b-m b0,b-c,b-m b0
+Cannot access protected property Shared::$v
+Cannot access protected constant Shared::C
+Call to protected method Shared::m() from global scope

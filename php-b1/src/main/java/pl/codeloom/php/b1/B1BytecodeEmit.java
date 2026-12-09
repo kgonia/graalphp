@@ -185,6 +185,29 @@ final class B1BytecodeEmit {
         String folded = lower(cls);
         return !folded.equals("self") && !folded.equals("parent") && !folded.equals("static");
     }
+    /**
+     * The scope a class-keyed site's key carries (B1Symbols): in a method whose every run has its class as scope
+     * (Fragments.scopeNames), a site naming self or parent (static calls keep them: they forward the called class)
+     * or that class or its parent by name (the lowering writes self::NAME, parent::$name and instanceof self so):
+     * the class, folded. The site's visibility checks then have one outcome, so it keeps what a protected or private
+     * member resolves to. Else null: a key every scope shares, which keeps a public member only (another class,
+     * static::, or code a run may give another scope: a trait's method, a closure, a function).
+     */
+    String siteScope(String cls) {
+        Set<String> names = fragments.scopeNames;
+        if (names == null || f.owner() == null) return null;
+        String folded = lower(cls.startsWith("\\") ? cls.substring(1) : cls);
+        return folded.equals("self") || folded.equals("parent") || names.contains(folded) ? lower(f.owner()) : null;
+    }
+    /** The id of Class::$name, self::$name or parent::$name in the context's static property table
+     * (B1RequestContext.staticPropertyAt), or -1 when the access resolves by name each time (a dynamic class or name,
+     * static::, self or parent without a fixed scope). */
+    int staticPropSym(StaticProperty p) {
+        if (p.isDynamic()) return -1;
+        String scope = siteScope(p.owner());
+        if (scope == null && !namedClass(p.owner())) return -1;
+        return fragments.symbols.ofStaticProperty(p.owner(), p.name(), scope);
+    }
     /** The type id of a declared type's text (null: no type, -1) for the frame's type checks. */
     int typeSym(String type) { return type == null ? -1 : fragments.symbols.ofType(type); }
     SiteRef methodSiteDesc(String name) { return fragments.methodSite(name, sym(lower(name))); }
@@ -707,9 +730,10 @@ final class B1BytecodeEmit {
                     c.aload(0).aload(cls).aload(prop).invokevirtual(CTX, "staticPropertyDynAssign", sig(REF, CD_Object, CD_Object))
                             .aload(0).aload(v).invokevirtual(REF, "setProperty", sig(CD_void, CTX, CD_Object));
                 } else {
-                    int v = ref();
+                    int v = ref(), site = staticPropSym(p);
                     expr(value); c.astore(v);
-                    c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticPropertyAssign", sig(REF, CD_String, CD_String));
+                    if (site >= 0) c.aload(0).loadConstant(site).invokestatic(CTX, "staticPropertyAssignAt", sig(REF, CTX, CD_int));
+                    else c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticPropertyAssign", sig(REF, CD_String, CD_String));
                     c.aload(0).aload(v)
                             .invokevirtual(REF,"setProperty",sig(CD_void,CTX,CD_Object));
                 }
@@ -1994,8 +2018,9 @@ final class B1BytecodeEmit {
                 c.invokevirtual(CTX,"dynamicClassConstantResolved",sig(CD_Object,CD_Object,CD_Object));
             }
             case ClassConstant(Expr cls, String name, _) -> {
-                if (cls instanceof Literal(String owner) && namedClass(owner) && !name.equalsIgnoreCase("class") && !name.startsWith("#"))
-                    c.aload(0).loadConstant(fragments.symbols.ofClassConstant(owner, name)).invokestatic(CTX,"classConstantAt",sig(CD_Object,CTX,CD_int));
+                String scope = cls instanceof Literal(String owner) ? siteScope(owner) : null;
+                if (cls instanceof Literal(String owner) && (namedClass(owner) || scope != null) && !name.equalsIgnoreCase("class") && !name.startsWith("#"))
+                    c.aload(0).loadConstant(fragments.symbols.ofClassConstant(owner, name, scope)).invokestatic(CTX,"classConstantAt",sig(CD_Object,CTX,CD_int));
                 else if (cls instanceof Literal(String owner)) c.aload(0).ldc(owner).ldc(name).invokevirtual(CTX,"classConstant",sig(CD_Object,CD_String,CD_String));
                 else { c.aload(0); expr(cls); c.ldc(name).invokevirtual(CTX,"objectClassConstant",sig(CD_Object,CD_Object,CD_String)); }
             }
@@ -2027,11 +2052,14 @@ final class B1BytecodeEmit {
                     }
                 } else {
                     // FETCH_STATIC_PROP_R: no set visibility check
+                    int site = staticPropSym(p);
                     c.aload(0);
                     if (p.isDynamic()) {
                         if (p.owner() != null) c.ldc(p.owner()); else expr(p.dynamicOwner());
                         if (p.name() != null) c.ldc(p.name()); else expr(p.dynamicName());
                         c.invokevirtual(CTX, "staticPropertyDyn", sig(REF, CD_Object, CD_Object));
+                    } else if (site >= 0) {
+                        c.loadConstant(site).invokestatic(CTX, "staticPropertyAt", sig(REF, CTX, CD_int));
                     } else {
                         c.ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticProperty", sig(REF, CD_String, CD_String));
                     }
@@ -2220,11 +2248,14 @@ final class B1BytecodeEmit {
             case StoreTemp t -> place(t.value());
             case StaticProperty p -> {
                 // a place is fetched for writing (FETCH_STATIC_PROP_W/RW/UNSET): its set visibility is checked
+                int site = staticPropSym(p);
                 if (p.isDynamic()) {
                     c.aload(0);
                     if (p.owner() != null) c.ldc(p.owner()); else expr(p.dynamicOwner());
                     if (p.name() != null) c.ldc(p.name()); else expr(p.dynamicName());
                     c.invokevirtual(CTX, "staticPropertyDynW", sig(REF, CD_Object, CD_Object));
+                } else if (site >= 0) {
+                    c.aload(0).loadConstant(site).invokestatic(CTX, "staticPropertyWAt", sig(REF, CTX, CD_int));
                 } else {
                     c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX,"staticPropertyW",sig(REF,CD_String,CD_String));
                 }
@@ -2491,9 +2522,10 @@ final class B1BytecodeEmit {
                     c.aload(0).aload(cls).aload(prop).invokevirtual(CTX, "staticPropertyDynAssign", sig(REF, CD_Object, CD_Object))
                             .aload(0).aload(v).invokevirtual(REF, "setPropertyValue", sig(CD_Object, CTX, CD_Object));
                 } else {
-                    int v = ref();
+                    int v = ref(), site = staticPropSym(p);
                     expr(value); c.astore(v);
-                    c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticPropertyAssign", sig(REF, CD_String, CD_String));
+                    if (site >= 0) c.aload(0).loadConstant(site).invokestatic(CTX, "staticPropertyAssignAt", sig(REF, CTX, CD_int));
+                    else c.aload(0).ldc(p.owner()).ldc(p.name()).invokevirtual(CTX, "staticPropertyAssign", sig(REF, CD_String, CD_String));
                     c.aload(0).aload(v)
                             .invokevirtual(REF, "setPropertyValue", sig(CD_Object, CTX, CD_Object));
                 }
@@ -2713,10 +2745,10 @@ final class B1BytecodeEmit {
                                 .invokevirtual(CTX,"dynamicStaticReceiver",sig(OBJ,CALLABLE,OBJ,CD_Object)).astore(receiver);
                     }
                 } else if (t.receiver() instanceof Literal(Object named)) {
-                    String cls = (String) named;
+                    String cls = (String) named, scope = siteScope(cls);
                     int target = ref();
-                    if (namedClass(cls) && !t.name().startsWith("$"))
-                        c.aload(0).aload(1).loadConstant(fragments.symbols.ofStaticMethod(cls, t.name(), lower(t.name())))
+                    if ((namedClass(cls) || scope != null) && !t.name().startsWith("$"))
+                        c.aload(0).aload(1).loadConstant(fragments.symbols.ofStaticMethod(cls, t.name(), lower(t.name()), scope))
                                 .invokestatic(CTX,"staticMethodAt",sig(CALLABLE,CTX,OBJ,CD_int));
                     else c.aload(0).ldc(lower(cls)).ldc(lower(t.name())).ldc(cls).ldc(t.name()).aload(1)
                             .invokevirtual(CTX,"staticMethod",sig(CALLABLE,CD_String,CD_String,CD_String,CD_String,OBJ));
@@ -4996,10 +5028,15 @@ final class B1BytecodeEmit {
         final B1ClassFileEmitter.Texts texts;
         /** Whether run/step/value helpers carry three fixed arguments (RUN3/STEP3/VALUE3). */
         final boolean threeArgs;
+        /** For a method every run of which has its class as scope, the folded names of that class and its parent
+         * (B1UnitCode.fixedScopeNames); null for any other function. */
+        final Set<String> scopeNames;
         int methodSiteCount, propSiteCount;
 
         Fragments(ClassDesc cls, Set<Integer> blocks, B1Symbols symbols, int leafPad, boolean plainThis,
-                  boolean noCold, int coldBudget, int coldRunBytes, int grain, B1ClassFileEmitter.Texts texts, boolean threeArgs) {
+                  boolean noCold, int coldBudget, int coldRunBytes, int grain, B1ClassFileEmitter.Texts texts, boolean threeArgs,
+                  Set<String> scopeNames) {
+            this.scopeNames = scopeNames;
             this.grain = grain;
             this.texts = texts;
             this.threeArgs = threeArgs;

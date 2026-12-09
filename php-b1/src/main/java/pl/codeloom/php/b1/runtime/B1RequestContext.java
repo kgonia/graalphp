@@ -2445,12 +2445,16 @@ public final class B1RequestContext {
             default -> { return classRuntime.reference(cls, true); }
         }
     }
-    /** Literal Class::NAME reads' values by their compact id (B1Symbols.ofClassConstant): a public, not deprecated
-     * constant or enum case of a class that is no trait reads one value from every scope for the rest of the request,
-     * once evaluated. Borrowed, like {@link #classConstant}'s: cleared before the class runtime releases them. */
+    /** Class::NAME reads' values by their compact id (B1Symbols.ofClassConstant): a public, not deprecated constant
+     * or enum case of a class that is no trait reads one value from every scope for the rest of the request, once
+     * evaluated; a site whose scope is fixed (its key's scope: self::NAME, parent::NAME or its own class's in a method
+     * of one class) reads one value whatever its visibility (the check the read passed once always passes there).
+     * Borrowed, like {@link #classConstant}'s: cleared before
+     * the class runtime releases them. */
     private Object[] classConstSites = new Object[64];
     private int classConstSitesUsed;
-    /** Class::NAME at a site naming a class (not self, parent or static): an array load once its value is kept. */
+    /** Class::NAME at a site naming a class (or self or parent in a fixed scope, not static): an array load once its
+     * value is kept. */
     @HotPath
     public static Object classConstantAt(B1RequestContext ctx, int symbol) {
         Object[] sites = ctx.classConstSites;
@@ -2466,7 +2470,7 @@ public final class B1RequestContext {
         pl.codeloom.php.b1.B1Symbols.ClassConstantKey key = symbols().classConstant(symbol);
         ClassDef def = classRuntime.reference(key.cls(), true);
         Object value = classRuntime.constant(def, key.name());
-        if (value != null && !valueSitesOff && classRuntime.keepsConstant(def, key.name())) {
+        if (value != null && !valueSitesOff && classRuntime.keepsConstant(def, key.name(), key.scope() != null)) {
             if (symbol >= classConstSites.length) classConstSites = Arrays.copyOf(classConstSites, Math.max(symbol + 1, classConstSites.length * 2));
             classConstSites[symbol] = value;
             if (symbol >= classConstSitesUsed) classConstSitesUsed = symbol + 1;
@@ -2597,13 +2601,16 @@ public final class B1RequestContext {
             return parentPropertyHook(def, lowerMethod, method);
         return staticMethodOf(def, lowerMethod, method, self);
     }
-    /** Literal Class::method() calls' callables by their compact id (B1Symbols.ofStaticMethod): a public static
+    /** Static calls' callables by their compact id (B1Symbols.ofStaticMethod): Class::method() of a public static
      * method the class itself has (not __callStatic's or __call's fallback), of a class that is no trait, resolves
-     * to one callable from every scope and $this for the rest of the request. */
+     * to one callable from every scope and $this for the rest of the request; a site whose scope is fixed (its key's
+     * scope: self::, parent:: or its own class's name in a method of one class) resolves one callable for any method
+     * the class has that the scope may call, static or not (staticMethodOf returns it whatever $this is; the receiver
+     * and the called class are each call's). */
     private B1Callable[] staticSites = new B1Callable[64];
     private int staticSitesUsed;
-    /** {@link #staticMethod} at a site naming a class (not self, parent or static) and a method: an array load once
-     * kept. self: the caller's $this (null outside an object). */
+    /** {@link #staticMethod} at a site naming a class (or self or parent in a fixed scope, not static) and a method:
+     * an array load once kept. self: the caller's $this (null outside an object). */
     @HotPath
     public static B1Callable staticMethodAt(B1RequestContext ctx, B1Object self, int symbol) {
         B1Callable[] sites = ctx.staticSites;
@@ -2614,15 +2621,21 @@ public final class B1RequestContext {
         return ctx.linkStaticMethod(self, symbol);
     }
     /** The call as {@link #staticMethod} links it for a class name and a method name (staticCallClass is the class's
-     * reference with autoloading), the class and the method resolved once; a public static method of a class that is
-     * no trait is kept, since no scope or $this changes it. */
+     * reference with autoloading), the class and the method resolved once. The callable is kept (see {@link
+     * #staticSites}) for a method of a class that is no trait when no scope or $this changes it: a public static
+     * method at any site; at a site whose key has a fixed scope, any method the class has that the scope may call,
+     * static or not, public or not (the receiver, the called class and the static-call check stay each call's). A
+     * missing or abstract method, one the scope may not call and a __call/__callStatic fallback are never kept. */
     private B1Callable linkStaticMethod(B1Object self, int symbol) {
         pl.codeloom.php.b1.B1Symbols.StaticMethodKey key = symbols().staticMethod(symbol);
         ClassDef def = classRuntime.reference(key.cls(), true);
         B1Callable own = def.method(this, key.lowerMethod());
-        if (own == null || own.visibility != 1) return staticMethodOf(def, own, key.lowerMethod(), key.method(), self);
+        boolean fixed = key.scope() != null;
+        // staticMethodOf's own case: a method the scope may call is the call's, as linked
+        if (own == null || own.visibility != 1 && !(fixed && callableFromScope(own)))
+            return staticMethodOf(def, own, key.lowerMethod(), key.method(), self);
         B1Callable fn = own.linked(this);
-        if (own.isStatic && !def.isTrait()) {
+        if ((own.isStatic || fixed) && !def.isTrait()) {
             if (symbol >= staticSites.length) staticSites = Arrays.copyOf(staticSites, Math.max(symbol + 1, staticSites.length * 2));
             staticSites[symbol] = fn;
             if (symbol >= staticSitesUsed) staticSitesUsed = symbol + 1;
@@ -3217,8 +3230,8 @@ public final class B1RequestContext {
     private int constantSitesUsed;
     /** A kept value is an unqualified read's global fallback: define() of a namespaced name clears the table. */
     private boolean fallbackConstants;
-    /** No value site is kept from the request's end (before its class constants and constants are freed) until
-     * the next request starts ({@link #restoreFrom}, {@link #restoreBootstrap}). */
+    /** No value site is kept from the request's end (before its static properties, class constants and constants
+     * are freed) until the next request's data is restored ({@link #restoreFrom}, {@link #restoreBootstrap}). */
     private boolean valueSitesOff;
     private void clearConstantSites() {
         if (constantSitesUsed > 0) { Arrays.fill(constantSites, 0, constantSitesUsed, null); constantSitesUsed = 0; }
@@ -3227,6 +3240,7 @@ public final class B1RequestContext {
     private void clearValueSites() {
         clearConstantSites();
         if (classConstSitesUsed > 0) { Arrays.fill(classConstSites, 0, classConstSitesUsed, null); classConstSitesUsed = 0; }
+        clearStaticPropSites();
     }
     /** A global constant read (FOO, NS\FOO, or an unqualified one in a namespace): an array load once kept. */
     @HotPath
@@ -5802,7 +5816,10 @@ public final class B1RequestContext {
      * the declaring class's name and the property's name as php-src keeps it, mangled (so empty) unless public.
      */
     private B1Ref checkStaticSet(ClassDef cls, String name, B1Ref slot, boolean direct) {
-        Property declaration = cls.properties().get(name);
+        return checkStaticSet(cls, cls.properties().get(name), name, slot, direct);
+    }
+    /** declaration: cls's static property name, its slot resolved. */
+    private B1Ref checkStaticSet(ClassDef cls, Property declaration, String name, B1Ref slot, boolean direct) {
         pl.codeloom.php.ir.IrUnit.PropertyAccess access = declaration.access();
         if (access == null || access.setVisibility() <= 1) return slot;
         String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
@@ -5816,7 +5833,11 @@ public final class B1RequestContext {
     }
     @HotPath
     private B1Ref staticPropertyOf(ClassDef cls, String name) {
-        Property declaration = cls.properties().get(name);
+        return staticPropertyOf(cls, cls.properties().get(name), name);
+    }
+    /** declaration: cls's property name, null for none. */
+    @HotPath
+    private B1Ref staticPropertyOf(ClassDef cls, Property declaration, String name) {
         if (declaration == null || !declaration.isStatic()) throw undeclaredStatic(cls, name);
         String declaring = declaration.owner() == null ? cls.lower() : declaration.owner();
         if (declaration.visibility() != 1 && !(declaring.equals(scope())
@@ -5826,6 +5847,77 @@ public final class B1RequestContext {
         if (slot == null) throw undeclaredStatic(cls, name);
         updateStatics(cls);
         return slot;
+    }
+    /**
+     * Static property accesses' slots by their compact id (B1Symbols.ofStaticProperty): Class::$name, its key's scope
+     * the site's when that is fixed (a method of one class naming that class, self or parent). A site keeps the slot an access resolved
+     * when each later read, write or assignment at it resolves that slot without a check failing: the class is no
+     * trait, the property is public or the site's scope is fixed (the visibility check it passed once always
+     * passes), and its set visibility admits writes from the site (no asymmetric visibility, public(set), or a fixed
+     * scope it admits). Its static defaults were evaluated by that access (updateStatics: once ready, a class stays
+     * ready for the request). The slots are {@link #staticProperties}'s: the table is cleared when one is rebound
+     * (=&) or the statics are replaced, and no slot is kept from the request's end until the next one starts.
+     */
+    private B1Ref[] staticPropSites = new B1Ref[64];
+    private int staticPropSitesUsed;
+    private static final int STATIC_READ = 0, STATIC_WRITE = 1, STATIC_ASSIGN = 2;
+    private void clearStaticPropSites() {
+        if (staticPropSitesUsed > 0) { Arrays.fill(staticPropSites, 0, staticPropSitesUsed, null); staticPropSitesUsed = 0; }
+    }
+    /** {@link #staticProperty} at a site the table resolves (FETCH_STATIC_PROP_R): an array load once kept. */
+    @HotPath
+    public static B1Ref staticPropertyAt(B1RequestContext ctx, int symbol) {
+        B1Ref[] sites = ctx.staticPropSites;
+        if (symbol < sites.length) {
+            B1Ref slot = sites[symbol];
+            if (slot != null) return slot;
+        }
+        return ctx.linkStaticProperty(symbol, STATIC_READ);
+    }
+    /** {@link #staticPropertyW} at a site the table resolves (FETCH_STATIC_PROP_W/RW): an array load once kept. */
+    @HotPath
+    public static B1Ref staticPropertyWAt(B1RequestContext ctx, int symbol) {
+        B1Ref[] sites = ctx.staticPropSites;
+        if (symbol < sites.length) {
+            B1Ref slot = sites[symbol];
+            if (slot != null) return slot;
+        }
+        return ctx.linkStaticProperty(symbol, STATIC_WRITE);
+    }
+    /** {@link #staticPropertyAssign} at a site the table resolves (ASSIGN_STATIC_PROP): an array load once kept. */
+    @HotPath
+    public static B1Ref staticPropertyAssignAt(B1RequestContext ctx, int symbol) {
+        B1Ref[] sites = ctx.staticPropSites;
+        if (symbol < sites.length) {
+            B1Ref slot = sites[symbol];
+            if (slot != null) return slot;
+        }
+        return ctx.linkStaticProperty(symbol, STATIC_ASSIGN);
+    }
+    /** The access as {@link #staticProperty}, {@link #staticPropertyW} or {@link #staticPropertyAssign} (mode) does
+     * it, errors included, the class and the declaration looked up once; the slot is kept as the table says. */
+    private B1Ref linkStaticProperty(int symbol, int mode) {
+        pl.codeloom.php.b1.B1Symbols.StaticPropertyKey key = symbols().staticProperty(symbol);
+        ClassDef cls = classRuntime.reference(key.cls(), true);
+        String name = key.name();
+        Property declaration = cls.properties().get(name);
+        B1Ref slot = staticPropertyOf(cls, declaration, name);
+        if (mode != STATIC_READ) checkStaticSet(cls, declaration, name, slot, mode == STATIC_ASSIGN);
+        if (!valueSitesOff && keepsStaticSlot(cls, declaration, key.scope() != null)) {
+            if (symbol >= staticPropSites.length) staticPropSites = Arrays.copyOf(staticPropSites, Math.max(symbol + 1, staticPropSites.length * 2));
+            staticPropSites[symbol] = slot;
+            if (symbol >= staticPropSitesUsed) staticPropSitesUsed = symbol + 1;
+        }
+        return slot;
+    }
+    /** Whether a site that resolved the static property's slot (declaration, of cls) resolves it the same way at
+     * every later read, write and assignment (see {@link #staticPropSites}); fixed: the site's scope is fixed. */
+    private boolean keepsStaticSlot(ClassDef cls, Property declaration, boolean fixed) {
+        if (cls.isTrait() || declaration.visibility() != 1 && !fixed) return false;
+        pl.codeloom.php.ir.IrUnit.PropertyAccess access = declaration.access();
+        if (access == null || access.setVisibility() <= 1) return true;
+        return fixed && classRuntime.visibleFrom(access.setVisibility(),
+                declaration.owner() == null ? cls.lower() : declaration.owner(), scope());
     }
     private B1Thrown undeclaredStatic(ClassDef cls, String name) {
         return error("Error","Access to undeclared static property " + cls.name() + "::$" + name);
@@ -5941,6 +6033,7 @@ public final class B1RequestContext {
             ref.bind();
             staticProperties.put(key, ref);
             staticSlots.clear();
+            clearStaticPropSites();
             old.unbind(this);
             return ref.get();
         }
@@ -6018,8 +6111,9 @@ public final class B1RequestContext {
         if (classSitesUsed > 0) { Arrays.fill(classSites, 0, classSitesUsed, null); classSitesUsed = 0; }
         if (namespacedSitesUsed > 0) { Arrays.fill(namespacedSites, 0, namespacedSitesUsed, null); namespacedSitesUsed = 0; }
         if (staticSitesUsed > 0) { Arrays.fill(staticSites, 0, staticSitesUsed, null); staticSitesUsed = 0; }
+        // value sites stay off (endRequest turned them off) until the snapshot's data below has replaced what they
+        // read: none keeps a value or a slot of a half-restored request
         clearValueSites();
-        valueSitesOff = false;
         if (scopedMethodsDirty) { Arrays.fill(scopedMethods, null); scopedMethodsDirty = false; }
         classRuntime.forgetNames();
         if (!staticsReady.isEmpty()) staticsReady.clear();
@@ -6045,6 +6139,7 @@ public final class B1RequestContext {
         pendingStatics = nextPending;
         unboundStatics = new HashMap<>(snapshot.staticVariables());
         constants = new LinkedHashMap<>(snapshot.constants());
+        valueSitesOff = false;
         included.clear();
         included.addAll(snapshot.included());
         B1Snapshot.Settings settings = snapshot.settings();
@@ -6102,8 +6197,9 @@ public final class B1RequestContext {
         if (classSitesUsed > 0) { Arrays.fill(classSites, 0, classSitesUsed, null); classSitesUsed = 0; }
         if (namespacedSitesUsed > 0) { Arrays.fill(namespacedSites, 0, namespacedSitesUsed, null); namespacedSitesUsed = 0; }
         if (staticSitesUsed > 0) { Arrays.fill(staticSites, 0, staticSitesUsed, null); staticSitesUsed = 0; }
+        // value sites stay off (endRequest turned them off) until snapshot.restore below has run: it can run PHP
+        // code (objects' and statics' pending defaults, autoloaders, destructors of the slots it rebinds)
         clearValueSites();
-        valueSitesOff = false;
         if (scopedMethodsDirty) { Arrays.fill(scopedMethods, null); scopedMethodsDirty = false; }
         classRuntime.forgetNames();
         if (!staticsReady.isEmpty()) staticsReady.clear();
@@ -6129,6 +6225,11 @@ public final class B1RequestContext {
         globalVersion++;
         B1Thrown.propagate(dropExceptionHandlers(null));
         snapshot.restore(this);
+        // the restore rebinds static properties to the bootstrap's references after evaluating pending defaults
+        // (which can autoload): no slot resolved before that stays (staticSlots is filled whatever valueSitesOff says)
+        if (!staticSlots.isEmpty()) staticSlots.clear();
+        clearStaticPropSites();
+        valueSitesOff = false;
         requestLinks = false;
         B1Thrown.propagate(pending);
     }
@@ -7391,6 +7492,10 @@ public final class B1RequestContext {
             if (slot == null) continue;
             try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex, pending); }
         }
+        // the static properties, then the class constants' and constants' values are freed from here on: no site
+        // keeps one any longer (a destructor running below resolves each access as the tables it reads say)
+        valueSitesOff = true;
+        clearValueSites();
         if (!staticProperties.isEmpty()) {
             for (B1Ref slot : staticProperties.values()) {
                 try { slot.unbind(this); } catch (Throwable ex) { pending = shutdownFailure(ex,pending); }
@@ -7403,9 +7508,6 @@ public final class B1RequestContext {
         if (!staticSlots.isEmpty()) staticSlots.clear();
         if (!staticsReady.isEmpty()) staticsReady.clear();
         pending = unwindKept(0, pending);
-        // the class constants' and constants' values are freed from here on: no site keeps one any longer
-        valueSitesOff = true;
-        clearValueSites();
         pending = classRuntime.release(pending);
         pending = dropStaticVariables(pending);
         if (!unboundStatics.isEmpty()) unboundStatics = new HashMap<>();

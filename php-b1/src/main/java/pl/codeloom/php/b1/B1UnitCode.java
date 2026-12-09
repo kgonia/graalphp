@@ -45,6 +45,9 @@ final class B1UnitCode {
     private final MethodHandles.Lookup definer;
     private final B1Symbols symbols;
     private final Set<Integer> plainFinalMethods;
+    /** Methods whose every run has their class as scope, to their class's and its parent's folded names (see
+     * {@link #fixedScopeNames}). */
+    private final Map<Integer, Set<String>> fixedScopeNames;
     private final Map<Integer, Set<String>> scalarMethodsByFunc;
     private final AtomicInteger classes = new AtomicInteger(), helpers = new AtomicInteger(), maxCode = new AtomicInteger();
     /** Every defined class's method sizes, in definition order, when recorded (recordSizes). Guarded by itself. */
@@ -69,6 +72,7 @@ final class B1UnitCode {
         this.recordSizes = recordSizes;
         this.symbols = symbols;
         this.plainFinalMethods = plainFinalMethods(unit);
+        this.fixedScopeNames = fixedScopeNames(unit);
     }
 
     int classes() { return classes.get(); }
@@ -156,12 +160,12 @@ final class B1UnitCode {
         synchronized void checkFiberBody() {
             if (!fast || function == null) return;
             B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
-            B1Lint.requireClean(B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis()).bytes(), B1Lint.Kind.EMITTED);
+            B1Lint.requireClean(B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis(), scopeNames()).bytes(), B1Lint.Kind.EMITTED);
         }
 
         @Override protected B1Callable linkFiberBody(B1RequestContext ctx) {
             B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
-            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis());
+            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.fiberBody(cfg, budget, symbols, plainThis(), scopeNames());
             MethodHandles.Lookup lookup = define(ctx, emission);
             B1Callable body;
             try {
@@ -187,7 +191,7 @@ final class B1UnitCode {
             B1Cfg cfg = B1CfgLowerer.lower(function, statementBound);
             boolean plainThis = plainThis();
             B1Analysis.Facts facts = B1Analysis.facts(cfg, scalarMethods());
-            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(cfg, budget, symbols, plainThis, facts);
+            B1ClassFileEmitter.Emission emission = B1ClassFileEmitter.measured(cfg, budget, symbols, plainThis, facts, scopeNames());
             MethodHandles.Lookup lookup = define(ctx, emission);
             fast = emission.fast();
             consumes = !(emission.hasLeaf() && B1Analysis.pureLeaf(cfg, facts, plainThis));
@@ -244,6 +248,7 @@ final class B1UnitCode {
         }
 
         private boolean plainThis() { return !function.closure() && plainFinalMethods.contains(function.id()); }
+        private Set<String> scopeNames() { return function.closure() ? null : fixedScopeNames.get(function.id()); }
         private Set<String> scalarMethods() {
             if (function.closure()) return Set.of();
             return scalarMethodsByFunc.getOrDefault(function.id(), Set.of());
@@ -312,6 +317,26 @@ final class B1UnitCode {
 
     /** Whether the unit's hidden classes are defined strong (see {@link Function#define}). */
     boolean strong() { return definer != null; }
+
+    /**
+     * Method IDs of the unit's classes that are no trait and not anonymous, to the folded names of the class and its
+     * parent: such a method's code is its class's alone, so it runs with that class as scope (B1Callable.scope, its
+     * owner folded) and self and parent name the same classes on every run. A trait's method runs as a copy in each
+     * class using it (B1Callable.copyFor), a closure is rebound (Closure::bind, ::call), an anonymous class's
+     * runtime name is not the one code wrote.
+     */
+    private static Map<Integer, Set<String>> fixedScopeNames(IrUnit unit) {
+        Map<Integer, Set<String>> result = new HashMap<>();
+        for (IrUnit.IrClass cls : unit.classes()) {
+            if ((cls.flags() & IrUnit.IrClass.CLASS_TRAIT) != 0 || cls.name().contains("@anonymous")) continue;
+            Set<String> names = new HashSet<>();
+            names.add(lower(cls.name()));
+            if (cls.parent() != null) names.add(lower(cls.parent().startsWith("\\") ? cls.parent().substring(1) : cls.parent()));
+            Set<String> shared = Set.copyOf(names);
+            for (int method : cls.methods()) result.put(method, shared);
+        }
+        return result;
+    }
 
     /** Method IDs of final classes in this unit with no parent, traits, or __get: $this->prop in them cannot trigger __get. */
     private static Set<Integer> plainFinalMethods(IrUnit unit) {

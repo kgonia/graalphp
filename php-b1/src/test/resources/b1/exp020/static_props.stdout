@@ -1,0 +1,69 @@
+pubprotprivpubpub pubprotprivchild-pubpub pub,prot,child-pub,child-pub,prot pub,prot,child-pub,child-pub,prot
+11 22 23/23 [1,12] 23 23
+prot/prot/priv pubchild-pubchild-pub
+Error: Cannot access protected property Base::$prot
+Error: Cannot access private property Child::$priv
+Error: Cannot access private property Base::$priv
+Error: Access to undeclared static property Base::$nope
+Error: Access to undeclared static property Base::$nope
+TypeError: Cannot assign string to property Base::$count of type int
+int(7)
+pubprotprivpubpub pubprotprivchild-pubpub pub,prot,child-pub,child-pub,prot pub,prot,child-pub,child-pub,prot
+18 29 30/30 [1,12,8,19] 30 30
+prot/prot/priv pubchild-pubchild-pub
+Error: Cannot access protected property Base::$prot
+Error: Cannot access private property Child::$priv
+Error: Cannot access private property Base::$priv
+Error: Access to undeclared static property Base::$nope
+Error: Access to undeclared static property Base::$nope
+TypeError: Cannot assign string to property Base::$count of type int
+int(7)
+pubprotprivpubpub pubprotprivchild-pubpub pub,prot,child-pub,child-pub,prot pub,prot,child-pub,child-pub,prot
+18 29 30/30 [1,12,8,19,8,19] 30 30
+prot/prot/priv pubchild-pubchild-pub
+Error: Cannot access protected property Base::$prot
+Error: Cannot access private property Child::$priv
+Error: Cannot access private property Base::$priv
+Error: Access to undeclared static property Base::$nope
+Error: Access to undeclared static property Base::$nope
+TypeError: Cannot assign string to property Base::$count of type int
+int(7)
+origorig s0+
+s0+s0+ s1+
+AA
+viaSet viaSet
+changedA changedA
+changedA!
+["bee","sting"] ["bee","sting"] changedA!
+through-ref "through-ref"
+local-set local-set
+ps-set prs p0!
+Cannot modify private(set) property Asym::$ps from global scope
+Cannot modify protected(set) property Asym::$prs from global scope
+Cannot modify private(set) property Asym::$ps from scope AsymChild
+Cannot indirectly modify private(set) property Asym::$arr from global scope
+Cannot indirectly modify private(set) property Asym::$ps from global scope
+1 ["self"]
+ps-set p0! p1!
+Cannot modify private(set) property Asym::$ps from global scope
+Cannot modify protected(set) property Asym::$prs from global scope
+Cannot modify private(set) property Asym::$ps from scope AsymChild
+Cannot indirectly modify private(set) property Asym::$arr from global scope
+Cannot indirectly modify private(set) property Asym::$ps from global scope
+2 ["self"]
+1s1 1s1 2s2 21
+3s3 2s2 4s4 42
+CA:CA:hidA:hidA CA:CC:hidA:hidA CC CA CA:CA:hidA:hidA
+Cannot access protected property CA::$hid
+hidAhidA
+Cannot access protected property CA::$hid
+CA:CA:hidA:hidA CA:CC:hidA:hidA CC CA CA:CA:hidA:hidA
+Cannot access protected property CA::$hid
+hidAhidA
+Cannot access protected property CA::$hid
+Undefined constant "LAZY_C"
+Undefined constant "LAZY_C"
+lazy-vlazy-v
+{"a":{"b":1,"c":2}}
+destruct global {"a":{"b":1,"c":2}} set
+destruct static {"a":{"b":1,"c":2}} set
