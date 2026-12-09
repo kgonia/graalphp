@@ -82,14 +82,6 @@ public final class B1Bytes {
         Tail t = tail;
         return t == null ? this : new B1Bytes(Arrays.copyOf(t.buf, len));
     }
-    /** {@link #sealed()} for an array key or a name used as one: its hash is computed before it is shared, so a key
-     * scan comparing against it can reject on the hash ({@link #sameKey}). A value keeps sealed(): a long string is
-     * not hashed for nothing. */
-    B1Bytes sealedKey() {
-        B1Bytes s = sealed();
-        s.hashCode();
-        return s;
-    }
     private byte[] backing() {
         Tail t = tail;
         return t == null ? bytes : t.buf;
@@ -219,16 +211,6 @@ public final class B1Bytes {
     boolean equalsSameHash(B1Bytes b) {
         if (tail == null && b.tail == null) return Arrays.equals(bytes, b.bytes);
         return equalsTail(b);
-    }
-    /** Whether key b, another instance, has the same bytes (B1Array's linear key scan): it rejects on the length, on
-     * the hashes when both are known, then on the first byte, before it compares the bytes. */
-    boolean sameKey(B1Bytes b) {
-        if (len != b.len) return false;
-        int h1 = hash, h2 = b.hash;
-        if (h1 != h2 && h1 != 0 && h2 != 0) return false;
-        if (tail != null || b.tail != null) return equalsTail(b);
-        byte[] x = bytes, y = b.bytes;
-        return x.length == 0 || x[0] == y[0] && Arrays.equals(x, y);
     }
     private boolean equalsTail(B1Bytes b) {
         int n = len;

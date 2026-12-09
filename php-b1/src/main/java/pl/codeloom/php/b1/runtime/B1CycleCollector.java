@@ -34,11 +34,8 @@ final class B1CycleCollector {
     private long[] stamps = new long[64];
     private int used, live;
     private boolean active;
-    /** The last stamp given. */
-    private long clock;
-    /** The last stamp given before the current collection epoch: a node's stamp above it is this epoch's (read by
-     * B1Object#drop, which skips a scalar node stamped already). */
-    long epoch;
+    /** The last stamp given; the last one given before the current collection epoch. */
+    private long clock, epoch;
     /** The newest stamp buffered this epoch; whether a root came in with an older one (an earlier scalar drop). */
     private long newest;
     private boolean unordered;

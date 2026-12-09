@@ -1908,7 +1908,7 @@ public final class B1RequestContext {
     }
 
     private B1Bytes magicNameBytesSlow(String name) {
-        B1Bytes bytes = B1Bytes.ofUtf8(name).sealedKey();
+        B1Bytes bytes = B1Bytes.ofUtf8(name).sealed();
         if (magicNameCount >= MAGIC_NAME_CACHE_MAX) return bytes;
         if (magicNameKeys == null) {
             magicNameKeys = new String[64];

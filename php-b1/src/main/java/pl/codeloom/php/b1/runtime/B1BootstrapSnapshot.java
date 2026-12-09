@@ -599,7 +599,7 @@ public final class B1BootstrapSnapshot {
         for (int i = 0; i < size; i++) {
             if (encodedKeys != null) {
                 Object k = array.keys[i];
-                encodedKeys[i] = k instanceof B1Bytes b ? b.sealedKey() : k;
+                encodedKeys[i] = k instanceof B1Bytes b ? b.sealed() : k;
             }
             encodedValues[i] = builder.encode(array.values[i]);
         }

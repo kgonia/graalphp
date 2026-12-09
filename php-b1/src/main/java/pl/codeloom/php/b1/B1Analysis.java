@@ -782,7 +782,6 @@ final class B1Analysis {
             case StoreTemp(_, Expr value) -> scalar(value, scalarCvs, scalarMethods);
             case Prepared(_, Expr result) -> scalar(result, scalarCvs, scalarMethods);
             case Silence(Expr value) -> scalar(value, scalarCvs, scalarMethods);
-            // (float); (array) and (object) are counted. (int) and (string) lower to Cast, (bool) to Not(Not(...)).
             case Convert c -> "float".equals(c.type());
             case CheckedReturn(Expr value, boolean ref) -> !ref && value != null && scalar(value, scalarCvs, scalarMethods);
             // + also unions arrays; ?? and ?: pass an operand through.
@@ -1284,8 +1283,8 @@ final class B1Analysis {
         BitSet[] defined = definedCvs(cfg);
         BitSet[] mayBeAssigned = mayBeAssignedCvs(cfg);
         BitSet[] liveOut = liveOutCvs(cfg);
+        Set<Integer> scalarCvs = scalarCvs(cfg, uses, methods);
         Set<Integer> arrayCvs = arrayCvs(cfg, uses);
-        Set<Integer> scalarCvs = scalarCvs(cfg, uses, methods, arrayCvs);
         RefinedTemps refined = refineTemps(cfg.function(), uses, scalarCvs, methods);
         Doubles doubles = doubleCvs(cfg, uses, defined);
         Longs longs = longCvs(cfg, uses, defined, doubles.cvs());
@@ -1368,9 +1367,6 @@ final class B1Analysis {
         final Set<Integer> counted = new HashSet<>(), usedTemps = new HashSet<>(), boxable = new HashSet<>(),
                 addressed = new HashSet<>(), dimWritten = new HashSet<>(), eachOrCatch = new HashSet<>(),
                 unsetCvs = new HashSet<>(), incremented = new HashSet<>();
-        /** The foreach statements and the catch variables (eachOrCatch's sources). */
-        final List<Each> eaches = new ArrayList<>();
-        final Set<Integer> caught = new HashSet<>();
         final Set<Integer> loaded = new HashSet<>();
         final Map<Integer, List<Expr>> writes = new HashMap<>();
         final Set<Argument> intrinsicArgs = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -1382,7 +1378,6 @@ final class B1Analysis {
         @Override public boolean statement(Statement s) {
             switch (s) {
                 case Each e -> {
-                    eaches.add(e);
                     counted.add(e.iterator());
                     usedTemps.add(e.iterator());
                     addressed.add(e.value());
@@ -1390,7 +1385,7 @@ final class B1Analysis {
                     if (e.key() >= 0) { addressed.add(e.key()); eachOrCatch.add(e.key()); }
                     if (e.source().value() instanceof ByReference) boxable.add(e.value());
                 }
-                case TryCatch t -> { addressed.add(t.variable()); eachOrCatch.add(t.variable()); caught.add(t.variable()); }
+                case TryCatch t -> { addressed.add(t.variable()); eachOrCatch.add(t.variable()); }
                 case Branch _, Loop _, Jump _, Mark _, LoopExit _, Finally _, ClassDeclaration _, FunctionDeclaration _, Region _ -> {}
             }
             return true;
@@ -1503,22 +1498,14 @@ final class B1Analysis {
         return uses;
     }
 
-    /** Non-boxable CVs that only ever hold uncounted scalars (or UNDEF). A foreach key is one when every foreach
-     * binding it iterates a proven array (arrayExpr), whose keys are ints and strings: an object's iteration
-     * (Iterator, IteratorAggregate, a generator) can yield any key. */
-    private static Set<Integer> scalarCvs(B1Cfg cfg, Uses uses, Set<String> scalarMethods, Set<Integer> arrayCvs) {
+    /** Non-boxable CVs that only ever hold uncounted scalars (or UNDEF). */
+    private static Set<Integer> scalarCvs(B1Cfg cfg, Uses uses, Set<String> scalarMethods) {
         IrFunction f = cfg.function();
         Set<Integer> candidates = new HashSet<>();
         for (int i = 0; i < f.locals().size(); i++) candidates.add(i);
         candidates.removeAll(uses.boxable);
         candidates.removeAll(uses.dimWritten);
-        // eachOrCatch but the keys of foreach statements over arrays
-        Set<Integer> bound = new HashSet<>(uses.caught);
-        for (Each each : uses.eaches) {
-            bound.add(each.value());
-            if (each.key() >= 0 && !arrayExpr(each.source().value(), arrayCvs)) bound.add(each.key());
-        }
-        candidates.removeAll(bound);
+        candidates.removeAll(uses.eachOrCatch);
         for (Capture capture : f.captures()) candidates.remove(capture.inner());
         for (int i = 0; i < f.params().size(); i++) {
             Param p = f.params().get(i);

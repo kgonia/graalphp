@@ -270,7 +270,7 @@ public final class B1Linkage {
         }
         B1Array out = new B1Array(4);
         for (B1RequestContext.ClassDef p = parent; p != null; p = p.parent()) {
-            B1Bytes b = B1Bytes.ofUtf8(p.name()).sealedKey();
+            B1Bytes b = B1Bytes.ofUtf8(p.name()).sealed();
             out.put(ctx, b, b);
         }
         out.freeze();
@@ -282,7 +282,7 @@ public final class B1Linkage {
         if (names.isEmpty()) return B1Array.EMPTY_FROZEN;
         B1Array out = new B1Array(names.size());
         for (String n : names) {
-            B1Bytes b = B1Bytes.ofUtf8(n).sealedKey();
+            B1Bytes b = B1Bytes.ofUtf8(n).sealed();
             out.put(ctx, b, b);
         }
         out.freeze();
