@@ -1,6 +1,6 @@
 # W5-11 Hardware Roofline, 3-Way JFR & Conformance Diagnosis (2026-12-08/09)
 
-This document records the quantitative diagnosis of **B1** (`.php → .class` on JDK 28-ea+20 with `--enable-preview` / Valhalla) against **PHP-FPM 8.5.13 + OPcache + 64M Tracing JIT**, **FrankenPHP (PHP 8.5 worker mode)**, and **`php-truffle` (GraalVM 25.4.4.1.1)** across **Laravel 13**, **WordPress (`wp-k8`)**, **WooCommerce 11.2.1**, and original PHP test suites.
+This document records the quantitative diagnosis of **B1** (`.php → .class` on JDK 28-ea+20 with `--enable-preview` for JEP 543 `StructuredTaskScope`, NOT Valhalla value classes) against **PHP-FPM 8.5.13 + OPcache + 64M Tracing JIT**, **FrankenPHP (PHP 8.5 worker mode)**, and **`php-truffle` (GraalVM 25.4.4.1.1)** across **Laravel 13**, **WordPress (`wp-k8`)**, **WooCommerce 11.2.1**, and original PHP test suites.
 
 ---
 
@@ -33,7 +33,7 @@ This document records the quantitative diagnosis of **B1** (`.php → .class` on
 
 ## 2. Hardware Roofline Measurements (`perf stat -C 0-3`)
 
-**Environment:** Intel Core Ultra 5 135U (server pinned to P-cores `0–3`, MariaDB `4–7`, k6 `8–11`), `powerprofilesctl = balanced`, `kernel.perf_event_paranoid = 0`, 4 workers / 16 VU, 30 s steady-state windows (`ev` pass for hardware events, `td` pass for Intel TMA Level 1 `--topdown`). Oracle parity: Laravel `0/207` diffs on all 3 engines; WordPress `0/5` cold diffs.
+**Environment:** Intel Core Ultra 5 135U (server pinned to CPUs `0–3` = **2 physical P-cores × 2 SMT threads**, MariaDB `4–7`, k6 `8–11`), `powerprofilesctl = balanced`, `kernel.perf_event_paranoid = 0`, 4 workers / 16 VU, 30 s steady-state windows (`ev` pass for hardware events, `td` pass for Intel TMA Level 1 `--topdown`). Oracle parity: Laravel `0/207` diffs on all 3 engines; WordPress `0/5` cold diffs.
 
 ### 2.1 Laravel 13 — `mix2` (`/api/v1/chirps`)
 
@@ -115,7 +115,7 @@ This document records the quantitative diagnosis of **B1** (`.php → .class` on
 
 ## 4. JDK 28 Leyden AOT Cache Evaluation (`b1-exp016-mr.jar`)
 
-Two-step Leyden AOT (`-XX:AOTMode=record` → `-XX:AOTMode=create` → `-XX:AOTCache=...`) works cleanly with `--enable-preview` / Valhalla (`0/207` diffs, 3,562 classes loaded from shared archive vs 1,462 plain; ~45 MiB cache built in 1.5 s):
+Two-step Leyden AOT (`-XX:AOTMode=record` → `-XX:AOTMode=create` → `-XX:AOTCache=...`) works cleanly with `--enable-preview` (`0/207` diffs, 3,562 classes loaded from shared archive vs 1,462 plain; ~45 MiB cache built in 1.5 s):
 
 | Workload (`balanced`, 4w) | Metric | Plain JDK 28 | Leyden AOT Cache | Delta |
 |---|---|---:|---:|---:|
@@ -160,3 +160,19 @@ Derived directly from the PMU roofline (`Minst/req = 1.55–2.68×`, `Frontend B
    - **Cut `B1Frame` / `boxLong` / `B1Array` instructions & allocations (`~15–20%` leaf + `32 MB/req` WP):** eliminate redundant boxing on loop indices / array keys and reduce COW/array allocations.
    - **Cut `forwardPackedTarget` / `forwardFixed` overhead (`~10–13%` leaf):** streamline callback dispatch without increasing polymorphism or code size.
    - **Memory footprint (`889–1,206 MiB` vs `65–135 MiB` PHP):** separately track `-Xms` / live heap vs PHP-FPM once instruction count closes the throughput gap.
+
+---
+
+## 7. Follow-Up Protocol v2 Calibration & Hardware Instruction Audit (2026-12-09)
+
+Following an independent two-model methodology audit (Neon XHigh + Claude Fable 5.2), we upgraded the benchmark harness to **Protocol v2** ([experiments/PROTOCOL.md](../experiments/PROTOCOL.md): deterministic fixed-`N` k6 iterations, process-scoped `perf stat -p <java_pid>` with `100%` PMU coverage, `Compiler.queue == 0` steady-state gating, `ABBA + BAAB` 4 launches/arm, and integration-branch banking on `exp/w5-11-bank`) and directly tested several key roofline hypotheses `[M]`:
+
+| Check | Measured Result `[M]` | Architectural Takeaway |
+|---|---|---|
+| **`A1` A/A Calibration** (`exp016` vs `exp016`, `8/8` valid) | `SE_M = 0.35–0.38%` (`θ_M = 1.06/1.13%`), `mix3 SE_C = 1.21%` (`θ_C = 2.42%`), `mix2 SE_R = 16.3%` | Gate on exact worker `Minst_u/req` (`99.5–99.8%` of user instructions); treat `mix2` `C`/`R` as noise `< 17%`. |
+| **`A2` Ground-Truth Anchor** (`exp000` `c112f0a5` → `exp016`) | `Minst_u/req −9.4%` (`mix2`) / `−8.8%` (`mix3`), `mix3 req/s +8.2%` (`451.1 → 488.0`) | Confirms Winner's Curse in earlier single-ABBA compounded claims; all cumulative numbers now come from anchors / Stack Confirmation. |
+| **`A5` C2 `PrintInlining` & `-XX:-ClipInlining`** | `Date__isoFormat::run` (`7,423 B`) hits `203/231` `'size > DesiredMethodLimit'` failures; `-XX:-ClipInlining` cuts `Minst −4.0%`, **but `L1i MPKI +11%` & `IPC −4.0%` leave `Mcyc`/`req/s` flat (`0%`)** | Inlining more RC helpers trades instructions for L1i stalls at 0 net gain — calls must be **eliminated**, not duplicated. |
+| **`A8` Physical P-cores (`2w` CPUs `0,2`) vs SMT (`4w` `0–3`)** | `2w` reaches **`IPC 2.73` (`mix2`) / `2.40` (`mix3`)**, `4w` SMT adds `+23–26%` total throughput; **`L1i MPKI` (`40 vs 32`) & `FE-bound` (`40–45%`) do NOT drop without SMT** | B1's `32–44` L1i MPKI & `40%+` Frontend Bound are intrinsic to generated code footprint, NOT an SMT artifact. |
+| **`A9` WP Heap Sizing** (`-Xmx1g` vs `512m`, `ParallelGC`, `NewRatio=1`) | Young GCs halved (`1,785 → 909`, pauses `5.6 → 3.1 s` = `0.44 ms/req`), `Mcyc −0.5%`, `req/s +0.8%`, `+557 MiB` peak RAM | Heap/GC is NOT the bottleneck (`J28-A` already uses `ParallelGC`, not G1; `512m` remains optimal). |
+| **`A7` Hardware Instruction Profile** (`perf record -e instructions:u` + `Compiler.perfmap`, `98.3–98.8%` resolved on `exp019`) | `String.equals`/`HashMap.getNode`/`MethodMap.get` dropped to **`~0%`**; WP `restoreBootstrap` (`0.87%`) + `endRequest` (`0.75%`) = only **`~1.6%`** | Per-request WP freeze restore is NOT a major limiter; remaining top targets are `B1PropSite` (`7.2%` incl WP / `slotOfSlow` `3.14%`), `B1Frame.unwindOwned` (`5.11%` self WP), and `B1Array.*` (`15.3%` incl WP). |
+| **Banked Progress (`exp019` + `exp020` on `exp/w5-11-bank`)** | Laravel `mix2` **`105.0 → 98.29 Minst_u/req`** (`< 100M`!), `mix3` **`46.3 → 43.39 Minst_u/req`** (`~−7.2%`), **`mix3 req/s` `510 → 555.0` avg / `562.5` peak** (`93–95%` PHP-FPM `594.5`), `CodeCache` flat (`71.75 MB`), `0/207` diffs, `gcRoots = 0` | Clean instruction removal without code growth converts `1:1` into cycle and throughput gains. |
