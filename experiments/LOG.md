@@ -234,3 +234,9 @@
   - B1 ma już **wyższe IPC** (`1.78` vs `1.29` FPM / `1.43` FrankenPHP na `mix2`; `1.59` vs `1.15`/`1.32` na `mix3`; `1.20` vs `0.95` na WP), **niższe branch-miss** (`0.46%` vs `1.12%`/`0.65%`) i **mniejszy Backend stall** (`6–7%` vs `15–22%`); CodeCache zdrowy (`51/256 MB`, `0` flushów, `1` inwalidacja).
   - Cała strata to **`1.55–2.68×` więcej `Minst/req`** (`106M vs 56.7M/49.8M` `mix2`; `46.5M vs 29.9M/22.3M` `mix3`; `530M vs 198M` WP) + **`37–45%` Frontend Bound (`L1i MPKI 30–38` vs `14–26`)**.
   - **Zasada dla `exp018+`:** ciąć jednocześnie `Minst/req` i rozmiar bajtkodu (`L1i MPKI`) — przede wszystkim elizja zbędnego RC (`retain`/`release`/`unwind`, ~11% leaf) i boxingu (`boxLong`/array) w kompilatorze `B1Analysis`/`B1BytecodeEmit`.
+
+## Przegląd 2×2 redukcji instrukcji: B1 vs `php-truffle` (Neon XHigh × Fable 5.2, 2026-12-09)
+- **Pełna synteza w repo:** [wiki/b1-truffle-minst-review.md](../wiki/b1-truffle-minst-review.md).
+- **Kluczowe ustalenia:**
+  - **B1:** konsensus na płaskie tablice per-context (`constantSites[]`, `classSites[]`), dietę prologu/bind `Mode.JVM_LOCAL` oraz ścisły zakaz powiększania kodu (`L1i`). Fable wykrył ślepy punkt JFR (hidden classes zwijane w `forwardFixed` → **Krok 0 z `-Db1.profileClasses=true`** + pomiar udziału `Mode.FRAME` w WP + test flagi `dontinline`). Neon wykrył 3 konkretne bugi runtime/analizy (`B1Object.drop()` `gcState >= 0`, `B1Array.dimBytes()` bez `ctx.lastArray`, `B1Analysis.scalar()` bez `int`/`string`/`bool` i `\builtin`) → **`exp018`**.
+  - **`php-truffle`:** jednogłośny werdykt — nawet po 7 dużych optymalizacjach (`--mode=worker`/`freeze`, `ARG_CONTEXT`, D17 elizja, Issue 103 `exit`, `strict_types=1` stack-walk) sufit to `~300–400 req/s` Laravel worker przy `2–3×` wyższym RAM. **B1 pozostaje głównym silnikiem do inwestycji.**
