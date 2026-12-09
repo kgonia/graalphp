@@ -230,8 +230,9 @@ final class B1WeakClasses {
                 MapEntry entry = slots[i];
                 if (entry == null) continue;
                 Object val = entry.value instanceof B1Ref ref && !ref.shared() ? ref.get() : entry.value;
-                copy.add(new MapEntry(entry.id, entry.key, B1Object.retain(val)));
-                registerMap(ctx, entry.id, copy);
+                MapEntry added = new MapEntry(entry.id, entry.key, B1Object.retain(val));
+                copy.add(added);
+                registerMap(ctx, added, copy);
             }
             return copy;
         }
@@ -510,13 +511,6 @@ final class B1WeakClasses {
         B1Thrown.propagate(pending);
     }
 
-    /** Whether object id is some WeakMap's key: its entries are edges of the cycle collector's graph (ephemerons). */
-    static boolean mapKey(B1RequestContext ctx, long id) {
-        if (ctx.weakObjects == null) return false;
-        WeakEntry entry = ctx.weakObjects.get(Long.valueOf(id));
-        return entry != null && entry.maps != null && !entry.maps.isEmpty();
-    }
-
     /** Whether any object is a WeakMap key or a WeakReference target in this request. */
     static boolean active(B1RequestContext ctx) {
         return ctx.weakObjects != null && !ctx.weakObjects.isEmpty();
@@ -533,10 +527,16 @@ final class B1WeakClasses {
         return entry;
     }
 
-    private static void registerMap(B1RequestContext ctx, long id, WeakMapState map) {
-        WeakEntry entry = entryFor(ctx, id);
-        if (entry.maps == null) entry.maps = new ArrayList<WeakMapState>(2);
-        entry.maps.add(map);
+    /**
+     * Records map among the WeakMaps of entry's key. The entry is an edge of the cycle collector's graph (an
+     * ephemeron), so an object key holds something counted from now on, for good: its drops reach the collector
+     * (B1Object#drop), a scalar stamp it already has included.
+     */
+    private static void registerMap(B1RequestContext ctx, MapEntry entry, WeakMapState map) {
+        if (entry.key instanceof B1Object obj) obj.markCounted();
+        WeakEntry weak = entryFor(ctx, entry.id);
+        if (weak.maps == null) weak.maps = new ArrayList<WeakMapState>(2);
+        weak.maps.add(map);
     }
 
     private static void unregisterMap(B1RequestContext ctx, long id, WeakMapState map) {
@@ -674,8 +674,9 @@ final class B1WeakClasses {
                 MapEntry entry = st.get(objId);
                 Object val = b instanceof B1Ref ref ? ref.get() : b;
                 if (entry == null) {
-                    st.add(new MapEntry(objId, a, B1Object.retain(val)));
-                    registerMap(ctx, objId, st);
+                    MapEntry added = new MapEntry(objId, a, B1Object.retain(val));
+                    st.add(added);
+                    registerMap(ctx, added, st);
                 } else {
                     Object old = entry.value;
                     entry.value = B1Object.retain(val);

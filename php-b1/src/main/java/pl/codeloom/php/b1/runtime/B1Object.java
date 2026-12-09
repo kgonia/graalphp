@@ -1709,10 +1709,12 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
 
     void releaseBootstrapAlloc() { --count; }
 
+    /** A scalar object's stamp from this epoch stays (zend_gc keeps it buffered): its later drops do nothing. */
     private void drop(B1RequestContext ctx) {
         int remaining = --count;
-        if (remaining == 0) dropZero(ctx);
-        else if (remaining < 0 || gcState >= 0) dropNonZero(ctx, remaining);
+        if (remaining == 0) { dropZero(ctx); return; }
+        long state = gcState;
+        if (remaining < 0 || state >= 0 && (hasCounted || state <= ctx.cycles.epoch)) dropNonZero(ctx, remaining);
     }
     private void dropZero(B1RequestContext ctx) {
         if (!hasCounted && pins == 0 && gcState >= 0 && getClass() == B1Object.class && !layout.hasDestructor) {
@@ -1723,8 +1725,9 @@ public non-sealed class B1Object extends B1Counted implements B1GcNode {
     }
     private void dropNonZero(B1RequestContext ctx, int remaining) {
         if (remaining < 0) throw new IllegalStateException("negative PHP refcount");
-        // nothing counted in it (a WeakMap key's entry is an edge too): it can't be on a cycle
-        if (!hasCounted && !B1WeakClasses.mapKey(ctx, id)) ctx.cycles.scalarDropped(this);
+        // nothing counted in it, nor ever a WeakMap key (whose entry is an edge: registerMap marks a key counted):
+        // it can't be on a cycle
+        if (!hasCounted) ctx.cycles.scalarDropped(this);
         else ctx.cycles.dropped(ctx, this, remaining);
     }
     private void dropSlow(B1RequestContext ctx) {

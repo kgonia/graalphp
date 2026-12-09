@@ -7,13 +7,13 @@ import java.util.*;
 final class B1Exception {
     private B1Exception() {}
 
-    private static final B1Bytes K_FILE = B1Bytes.ofUtf8("file").sealed();
-    private static final B1Bytes K_LINE = B1Bytes.ofUtf8("line").sealed();
-    private static final B1Bytes K_FUNCTION = B1Bytes.ofUtf8("function").sealed();
-    private static final B1Bytes K_CLASS = B1Bytes.ofUtf8("class").sealed();
-    private static final B1Bytes K_OBJECT = B1Bytes.ofUtf8("object").sealed();
-    private static final B1Bytes K_TYPE = B1Bytes.ofUtf8("type").sealed();
-    private static final B1Bytes K_ARGS = B1Bytes.ofUtf8("args").sealed();
+    private static final B1Bytes K_FILE = B1Bytes.ofUtf8("file").sealedKey();
+    private static final B1Bytes K_LINE = B1Bytes.ofUtf8("line").sealedKey();
+    private static final B1Bytes K_FUNCTION = B1Bytes.ofUtf8("function").sealedKey();
+    private static final B1Bytes K_CLASS = B1Bytes.ofUtf8("class").sealedKey();
+    private static final B1Bytes K_OBJECT = B1Bytes.ofUtf8("object").sealedKey();
+    private static final B1Bytes K_TYPE = B1Bytes.ofUtf8("type").sealedKey();
+    private static final B1Bytes K_ARGS = B1Bytes.ofUtf8("args").sealedKey();
     private static final B1Bytes TYPE_STATIC = B1Bytes.ofUtf8("::").sealed();
     private static final B1Bytes TYPE_OBJECT = B1Bytes.ofUtf8("->").sealed();
 

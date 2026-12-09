@@ -71,7 +71,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
             if ((array.frozen && !array.sharedValues) || !graph.add(array)) continue;
             array.ownValues();
             if (array.keys != null) for (int i = 0; i < array.size; i++)
-                if (array.keys[i] instanceof B1Bytes b) array.keys[i] = b.sealed();
+                if (array.keys[i] instanceof B1Bytes b) array.keys[i] = b.sealedKey();
             if (array.longValues != null || array.doubleValues != null) continue;
             for (int i = 0; i < array.size; i++) {
                 if (array.values[i] instanceof B1Array nested) pending.add(nested);
@@ -367,7 +367,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         int n = size;
         for (int i = 0; i < n; i++) {
             Object ki = ks[i];
-            if (ki == b || (ki instanceof B1Bytes kb && b.equals(kb))) return i;
+            if (ki == b || (ki instanceof B1Bytes kb && b.sameKey(kb))) return i;
         }
         return -1;
     }
@@ -396,7 +396,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         if (e == 0) return -1;
         int i = e - 1;
         if (keys[i] == b) return i;
-        return positionBytesProbe(b, h, s, mask);
+        return positionBytesEqual(b, h, s, mask, i);
     }
     private int positionBytesProbe(B1Bytes b, int h, int s, int mask) {
         int[] tab = table;
@@ -454,9 +454,11 @@ public final class B1Array extends B1Counted implements B1GcNode {
         Object v = getBytesOrMissing(text);
         return v != MISSING ? v : ctx.dimMissing(text, quiet);
     }
-    /** Fast dim read for a compile-time B1Bytes literal key (~40 B, identity-first lookup). */
+    /** Fast dim read for a compile-time B1Bytes literal key: the position a preceding isset() or array_key_exists()
+     * found for it (ctx's 1-entry lookup cache, a miss included), else an identity-first lookup. */
     Object dimBytes(B1RequestContext ctx, B1Bytes text, boolean quiet) {
-        int pos = text.arrayKey == text ? positionBytesIdent(text) : positionBytesNonIdent(text);
+        int pos = ctx.lastArray == this && ctx.lastKey == text && ctx.lastVersion == version ? ctx.lastPos
+                : text.arrayKey == text ? positionBytesIdent(text) : positionBytesNonIdent(text);
         return pos >= 0 ? valueAt(pos) : ctx.dimMissing(text, quiet);
     }
     /** Lean identity-first lookup for compile-time literal B1Bytes keys (~58 B, avoids equalsSameHash IR on hit). */
@@ -470,7 +472,12 @@ public final class B1Array extends B1Counted implements B1GcNode {
         if (e == 0) return -1;
         int i = e - 1;
         if (keys[i] == b) return i;
-        return positionBytesProbe(b, h, s, mask);
+        return positionBytesEqual(b, h, s, mask, i);
+    }
+    /** Slot s holds entry i, whose key is not b itself: i when that key equals b, else the probe from slot s + 1. */
+    private int positionBytesEqual(B1Bytes b, int h, int s, int mask, int i) {
+        if (hashes[i] == h && keys[i] instanceof B1Bytes kb && b.equalsSameHash(kb)) return i;
+        return positionBytesProbe(b, h, (s + 1) & mask, mask);
     }
     /** Fast array dim read for B1RequestContext.dim: 1-entry cache hit returns values[p] directly (zero extra inline depth). */
     Object dim(B1RequestContext ctx, Object key, boolean quiet) {
@@ -1055,7 +1062,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         B1Array copy = copyShape();
         copies.put(this,copy);
         if (copy.keys != null) for (int i = 0; i < size; i++)
-            if (copy.keys[i] instanceof B1Bytes b) copy.keys[i] = b.sealed();
+            if (copy.keys[i] instanceof B1Bytes b) copy.keys[i] = b.sealedKey();
         if (longValues == null && doubleValues == null) {
             for (int i = 0; i < size; i++) copy.values[i] = B1Snapshot.pure(values[i],copies);
         }
@@ -1070,7 +1077,7 @@ public final class B1Array extends B1Counted implements B1GcNode {
         if (!path.add(this)) throw ctx.error("ValueError","define(): Argument #2 ($value) cannot be a recursive array");
         B1Array copy = copyShape();
         if (copy.keys != null) for (int i = 0; i < size; i++)
-            if (copy.keys[i] instanceof B1Bytes b) copy.keys[i] = b.sealed();
+            if (copy.keys[i] instanceof B1Bytes b) copy.keys[i] = b.sealedKey();
         if (longValues == null && doubleValues == null) {
             for (int i = 0; i < size; i++) {
                 Object value = values[i] instanceof B1Ref ref ? ref.get() : values[i];
