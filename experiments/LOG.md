@@ -226,3 +226,11 @@
   - Laravel 13 `mix3`: **510.4 vs 516.6 req/s (`-1.2%`)** — B1=517.7, A1=506.3, A2=514.4, B2=515.4 (`0/2` par); `mix2`: `-2.3%`, `mix1`: `+1.8%`, `/chirps` p50: 10.20 vs 9.78 ms, `diffs=0/207`.
   - WordPress `wp-k8` `--mode=freeze`: 43.69 vs 44.01 req/s (`-0.7%`).
 - **Wniosek:** `boxLong` dla literałów nie był głównym źródłem (C2 już zwijał stałe; główny koszt `boxLong` pochodzi z dynamicznych `long` wartości/indeksów). Cofnięte (`c946d578`). Raport: `scratch/w5-11-exp017-bench-report.md`.
+
+## Diagnostyka Hardware Roofline (`perf stat` PMU) + Leyden AOT + 3-Way JFR (2026-12-09)
+- **Pełny raport w repo:** [wiki/b1-roofline-diagnosis.md](../wiki/b1-roofline-diagnosis.md).
+- **JDK 28 Leyden AOT Cache (`b1-exp016-mr.jar`):** start `-19%` (Laravel) / `-26.7%` (WP freeze), peak RAM `-3%`, ale steady-state `-3.9%` (`494.7 vs 514.9`) / `-2.8%` (WP) — wyłączone w peak bench.
+- **Hardware Roofline (`perf stat -C 0-3`, Core Ultra 5 135U, `balanced`, `exp016`):**
+  - B1 ma już **wyższe IPC** (`1.78` vs `1.29` FPM / `1.43` FrankenPHP na `mix2`; `1.59` vs `1.15`/`1.32` na `mix3`; `1.20` vs `0.95` na WP), **niższe branch-miss** (`0.46%` vs `1.12%`/`0.65%`) i **mniejszy Backend stall** (`6–7%` vs `15–22%`); CodeCache zdrowy (`51/256 MB`, `0` flushów, `1` inwalidacja).
+  - Cała strata to **`1.55–2.68×` więcej `Minst/req`** (`106M vs 56.7M/49.8M` `mix2`; `46.5M vs 29.9M/22.3M` `mix3`; `530M vs 198M` WP) + **`37–45%` Frontend Bound (`L1i MPKI 30–38` vs `14–26`)**.
+  - **Zasada dla `exp018+`:** ciąć jednocześnie `Minst/req` i rozmiar bajtkodu (`L1i MPKI`) — przede wszystkim elizja zbędnego RC (`retain`/`release`/`unwind`, ~11% leaf) i boxingu (`boxLong`/array) w kompilatorze `B1Analysis`/`B1BytecodeEmit`.
