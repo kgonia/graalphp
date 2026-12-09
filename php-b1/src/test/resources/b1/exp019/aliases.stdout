@@ -1,0 +1,32 @@
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+ClosuregaImpl
+tca(): Argument #1 ($c) must be of type CA, Generator given
+tga(): Argument #1 ($g) must be of type GA, Closure given
+tmk(): Argument #1 ($m) must be of type MarkerAlias, ArrayObject given
+ClosuregaImpl
+tca(): Argument #1 ($c) must be of type CA, Generator given
+tga(): Argument #1 ($g) must be of type GA, Closure given
+tmk(): Argument #1 ($m) must be of type MarkerAlias, ArrayObject given

@@ -375,13 +375,24 @@ final class B1ClassRuntime {
     }
     /** zend_deprecated_class_constant: a #[\Deprecated] class constant or enum case reports each fetch. */
     private void deprecatedConstant(B1RequestContext.ClassDef def, B1Linkage.ConstDef c) {
-        java.util.Map<String, java.util.List<IrUnit.Attribute>> attributes = (c.owner() == def.lower() || c.owner().equals(def.lower()))
-                ? def.link().constantAttributes : ctx.classDefinition(c.owner()).link().constantAttributes;
-        if (attributes.isEmpty()) return;
-        java.util.List<IrUnit.Attribute> own = attributes.get(c.name());
-        String suffix = own == null ? null : IrUnit.Attribute.suffix(own, "deprecated");
+        String suffix = deprecation(def, c);
         if (suffix != null) ctx.diagnostic("Deprecated", (c.isEnumCase() ? "Enum case " : "Constant ")
                 + c.ownerName() + "::" + c.name() + " is deprecated" + suffix);
+    }
+    /** The #[\Deprecated] message suffix of a class constant or enum case, or null when it is not deprecated. */
+    private String deprecation(B1RequestContext.ClassDef def, B1Linkage.ConstDef c) {
+        java.util.Map<String, java.util.List<IrUnit.Attribute>> attributes = (c.owner() == def.lower() || c.owner().equals(def.lower()))
+                ? def.link().constantAttributes : ctx.classDefinition(c.owner()).link().constantAttributes;
+        if (attributes.isEmpty()) return null;
+        java.util.List<IrUnit.Attribute> own = attributes.get(c.name());
+        return own == null ? null : IrUnit.Attribute.suffix(own, "deprecated");
+    }
+    /** Whether Class::NAME, read successfully once, reads that value from every scope for the rest of the request
+     * without a diagnostic: a public constant or enum case, not deprecated, of a class that is no trait. */
+    boolean keepsConstant(B1RequestContext.ClassDef def, String name) {
+        if (def.isTrait()) return false;
+        B1Linkage.ConstDef c = def.link().constant(name);
+        return c != null && c.visibility() == 1 && c != B1Linkage.DATETIME_RFC7231 && deprecation(def, c) == null;
     }
     Object value(B1Linkage.ConstDef c) {
         if (c.isEnumCase()) return enumCase(ctx.classDefinition(c.owner()), c.name(), true);
@@ -468,7 +479,7 @@ final class B1ClassRuntime {
                     case "static" -> throw ctx.error("Error", "\"static::\" is not allowed in compile-time constants");
                     default -> reference(ref, true);
                 };
-                if (pl.codeloom.php.ir.AsciiCase.lower(name).equals("class")) yield B1Bytes.ofUtf8(def.name());
+                if (pl.codeloom.php.ir.AsciiCase.lower(name).equals("class")) yield def.nameBytes();
                 B1Linkage.ConstDef c = def.link().constant(name);
                 if (c == null) throw ctx.error("Error", "Undefined constant " + def.name() + "::" + name);
                 if (c.visibility() != 1 && !visibleFrom(c.visibility(), c.owner(), owner))

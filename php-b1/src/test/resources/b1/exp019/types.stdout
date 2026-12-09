@@ -1,0 +1,74 @@
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+K2K2NULLinterdnfdnfdnfcallablecallableititobjobjclogentravK2undecl
+575.0'5.5'true
+M2M2M2
+tk(): Argument #1 ($x) must be of type K, Other given
+ti(): Argument #1 ($x) must be of type I1&I2, Other given
+tc(): Argument #1 ($c) must be of type callable, string given
+tclo(): Argument #1 ($c) must be of type Closure, K2 given
+tgen(): Argument #1 ($g) must be of type Generator, K2 given
+talias(): Argument #1 ($a) must be of type KAlias, Other given
+tundecl(): Argument #1 ($u) must be of type ?Undeclared, Other given
+tint(): Argument #1 ($i) must be of type int, string given
+tu(): Argument #1 ($x) must be of type K|I1|null, Other given
+ok
+M2::p(): Argument #1 ($p) must be of type M, Other given
+ok
+K2K2NULLinterdnfdnfdnfcallablecallableititobjobjclogentravK2undecl
+575.0'5.5'true
+M2M2M2
+tk(): Argument #1 ($x) must be of type K, Other given
+ti(): Argument #1 ($x) must be of type I1&I2, Other given
+tc(): Argument #1 ($c) must be of type callable, string given
+tclo(): Argument #1 ($c) must be of type Closure, K2 given
+tgen(): Argument #1 ($g) must be of type Generator, K2 given
+talias(): Argument #1 ($a) must be of type KAlias, Other given
+tundecl(): Argument #1 ($u) must be of type ?Undeclared, Other given
+tint(): Argument #1 ($i) must be of type int, string given
+tu(): Argument #1 ($x) must be of type K|I1|null, Other given
+ok
+M2::p(): Argument #1 ($p) must be of type M, Other given
+ok
+[1,2,3][]{"0":1,"k":3}3
+tv(): Argument #2 must be of type int, string given
+tv(): Argument #2 must be of type int, string given
+tvk(): Argument #1 must be of type K|int, Other given
+tvk(): Argument #2 must be of type K|int, Other given
+[1,2,3][]{"0":1,"k":3}3
+tv(): Argument #2 must be of type int, string given
+tv(): Argument #2 must be of type int, string given
+tvk(): Argument #1 must be of type K|int, Other given
+tvk(): Argument #2 must be of type K|int, Other given

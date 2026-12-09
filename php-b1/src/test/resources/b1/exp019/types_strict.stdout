@@ -1,0 +1,24 @@
+5.0 NULL 'x' Sq Sq 3 6
+ti(): Argument #1 ($i) must be of type int, string given
+ti(): Argument #1 ($i) must be of type int, float given
+tf(): Argument #1 ($f) must be of type float, string given
+ts(): Argument #1 ($s) must be of type ?string, int given
+tb(): Argument #1 ($b) must be of type bool, int given
+tu(): Argument #1 ($u) must be of type string|int, float given
+tshape(): Argument #1 ($s) must be of type Shape, string given
+tsq(): Argument #1 ($s) must be of type Square|int, string given
+bad(): Return value must be of type int, string returned
+badShape(): Return value must be of type Shape, stdClass returned
+tn(): Argument #2 must be of type int, string given
+5.0 NULL 'x' Sq Sq 3 6
+ti(): Argument #1 ($i) must be of type int, string given
+ti(): Argument #1 ($i) must be of type int, float given
+tf(): Argument #1 ($f) must be of type float, string given
+ts(): Argument #1 ($s) must be of type ?string, int given
+tb(): Argument #1 ($b) must be of type bool, int given
+tu(): Argument #1 ($u) must be of type string|int, float given
+tshape(): Argument #1 ($s) must be of type Shape, string given
+tsq(): Argument #1 ($s) must be of type Square|int, string given
+bad(): Return value must be of type int, string returned
+badShape(): Return value must be of type Shape, stdClass returned
+tn(): Argument #2 must be of type int, string given

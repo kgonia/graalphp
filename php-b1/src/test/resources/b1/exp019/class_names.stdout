@@ -1,0 +1,16 @@
+App\Foo|App\NoSuch|Other\Thing|App\foo|App\Missing
+["App\\Bar","App\\Baz","App\\Foo","App\\Baz","App\\Baz","App\\Bar"]
+["App\\Bar","App\\Baz","App\\Foo","App\\Baz"]["App\\Bar","App\\Bar","App\\Foo","App\\Bar"]
+App\BazApp\Foo
+["App\\Bar","App\\Baz","App\\Foo","App\\Baz","App\\Baz","App\\Bar"]
+["App\\Bar","App\\Baz","App\\Foo","App\\Baz"]["App\\Bar","App\\Bar","App\\Foo","App\\Bar"]
+App\BazApp\Foo
+App\BazApp\BazApp\Bar
+App\Foo App\FooX App\Baz Zpp\Baz App\Baz App\Baz!
+same|anon
+len
+App\UsesTT|App\UsesTT|App\UsesTT
+App\Foo/App\Foo App\Baz/App\Baz
+Cannot use "self" in the global scope
+Cannot use "::class" on string
+nop

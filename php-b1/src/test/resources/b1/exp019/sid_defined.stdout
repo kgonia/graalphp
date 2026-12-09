@@ -1,0 +1,14 @@
+array(6) {
+  [0]=>
+  string(4) "mine"
+  [1]=>
+  string(4) "mine"
+  [2]=>
+  bool(true)
+  [3]=>
+  string(16) "PHPSESSID=def456"
+  [4]=>
+  string(16) "PHPSESSID=def456"
+  [5]=>
+  string(16) "PHPSESSID=def456"
+}

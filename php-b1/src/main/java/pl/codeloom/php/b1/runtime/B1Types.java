@@ -114,13 +114,24 @@ final class B1Types {
             }
             default: break;
         }
-        Parsed parsed = ctx.parsedType(type);
+        return accept(ctx, value, ctx.parsedType(type), strict, scope);
+    }
+    /** {@link #accept} of a type parsed already (a call site's, by its type id: no lookup by the type's text). A
+     * class member is tested as instanceof tests it ({@link B1RequestContext#instanceOfAt}), by its symbol id. */
+    @HotPath
+    static Object accept(B1RequestContext ctx, Object value, Parsed parsed, boolean strict, String scope) {
+        if (parsed.mixed) return value;
+        String scalar = parsed.scalar;
+        if (scalar != null) {
+            Object coerced = B1Frame.scalar(ctx, value, scalar, strict);
+            return coerced == null ? REJECT : coerced;
+        }
         if (value == null) return parsed.acceptsNull ? null : REJECT;
         String[] parts = parsed.parts, classes = parsed.classes;
+        int[] symbols = parsed.symbols;
         for (int i = 0; i < parts.length; i++) {
             String lower = classes[i];
-            if (lower == null ? matches(ctx, value, parts[i], scope)
-                    : value instanceof B1Closure ? lower.equals("closure") : ctx.instanceOf(value, lower)) return value;
+            if (lower == null ? matches(ctx, value, parts[i], scope) : B1RequestContext.instanceOfAt(ctx, value, symbols[i])) return value;
         }
         int mask = parsed.mask;
         if (mask == 0 || !(value instanceof Long || value instanceof Double || value instanceof Boolean
@@ -141,26 +152,44 @@ final class B1Types {
     private static final int INT = 1, FLOAT = 2, STRING = 4, BOOL = 8;
 
     /**
-     * A declared type parsed once (a context keeps one per type text, {@link B1RequestContext#parsedType}): its union
-     * members as written, each plain class member's folded name (null for a keyword or an intersection, which
-     * {@link #matches} reads), whether it accepts null, and its scalar members' coercion bits.
+     * A declared type parsed once (a context keeps one per type text, {@link B1RequestContext#parsedType}, and per
+     * type id, {@link B1RequestContext#parsedTypeAt}): its text, its union members as written, each plain class
+     * member's folded name (null for a keyword or an intersection, which {@link #matches} reads) and that name's
+     * symbol id in the context's registry (its class table slot), whether it accepts null, and its scalar members'
+     * coercion bits. Immutable.
      */
     static final class Parsed {
+        final String text;
+        /** The whole type is int, string, array or callable (B1Frame.scalar decides it), else null. */
+        final String scalar;
+        final boolean mixed, never;
         final String[] parts;
         final String[] classes;
+        final int[] symbols;
         final boolean acceptsNull;
         final int mask;
-        Parsed(String type) {
+        Parsed(String type, pl.codeloom.php.b1.B1Symbols registry) {
+            text = type;
+            scalar = switch (type) {
+                case "int", "string", "array", "callable" -> type;
+                default -> null;
+            };
+            mixed = type.equals("mixed");
+            never = type.equals("never");
             boolean nullable = type.startsWith("?");
             String body = nullable ? type.substring(1) : type;
             parts = body.indexOf('|') >= 0 ? body.split("\\|") : new String[]{body};
             classes = new String[parts.length];
+            symbols = new int[parts.length];
             int bits = 0;
             for (int i = 0; i < parts.length; i++) {
                 String p = parts[i];
                 if (p.equals("null") || p.equals("mixed")) nullable = true;
                 bits |= scalarBit(p);
-                if (p.indexOf('&') < 0 && !keyword(p)) classes[i] = AsciiCase.lower(p.startsWith("\\") ? p.substring(1) : p);
+                if (p.indexOf('&') < 0 && !keyword(p)) {
+                    classes[i] = AsciiCase.lower(p.startsWith("\\") ? p.substring(1) : p);
+                    symbols[i] = registry.of(classes[i]);
+                } else symbols[i] = -1;
             }
             acceptsNull = nullable;
             mask = bits;
@@ -169,7 +198,7 @@ final class B1Types {
         private static boolean keyword(String part) {
             return switch (part) {
                 case "int", "float", "string", "bool", "false", "true", "array", "callable", "iterable", "object",
-                     "mixed", "null", "void", "self", "parent", "static" -> true;
+                     "mixed", "null", "void", "never", "self", "parent", "static" -> true;
                 default -> false;
             };
         }

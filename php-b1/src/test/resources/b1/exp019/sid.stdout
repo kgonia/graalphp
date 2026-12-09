@@ -1,0 +1,28 @@
+
+Deprecated: Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated in sid.php on line 2
+
+Deprecated: Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated in sid.php on line 2
+
+Deprecated: Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated in sid.php on line 2
+array(7) {
+  [0]=>
+  string(24) "Undefined constant "SID""
+  [1]=>
+  bool(false)
+  [2]=>
+  bool(true)
+  [3]=>
+  string(16) "PHPSESSID=abc123"
+  [4]=>
+  string(16) "PHPSESSID=abc123"
+  [5]=>
+  string(16) "PHPSESSID=abc123"
+  [6]=>
+  bool(true)
+}
+
+Deprecated: Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated in sid.php on line 2
+string(16) "PHPSESSID=abc123"
+
+Deprecated: Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated in sid.php on line 2
+string(16) "PHPSESSID=abc123"

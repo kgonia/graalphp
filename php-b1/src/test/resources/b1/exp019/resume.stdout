@@ -1,0 +1,5 @@
+["boot",2,"k","k","Boot","BootChild","BootChild","a","A","same",true,false,true,"BootChild","BootChild"] undef v
+["boot",2,"k","k","Boot","BootChild","BootChild","a","A","same",true,false,true,"BootChild","BootChild"] req v {"x":[1,2]}{"x":[1,2,3]}
+
+Warning: Constant BOOT_C already defined, this will be an error in PHP 9 in resume.php on line 15
+boot

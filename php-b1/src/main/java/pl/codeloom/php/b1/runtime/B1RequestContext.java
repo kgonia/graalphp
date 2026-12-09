@@ -244,10 +244,15 @@ public final class B1RequestContext {
     /**
      * A linked class. methods: every method callable on it (its own, its traits', the inherited ones), each
      * B1Callable's scope its declaring class; props, visibility and properties describe the instance layout (sites)
-     * and the static properties by name; link: the inheritance facts (parent, flags, ancestors, constants, magic).
+     * and the static properties by name; link: the inheritance facts (parent, flags, ancestors, constants, magic);
+     * nameBytes: the name as a PHP string (::class, get_class()), one sealed instance every request shares.
      */
     public record ClassDef(String name, List<String> props, Map<String, B1Callable> methods, Map<String,Integer> visibility, Map<String,Property> properties, pl.codeloom.php.ir.IrSourceSpan declaration,
-                           Set<String> interfaces, boolean allowDynamicProperties, MethodSites sites, B1Linkage link) {
+                           Set<String> interfaces, boolean allowDynamicProperties, MethodSites sites, B1Linkage link, B1Bytes nameBytes) {
+        public ClassDef(String name, List<String> props, Map<String, B1Callable> methods, Map<String,Integer> visibility, Map<String,Property> properties, pl.codeloom.php.ir.IrSourceSpan declaration,
+                        Set<String> interfaces, boolean allowDynamicProperties, MethodSites sites, B1Linkage link) {
+            this(name, props, methods, visibility, properties, declaration, interfaces, allowDynamicProperties, sites, link, null);
+        }
         public ClassDef(String name, List<String> props, Map<String, B1Callable> methods, Map<String,Integer> visibility, Map<String,Property> properties, pl.codeloom.php.ir.IrSourceSpan declaration,
                         Set<String> interfaces, boolean allowDynamicProperties, MethodSites sites) {
             this(name, props, methods, visibility, properties, declaration, interfaces, allowDynamicProperties, sites, null);
@@ -272,6 +277,7 @@ public final class B1RequestContext {
             if (link == null) link = B1Linkage.plain(name, interfaces, methods);
             link.initOwnStatics(properties);
             if (sites == null) sites = new MethodSites(props, visibility, properties, methods);
+            if (nameBytes == null) nameBytes = B1Bytes.ofUtf8(name).sealed();
         }
         /** The folded name. */
         public String lower() { return link.lower; }
@@ -301,6 +307,12 @@ public final class B1RequestContext {
             return fn != B1Array.MISSING ? (B1Callable) fn : sites.link(ctx, lower, symbol);
         }
         boolean magicAccess() { return (link.magic & (B1Linkage.MAGIC_GET | B1Linkage.MAGIC_ISSET)) != 0; }
+        /** value instanceof this declared class: an object of it, of a subclass or of an implementer (a generator
+         * of Generator and its interfaces), a closure of Closure. */
+        boolean admits(Object value) {
+            return value instanceof B1Object obj ? obj.definition.isA(this) : admitsClosure(value);
+        }
+        private boolean admitsClosure(Object value) { return value instanceof B1Closure && link.lower == "closure"; }
         @HotPath(lookup = true)
         B1Callable method(B1RequestContext ctx, String lower) { return sites.method(lower); }
     }
@@ -2315,12 +2327,51 @@ public final class B1RequestContext {
         ClassDef target = classDefinition(lower);
         return target != null && def.isA(target);
     }
-    /** Declared types parsed by their text: pure functions of it, kept for the context's life. */
+    /** instanceof a literal class name (not self, parent or static) by the name's symbol id: the class table slot
+     * {@link #classAt} fills (a declared class stays for the request); the miss path never autoloads. */
+    @HotPath
+    public static boolean instanceOfAt(B1RequestContext ctx, Object value, int symbol) {
+        ClassDef[] sites = ctx.classSites;
+        if (symbol < sites.length) {
+            ClassDef target = sites[symbol];
+            if (target != null) return target.admits(value);
+        }
+        return ctx.instanceOfLink(value, symbol);
+    }
+    /** The slot not filled yet: a value of no class (not an object or a closure) is of none, in two type tests. */
+    private boolean instanceOfLink(Object value, int symbol) {
+        return (value instanceof B1Object || value instanceof B1Closure) && admitsDeclared(value, symbol);
+    }
+    /** An object or a closure against a class declared now fills its slot and is tested as
+     * {@link #instanceOfDynamic} tests a resolved class (so through a class_alias of Closure or Generator too). Every
+     * class an object is of (its own, its parents, its interfaces, the builtin ones Closure, Generator, Iterator,
+     * Traversable, Stringable, UnitEnum, ...) is in the class table, so a name not declared (yet) admits nothing. */
+    private boolean admitsDeclared(Object value, int symbol) {
+        ClassDef target = classAt(symbols().name(symbol), symbol);
+        return target != null && target.admits(value);
+    }
+    /** Declared types parsed by their text: pure functions of it (and of the context's symbol registry), kept for
+     * the context's life. */
     private final HashMap<String, B1Types.Parsed> parsedTypes = new HashMap<>();
     B1Types.Parsed parsedType(String type) {
         B1Types.Parsed parsed = parsedTypes.get(type);
-        if (parsed == null) parsedTypes.put(type, parsed = new B1Types.Parsed(type));
+        if (parsed == null) parsedTypes.put(type, parsed = new B1Types.Parsed(type, symbols()));
         return parsed;
+    }
+    /** The parsed types of the emitted type checks by their type id (B1Symbols.ofType), for the context's life. */
+    private B1Types.Parsed[] typeSites = new B1Types.Parsed[64];
+    B1Types.Parsed parsedTypeAt(int symbol) {
+        B1Types.Parsed[] sites = typeSites;
+        if (symbol < sites.length) {
+            B1Types.Parsed parsed = sites[symbol];
+            if (parsed != null) return parsed;
+        }
+        return linkType(symbol);
+    }
+    private B1Types.Parsed linkType(int symbol) {
+        B1Types.Parsed parsed = parsedType(symbols().type(symbol));
+        if (symbol >= typeSites.length) typeSites = Arrays.copyOf(typeSites, Math.max(symbol + 1, typeSites.length * 2));
+        return typeSites[symbol] = parsed;
     }
     /** $value instanceof $class: the class an object or a name string. */
     public boolean instanceOfDynamic(Object value, Object cls) {
@@ -2341,6 +2392,8 @@ public final class B1RequestContext {
             if (deprecatedConstants == null) deprecatedConstants = new HashMap<>();
             deprecatedConstants.put(pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(cls),
                     "Constant " + cls + " is deprecated" + name.substring("#deprecated".length()));
+            // a read of it reports it from now on: no site keeps a value it resolved before
+            clearConstantSites();
             return null;
         }
         switch (name) {
@@ -2350,45 +2403,75 @@ public final class B1RequestContext {
                     diagnostic("Warning", "get_called_class() called from outside a class");
                     return Boolean.FALSE;
                 }
-                return B1Bytes.ofUtf8(called.name());
+                return called.nameBytes();
             }
             case "#getclass":
                 diagnostic("Deprecated", "Calling get_class() without arguments is deprecated");
             case "#scope": {
                 String scope = scope();
                 if (scope == null) throw error("Error", "get_class() without arguments must be called from within a class");
-                return B1Bytes.ofUtf8(findClass(this, scope).name());
+                return findClass(this, scope).nameBytes();
             }
             case "#getparent":
                 diagnostic("Deprecated", "Calling get_parent_class() without arguments is deprecated");
             case "#parent": {
                 String scope = scope();
                 ClassDef parent = scope == null ? null : findClass(this, scope).parent();
-                return parent == null ? Boolean.FALSE : B1Bytes.ofUtf8(parent.name());
+                return parent == null ? Boolean.FALSE : parent.nameBytes();
             }
             default: break;
         }
-        if (name.equals("class")) return B1Bytes.ofUtf8(className(cls));
+        if (name.equals("class")) return classNamed(cls).nameBytes();
         return classRuntime.constant(classRuntime.reference(cls, true), name);
     }
     /** ZEND_FETCH_CLASS_NAME: Class::class, self::class, parent::class, static::class (no autoloading). */
-    private String className(String cls) {
+    private String className(String cls) { return classNamed(cls).name(); }
+    /** The class Class::class, self::class, parent::class or static::class names. */
+    private ClassDef classNamed(String cls) {
         switch (cls) {
             case "self", "parent" -> {
                 String scope = scope();
                 if (scope == null) throw error("Error", "Cannot use \"" + cls + "\" in the global scope");
                 ClassDef def = findClass(this, scope);
-                if (cls.equals("self")) return def.name();
+                if (cls.equals("self")) return def;
                 if (def.parent() == null) throw error("Error", "Cannot use \"parent\" when current class scope has no parent");
-                return def.parent().name();
+                return def.parent();
             }
             case "static" -> {
                 ClassDef called = classRuntime.calledOrNull();
                 if (called == null) throw error("Error", "Cannot use \"static\" in the global scope");
-                return called.name();
+                return called;
             }
-            default -> { return classRuntime.reference(cls, true).name(); }
+            default -> { return classRuntime.reference(cls, true); }
         }
+    }
+    /** Literal Class::NAME reads' values by their compact id (B1Symbols.ofClassConstant): a public, not deprecated
+     * constant or enum case of a class that is no trait reads one value from every scope for the rest of the request,
+     * once evaluated. Borrowed, like {@link #classConstant}'s: cleared before the class runtime releases them. */
+    private Object[] classConstSites = new Object[64];
+    private int classConstSitesUsed;
+    /** Class::NAME at a site naming a class (not self, parent or static): an array load once its value is kept. */
+    @HotPath
+    public static Object classConstantAt(B1RequestContext ctx, int symbol) {
+        Object[] sites = ctx.classConstSites;
+        if (symbol < sites.length) {
+            Object value = sites[symbol];
+            if (value != null) return value;
+        }
+        return ctx.linkClassConstant(symbol);
+    }
+    /** The read as {@link #classConstant} does it for a class name (visibility, deprecation and evaluation errors
+     * included), the class resolved once. */
+    private Object linkClassConstant(int symbol) {
+        pl.codeloom.php.b1.B1Symbols.ClassConstantKey key = symbols().classConstant(symbol);
+        ClassDef def = classRuntime.reference(key.cls(), true);
+        Object value = classRuntime.constant(def, key.name());
+        if (value != null && !valueSitesOff && classRuntime.keepsConstant(def, key.name())) {
+            if (symbol >= classConstSites.length) classConstSites = Arrays.copyOf(classConstSites, Math.max(symbol + 1, classConstSites.length * 2));
+            classConstSites[symbol] = value;
+            if (symbol >= classConstSitesUsed) classConstSitesUsed = symbol + 1;
+        }
+        return value;
     }
     /** Class::{expr} and $obj::{expr} (ZEND_FETCH_CLASS_CONSTANT with a TMP name): the class is fetched first, then
      * the name must be a string; "class" in any case is the class's name. cls: a class name as written (self, parent
@@ -2406,7 +2489,7 @@ public final class B1RequestContext {
         if (name instanceof B1Ref ref) name = ref.get();
         if (!(name instanceof B1Bytes || name instanceof String)) throw invalidClassConstantName(name);
         String constant = name.toString();
-        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return B1Bytes.ofUtf8(def.name());
+        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return def.nameBytes();
         return classRuntime.constant(def, constant);
     }
     /** Class::{expr} with a pre-resolved class definition (from fetchDynamicClass): class validated before name. */
@@ -2415,7 +2498,7 @@ public final class B1RequestContext {
         if (name instanceof B1Ref ref) name = ref.get();
         if (!(name instanceof B1Bytes || name instanceof String)) throw invalidClassConstantName(name);
         String constant = name.toString();
-        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return B1Bytes.ofUtf8(def.name());
+        if (pl.codeloom.php.ir.AsciiCase.lower(constant).equals("class")) return def.nameBytes();
         return classRuntime.constant(def, constant);
     }
     /** zend_invalid_class_constant_type_error. */
@@ -2433,7 +2516,7 @@ public final class B1RequestContext {
     /** $obj::NAME and $obj::class (a name string names the class for a constant). */
     public Object objectClassConstant(Object value, String name) {
         if (value instanceof B1Object obj) {
-            if (name.equals("class")) return B1Bytes.ofUtf8(obj.definition().name());
+            if (name.equals("class")) return obj.definition().nameBytes();
             return classRuntime.constant(obj.definition(), name);
         }
         if (name.equals("class")) throw error("TypeError", "Cannot use \"::class\" on " + typeName(value));
@@ -2514,6 +2597,38 @@ public final class B1RequestContext {
             return parentPropertyHook(def, lowerMethod, method);
         return staticMethodOf(def, lowerMethod, method, self);
     }
+    /** Literal Class::method() calls' callables by their compact id (B1Symbols.ofStaticMethod): a public static
+     * method the class itself has (not __callStatic's or __call's fallback), of a class that is no trait, resolves
+     * to one callable from every scope and $this for the rest of the request. */
+    private B1Callable[] staticSites = new B1Callable[64];
+    private int staticSitesUsed;
+    /** {@link #staticMethod} at a site naming a class (not self, parent or static) and a method: an array load once
+     * kept. self: the caller's $this (null outside an object). */
+    @HotPath
+    public static B1Callable staticMethodAt(B1RequestContext ctx, B1Object self, int symbol) {
+        B1Callable[] sites = ctx.staticSites;
+        if (symbol < sites.length) {
+            B1Callable fn = sites[symbol];
+            if (fn != null) return fn;
+        }
+        return ctx.linkStaticMethod(self, symbol);
+    }
+    /** The call as {@link #staticMethod} links it for a class name and a method name (staticCallClass is the class's
+     * reference with autoloading), the class and the method resolved once; a public static method of a class that is
+     * no trait is kept, since no scope or $this changes it. */
+    private B1Callable linkStaticMethod(B1Object self, int symbol) {
+        pl.codeloom.php.b1.B1Symbols.StaticMethodKey key = symbols().staticMethod(symbol);
+        ClassDef def = classRuntime.reference(key.cls(), true);
+        B1Callable own = def.method(this, key.lowerMethod());
+        if (own == null || own.visibility != 1) return staticMethodOf(def, own, key.lowerMethod(), key.method(), self);
+        B1Callable fn = own.linked(this);
+        if (own.isStatic && !def.isTrait()) {
+            if (symbol >= staticSites.length) staticSites = Arrays.copyOf(staticSites, Math.max(symbol + 1, staticSites.length * 2));
+            staticSites[symbol] = fn;
+            if (symbol >= staticSitesUsed) staticSitesUsed = symbol + 1;
+        }
+        return fn;
+    }
     /** A static call's class; parent::$prop::get() (a "$prop::hook" method) names ZEND_INIT_PARENT_PROPERTY_HOOK_CALL's
      * parent of the scope. */
     private ClassDef staticCallClass(String cls, String lowerMethod) {
@@ -2524,7 +2639,10 @@ public final class B1RequestContext {
         return parent;
     }
     private B1Callable staticMethodOf(ClassDef def, String lowerMethod, String method, B1Object self) {
-        B1Callable fn = def.method(this,lowerMethod);
+        return staticMethodOf(def, def.method(this, lowerMethod), lowerMethod, method, self);
+    }
+    /** fn: def's method lowerMethod (null for none). */
+    private B1Callable staticMethodOf(ClassDef def, B1Callable fn, String lowerMethod, String method, B1Object self) {
         // the linked callable: a warm call does not pass through the lazily linked function's stub
         if (fn != null && (fn.visibility == 1 || callableFromScope(fn))) return fn.linked(this);
         if (fn == null) {
@@ -2787,7 +2905,10 @@ public final class B1RequestContext {
     }
     /** Before a static call's invocation: the callee's called class (late static binding). */
     public void prepareStatic(B1Callable fn, String cls, B1Object receiver, B1Object self) {
-        if (fn.usesCalled) classRuntime.prepare(fn, classRuntime.reference(cls, false), cls, receiver, self);
+        if (fn.usesCalled) prepareCalled(fn, cls, receiver, self);
+    }
+    private void prepareCalled(B1Callable fn, String cls, B1Object receiver, B1Object self) {
+        classRuntime.prepare(fn, classRuntime.reference(cls, false), cls, receiver, self);
     }
     public void prepareDynamicStatic(B1Callable fn, Object cls, B1Object receiver) {
         if (fn.usesCalled) classRuntime.prepare(fn, dynamicClass(cls), "", receiver, null);
@@ -3033,6 +3154,8 @@ public final class B1RequestContext {
         Object stored = value instanceof B1Array array
                 ? array.constantCopy(this,Collections.newSetFromMap(new IdentityHashMap<>())) : B1Object.retain(value);
         constants.put(name, stored);
+        // an unqualified read in this namespace finds this constant now, no longer its global fallback
+        if (fallbackConstants && name.indexOf('\\') >= 0) clearConstantSites();
         return true;
     }
     /** defined(): supports Class::CONST (with autoloading and visibility) and global constants. */
@@ -3082,6 +3205,68 @@ public final class B1RequestContext {
         if (value instanceof B1Object obj) return objectToArray(obj);
         if (value instanceof B1Closure) throw unsupported("(array) casts of closures");
         return new B1Array(1).append(this,value);
+    }
+    /**
+     * Global constant reads' values by their compact id (B1Symbols.ofConstant: a name, or an unqualified name in a
+     * namespace with its global fallback). A read that resolved keeps its value: a constant, once defined, keeps it
+     * for the request. Never kept: null (the read resolves again), SID, a deprecated constant (each read reports it).
+     * A fallback a read resolved to the global constant holds until a namespaced constant is defined
+     * ({@link #fallbackConstants}). Borrowed from {@link #constants} or the engine table; cleared before they are freed.
+     */
+    private Object[] constantSites = new Object[64];
+    private int constantSitesUsed;
+    /** A kept value is an unqualified read's global fallback: define() of a namespaced name clears the table. */
+    private boolean fallbackConstants;
+    /** No value site is kept from the request's end (before its class constants and constants are freed) until
+     * the next request starts ({@link #restoreFrom}, {@link #restoreBootstrap}). */
+    private boolean valueSitesOff;
+    private void clearConstantSites() {
+        if (constantSitesUsed > 0) { Arrays.fill(constantSites, 0, constantSitesUsed, null); constantSitesUsed = 0; }
+        fallbackConstants = false;
+    }
+    private void clearValueSites() {
+        clearConstantSites();
+        if (classConstSitesUsed > 0) { Arrays.fill(classConstSites, 0, classConstSitesUsed, null); classConstSitesUsed = 0; }
+    }
+    /** A global constant read (FOO, NS\FOO, or an unqualified one in a namespace): an array load once kept. */
+    @HotPath
+    public static Object constantAt(B1RequestContext ctx, int symbol) {
+        Object[] sites = ctx.constantSites;
+        if (symbol < sites.length) {
+            Object value = sites[symbol];
+            if (value != null) return value;
+        }
+        return ctx.linkConstant(symbol);
+    }
+    /** The read as {@link #constant(String)} or {@link #constant(String, String)} does it (diagnostics and errors
+     * included), keeping the value when every later read in the request resolves the same one silently. */
+    private Object linkConstant(int symbol) {
+        pl.codeloom.php.b1.B1Symbols.ConstantKey key = symbols().constant(symbol);
+        String name = key.name(), fallback = key.fallback();
+        String folded = pl.codeloom.php.ir.PhpIrLowerer.foldNamespace(name);
+        boolean global = false;
+        Object value;
+        if (fallback == null) value = name.indexOf('\\') < 0 ? constant(name) : constant(name, null);
+        else {
+            // no PHP code runs before the value is kept (a diagnostic, which could define a constant, keeps nothing)
+            global = !constants.containsKey(folded);
+            value = constant(name, fallback);
+            if (global) folded = fallback;
+        }
+        if (value != null && !valueSitesOff && keepsConstant(folded)) {
+            if (symbol >= constantSites.length) constantSites = Arrays.copyOf(constantSites, Math.max(symbol + 1, constantSites.length * 2));
+            constantSites[symbol] = value;
+            if (symbol >= constantSitesUsed) constantSitesUsed = symbol + 1;
+            if (global) fallbackConstants = true;
+        }
+        return value;
+    }
+    /** Whether a read of the constant (folded) resolves its value silently: not SID (the session changes it), not a
+     * #[\Deprecated] one, not a deprecated engine constant. */
+    private boolean keepsConstant(String folded) {
+        if (folded.equals("SID")) return false;
+        if (deprecatedConstants != null && deprecatedConstants.containsKey(folded)) return false;
+        return constants.containsKey(folded) || pl.codeloom.php.core.CoreConstants.deprecation(folded) == null;
     }
     /** A constant this request defined, a predefined one, or the Error PHP throws for an undefined name (an engine
      * constant B1 does not model stops the request). */
@@ -5832,6 +6017,9 @@ public final class B1RequestContext {
         if (functionSitesUsed > 0) { Arrays.fill(functionSites, 0, functionSitesUsed, null); functionSitesUsed = 0; }
         if (classSitesUsed > 0) { Arrays.fill(classSites, 0, classSitesUsed, null); classSitesUsed = 0; }
         if (namespacedSitesUsed > 0) { Arrays.fill(namespacedSites, 0, namespacedSitesUsed, null); namespacedSitesUsed = 0; }
+        if (staticSitesUsed > 0) { Arrays.fill(staticSites, 0, staticSitesUsed, null); staticSitesUsed = 0; }
+        clearValueSites();
+        valueSitesOff = false;
         if (scopedMethodsDirty) { Arrays.fill(scopedMethods, null); scopedMethodsDirty = false; }
         classRuntime.forgetNames();
         if (!staticsReady.isEmpty()) staticsReady.clear();
@@ -5913,6 +6101,9 @@ public final class B1RequestContext {
         if (functionSitesUsed > 0) { Arrays.fill(functionSites, 0, functionSitesUsed, null); functionSitesUsed = 0; }
         if (classSitesUsed > 0) { Arrays.fill(classSites, 0, classSitesUsed, null); classSitesUsed = 0; }
         if (namespacedSitesUsed > 0) { Arrays.fill(namespacedSites, 0, namespacedSitesUsed, null); namespacedSitesUsed = 0; }
+        if (staticSitesUsed > 0) { Arrays.fill(staticSites, 0, staticSitesUsed, null); staticSitesUsed = 0; }
+        clearValueSites();
+        valueSitesOff = false;
         if (scopedMethodsDirty) { Arrays.fill(scopedMethods, null); scopedMethodsDirty = false; }
         classRuntime.forgetNames();
         if (!staticsReady.isEmpty()) staticsReady.clear();
@@ -7212,6 +7403,9 @@ public final class B1RequestContext {
         if (!staticSlots.isEmpty()) staticSlots.clear();
         if (!staticsReady.isEmpty()) staticsReady.clear();
         pending = unwindKept(0, pending);
+        // the class constants' and constants' values are freed from here on: no site keeps one any longer
+        valueSitesOff = true;
+        clearValueSites();
         pending = classRuntime.release(pending);
         pending = dropStaticVariables(pending);
         if (!unboundStatics.isEmpty()) unboundStatics = new HashMap<>();

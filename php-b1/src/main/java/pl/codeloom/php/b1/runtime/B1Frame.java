@@ -415,9 +415,11 @@ public final class B1Frame {
         }
         return args;
     }
-    /** The variadic parameter's array of extra arguments, checking each element against the declared type. */
-    public Object variadicFastTyped(B1RequestContext ctx, int id, String type) {
-        if (type == null || type.equals("mixed")) return variadicFast(ctx, id);
+    /** The variadic parameter's array of extra arguments, checking each element against the declared type (its id,
+     * B1Symbols.ofType). */
+    public Object variadicFastTyped(B1RequestContext ctx, int id, int typeSymbol) {
+        B1Types.Parsed type = ctx.parsedTypeAt(typeSymbol);
+        if (type.mixed) return variadicFast(ctx, id);
         if (namedExtras == null && !hasExtra0 && (extras == null || extras.length == 0)) return B1Array.EMPTY_FROZEN;
         boolean strict = caller != null && !caller.internalCall && caller.strictTypes();
         int posCount = hasExtra0 ? 1 : (extras == null ? 0 : extras.length);
@@ -463,13 +465,13 @@ public final class B1Frame {
         }
     }
 
-    private Object checkVariadicElem(B1RequestContext ctx, Object elem, int argNum, String type, boolean strict) {
+    private Object checkVariadicElem(B1RequestContext ctx, Object elem, int argNum, B1Types.Parsed type, boolean strict) {
         Object val = elem instanceof B1Ref ref ? ref.get() : elem;
         String sc = scope();
         Object coerced = B1Types.accept(ctx, val, type, strict, sc);
         if (coerced == B1Types.REJECT) {
             throw ctx.error("TypeError", function() + "(): Argument #" + argNum
-                    + " must be of type " + B1Types.display(ctx, type, sc) + ", " + ctx.typeName(val) + " given"
+                    + " must be of type " + B1Types.display(ctx, type.text, sc) + ", " + ctx.typeName(val) + " given"
                     + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         }
         if (elem instanceof B1Ref ref) {
@@ -479,8 +481,9 @@ public final class B1Frame {
         return coerced;
     }
 
-    /** ZEND_RECV's checks on a fast CV. Returns the CV, replaced when a scalar parameter was coerced. */
-    public Object checkFast(B1RequestContext ctx, Object local, int id, int required, int total, String type) {
+    /** ZEND_RECV's checks on a fast CV. Returns the CV, replaced when a scalar parameter was coerced. typeSymbol: the
+     * declared type's id (B1Symbols.ofType), -1 for none. */
+    public Object checkFast(B1RequestContext ctx, Object local, int id, int required, int total, int typeSymbol) {
         Object value, coerced;
         try {
             if (local == UNDEF) {
@@ -489,12 +492,14 @@ public final class B1Frame {
                 throw ctx.error("ArgumentCountError", "Too few arguments to function " + function()
                         + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
             }
-            if (type == null || type.equals("mixed")) return local;
+            if (typeSymbol < 0) return local;
+            B1Types.Parsed type = ctx.parsedTypeAt(typeSymbol);
+            if (type.mixed) return local;
             value = local instanceof B1Ref ref ? ref.get() : local;
             String sc = scope();
             coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes(),sc);
             if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function() + "(): Argument #" + (id+1)
-                    + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type,sc) + ", " + ctx.typeName(value) + " given"
+                    + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type.text,sc) + ", " + ctx.typeName(value) + " given"
                     + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         } catch (RuntimeException | Error ex) {
             holdUnchecked(id, local);
@@ -1750,8 +1755,11 @@ public final class B1Frame {
         write(ctx,id,args); args.release(ctx);
     }
 
-    public void bindVariadicTyped(B1RequestContext ctx, int id, String type) {
-        if (type == null || type.equals("mixed")) { bindVariadic(ctx, id); return; }
+    /** The typed variadic parameter's array, each element checked. typeSymbol: the declared type's id
+     * (B1Symbols.ofType). */
+    public void bindVariadicTyped(B1RequestContext ctx, int id, int typeSymbol) {
+        B1Types.Parsed type = ctx.parsedTypeAt(typeSymbol);
+        if (type.mixed) { bindVariadic(ctx, id); return; }
         boolean strict = caller != null && !caller.internalCall && caller.strictTypes();
         int posCount = extras == null ? 0 : extras.length;
         B1Array args = new B1Array(posCount + (namedExtras == null ? 0 : namedExtras.size()));
@@ -1787,7 +1795,8 @@ public final class B1Frame {
         }
     }
 
-    public void checkParameter(B1RequestContext ctx, int id, int required, int total,String type) {
+    /** ZEND_RECV's checks on a frame parameter. typeSymbol: the declared type's id (B1Symbols.ofType), -1 for none. */
+    public void checkParameter(B1RequestContext ctx, int id, int required, int total, int typeSymbol) {
         if (!supplied(id)) {
             if (passed > id) throw ctx.error("ArgumentCountError", function() + "(): Argument #" + (id + 1)
                     + " ($" + names()[id] + ") not passed");
@@ -1795,11 +1804,13 @@ public final class B1Frame {
                     + "(), " + passed + " passed" + callerLocation() + (total == required ? " and exactly " : " and at least ") + required + " expected");
         }
         Object value = localValue(id);
-        if (type == null || type.equals("mixed")) return;
+        if (typeSymbol < 0) return;
+        B1Types.Parsed type = ctx.parsedTypeAt(typeSymbol);
+        if (type.mixed) return;
         String sc = scope();
         Object coerced = B1Types.accept(ctx,value,type,caller != null && !caller.internalCall && caller.strictTypes(),sc);
         if (coerced == B1Types.REJECT) throw ctx.error("TypeError",function() + "(): Argument #" + (id+1)
-                + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type,sc) + ", " + ctx.typeName(value) + " given"
+                + " ($" + names()[id] + ") must be of type " + B1Types.display(ctx,type.text,sc) + ", " + ctx.typeName(value) + " given"
                 + (caller == null || caller.internalCall ? "" : ", called" + callerLocation()));
         if (coerced != value) write(ctx,id,coerced);
     }
@@ -1814,15 +1825,21 @@ public final class B1Frame {
         return null;
     }
     public Object checkReturn(B1RequestContext ctx,String type,Object value,boolean missing) {
-        if (type.equals("never")) throw ctx.error("TypeError",function() + "(): never-returning function must not implicitly return");
+        return checkReturn(ctx, ctx.parsedType(type), value, missing);
+    }
+    /** ZEND_VERIFY_RETURN_TYPE at an emitted return: typeSymbol the declared type's id (B1Symbols.ofType). */
+    public Object checkReturn(B1RequestContext ctx,int typeSymbol,Object value,boolean missing) {
+        return checkReturn(ctx, ctx.parsedTypeAt(typeSymbol), value, missing);
+    }
+    private Object checkReturn(B1RequestContext ctx,B1Types.Parsed type,Object value,boolean missing) {
+        if (type.never) throw ctx.error("TypeError",function() + "(): never-returning function must not implicitly return");
         String sc = scope();
         if (!missing) {
-            if (type.equals("mixed")) return value;
-            if (value == null && type.equals("?string")) return null;
+            if (type.mixed) return value;
             Object accepted = B1Types.accept(ctx,value,type,strictTypes(),sc);
             if (accepted != B1Types.REJECT) return accepted;
         }
-        throw ctx.error("TypeError",function() + "(): Return value must be of type " + B1Types.display(ctx,type,sc) + ", "
+        throw ctx.error("TypeError",function() + "(): Return value must be of type " + B1Types.display(ctx,type.text,sc) + ", "
                 + (missing ? "none" : ctx.typeName(value)) + " returned");
     }
 

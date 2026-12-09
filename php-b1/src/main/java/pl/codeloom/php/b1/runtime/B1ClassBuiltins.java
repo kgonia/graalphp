@@ -137,7 +137,7 @@ final class B1ClassBuiltins extends B1Module {
     @Override protected Object run1(B1RequestContext ctx, B1Builtin fn, Object a) {
         return switch (fn.id) {
             case GET_CLASS -> {
-                if (a instanceof B1Object obj) yield ascii(obj.definition().name());
+                if (a instanceof B1Object obj) yield obj.definition().nameBytes();
                 if (a instanceof B1Closure) yield ascii("Closure");
                 throw typeError(ctx, fn, 0, "object", a);
             }
@@ -272,9 +272,10 @@ final class B1ClassBuiltins extends B1Module {
                     ctx.diagnostic("Deprecated", "Calling " + fn.name + "() without arguments is deprecated");
                     String scope = ctx.scope();
                     if (scope == null) throw ctx.error("Error", "get_class() without arguments must be called from within a class");
-                    yield ascii(ctx.classDefinition(scope).name());
+                    yield ctx.classDefinition(scope).nameBytes();
                 }
-                if (args[0] instanceof B1Object || args[0] instanceof B1Closure) yield ascii(ctx.typeName(args[0]));
+                if (args[0] instanceof B1Object obj) yield obj.definition().nameBytes();
+                if (args[0] instanceof B1Closure) yield ascii("Closure");
                 throw typeError(ctx, fn, 0, "object", args[0]);
             }
             case GET_CALLED_CLASS -> {
@@ -283,7 +284,7 @@ final class B1ClassBuiltins extends B1Module {
                     ctx.diagnostic("Warning", "get_called_class() called from outside a class");
                     yield Boolean.FALSE;
                 }
-                yield ascii(called.name());
+                yield called.nameBytes();
             }
             case GET_PARENT_CLASS -> {
                 B1RequestContext.ClassDef cls;
@@ -297,7 +298,7 @@ final class B1ClassBuiltins extends B1Module {
                     cls = classOf(ctx, args[0], true);
                     if (cls == null) throw notValidClass(ctx, fn, 0, args[0]);
                 }
-                yield cls == null || cls.parent() == null ? Boolean.FALSE : ascii(cls.parent().name());
+                yield cls == null || cls.parent() == null ? Boolean.FALSE : cls.parent().nameBytes();
             }
             case CLASS_EXISTS, INTERFACE_EXISTS, TRAIT_EXISTS, ENUM_EXISTS -> {
                 String name = className(name(ctx, fn, args[0], 0));

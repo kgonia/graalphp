@@ -1,0 +1,41 @@
+["a","v","a","a+b","ix","ix","H","Spades","Two",1,"z","+b"]
+["a","v","a","a+b","ix","ix","H","Spades","Two",1,"z","+b"]
+["a","v","a","a+b","ix","ix","H","Spades","Two",1,"z","+b"]
+float(1)
+bool(true)
+bool(true)
+bool(true)
+Cannot access protected constant A::PROT
+Cannot access private constant A::PRIV
+Undefined constant A::NOPE
+ppvvp
+Cannot access protected constant A::PROT
+Cannot access private constant A::PRIV
+Undefined constant A::NOPE
+ppvvp
+Cannot access protected constant A::PROT
+Cannot access private constant A::PRIV
+Undefined constant A::NOPE
+ppvvp
+
+Deprecated: Constant A::DEP is deprecated, since now in class_consts.php on line 45
+
+Deprecated: Enum case Suit::Old is deprecated in class_consts.php on line 45
+dO
+Deprecated: Constant A::DEP is deprecated, since now in class_consts.php on line 45
+
+Deprecated: Enum case Suit::Old is deprecated in class_consts.php on line 45
+dO
+
+Deprecated: Constant DateTimeInterface::RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT in class_consts.php on line 47
+D, d M Y H:i:s \G\M\T
+
+Deprecated: Constant DateTimeInterface::RFC7231 is deprecated since 8.5, as this format ignores the associated timezone and always uses GMT in class_consts.php on line 47
+D, d M Y H:i:s \G\M\T
+Undefined constant "LATE_G"
+x!x!
+PPPQPP
+[1,2,{"k":"v"}][1,2,{"k":"v"},3]
+Class "NoSuchClass" not found
+autoload(Auto)
+autoauto

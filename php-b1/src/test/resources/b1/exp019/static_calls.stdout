@@ -1,0 +1,45 @@
+plainplain!ChildBaseChildBase
+Child,Child,Base,Child Base,Base,Base,Base Child,Base
+privprotprot
+cs:prot:Base cs:nothing:Base cs:priv:Child
+inst:Child|c:missing:Child|c:priv:Child|Child
+Non-static method Base::inst() cannot be called statically
+Cannot call abstract method Abs::make()
+madets:UsesTS
+Class "Nope" not found
+plainplain!ChildBaseChildBase
+Child,Child,Base,Child Base,Base,Base,Base Child,Base
+privprotprot
+cs:prot:Base cs:nothing:Base cs:priv:Child
+inst:Child|c:missing:Child|c:priv:Child|Child
+Non-static method Base::inst() cannot be called statically
+Cannot call abstract method Abs::make()
+madets:UsesTS
+Class "Nope" not found
+plainplain!ChildBaseChildBase
+Child,Child,Base,Child Base,Base,Base,Base Child,Base
+privprotprot
+cs:prot:Base cs:nothing:Base cs:priv:Child
+inst:Child|c:missing:Child|c:priv:Child|Child
+Non-static method Base::inst() cannot be called statically
+Cannot call abstract method Abs::make()
+madets:UsesTS
+Class "Nope" not found
+Call to protected method NoMagic::hidden() from global scope
+Call to undefined method NoMagic::absent()
+h
+Call to protected method NoMagic::hidden() from global scope
+Call to undefined method NoMagic::absent()
+h
+autoload(LazyS)
+zz
+
+Deprecated: Method Dep::old() is deprecated, use other in static_calls.php on line 49
+old
+Deprecated: Method Dep::old() is deprecated, use other in static_calls.php on line 47
+old
+
+Deprecated: Method Dep::old() is deprecated, use other in static_calls.php on line 49
+old
+Deprecated: Method Dep::old() is deprecated, use other in static_calls.php on line 47
+old

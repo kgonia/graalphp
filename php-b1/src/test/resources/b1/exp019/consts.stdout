@@ -1,0 +1,45 @@
+[null,false,[1,2,[3,"x"]],"str",10,"\n","\/",9223372036854775807,3.141592653589793,"cli"]
+[null,false,[1,2,[3,"x"]],"str",10,"\n","\/",9223372036854775807,3.141592653589793,"cli"]
+[null,false,[1,2,[3,"x"]],"str",10,"\n","\/",9223372036854775807,3.141592653589793,"cli"]
+[1,2,[3,"x"]][1,2,[3,"x","y"],9]
+["\n","\nz"]
+strXtr!
+Error: Undefined constant "UNDEF_C"
+Error: Undefined constant "UNDEF_C"
+Error: Undefined constant "UNDEF_C"
+Undefined constant "LATE"
+late!late!
+
+Warning: Constant S already defined, this will be an error in PHP 9 in consts.php on line 22
+str
+
+Deprecated: Constant OLD is deprecated, use NEW in consts.php on line 27
+1
+Deprecated: Constant OLD is deprecated, use NEW in consts.php on line 27
+1
+Deprecated: Constant OLD is deprecated, use NEW in consts.php on line 27
+1
+
+Deprecated: Constant FILTER_SANITIZE_STRING is deprecated since 8.1, use htmlspecialchars() instead in consts.php on line 30
+513
+Deprecated: Constant FILTER_SANITIZE_STRING is deprecated since 8.1, use htmlspecialchars() instead in consts.php on line 30
+513
+array (
+  0 => NULL,
+  1 => NULL,
+  2 => false,
+)array (
+  0 => NULL,
+  1 => NULL,
+  2 => false,
+)
+defN2
+globalglobal
+Undefined constant "NS\G2"
+ns2ns2
+eoleol
+nsns
+Undefined constant "NS\UNDEF_NS"
+Undefined constant "NS\UNDEF_NS"
+global
+other

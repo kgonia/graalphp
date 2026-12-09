@@ -180,6 +180,13 @@ final class B1BytecodeEmit {
     int ref() { return c.allocateLocal(TypeKind.REFERENCE); }
     /** The id of a folded symbol in the registry this unit is linked with. */
     int sym(String folded) { return fragments.symbols.of(folded); }
+    /** A literal class name as code wrote it (not self, parent or static, which name a class by the running scope). */
+    static boolean namedClass(String cls) {
+        String folded = lower(cls);
+        return !folded.equals("self") && !folded.equals("parent") && !folded.equals("static");
+    }
+    /** The type id of a declared type's text (null: no type, -1) for the frame's type checks. */
+    int typeSym(String type) { return type == null ? -1 : fragments.symbols.ofType(type); }
     SiteRef methodSiteDesc(String name) { return fragments.methodSite(name, sym(lower(name))); }
     SiteRef propSiteDesc(String name) { return fragments.propSite(name, sym("->" + name)); }
     void methodSite(String name) { methodSiteDesc(name).load(c); }
@@ -1838,8 +1845,8 @@ final class B1BytecodeEmit {
                     c.astore(val);
                     if (slots instanceof Leaf) c.aload(0).invokevirtual(CTX, "ensureFrame", sig(FRAME));
                     else c.aload(frame);
-                    c.aload(0).ldc(rt).aload(val).iconst_0()
-                            .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_String, CD_Object, CD_boolean));
+                    c.aload(0).loadConstant(typeSym(rt)).aload(val).iconst_0()
+                            .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_int, CD_Object, CD_boolean));
                     c.labelBinding(ok);
                     break;
                 }
@@ -1854,21 +1861,21 @@ final class B1BytecodeEmit {
                         c.astore(val);
                         if (slots instanceof Leaf) c.aload(0).invokevirtual(CTX, "ensureFrame", sig(FRAME));
                         else c.aload(frame);
-                        c.aload(0).ldc(rt).aload(val).iconst_0()
-                                .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_String, CD_Object, CD_boolean));
+                        c.aload(0).loadConstant(typeSym(rt)).aload(val).iconst_0()
+                                .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_int, CD_Object, CD_boolean));
                         c.labelBinding(ok);
                         break;
                     }
                     if (slots instanceof Leaf) {
-                        c.aload(0).invokevirtual(CTX, "ensureFrame", sig(FRAME)).aload(0).ldc(rt);
+                        c.aload(0).invokevirtual(CTX, "ensureFrame", sig(FRAME)).aload(0).loadConstant(typeSym(rt));
                         if (missing) c.aconst_null(); else expr(value);
-                        c.loadConstant(missing ? 1 : 0).invokevirtual(FRAME,"checkReturn",sig(CD_Object,CTX,CD_String,CD_Object,CD_boolean));
+                        c.loadConstant(missing ? 1 : 0).invokevirtual(FRAME,"checkReturn",sig(CD_Object,CTX,CD_int,CD_Object,CD_boolean));
                         break;
                     }
                 }
-                frameCtx(); c.ldc(rt);
+                frameCtx(); c.loadConstant(typeSym(rt));
                 if (missing) c.aconst_null(); else expr(value);
-                c.loadConstant(missing ? 1 : 0).invokevirtual(FRAME,"checkReturn",sig(CD_Object,CTX,CD_String,CD_Object,CD_boolean));
+                c.loadConstant(missing ? 1 : 0).invokevirtual(FRAME,"checkReturn",sig(CD_Object,CTX,CD_int,CD_Object,CD_boolean));
             }
             case PassedArguments _ -> { frameCtx(); c.invokevirtual(FRAME,"traceArguments",sig(ARRAY,CTX)); }
             case IsSet(Expr e) -> { isset(e); bool(); }
@@ -1970,7 +1977,9 @@ final class B1BytecodeEmit {
             }
             case InstanceOf(Expr value, String type, Expr dynamicClass) -> {
                 c.aload(0); expr(value);
-                if (dynamicClass == null) c.ldc(lower(type)).invokevirtual(CTX,"instanceOf",sig(CD_boolean,CD_Object,CD_String));
+                if (dynamicClass == null && namedClass(type))
+                    c.loadConstant(sym(lower(type))).invokestatic(CTX,"instanceOfAt",sig(CD_boolean,CTX,CD_Object,CD_int));
+                else if (dynamicClass == null) c.ldc(lower(type)).invokevirtual(CTX,"instanceOf",sig(CD_boolean,CD_Object,CD_String));
                 else { expr(dynamicClass); c.invokevirtual(CTX,"instanceOfDynamic",sig(CD_boolean,CD_Object,CD_Object)); }
                 bool();
             }
@@ -1985,7 +1994,9 @@ final class B1BytecodeEmit {
                 c.invokevirtual(CTX,"dynamicClassConstantResolved",sig(CD_Object,CD_Object,CD_Object));
             }
             case ClassConstant(Expr cls, String name, _) -> {
-                if (cls instanceof Literal(String owner)) c.aload(0).ldc(owner).ldc(name).invokevirtual(CTX,"classConstant",sig(CD_Object,CD_String,CD_String));
+                if (cls instanceof Literal(String owner) && namedClass(owner) && !name.equalsIgnoreCase("class") && !name.startsWith("#"))
+                    c.aload(0).loadConstant(fragments.symbols.ofClassConstant(owner, name)).invokestatic(CTX,"classConstantAt",sig(CD_Object,CTX,CD_int));
+                else if (cls instanceof Literal(String owner)) c.aload(0).ldc(owner).ldc(name).invokevirtual(CTX,"classConstant",sig(CD_Object,CD_String,CD_String));
                 else { c.aload(0); expr(cls); c.ldc(name).invokevirtual(CTX,"objectClassConstant",sig(CD_Object,CD_Object,CD_String)); }
             }
             case Clone(Expr value) -> { c.aload(0); expr(value); c.invokevirtual(CTX,"cloneValue",sig(CD_Object,CD_Object)); }
@@ -1994,15 +2005,9 @@ final class B1BytecodeEmit {
                         .invokevirtual(CTX,"readNamedProperty",sig(CD_Object,CD_Object,CD_Object,CD_boolean));
             }
             case UpdatePlace update -> updatePlace(update);
-            case Constant(String name, String fallback) -> {
-                if (fallback == null && name.indexOf('\\') < 0) c.aload(0).ldc(name).invokevirtual(CTX,"constant",sig(CD_Object,CD_String));
-                else {
-                    // a namespaced name, else (unqualified in a namespace) the global fallback
-                    c.aload(0).ldc(name);
-                    if (fallback == null) c.aconst_null(); else c.ldc(fallback);
-                    c.invokevirtual(CTX,"constant",sig(CD_Object,CD_String,CD_String));
-                }
-            }
+            // a name, a namespaced name, or (unqualified in a namespace) the namespaced name else the global fallback
+            case Constant(String name, String fallback) ->
+                    c.aload(0).loadConstant(fragments.symbols.ofConstant(name, fallback)).invokestatic(CTX,"constantAt",sig(CD_Object,CTX,CD_int));
             case Convert(Expr value, String type) -> { c.aload(0); expr(value); c.ldc(type).invokevirtual(CTX,"convert",sig(CD_Object,CD_Object,CD_String)); }
             case ByReference _ -> throw new IllegalStateException("by-reference operand outside foreach or an array literal");
             case DynamicAllocate(Expr name, IrSourceSpan at) -> { line(at.line()); c.aload(0); expr(name); c.invokevirtual(CTX,"allocateDynamic",sig(OBJ,CD_Object)); }
@@ -2710,7 +2715,10 @@ final class B1BytecodeEmit {
                 } else if (t.receiver() instanceof Literal(Object named)) {
                     String cls = (String) named;
                     int target = ref();
-                    c.aload(0).ldc(lower(cls)).ldc(lower(t.name())).ldc(cls).ldc(t.name()).aload(1)
+                    if (namedClass(cls) && !t.name().startsWith("$"))
+                        c.aload(0).aload(1).loadConstant(fragments.symbols.ofStaticMethod(cls, t.name(), lower(t.name())))
+                                .invokestatic(CTX,"staticMethodAt",sig(CALLABLE,CTX,OBJ,CD_int));
+                    else c.aload(0).ldc(lower(cls)).ldc(lower(t.name())).ldc(cls).ldc(t.name()).aload(1)
                             .invokevirtual(CTX,"staticMethod",sig(CALLABLE,CD_String,CD_String,CD_String,CD_String,OBJ));
                     c.dup().astore(target).aload(0).aload(target).aload(1).ldc(cls)
                             .invokevirtual(CTX,"staticReceiver",sig(OBJ,CALLABLE,OBJ,CD_String)).astore(receiver);
@@ -3529,8 +3537,8 @@ final class B1BytecodeEmit {
         String rt = null;
         if (value instanceof CheckedReturn(Expr inner, boolean missing)) {
             if (missing) {
-                frameCtx(); c.ldc(f.returnType()).aconst_null().iconst_1()
-                        .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_String, CD_Object, CD_boolean))
+                frameCtx(); c.loadConstant(typeSym(f.returnType())).aconst_null().iconst_1()
+                        .invokevirtual(FRAME, "checkReturn", sig(CD_Object, CTX, CD_int, CD_Object, CD_boolean))
                         .astore(result);
                 return;
             }
@@ -3789,7 +3797,7 @@ final class B1BytecodeEmit {
             if (p.variadic()) {
                 frameCtx(); c.loadConstant(i);
                 if (p.type() == null) c.invokevirtual(FRAME,"bindVariadic",sig(CD_void,CTX,CD_int));
-                else { c.ldc(p.type()); c.invokevirtual(FRAME,"bindVariadicTyped",sig(CD_void,CTX,CD_int,CD_String)); }
+                else c.loadConstant(typeSym(p.type())).invokevirtual(FRAME,"bindVariadicTyped",sig(CD_void,CTX,CD_int,CD_int));
                 return;
             }
             Label checked = c.newLabel();
@@ -3821,9 +3829,8 @@ final class B1BytecodeEmit {
                 if (needCheck != null) c.labelBinding(needCheck);
             }
             int fixedCount = f.params().size() - (!f.params().isEmpty() && f.params().getLast().variadic() ? 1 : 0);
-            frameCtx(); c.loadConstant(i).loadConstant(required).loadConstant(fixedCount);
-            if (p.type() == null) c.aconst_null(); else c.ldc(p.type());
-            c.invokevirtual(FRAME,"checkParameter",sig(CD_void,CTX,CD_int,CD_int,CD_int,CD_String));
+            frameCtx(); c.loadConstant(i).loadConstant(required).loadConstant(fixedCount).loadConstant(typeSym(p.type()));
+            c.invokevirtual(FRAME,"checkParameter",sig(CD_void,CTX,CD_int,CD_int,CD_int,CD_int));
             c.labelBinding(checked);
         }
 
@@ -4189,7 +4196,7 @@ final class B1BytecodeEmit {
                 if (p.variadic()) {
                     c.aload(frame).aload(0).loadConstant(i);
                     if (p.type() == null) c.invokevirtual(FRAME,"variadicFast",sig(CD_Object,CTX,CD_int));
-                    else { c.ldc(p.type()); c.invokevirtual(FRAME,"variadicFastTyped",sig(CD_Object,CTX,CD_int,CD_String)); }
+                    else c.loadConstant(typeSym(p.type())).invokevirtual(FRAME,"variadicFastTyped",sig(CD_Object,CTX,CD_int,CD_int));
                     c.astore(cvs[i]);
                     continue;
                 }
@@ -4227,9 +4234,9 @@ final class B1BytecodeEmit {
                     c.aload(cvs[i]).ifnull(checked);
                     c.aload(cvs[i]).instanceOf(simpleTypeDesc(p.type().substring(1))).ifne(checked);
                 }
-                c.aload(frame).aload(0).aload(cvs[i]).loadConstant(i).loadConstant(required).loadConstant(fixedCount);
-                if (p.type() == null) c.aconst_null(); else c.ldc(p.type());
-                c.invokevirtual(FRAME,"checkFast",sig(CD_Object,CTX,CD_Object,CD_int,CD_int,CD_int,CD_String)).astore(cvs[i]);
+                c.aload(frame).aload(0).aload(cvs[i]).loadConstant(i).loadConstant(required).loadConstant(fixedCount)
+                        .loadConstant(typeSym(p.type()))
+                        .invokevirtual(FRAME,"checkFast",sig(CD_Object,CTX,CD_Object,CD_int,CD_int,CD_int,CD_int)).astore(cvs[i]);
                 c.labelBinding(checked);
             }
             for (int i = 0; i < f.captures().size(); i++) {
