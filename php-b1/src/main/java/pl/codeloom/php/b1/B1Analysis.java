@@ -1241,6 +1241,16 @@ final class B1Analysis {
         return arity != null && call.args().size() <= arity;
     }
 
+    /** A global builtin called by name without collector (PHP forbids redeclaring global builtins). */
+    static pl.codeloom.php.b1.runtime.B1Callable staticGlobalBuiltin(Call call) {
+        if (call.usesCollector()) return null;
+        Target t = call.target();
+        if (t.kind() != Dispatch.FUNCTION || t.receiver() != null || t.dynamicName() != null || t.name() == null) return null;
+        String name = t.name();
+        if (name.indexOf('\\') >= 0) return null;
+        return pl.codeloom.php.b1.runtime.B1BuiltinRegistry.builtin(lower(name));
+    }
+
     /** A global builtin call bound statically (INTRINSICS). */
     static boolean intrinsicCall(Call call) {
         if (call.usesCollector()) return false;
@@ -1353,8 +1363,9 @@ final class B1Analysis {
             @Override public boolean argument(Argument a) {
                 if (uses.intrinsicArgs.contains(a)) return true;
                 usedTemps.add(a.slot());
-                if (a.bindVariable() || !scalar(a.value(), scalarCvs, scalarMethods)) counted.add(a.slot());
-                if (a.bindVariable() || !uncounted(a.value(), scalarCvs, scalarMethods)) needsRc.add(a.slot());
+                boolean byRefCapable = a.bindVariable() && !uses.staticByValueArgs.contains(a);
+                if (byRefCapable || !scalar(a.value(), scalarCvs, scalarMethods)) counted.add(a.slot());
+                if (byRefCapable || !uncounted(a.value(), scalarCvs, scalarMethods)) needsRc.add(a.slot());
                 return true;
             }
         });
@@ -1372,6 +1383,7 @@ final class B1Analysis {
         final Set<Argument> intrinsicArgs = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         final Set<Argument> intrinsicRefArgs = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         final Set<Argument> intrinsicDirectCvArgs = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        final Set<Argument> staticByValueArgs = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
         private void write(int id, Expr value) { writes.computeIfAbsent(id, k -> new ArrayList<>()).add(value); }
 
@@ -1444,8 +1456,19 @@ final class B1Analysis {
                                 else intrinsicRefArgs.add(args.get(i));
                             }
                         }
-                    } else if (call.target().kind() == Dispatch.CONSTRUCTOR && call.target().receiver() instanceof StoreTemp st) {
-                        usedTemps.add(st.id());
+                    } else {
+                        var builtin = staticGlobalBuiltin(call);
+                        if (builtin != null) {
+                            List<Argument> args = call.args();
+                            for (int i = 0; i < args.size(); i++) {
+                                Argument a = args.get(i);
+                                if (a.bindVariable() && !a.unpack() && a.name() == null && !builtin.byRef(i)) {
+                                    staticByValueArgs.add(a);
+                                }
+                            }
+                        } else if (call.target().kind() == Dispatch.CONSTRUCTOR && call.target().receiver() instanceof StoreTemp st) {
+                            usedTemps.add(st.id());
+                        }
                     }
                 }
                 case AssignAction(Action w) -> {
@@ -1481,6 +1504,10 @@ final class B1Analysis {
                 return true;
             }
             usedTemps.add(a.slot());
+            if (staticByValueArgs.contains(a)) {
+                if (!scalar(a.value())) counted.add(a.slot());
+                return true;
+            }
             if (a.bindVariable() || !scalar(a.value())) counted.add(a.slot());
             if (a.bindVariable()) placeRoot(a.value(), boxable);
             return true;

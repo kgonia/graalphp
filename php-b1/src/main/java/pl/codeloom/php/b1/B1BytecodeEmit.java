@@ -2634,17 +2634,23 @@ final class B1BytecodeEmit {
 
     /** Sends argument i: a by-reference-capable variable (the callee decides), or a value, into its slot. */
     void send(Argument arg, int i, int callee) {
-        send(arg, i, callee, false);
+        send(arg, i, callee, false, false);
     }
     void send(Argument arg, int i, int callee, boolean deadMove) {
+        send(arg, i, callee, deadMove, false);
+    }
+    void send(Argument arg, int i, int callee, boolean deadMove, boolean knownByValue) {
         int mark = B1Analysis.mayKeepSend(arg, fragments.plainThis, arrayCvs) ? c.allocateLocal(TypeKind.INT) : -1;
         if (mark >= 0) c.aload(0).invokevirtual(CTX, "keptMark", sig(CD_int)).istore(mark);
         boolean stored = arg.value() instanceof StoreTemp || arg.value() instanceof LoadTemp t && t.id() == arg.slot();
         boolean callResult = isCallResult(arg.value(), arg.slot());
         if (arg.bindVariable() && !stored && slots instanceof JvmLocal jl) {
-            jl.sendAndStoreVariable(arg.slot(), arg.value(), i, callee, deadMove);
+            if (knownByValue) jl.sendAndStoreByValue(arg.slot(), arg.value(), deadMove);
+            else jl.sendAndStoreVariable(arg.slot(), arg.value(), i, callee, deadMove);
         } else {
-            Runnable value = arg.bindVariable() ? () -> slots.sendVariable(arg.value(), i, callee) : () -> {
+            Runnable value = arg.bindVariable()
+                    ? (knownByValue ? () -> expr(arg.value()) : () -> slots.sendVariable(arg.value(), i, callee))
+                    : () -> {
                 if (isThisArg(arg.value())) {
                     expr(arg.value());
                     return;
@@ -2670,7 +2676,7 @@ final class B1BytecodeEmit {
                                 sig(CD_Object,CTX,CALLABLE,CD_int,CD_Object,CD_boolean));
             };
             if (stored) value.run();
-            else slots.storeTemp(arg.slot(), !arg.bindVariable() && B1Analysis.uncounted(arg.value(), scalarCvs, scalarMethods), value);
+            else slots.storeTemp(arg.slot(), (!arg.bindVariable() || knownByValue) && B1Analysis.uncounted(arg.value(), scalarCvs, scalarMethods), value);
             c.pop();
         }
         if (mark >= 0) c.aload(0).iload(mark).invokevirtual(CTX, "drainKept", sig(CD_void, CD_int));
@@ -3070,16 +3076,20 @@ final class B1BytecodeEmit {
         resolve(call.target(),receiver,dynamic);
         c.astore(callee);
         int[] sent = call.args().stream().mapToInt(Argument::slot).toArray();
+        var staticBuiltin = B1Analysis.staticGlobalBuiltin(call);
         if (fragment && sent.length > 2 && heavy(call)) {
-            range(CALLABLE,callee,0,sent.length,1,(body,i,target) -> body.send(call.args().get(i),i,target));
+            range(CALLABLE,callee,0,sent.length,1,(body,i,target) ->
+                    body.send(call.args().get(i),i,target,false,staticBuiltin != null && !staticBuiltin.byRef(i)));
         } else {
             boolean topCall = call == blockCall && liveOut != null && currentBlock >= 0 && slots instanceof JvmLocal;
             for (int i = 0; i < sent.length; i++) {
                 Argument arg = call.args().get(i);
+                boolean knownByValue = staticBuiltin != null && !staticBuiltin.byRef(i);
                 boolean deadMove = topCall && arg.bindVariable() && arg.value() instanceof Read(int id)
+                        && !scalarCvs.contains(id) && !longCvs.cvs().contains(id) && !doubles.cvs().contains(id)
                         && (id >= f.params().size() || f.params().get(id).variadic())
                         && !liveOut[currentBlock].get(id) && unusedInLaterArgs(call, i, id);
-                send(arg, i, callee, deadMove);
+                send(arg, i, callee, deadMove, knownByValue);
             }
         }
         invoke(call,callee,receiver,dynamic);
@@ -4520,6 +4530,21 @@ final class B1BytecodeEmit {
             }
             if (!owned) c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
             c.dup().astore(temps[id]);
+        }
+        /** Statically known by-value variable-argument send + temp store (global builtin with !byRef(index)). */
+        void sendAndStoreByValue(int slot, Expr value, boolean deadMove) {
+            Label done = c.newLabel();
+            if (deadMove && !(this instanceof Cold) && value instanceof Read(int id) && rcTemp(slot)) {
+                Label keep = c.newLabel();
+                c.aload(cvs[id]).invokestatic(FRAME,"movable",sig(CD_boolean,CD_Object)).ifeq(keep);
+                c.aload(cvs[id]).astore(temps[slot]).getstatic(FRAME,"UNDEF",CD_Object).astore(cvs[id]).goto_(done);
+                c.labelBinding(keep);
+            }
+            expr(value);
+            if (rcTemp(slot) && !B1Analysis.uncounted(value, scalarCvs, scalarMethods))
+                c.invokestatic(OBJ,"retain",sig(CD_Object,CD_Object));
+            c.astore(temps[slot]);
+            c.labelBinding(done);
         }
         /** Fast variable-argument send + temp store: avoids B1Frame.temp on by-value calls and moves dead scalar B1Arrays. */
         void sendAndStoreVariable(int slot, Expr value, int index, int callee, boolean deadMove) {
